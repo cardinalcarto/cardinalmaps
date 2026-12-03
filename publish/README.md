@@ -118,7 +118,8 @@ Every step but `map-convert` takes a target:
   The endpoint is Tigris's (`https://t3.storage.dev`) unless `--endpoint` says
   otherwise. Credentials on the command line show in `ps` and in your shell's
   history; in bash, a command starting with a space is left out of history when
-  `HISTCONTROL` includes `ignorespace`.
+  `HISTCONTROL` includes `ignorespace`. Without the flags, the keys are read from
+  `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, which keeps them off both.
 - `--target dir:/PATH` writes the same layout to a local directory, with each
   object's headers in `/PATH/.meta/`. Use it to try a step out.
 

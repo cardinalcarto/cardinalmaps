@@ -29,8 +29,11 @@ def add_target_args(parser, required=True):
     parser.add_argument("--prefix", default="releases", help="key prefix in the bucket (default: releases)")
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT, help=f"S3 endpoint (default: {DEFAULT_ENDPOINT}, Tigris)")
     parser.add_argument("--region", default="auto", help="S3 region (default: auto)")
-    parser.add_argument("--access-key-id", help="S3 access key ID")
-    parser.add_argument("--secret-access-key", help="S3 secret access key")
+    # From the environment by default, so keys needn't be on a command line other users can see.
+    parser.add_argument("--access-key-id", default=os.environ.get("AWS_ACCESS_KEY_ID"),
+                        help="S3 access key ID (default: $AWS_ACCESS_KEY_ID)")
+    parser.add_argument("--secret-access-key", default=os.environ.get("AWS_SECRET_ACCESS_KEY"),
+                        help="S3 secret access key (default: $AWS_SECRET_ACCESS_KEY)")
     parser.add_argument("--jobs", type=int, default=32, help="concurrent uploads (default: 32)")
     parser.add_argument("--state", type=Path,
                         help="where to remember what's published (default: a file per target under "

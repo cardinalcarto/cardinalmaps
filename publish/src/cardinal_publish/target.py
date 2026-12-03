@@ -290,7 +290,7 @@ def parse_target(spec, args, jobs):
         if not bucket or "/" in bucket:
             raise PublishError(f"use --target s3://BUCKET (no path), not {spec!r}; see --prefix")
         if not args.access_key_id or not args.secret_access_key:
-            raise PublishError("an s3:// target needs --access-key-id and --secret-access-key")
+            raise PublishError("an s3:// target needs --access-key-id and --secret-access-key (or $AWS_ACCESS_KEY_ID and $AWS_SECRET_ACCESS_KEY)")
         return S3Target(bucket, args.endpoint, args.region, args.access_key_id, args.secret_access_key, jobs)
     raise PublishError(f"--target is s3://BUCKET or dir:/PATH, not {spec!r}")
 
