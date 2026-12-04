@@ -19,10 +19,14 @@
 //! bytes. Grouping by tile keeps a search's lookups on the pages of the tiles it is in, so a
 //! city's searches read a city's part of a planet-sized file.
 //!
-//! Opening validates the header, the key, the snaps it was made for, the file's exact length,
-//! and the last offset of each offset array. Nothing else is read, since that would page in the
-//! whole file; every read goes through bounds-checked slices, so a corrupt file can make a stop
-//! unreachable or a walk wrong, but it can't cause a panic or a loop.
+//! Opening validates the header, the key, the snaps it was made for, and the file's exact length;
+//! that each offset array starts at zero, never decreases, and ends at the length of the section
+//! it indexes; and that the entries' stops are all below the snaps' stop count, with as many
+//! distinct ones as the header's attached stops (a table search waits for that many). That reads
+//! the offsets and the stop column, a few bytes per entry. The tiles, edges, percents, and sides
+//! aren't read, since that would page in the whole file; every read goes through bounds-checked
+//! slices, so a corrupt file can make a stop unreachable or a walk wrong, but it can't cause a
+//! panic or a loop.
 
 use core::cmp::Reverse;
 use core::ops::Range;
@@ -301,15 +305,44 @@ impl StopAttachments {
             sections,
             attached_stops,
         };
-        let last = |ends: &[U32]| ends.last().map(|end| end.get() as usize);
-        if last(attachments.tile_ends()) != Some(edges)
-            || last(attachments.edge_ends()) != Some(entries)
+        if !ends_index(attachments.tile_ends(), edges)
+            || !ends_index(attachments.edge_ends(), entries)
         {
             return Err(AttachmentsFileError::Invalid(
-                "an offset array doesn't end at its section's length",
+                "an offset array doesn't run from zero up to its section's length",
+            ));
+        }
+        if attachments.distinct_stops()? != attached_stops {
+            return Err(AttachmentsFileError::Invalid(
+                "the attached stops differ from the stops of the entries",
             ));
         }
         Ok(attachments)
+    }
+
+    /// How many distinct stops the entries name.
+    ///
+    /// # Errors
+    ///
+    /// If an entry names a stop past the snaps' stop count.
+    fn distinct_stops(&self) -> Result<usize, AttachmentsFileError> {
+        let stop_count = self.snaps.stop_count();
+        let mut seen = vec![0_u64; stop_count.div_ceil(64)];
+        let mut distinct = 0;
+        for stop in self.stops() {
+            let stop = stop.get() as usize;
+            if stop >= stop_count {
+                return Err(AttachmentsFileError::Invalid(
+                    "an entry names a stop past the snaps' stops",
+                ));
+            }
+            let (word, bit) = (&mut seen[stop / 64], 1 << (stop % 64));
+            if *word & bit == 0 {
+                *word |= bit;
+                distinct += 1;
+            }
+        }
+        Ok(distinct)
     }
 
     /// The snaps these attachments were built from.
@@ -413,6 +446,10 @@ impl StopAttachments {
         <[U32]>::ref_from_bytes(self.section(self.sections.edge_ends)).unwrap_or(&[])
     }
 
+    fn stops(&self) -> &[U32] {
+        <[U32]>::ref_from_bytes(self.section(self.sections.stops)).unwrap_or(&[])
+    }
+
     /// The entries of the stops attached to `edge`, as a range for [`Self::entry`].
     ///
     /// # Performance
@@ -440,7 +477,7 @@ impl StopAttachments {
 
     /// One entry, by its place in a range from [`Self::entries_of`].
     pub(crate) fn entry(&self, index: usize) -> Option<EdgeStop> {
-        let stops = <[U32]>::ref_from_bytes(self.section(self.sections.stops)).ok()?;
+        let stops = self.stops();
         let percents = <[F32]>::ref_from_bytes(self.section(self.sections.percents)).ok()?;
         let sides = self.section(self.sections.sides);
         Some(EdgeStop {
@@ -465,6 +502,13 @@ impl StopAttachments {
         }
         all
     }
+}
+
+/// Whether `ends` offsets a section of `len` items: from zero, never decreasing, ending at `len`.
+fn ends_index(ends: &[U32], len: usize) -> bool {
+    ends.first().is_some_and(|end| end.get() == 0)
+        && ends.last().is_some_and(|end| end.get() as usize == len)
+        && ends.windows(2).all(|pair| pair[0].get() <= pair[1].get())
 }
 
 /// `ends[at]..ends[at + 1]`, if both are there.

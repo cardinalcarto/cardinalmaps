@@ -982,6 +982,93 @@ fn mapped_attachments_equal_built_ones() {
     assert!(matches!(short, Err(AttachmentsFileError::Invalid(_))));
 }
 
+/// A bindings file whose offsets or attached stop count don't fit its entries is refused,
+/// rather than read as fewer entries or waited on for stops it doesn't have.
+#[test]
+fn a_damaged_bindings_file_is_refused() {
+    use crate::attachments::AttachmentsFileError;
+
+    let sets = andorra();
+    let provider = &sets;
+    let costing = costing_named("pedestrian");
+    let points = random_stops(&provider, &TILES, 60, 43);
+    let snaps = snaps_of(&provider, &points);
+    let built = StopAttachments::new(provider, costing, Arc::clone(&snaps)).expect("attach");
+    let key = [7; 32];
+    let mut bytes = Vec::new();
+    built.write_flat(&mut bytes, &key).expect("write");
+
+    // The header: magic, key, then six `u32`s, the last three the section counts.
+    let read = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four"));
+    let attached_at = 8 + 32 + 8;
+    let (tiles, edges, entries) = (read(52) as usize, read(56) as usize, read(60) as usize);
+    assert!(
+        edges >= 3 && entries > edges,
+        "{tiles} tiles, {edges} edges, {entries} entries"
+    );
+    let tile_ends = 64 + 8 * tiles;
+    let edge_ends = tile_ends + 4 * (tiles + 1) + 4 * edges;
+    let stops = edge_ends + 4 * (edges + 1);
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("bindings.bin");
+    let open = |damage: &dyn Fn(&mut Vec<u8>)| {
+        let mut damaged = bytes.clone();
+        damage(&mut damaged);
+        std::fs::write(&path, &damaged).expect("save");
+        // SAFETY: the test's own file, not modified while mapped.
+        unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) }
+    };
+    let set = |bytes: &mut Vec<u8>, at: usize, value: u32| {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    assert!(open(&|_| {}).is_ok(), "the undamaged file maps");
+
+    let offsets = "an offset array doesn't run from zero up to its section's length";
+    let damages: [(&str, &dyn Fn(&mut Vec<u8>), &str); 6] = [
+        (
+            "tile offsets that don't start at zero",
+            &|b| set(b, tile_ends, 1),
+            offsets,
+        ),
+        (
+            "edge offsets that don't start at zero",
+            &|b| set(b, edge_ends, 1),
+            offsets,
+        ),
+        (
+            "edge offsets that decrease",
+            &|b| set(b, edge_ends + 4, u32::try_from(entries).expect("small")),
+            offsets,
+        ),
+        (
+            "an edge offset past the entries",
+            &|b| set(b, edge_ends + 4, u32::try_from(entries + 1).expect("small")),
+            offsets,
+        ),
+        (
+            "more attached stops than the entries have",
+            &|b| set(b, attached_at, read(attached_at) + 1),
+            "the attached stops differ from the stops of the entries",
+        ),
+        (
+            "an entry past the snaps' stops",
+            &|b| set(b, stops, u32::try_from(snaps.stop_count()).expect("small")),
+            "an entry names a stop past the snaps' stops",
+        ),
+    ];
+    for (what, damage, why) in damages {
+        match open(damage) {
+            Err(AttachmentsFileError::Invalid(reason)) => assert_eq!(reason, why, "{what}"),
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+    let fewer = open(&|b| set(b, attached_at, read(attached_at) - 1));
+    assert!(
+        matches!(fewer, Err(AttachmentsFileError::Invalid(_))),
+        "fewer attached stops than the entries have: {fewer:?}"
+    );
+}
+
 /// New stops searched over the base stops' shared bindings and a side table of only the new
 /// stops find what binding every stop anew does, and copying the snaps for them leaves the base
 /// snaps shared.
