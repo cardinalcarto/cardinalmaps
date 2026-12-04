@@ -44,6 +44,10 @@ fn page_size() -> usize {
 ///
 /// Zeroed memory must be a valid value of the type: its fields are integers, newtypes of
 /// integers, `MaybeUninit`, or enums with a `repr` whose zero discriminant is a variant.
+///
+/// Its alignment must be at most the page size (4 KiB or more), since an array's cells start
+/// at a page-aligned map; every type of ordinary alignment is. [`ZeroedArray::resize`] asserts
+/// it against the page size the system reports at run time.
 pub unsafe trait Zeroable: Copy {}
 
 // SAFETY: integers.
@@ -110,8 +114,15 @@ impl<T: Zeroable> ZeroedArray<T> {
     ///
     /// # Panics
     ///
-    /// If the system refuses the memory map (address space, not memory: nothing is written).
+    /// If the system refuses the memory map (address space, not memory: nothing is written),
+    /// or `T` is aligned beyond the page size (see [`Zeroable`]).
     pub fn resize(&mut self, len: usize) {
+        assert!(
+            align_of::<T>() <= 1 << self.page_shift,
+            "zeroed cells aligned to {} bytes, beyond the {}-byte page",
+            align_of::<T>(),
+            1_usize << self.page_shift
+        );
         if len > self.capacity {
             let bytes = len
                 .checked_mul(size_of::<T>())
@@ -147,7 +158,7 @@ impl<T: Zeroable> ZeroedArray<T> {
         self.mark(start >> self.page_shift);
         self.mark((start + size_of::<T>() - 1) >> self.page_shift);
         // SAFETY: `index < len <= capacity`, so the cell lies in the map, which is page-aligned
-        // and so aligned for `T`. Its bytes are zeros or a `T` written here, both valid `T`s.
+        // and so aligned for `T` (`resize` checked). Its bytes are zeros or a `T` written here, both valid `T`s.
         // `&mut self` makes this the only reference to it.
         unsafe { &mut *self.cells.as_ptr().add(index) }
     }
@@ -223,6 +234,18 @@ impl<T> std::fmt::Debug for ZeroedArray<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "beyond the")]
+    fn a_type_aligned_beyond_the_page_is_refused() {
+        // Beyond every page size in use, so its cells couldn't all be aligned in a map.
+        #[derive(Clone, Copy)]
+        #[repr(align(1048576))]
+        struct Huge(u8);
+        // SAFETY: a byte, and padding.
+        unsafe impl Zeroable for Huge {}
+        ZeroedArray::<Huge>::new().resize(1);
+    }
 
     #[test]
     fn an_array_holds_only_the_pages_it_writes() {
