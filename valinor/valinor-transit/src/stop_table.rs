@@ -73,6 +73,9 @@ impl StopTable {
     /// Empties the table and makes it a table of `stop_count` stops, as [`Self::new`] would,
     /// writing only the cells of the stops it reached.
     ///
+    /// Those cells are cleared at the table's old length, before it is resized, so a table of
+    /// more stops (a spare from a snapshot with an overlay's new stops) resets for fewer.
+    ///
     /// # Panics
     ///
     /// As [`Self::new`], if the table grows past what it has mapped.
@@ -311,6 +314,22 @@ mod tests {
         table.reset(100_000);
         assert_eq!(table.stop_count(), 100_000);
         assert!((0..100_000).all(|stop| table.costs().at(stop) == INFINITY));
+    }
+
+    /// A spare table can come from a snapshot with more stops than the next query's, as when
+    /// an overlay with new stops goes away: resetting it for fewer stops clears the stops it
+    /// reached past the new count too.
+    #[test]
+    fn a_table_of_more_stops_resets_for_fewer() {
+        let mut table = StopTable::new(1000);
+        table.set(StopId::new(3), secs(5)).expect("set");
+        table.set(StopId::new(999), secs(6)).expect("set");
+        table.reset(10);
+        assert!(table.is_empty());
+        assert_eq!(table.stop_count(), 10);
+        assert!((0..10).all(|stop| table.costs().at(stop) == INFINITY));
+        table.reset(1000);
+        assert!((0..1000).all(|stop| table.costs().at(stop) == INFINITY));
     }
 
     #[test]
