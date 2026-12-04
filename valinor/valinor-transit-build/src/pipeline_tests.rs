@@ -236,6 +236,24 @@ fn a_feed_that_fails_is_recorded_and_the_others_compile() {
 }
 
 #[test]
+fn a_feed_id_with_surrounding_whitespace_fails_that_feed() {
+    // Two Transitous names end in an ideographic space (U+3000); the timetable would store the
+    // ID without it, and the manifest with it.
+    let input = input_dir(&[
+        ("good", gtfs_zip(&grid(0.0, 4))),
+        ("spaced\u{3000}", gtfs_zip(&grid(0.01, 4))),
+    ]);
+    let output = tempfile::tempdir().expect("output");
+    let report = compile::run(&compile_options(input.path(), output.path())).expect("compile");
+    assert_eq!(record(&report, "good").outcome, FeedOutcome::Compiled);
+    let FeedOutcome::Failed { error } = &record(&report, "spaced\u{3000}").outcome else {
+        panic!("a spaced ID should fail");
+    };
+    assert!(error.contains("whitespace"), "{error}");
+    assert_eq!(record(&report, "spaced\u{3000}").timetable, None);
+}
+
+#[test]
 fn unchanged_input_is_not_recompiled() {
     let (input, output, first) = compiled_feeds(&[Feed {
         id: "good",

@@ -188,7 +188,10 @@ def classify(
 
     for entry in sources:
         name = entry["name"]
-        feed_id = f"{region}-{name}"
+        # Stripped, since the compiler's FeedId trims surrounding whitespace from what the
+        # timetable stores, and the ID must be the same string everywhere. Some names end in an
+        # ideographic space (U+3000).
+        feed_id = f"{region}-{name}".strip()
         reference = source_reference(entry)
 
         # First, so that excluded sources never reach a resolver or a server.

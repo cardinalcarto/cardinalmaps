@@ -72,6 +72,10 @@ class ClassifyTests(unittest.TestCase):
         )
         self.assertEqual([feed.id for feed in plan.static], ["r-amtrak"])
 
+    def test_feed_ids_are_stripped(self):
+        plan = self.classify([{"name": "A　", "type": "http"}], {"A　": STATIC})
+        self.assertEqual([(feed.id, feed.name) for feed in plan.static], [("r-A", "A　")])
+
     def test_upstream_skip_keeps_its_reason(self):
         plan = self.classify([{"name": "A", "type": "http", "skip": True, "skip-reason": "Expired"}])
         self.assertIn("Expired", plan.skipped[0]["reason"])
