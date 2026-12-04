@@ -16,6 +16,20 @@ from google.transit import gtfs_realtime_pb2
 import updater
 
 
+def feed_message(entities=1, timestamp=None, alerts=False):
+    message = gtfs_realtime_pb2.FeedMessage()
+    message.header.gtfs_realtime_version = '2.0'
+    if timestamp is not None:
+        message.header.timestamp = timestamp
+    for i in range(entities):
+        entity = message.entity.add(id=str(i))
+        if alerts:
+            entity.alert.header_text.translation.add(text='closed')
+        else:
+            entity.trip_update.trip.trip_id = 't'
+    return message.SerializeToString()
+
+
 class UpdaterTests(unittest.TestCase):
     def test_http_connection_reuse_gzip_and_cross_origin_redirect(self):
         body = gzip.compress(b'valid protobuf bytes')
@@ -130,9 +144,7 @@ class UpdaterTests(unittest.TestCase):
         manifest.release_conn.assert_called_once()
 
     def test_valid_feed_published_unmodified_with_freshness_metadata(self):
-        message = gtfs_realtime_pb2.FeedMessage()
-        message.header.gtfs_realtime_version = '2.0'
-        body = message.SerializeToString()
+        body = feed_message()
         s3 = Mock()
         uploads = []
         def put_object(**kwargs):
@@ -152,25 +164,58 @@ class UpdaterTests(unittest.TestCase):
         ), body)])
         http.request.return_value.release_conn.assert_called_once()
 
-    def test_failures_do_not_replace_previous_object(self):
+    def test_invalid_feeds_are_deleted_once_and_retried_as_failures(self):
+        key = updater.object_key('https://example.org/trip.pb')
         for body in (b'', b'<html>error</html>', b'\xff'):
-            s3 = Mock()
-            result = updater.refresh(s3, self.http(body), 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
-            s3.put_object.assert_not_called()
-            self.assertEqual(result.failed_stage, 'validation')
+            for withdrawn in (False, True):
+                s3 = Mock()
+                result = updater.refresh(s3, self.http(body), 'https://example.org/trip.pb',
+                                         BoundedSemaphore(1), 0, withdrawn)
+                s3.put_object.assert_not_called()
+                self.assertEqual(s3.delete_object.call_args_list,
+                                 [] if withdrawn else [((), {'Bucket': updater.BUCKET, 'Key': key})])
+                self.assertEqual((result.failed_stage, result.withdrawn), ('validation', 'invalid'))
+
+    def test_empty_and_stale_feeds_are_deleted_once(self):
+        now = 10_000
+        for body, reason in (
+                (feed_message(entities=0), 'empty'),
+                (feed_message(entities=0, timestamp=now), 'empty'),
+                (feed_message(timestamp=now - 601), 'stale'),
+                (feed_message(timestamp=now - 1801, alerts=True), 'stale'),
+                (feed_message(timestamp=now - 600), None),
+                (feed_message(timestamp=now - 1800, alerts=True), None),
+                (feed_message(), None)):
+            for withdrawn in (False, True):
+                s3 = Mock()
+                with patch.object(updater.time, 'time', return_value=now):
+                    result = updater.refresh(s3, self.http(body), 'https://example.org/trip.pb',
+                                             BoundedSemaphore(1), 0, withdrawn)
+                self.assertTrue(result.succeeded)
+                self.assertEqual(result.withdrawn, reason)
+                self.assertEqual(s3.put_object.called, reason is None)
+                self.assertEqual(s3.delete_object.called, reason is not None and not withdrawn)
+
+    def test_delete_failure_is_retried(self):
+        s3 = Mock()
+        s3.delete_object.side_effect = TimeoutError
+        result = updater.refresh(s3, self.http(feed_message(entities=0)), 'https://example.org/trip.pb',
+                                 BoundedSemaphore(1), 0)
+        self.assertEqual((result.failed_stage, result.withdrawn), ('delete', None))
+
+    def test_download_failure_leaves_previous_object(self):
         s3 = Mock()
         http = Mock()
         http.request.side_effect = TimeoutError
         result = updater.refresh(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         s3.put_object.assert_not_called()
+        s3.delete_object.assert_not_called()
         self.assertEqual(result.failed_stage, 'download')
 
     def test_upload_failure_is_distinguished_from_download_failure(self):
-        message = gtfs_realtime_pb2.FeedMessage()
-        message.header.gtfs_realtime_version = '2.0'
         s3 = Mock()
         s3.put_object.side_effect = TimeoutError
-        result = updater.refresh(s3, self.http(message.SerializeToString()),
+        result = updater.refresh(s3, self.http(feed_message()),
                                  'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         self.assertEqual(result.failed_stage, 'upload')
         self.assertFalse(result.succeeded)
@@ -236,6 +281,12 @@ class UpdaterTests(unittest.TestCase):
 
 
 class SchedulerTests(unittest.TestCase):
+    def setUp(self):
+        # These timings were written for a 60 s interval; the default is configurable.
+        patcher = patch.object(updater, 'INTERVAL', 60)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_executor_releases_fast_feed_before_slow_feed_finishes(self):
         slow_started = Event()
         release_slow = Event()
@@ -251,7 +302,7 @@ class SchedulerTests(unittest.TestCase):
                 if url == 'slow':
                     raise Finished
 
-        def refresh(s3, http, url, validators, due_at):
+        def refresh(s3, http, url, validators, due_at, withdrawn):
             nonlocal fast_calls
             if url == 'slow':
                 slow_started.set()
@@ -283,6 +334,34 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(scheduler.running, {'fast', 'slow'})
         # No overlapping refresh of either URL.
         self.assertEqual(scheduler.ready(120, 2), [])
+
+    def test_withdrawn_state_follows_deletes_and_uploads(self):
+        scheduler = updater.Scheduler()
+        scheduler.reconcile({'a'}, 0)
+        # Unknown after a restart, so the first withdrawal deletes.
+        self.assertFalse(scheduler.withdrawn('a'))
+        scheduler.ready(0, 1)
+        scheduler.complete('a', updater.RefreshResult(fetched_at=0), 0)
+        scheduler.ready(60, 1)
+        scheduler.complete('a', updater.RefreshResult(fetched_at=60, withdrawn='empty'), 60)
+        self.assertTrue(scheduler.withdrawn('a'))
+        self.assertIsNone(scheduler.feeds['a'].last_success)
+        self.assertEqual(scheduler.next_due(), 120)
+        # Download failures keep it; invalid messages keep it and back off.
+        scheduler.ready(120, 1)
+        scheduler.complete('a', updater.RefreshResult(failed_stage='download'), 120)
+        self.assertTrue(scheduler.withdrawn('a'))
+        scheduler.ready(135, 1)
+        scheduler.complete('a', updater.RefreshResult(fetched_at=135, failed_stage='validation',
+                                                      withdrawn='invalid'), 135)
+        self.assertTrue(scheduler.withdrawn('a'))
+        self.assertEqual(scheduler.next_due(), 165)
+        scheduler.ready(165, 1)
+        scheduler.complete('a', updater.RefreshResult(fetched_at=165), 165)
+        self.assertFalse(scheduler.withdrawn('a'))
+        self.assertEqual(scheduler.feeds['a'].failures, 0)
+        self.assertEqual(scheduler.outcomes,
+                         {'success': 2, 'empty': 1, 'download': 1, 'invalid': 1})
 
     def test_backoff_is_independent_and_resets_on_success(self):
         scheduler = updater.Scheduler()

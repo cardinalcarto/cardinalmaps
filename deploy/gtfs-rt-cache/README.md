@@ -6,8 +6,11 @@ release. It reads `releases/latest.json`, then that release's `realtime.json`
 listed URL, regardless of feed kind, deduplicating identical upstream URLs.
 If a manifest request fails, the previous list stays in use.
 
-Each URL has its own refresh schedule. Healthy feeds are due again 60 seconds
-after dispatch, without waiting for other feeds. Overdue feeds get the next
+Each URL has its own refresh schedule. Healthy feeds are due again
+`GTFS_RT_INTERVAL` seconds (default 120) after dispatch, without waiting for
+other feeds. Every upload is a billed storage write, so the interval trades
+freshness for cost; keep it well under the 300-second client expiry below,
+leaving room for a failed refresh or two. Overdue feeds get the next
 available worker in oldest-deadline order; failures retry independently with
 exponential backoff from 15 seconds to 5 minutes. No URL has overlapping
 refreshes, and manifest requests run separately from feed workers.
@@ -21,9 +24,17 @@ the entire manifest.
 
 The updater downloads chunks to a disk-backed temporary file, validates the
 protobuf, then streams the original bytes to Tigris with a seekable request body
-and a known content length. Failed downloads, invalid messages, and failed
-uploads leave the preceding object in place. Objects are not deleted during
-outages. `GTFS_RT_WORKERS` defaults to 64; `GTFS_RT_VALIDATORS` defaults to 1
+and a known content length. Failed downloads and failed uploads leave the
+preceding object in place, to expire.
+
+A feed that downloads but shouldn't be published is withdrawn: its object is
+deleted, so clients get a 404 and drop what they hold for it at once. That is a
+message with no entities, one whose agency header timestamp is past the planner's
+limits below (alerts-only messages get the alerts limit; the manifest doesn't say
+what a feed carries), or an invalid one. The updater remembers what it deleted
+and doesn't delete again until the feed has been published in between; after a
+restart, each withdrawn feed is deleted once more. Invalid messages also back off
+as failures; empty and stale ones are checked on the usual schedule. `GTFS_RT_WORKERS` defaults to 64; `GTFS_RT_VALIDATORS` defaults to 1
 because protobuf parsing still temporarily materializes the entire message.
 Increase network concurrency independently of validation concurrency. Allow
 disk space for up to 32 MiB per worker (2 GiB at 64 workers); use a disk-backed
@@ -45,7 +56,8 @@ Clients tolerate up to 30 seconds of future clock skew.
 Agency GTFS-RT header timestamps have separate freshness limits: 10 minutes
 for trip updates, vehicle positions, and combined feeds, and 30 minutes for
 alerts. Clients check for new objects on demand once per minute after a successful
-download, and retry failed downloads after 15 seconds, never querying agencies directly.
+download or a 404, and retry failed downloads after 15 seconds, never querying
+agencies directly.
 Old pinned releases continue to work for URLs still listed in the latest
 release; removed or changed URLs age out rather than fetching upstream.
 
@@ -73,14 +85,15 @@ refreshes also log download, validation, and upload thread CPU milliseconds,
 separate from elapsed time, so throttling or I/O waits are not mistaken for
 computation. Errors identify the
 failed stage without printing URLs. Once per minute the scheduler logs the
-number of active, running, overdue, and never-refreshed feeds; age and refresh
+number of active, withdrawn, running, overdue, and never-refreshed feeds; age and refresh
 interval percentiles; counts at or beyond 120 and 300 seconds of age; outcomes by
-stage, process CPU time, and peak RSS. These ages describe successful uploads
-since this process started, not independent reads of public objects. Use the
+stage, process CPU time, and peak RSS. Withdrawn feeds are left out of the
+ages, and `outcomes` counts them by reason (`empty`, `stale`, `invalid`). These
+ages describe successful uploads since this process started, not independent reads of public objects. Use the
 probe above to confirm what clients actually receive.
 
-Initial targets for healthy feeds: p95 cache age under 120 seconds, p99 under
-180 seconds, and no sustained expiry at 300 seconds. If queue delay is high,
+Targets for healthy feeds at the default interval: p95 cache age under 180
+seconds, p99 under 240 seconds, and no sustained expiry at 300 seconds. If queue delay is high,
 increase worker capacity only after identifying the limiting stage: validation
 wait and CPU, download/upload duration, memory, or disk/network throughput. The
 scheduler cannot guarantee freshness when offered work exceeds available capacity.

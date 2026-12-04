@@ -64,6 +64,8 @@ class AreaRealtimeFeeds {
 /// whatever the planner already holds for it stays until it's stale.
 ///
 /// Failed fetches are retried sooner, on demand, without extending the old message's expiry.
+/// A missing message (404) isn't a failure: the updater deleted it, so what the planner
+/// holds for it is cleared at once.
 class RealtimeFeeds {
   RealtimeFeeds(
     this._sources, {
@@ -214,6 +216,19 @@ class RealtimeFeeds {
     } on Object catch (error) {
       return failed('download failed (${error.runtimeType})');
     }
+    final key = (source.feed, source.kind);
+    if (response.statusCode == 404) {
+      // The updater deletes feeds that are empty, stale or invalid. Not a failure to
+      // retry soon: drop what the planner holds now, and check on the usual schedule.
+      debugPrint(
+        'realtime: ${source.feed} ${source.kind.name} '
+        '${url.pathSegments.last}: withdrawn',
+      );
+      if (_expires.remove(key) == null) return null;
+      final cleared = TransitFeed(feed: source.feed, kind: source.kind);
+      _arrived[key] = cleared;
+      return cleared;
+    }
     if (response.statusCode != 200) {
       return failed('HTTP ${response.statusCode}');
     }
@@ -232,7 +247,6 @@ class RealtimeFeeds {
       return failed('cache timestamp expired (age ${now - seconds}s)');
     }
     final expires = seconds + realtimeExpiry.inSeconds;
-    final key = (source.feed, source.kind);
     // A delayed or repeatedly served object must not replace a newer update.
     final previous = _expires[key];
     if (previous != null && expires < previous) {
