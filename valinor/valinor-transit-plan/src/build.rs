@@ -7,11 +7,18 @@
 //!
 //! The manifest is checked three ways before anything is used: tiles carry its ID, timetables
 //! must match their SHA-256, and street tiles must match its build ID (checked when opening).
+//!
+//! What a planner maps rather than computes at open is kept under `prepared/`: a flat transfer
+//! table per mode (made from the transfer tiles here) and the stop bindings per mode (made with
+//! the street tiles, when a planner opens). A writable build makes them at its first open; a
+//! read-only one (a server's image) must have them made beforehand by
+//! `valinor-transit-build prepare`, and is refused without them.
 
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -26,7 +33,8 @@ use valinor_walk::transfer_tile::{
     assemble_transfer_table, decode_tile,
 };
 use valinor_walk::{
-    FLAT_TABLE_MAGIC, FlatTableError, StopSnaps, TableKey, TransferTable, decode_snap_file,
+    AttachmentsFileError, FLAT_TABLE_MAGIC, FlatTableError, StopAttachments, StopSnaps, TableKey,
+    TransferTable, decode_snap_file,
 };
 
 /// The default bound on one tile's decompressed size.
@@ -183,6 +191,26 @@ pub enum BuildLoadError {
         /// What went wrong.
         source: TileLoadError,
     },
+    /// A build opened without writing has no prepared table or stop bindings for this manifest,
+    /// feed set, and tiles.
+    #[error(
+        "open {what}: {directory} has none for this build, feed set, and tiles; \
+         run `valinor-transit-build prepare` on the build"
+    )]
+    NotPrepared {
+        /// What is missing.
+        what: String,
+        /// Where it was looked for.
+        directory: PathBuf,
+    },
+    /// Stop bindings just written couldn't be opened.
+    #[error("open the prepared stop bindings {path}: {source}")]
+    Bindings {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        source: AttachmentsFileError,
+    },
     /// The street tiles aren't the ones this build's walks were computed on.
     #[error("use street build {tiles} with transfers built on street build {manifest}")]
     StreetBuildMismatch {
@@ -244,6 +272,120 @@ pub struct BuildLoadReport {
     pub walks: [usize; 3],
 }
 
+/// How [`TransitBuild::load_with_options`] opens a build.
+#[derive(Debug, Clone, Copy)]
+pub struct LoadOptions {
+    /// Whether opening may write what's missing under `prepared/` (a phone's build, the default).
+    ///
+    /// Without it (a server's read-only image), a build lacking a prepared transfer table or stop
+    /// bindings is refused with [`BuildLoadError::NotPrepared`], and nothing is written.
+    pub write_prepared: bool,
+    /// The bound on one tile's decompressed size.
+    pub limits: DecodeLimits,
+}
+
+impl Default for LoadOptions {
+    fn default() -> Self {
+        Self {
+            write_prepared: true,
+            limits: default_decode_limits(),
+        }
+    }
+}
+
+/// Where a build's stop bindings are kept and what they're keyed by, for the planner that
+/// binds the build's stops to its street tiles.
+#[derive(Debug, Clone)]
+pub(crate) struct BindingsSource {
+    /// The build's `prepared/` directory.
+    prepared: PathBuf,
+    manifest_id: u64,
+    /// The loaded feeds and their numbering, as for a transfer table.
+    placements: Vec<FeedPlacement>,
+    local_stop_count: u32,
+    /// Whether missing bindings may be written.
+    write: bool,
+}
+
+/// What stop bindings depend on in the street tiles: their build, and which tiles are present.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StreetKey {
+    build_id: u32,
+    tiles: [u8; 32],
+}
+
+impl StreetKey {
+    /// The key of street tiles of `build_id` with these tiles present, in any order.
+    pub(crate) fn new(build_id: u32, tile_ids: &mut [u64]) -> Self {
+        tile_ids.sort_unstable();
+        let mut tiles = Sha256::new();
+        for id in tile_ids.iter() {
+            tiles.update(id.to_le_bytes());
+        }
+        Self {
+            build_id,
+            tiles: tiles.finalize().into(),
+        }
+    }
+}
+
+impl BindingsSource {
+    /// A mode's stop bindings for `snaps` over the street tiles of `street`.
+    ///
+    /// They are mapped from `prepared/` when made for this manifest, feed set, and street tiles.
+    /// Otherwise a writable build attaches them with `attach`, publishes them as a prepared table
+    /// is published (removing those of the same feeds made over other street tiles, and those
+    /// of other manifests), and maps what it wrote; a read-only build is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildLoadError::NotPrepared`] for a read-only build without them, what `attach` fails
+    /// with, or if they can't be written or mapped.
+    pub(crate) fn bindings<E: From<BuildLoadError>>(
+        &self,
+        mode: TransferMode,
+        street: StreetKey,
+        snaps: Arc<StopSnaps>,
+        attach: impl FnOnce() -> Result<StopAttachments, E>,
+    ) -> Result<StopAttachments, E> {
+        let mut set = Sha256::new();
+        set.update(b"stop-bindings-1\n");
+        set.update(mode.as_str().as_bytes());
+        set.update(self.manifest_id.to_le_bytes());
+        set.update(street.build_id.to_le_bytes());
+        hash_feed_set(&mut set, &self.placements, self.local_stop_count);
+        let name = PreparedName::new(
+            &format!("bindings-{}", mode.as_str()),
+            self.manifest_id,
+            set.finalize().into(),
+            street.tiles,
+        );
+        let path = self.prepared.join(&name.file_name);
+        // SAFETY: prepared files are only ever published by renaming over them, and
+        // `TransitBuild::load`'s documentation forbids modifying a build in place while it is open.
+        if let Ok(mapped) =
+            unsafe { StopAttachments::map_flat(&path, &name.key, Arc::clone(&snaps)) }
+        {
+            return Ok(mapped);
+        }
+        if !self.write {
+            return Err(BuildLoadError::NotPrepared {
+                what: format!("the {} stop bindings", mode.as_str()),
+                directory: self.prepared.clone(),
+            }
+            .into());
+        }
+        let built = attach()?;
+        let file = publish_flat(&name, &self.prepared, true, |writer| {
+            built.write_flat(writer, &name.key)
+        })?;
+        drop(built);
+        // SAFETY: as for a published transfer table in `load_mode`.
+        unsafe { StopAttachments::map_flat_file(&file, &name.key, snaps) }
+            .map_err(|source| BuildLoadError::Bindings { path, source }.into())
+    }
+}
+
 /// One feed set of a transit build, ready for a planner: timetables and walks.
 #[derive(Debug)]
 pub struct TransitBuild {
@@ -269,6 +411,8 @@ pub struct TransitBuild {
     pub manifest_id: u64,
     /// What was found on disk.
     pub report: BuildLoadReport,
+    /// Where its stop bindings are kept.
+    pub(crate) bindings: BindingsSource,
 }
 
 impl TransitBuild {
@@ -276,7 +420,8 @@ impl TransitBuild {
     ///
     /// This is the install step: run it after a download (a deployment or the device's installer)
     /// so that opening a planner has nothing to assemble. Opening does it anyway if it finds no
-    /// matching prepared table, and it costs only the first open.
+    /// matching prepared table, and it costs only the first open. Stop bindings need the street
+    /// tiles too: [`StreetPlanner::prepare`](crate::StreetPlanner::prepare) makes both.
     ///
     /// # Errors
     ///
@@ -309,7 +454,7 @@ impl TransitBuild {
     /// doesn't match the manifest, or a tile present on disk can't be decoded or is from another
     /// build. A tile that isn't on disk is not an error.
     pub fn load(directory: &Path, feeds: Option<&[String]>) -> Result<Self, BuildLoadError> {
-        Self::load_with_limits(directory, feeds, default_decode_limits())
+        Self::load_with_options(directory, feeds, LoadOptions::default())
     }
 
     /// As [`Self::load`], with a limit on how large a tile may decompress to.
@@ -317,15 +462,37 @@ impl TransitBuild {
     /// # Errors
     ///
     /// As [`Self::load`].
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one linear walk through the manifest"
-    )]
     pub fn load_with_limits(
         directory: &Path,
         feeds: Option<&[String]>,
         limits: DecodeLimits,
     ) -> Result<Self, BuildLoadError> {
+        Self::load_with_options(
+            directory,
+            feeds,
+            LoadOptions {
+                limits,
+                ..LoadOptions::default()
+            },
+        )
+    }
+
+    /// As [`Self::load`], opened as `options` say: in particular, without writing anything.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load`], and [`BuildLoadError::NotPrepared`] if `options` forbid writing and a
+    /// mode's prepared table is missing.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one linear walk through the manifest"
+    )]
+    pub fn load_with_options(
+        directory: &Path,
+        feeds: Option<&[String]>,
+        options: LoadOptions,
+    ) -> Result<Self, BuildLoadError> {
+        let limits = options.limits;
         let transfers = directory.join("transfers");
         let manifest_path = transfers.join("manifest.json");
         let bytes = read_bounded(&manifest_path, MAX_MANIFEST_BYTES)?;
@@ -379,6 +546,7 @@ impl TransitBuild {
             manifest.walking_bound_seconds,
             local_stop_count,
             limits,
+            options.write_prepared,
         )?;
         let (cycling, cycling_tiles, cycling_absent) = load_mode(
             directory,
@@ -390,6 +558,7 @@ impl TransitBuild {
             manifest.cycling_bound_seconds,
             local_stop_count,
             limits,
+            options.write_prepared,
         )?;
         let (wheelchair, wheelchair_tiles, wheelchair_absent) =
             if manifest.wheelchair_bound_seconds.is_some() {
@@ -403,6 +572,7 @@ impl TransitBuild {
                     manifest.wheelchair_bound_seconds.unwrap_or_default(),
                     local_stop_count,
                     limits,
+                    options.write_prepared,
                 )?
             } else {
                 (
@@ -463,6 +633,13 @@ impl TransitBuild {
             valhalla_build_id: manifest.valhalla_build_id,
             manifest_id,
             report,
+            bindings: BindingsSource {
+                prepared: directory.join(PREPARED_DIR),
+                manifest_id,
+                placements,
+                local_stop_count,
+                write: options.write_prepared,
+            },
         })
     }
 }
@@ -745,14 +922,7 @@ fn prepared_name(
     set.update(mode.as_str().as_bytes());
     set.update(manifest_id.to_le_bytes());
     set.update(max_seconds.to_le_bytes());
-    set.update(local_stop_count.to_le_bytes());
-    for placement in placements {
-        set.update(placement.feed_index.to_le_bytes());
-        if let StopPlacement::Contiguous { first, count } = placement.stops {
-            set.update(first.to_le_bytes());
-            set.update(count.to_le_bytes());
-        }
-    }
+    hash_feed_set(&mut set, placements, local_stop_count);
     let set: [u8; 32] = set.finalize().into();
     let mut tiles = Sha256::new();
     for [x, y] in present {
@@ -760,22 +930,52 @@ fn prepared_name(
         tiles.update(y.to_le_bytes());
     }
     let tiles: [u8; 32] = tiles.finalize().into();
-    let mut key = Sha256::new();
-    key.update(set);
-    key.update(tiles);
-    let key: TableKey = key.finalize().into();
-    // The manifest ID is in the name, not only in the key, so that tables no manifest
-    // on disk can use are told apart without reading them.
-    let mode_prefix = format!("{}-", mode.as_str());
-    let manifest_prefix = format!("{mode_prefix}{manifest_id:016x}-");
-    let set_prefix = format!("{manifest_prefix}{}-", hex(&set[..8]));
-    let file_name = format!("{set_prefix}{}.bin", hex(&tiles[..8]));
-    PreparedName {
-        mode_prefix,
-        manifest_prefix,
-        set_prefix,
-        key,
-        file_name,
+    PreparedName::new(mode.as_str(), manifest_id, set, tiles)
+}
+
+/// Adds the loaded feeds and their numbering to a prepared file's key.
+fn hash_feed_set(hasher: &mut Sha256, placements: &[FeedPlacement], local_stop_count: u32) {
+    hasher.update(local_stop_count.to_le_bytes());
+    for placement in placements {
+        hasher.update(placement.feed_index.to_le_bytes());
+        if let StopPlacement::Contiguous { first, count } = placement.stops {
+            hasher.update(first.to_le_bytes());
+            hasher.update(count.to_le_bytes());
+        }
+    }
+}
+
+impl PreparedName {
+    /// The name and key of a prepared file of the kind `kind` (its name's first part), for
+    /// the manifest, of a set (what it depends on but the tiles) and of the tiles present.
+    fn new(kind: &str, manifest_id: u64, set: [u8; 32], tiles: [u8; 32]) -> Self {
+        let mut key = Sha256::new();
+        key.update(set);
+        key.update(tiles);
+        let key: TableKey = key.finalize().into();
+        Self::named(kind, manifest_id, &set, &tiles, key)
+    }
+
+    fn named(
+        kind: &str,
+        manifest_id: u64,
+        set: &[u8; 32],
+        tiles: &[u8; 32],
+        key: TableKey,
+    ) -> Self {
+        // The manifest ID is in the name, not only in the key, so that files no manifest
+        // on disk can use are told apart without reading them.
+        let mode_prefix = format!("{kind}-");
+        let manifest_prefix = format!("{mode_prefix}{manifest_id:016x}-");
+        let set_prefix = format!("{manifest_prefix}{}-", hex(&set[..8]));
+        let file_name = format!("{set_prefix}{}.bin", hex(&tiles[..8]));
+        Self {
+            mode_prefix,
+            manifest_prefix,
+            set_prefix,
+            key,
+            file_name,
+        }
     }
 }
 
@@ -916,6 +1116,7 @@ fn load_mode(
     max_seconds: u32,
     local_stop_count: u32,
     limits: DecodeLimits,
+    write: bool,
 ) -> Result<(TransferTable, usize, usize), BuildLoadError> {
     let transfers = directory.join("transfers");
     let (present, absent) = present_tiles(&transfers, mode, manifest, selected)?;
@@ -930,6 +1131,12 @@ fn load_mode(
     let prepared = directory.join(PREPARED_DIR);
     if let Some(table) = prepared_table(&prepared, &name, !present.is_empty()) {
         return Ok((table, present.len(), absent));
+    }
+    if !write {
+        return Err(BuildLoadError::NotPrepared {
+            what: format!("the {} transfer table", mode.as_str()),
+            directory: prepared,
+        });
     }
 
     let mut tiles: Vec<TransferTile> = Vec::with_capacity(present.len());
@@ -955,11 +1162,19 @@ fn load_mode(
     drop(tiles);
     // A table assembled from no tiles at all supersedes nothing: the tables it would remove
     // may be the only copy of walks whose tiles are gone.
-    let table = publish_flat(&table, &name, &prepared, !present.is_empty())?;
+    let path = prepared.join(&name.file_name);
+    let file = publish_flat(&name, &prepared, !present.is_empty(), |writer| {
+        table.write_flat(writer, &name.key)
+    })?;
+    // SAFETY: nothing writes to a table once it is renamed into place: its temporary name was
+    // this opener's alone, and every other publisher renames a new file over the path.
+    let table = unsafe { TransferTable::map_flat_file(&file, &name.key) }
+        .map_err(|source| BuildLoadError::Flat { path, source })?;
     Ok((table, present.len(), absent))
 }
 
-/// Publishes a table at its path under `prepared/`, and maps the file it wrote.
+/// Publishes a file `write` writes at its path under `prepared/`, returning the file it wrote
+/// to map.
 ///
 /// Openers in this process and in others may publish at once, the same table or others.
 /// Each writes its own exclusively created temporary file and renames it into place,
@@ -977,11 +1192,11 @@ fn load_mode(
 /// this feed set finds the one just published. Removal is best effort: a table left behind
 /// costs disk, never correctness.
 fn publish_flat(
-    table: &TransferTable,
     name: &PreparedName,
     prepared: &Path,
     prune: bool,
-) -> Result<TransferTable, BuildLoadError> {
+    write: impl FnOnce(&mut BufWriter<&File>) -> std::io::Result<()>,
+) -> Result<File, BuildLoadError> {
     let path = prepared.join(&name.file_name);
     let prepare = |source| BuildLoadError::Prepare {
         path: path.clone(),
@@ -1004,7 +1219,7 @@ fn publish_flat(
     // Removed when dropped, so a failure anywhere before the rename leaves nothing behind.
     let temp = builder.tempfile_in(prepared).map_err(prepare)?;
     let mut writer = BufWriter::new(temp.as_file());
-    table.write_flat(&mut writer, &name.key).map_err(prepare)?;
+    write(&mut writer).map_err(prepare)?;
     writer
         .into_inner()
         .map_err(std::io::IntoInnerError::into_error)
@@ -1015,18 +1230,10 @@ fn publish_flat(
     File::open(prepared)
         .and_then(|directory| directory.sync_all())
         .map_err(prepare)?;
-    // SAFETY: nothing writes to a table once it is renamed into place: its temporary name was
-    // this opener's alone, and every other publisher renames a new file over the path.
-    let mapped = unsafe { TransferTable::map_flat_file(&file, &name.key) }.map_err(|source| {
-        BuildLoadError::Flat {
-            path: path.clone(),
-            source,
-        }
-    })?;
     for (other, identity) in superseded {
         remove_if_unchanged(&other, identity);
     }
-    Ok(mapped)
+    Ok(file)
 }
 
 /// Whether `name`'s table supersedes the table named `file`.

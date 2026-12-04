@@ -1,13 +1,14 @@
 //! Offline stages of the transit pipeline. See the crate docs and `docs/transit.md`.
 
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use valinor_transit_build::compile::{self, CompileOptions, FeedOutcome};
 use valinor_transit_build::feed_index::{self, FeedIndexOptions};
 use valinor_transit_build::transfers::{self, DEFAULT_ZSTD_LEVEL, TransferOptions};
+use valinor_transit_plan::StreetPlanner;
 use valinor_walk::transfer_tile::TransferMode;
 use valinor_walk::{DEFAULT_TRANSFER_SECONDS, SnapConfig};
 
@@ -82,6 +83,24 @@ enum Stage {
         /// Replace `output` if it exists.
         #[arg(long)]
         replace: bool,
+    },
+    /// Writes what a planner maps at open under the build's `prepared/`: each mode's flat
+    /// transfer table and stop bindings, for one feed set and the street tiles plans will use.
+    /// A build opened read-only (a server's image) needs it; a phone's first open does it.
+    Prepare {
+        /// A finished build: `timetables/` and `transfers/manifest.json`.
+        #[arg(long)]
+        build: PathBuf,
+        /// The street tiles plans will use: `build_extract` tarballs or tile directories.
+        #[arg(long, num_args = 1.., required = true)]
+        street_tiles: Vec<PathBuf>,
+        /// The feeds plans will load, by ID; every compiled feed when neither this nor
+        /// `--feeds-file` is given.
+        #[arg(long, num_args = 1..)]
+        feeds: Vec<String>,
+        /// A file of feed IDs, one per line, added to `--feeds`.
+        #[arg(long)]
+        feeds_file: Option<PathBuf>,
     },
 }
 
@@ -184,6 +203,43 @@ fn run(cli: Cli) -> Result<(), Box<dyn core::error::Error>> {
             })?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
+        Stage::Prepare {
+            build,
+            street_tiles,
+            feeds,
+            feeds_file,
+        } => prepare(&build, &street_tiles, feeds, feeds_file)?,
     }
+    Ok(())
+}
+
+/// The `prepare` stage: feeds from `--feeds` and `--feeds-file`, or every compiled feed.
+fn prepare(
+    build: &Path,
+    street_tiles: &[PathBuf],
+    mut feeds: Vec<String>,
+    feeds_file: Option<PathBuf>,
+) -> Result<(), Box<dyn core::error::Error>> {
+    if let Some(path) = feeds_file {
+        let listed = std::fs::read_to_string(&path)
+            .map_err(|error| format!("read {}: {error}", path.display()))?;
+        feeds.extend(
+            listed
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    let feeds = (!feeds.is_empty()).then_some(feeds);
+    let report = StreetPlanner::prepare(build, feeds.as_deref(), street_tiles)?;
+    println!(
+        "prepared: walks {:?}, transfer tiles {:?} ({:?} absent), stops bound {:?} \
+         (walking, cycling, wheelchair)",
+        report.build.walks,
+        report.build.tiles_read,
+        report.build.tiles_absent,
+        report.attached_stops
+    );
     Ok(())
 }

@@ -40,6 +40,7 @@ use valinor_sif::{
 };
 use valinor_transit::{Seconds, StopId, StopTable};
 
+use crate::attachments::{SIDE_ALONG, SIDE_OPPOSING, StopAttachments};
 use crate::error::WalkError;
 use crate::graph::LazyGraph;
 use crate::snap::StopSnaps;
@@ -172,20 +173,6 @@ impl Label for TableLabel {
     );
 }
 
-/// Where a stop is attached to a directed edge.
-#[derive(Clone, Copy, Debug)]
-struct EdgeStop {
-    stop: u32,
-    percent: f32,
-    next: u32,
-    /// Which of the stop's two directed edges this is, as one bit of a visit mask.
-    side: u8,
-}
-
-/// The bit of a stop's visit mask for the directed edge it was snapped along.
-const SIDE_ALONG: u8 = 1;
-/// The bit of a stop's visit mask for the edge's opposing edge.
-const SIDE_OPPOSING: u8 = 2;
 /// A visit mask with both of a stop's directed edges settled.
 const SIDE_BOTH: u8 = SIDE_ALONG | SIDE_OPPOSING;
 
@@ -286,181 +273,6 @@ impl EdgeStates {
         if self.get(edge) != UNSET {
             self.set(edge, UNSET);
         }
-    }
-}
-
-/// The first of a directed edge's attached stops, sized by the edges with stops.
-///
-/// Keyed by the edge's raw graph ID, so one index can serve every worker of a large build
-/// without tying them to one worker's dense numbering.
-#[derive(Debug, Default)]
-struct AttachedEdges {
-    /// `(raw graph ID, first attachment)`, open addressed; a power of two long, or empty.
-    slots: Vec<(u64, u32)>,
-    len: usize,
-}
-
-impl AttachedEdges {
-    /// No graph ID is all ones: the ID fits in 46 bits.
-    const EMPTY: (u64, u32) = (u64::MAX, NONE);
-
-    fn bytes(&self) -> usize {
-        self.slots.capacity() * size_of::<(u64, u32)>()
-    }
-
-    #[inline]
-    fn start(&self, edge: u64) -> usize {
-        // Fibonacci hashing: graph IDs are clustered, so spread them over the table.
-        let hashed = (edge.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize;
-        hashed & (self.slots.len() - 1)
-    }
-
-    /// The first attachment of `edge`, or [`NONE`].
-    #[inline]
-    fn get(&self, edge: u64) -> u32 {
-        if self.slots.is_empty() {
-            return NONE;
-        }
-        let mask = self.slots.len() - 1;
-        let mut at = self.start(edge);
-        loop {
-            let (key, value) = self.slots[at];
-            if key == edge {
-                return value;
-            }
-            if key == Self::EMPTY.0 {
-                return NONE;
-            }
-            at = (at + 1) & mask;
-        }
-    }
-
-    fn insert(&mut self, edge: u64, value: u32) {
-        if (self.len + 1) * 2 > self.slots.len() {
-            let old = core::mem::take(&mut self.slots);
-            self.slots = vec![Self::EMPTY; (old.len() * 2).max(64)];
-            for (key, stored) in old {
-                if key != Self::EMPTY.0 {
-                    self.place(key, stored);
-                }
-            }
-        }
-        if self.place(edge, value) {
-            self.len += 1;
-        }
-    }
-
-    /// Stores a value, returning whether the key is new.
-    fn place(&mut self, edge: u64, value: u32) -> bool {
-        let mask = self.slots.len() - 1;
-        let mut at = self.start(edge);
-        loop {
-            let key = self.slots[at].0;
-            if key == edge || key == Self::EMPTY.0 {
-                self.slots[at] = (edge, value);
-                return key == Self::EMPTY.0;
-            }
-            at = (at + 1) & mask;
-        }
-    }
-}
-
-/// Every bound stop's place on the street network, built once and shared by a build's workers.
-///
-/// A table search reaches stops through this index, which depends only on the snaps and the tiles.
-/// [`StopTables::bind`] builds one for its own use; a build that binds many workers to the same
-/// stops builds it once with [`StopAttachments::new`] and gives each [`StopTables::bind_shared`],
-/// so a planet-sized stop list is held once rather than once per thread.
-#[derive(Debug)]
-pub struct StopAttachments {
-    snaps: Arc<StopSnaps>,
-    edges: AttachedEdges,
-    edge_stops: Vec<EdgeStop>,
-    attached_stops: usize,
-}
-
-impl StopAttachments {
-    /// Attaches every snapped stop in `snaps` to the street network.
-    ///
-    /// # Errors
-    ///
-    /// Refuses snaps from a different tile build, or tiles it can't read.
-    pub fn new<P: GraphTileProvider, C: Costing>(
-        provider: P,
-        costing: C,
-        snaps: Arc<StopSnaps>,
-    ) -> Result<Self, WalkError> {
-        let mut graph = LazyGraph::numbering_only(provider, costing);
-        Self::build(&mut graph, snaps)
-    }
-
-    fn build<P: GraphTileProvider, C: Costing>(
-        graph: &mut LazyGraph<P, C>,
-        snaps: Arc<StopSnaps>,
-    ) -> Result<Self, WalkError> {
-        let mut attachments = Self {
-            snaps,
-            edges: AttachedEdges::default(),
-            edge_stops: Vec::new(),
-            attached_stops: 0,
-        };
-        let snaps = Arc::clone(&attachments.snaps);
-        for stop in 0..snaps.stop_count() {
-            // Keys are graph IDs, so dense numbers are only needed for one stop at a time;
-            // forgetting them keeps a planet of stops under the dense numbering's limit.
-            if stop.is_multiple_of(4096) {
-                graph.forget_tiles();
-            }
-            let stop_u = u32::try_from(stop).map_err(|_| WalkError::TooLarge)?;
-            let Some(point) = snaps.point(StopId::new(stop_u)) else {
-                continue;
-            };
-            // A snap's tile can be absent: an offline area holds only part of the network,
-            // and a stop outside it is unreachable, exactly as if it had no snap.
-            let Some(build) = graph.build_id_of(point.edge)? else {
-                continue;
-            };
-            if build != snaps.build_id() {
-                return Err(WalkError::BuildMismatch {
-                    snaps: snaps.build_id(),
-                    tiles: build,
-                });
-            }
-            let Some(description) = graph.describe_edge(point.edge)? else {
-                continue;
-            };
-            attachments.attach(point.edge.value(), stop_u, point.percent_along, SIDE_ALONG);
-            attachments.attach(
-                description.opposing_id.value(),
-                stop_u,
-                1.0 - point.percent_along,
-                SIDE_OPPOSING,
-            );
-            attachments.attached_stops += 1;
-        }
-        Ok(attachments)
-    }
-
-    fn attach(&mut self, edge: u64, stop: u32, percent: f32, side: u8) {
-        let next = self.edges.get(edge);
-        let index = u32::try_from(self.edge_stops.len()).unwrap_or(NONE);
-        self.edge_stops.push(EdgeStop {
-            stop,
-            percent,
-            next,
-            side,
-        });
-        self.edges.insert(edge, index);
-    }
-
-    /// The snaps these attachments were built from.
-    pub fn snaps(&self) -> &Arc<StopSnaps> {
-        &self.snaps
-    }
-
-    /// Bytes held.
-    pub fn bytes(&self) -> usize {
-        self.edges.bytes() + self.edge_stops.capacity() * size_of::<EdgeStop>()
     }
 }
 
@@ -658,13 +470,14 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         if self
             .attachments
             .as_ref()
-            .is_some_and(|a| Arc::ptr_eq(&a.snaps, &snaps))
+            .is_some_and(|a| Arc::ptr_eq(a.snaps(), &snaps))
         {
             return Ok(());
         }
         // As in `WalkSearch::bind`: a failure below must not leave the old attachments in place.
         self.attachments = None;
-        let attachments = StopAttachments::build(&mut self.graph, snaps)?;
+        let stops = 0..snaps.stop_count();
+        let attachments = StopAttachments::build(&mut self.graph, snaps, stops)?;
         self.bind_shared(Arc::new(attachments));
         Ok(())
     }
@@ -682,7 +495,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         {
             return;
         }
-        let stops = attachments.snaps.stop_count();
+        let stops = attachments.snaps().stop_count();
         self.stop_best.clear();
         self.stop_best.resize(
             stops,
@@ -858,7 +671,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         }
         self.touched_stops.clear();
         self.stats = TableStats::default();
-        self.stops_pending = self.attachments.as_ref().map_or(0, |a| a.attached_stops);
+        self.stops_pending = self.attachments.as_ref().map_or(0, |a| a.attached_stops());
         self.edge_states.reset(self.graph.edge_count());
         self.edge_states.trim();
 
@@ -942,7 +755,11 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
 
     /// The largest whole cost of a bound stop's two directed edges, or `None` if it isn't snapped.
     fn stop_tail(&mut self, stop: StopId) -> Result<Option<f32>, WalkError> {
-        let Some(point) = self.attachments.as_ref().and_then(|a| a.snaps.point(stop)) else {
+        let Some(point) = self
+            .attachments
+            .as_ref()
+            .and_then(|a| a.snaps().point(stop))
+        else {
             return Ok(None);
         };
         let Some(tile) = self.tile_handle(point.edge)? else {
@@ -1439,8 +1256,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         let Some(attachments) = self.attachments.as_ref() else {
             return Ok(());
         };
-        let mut at = attachments.edges.get(label.real_edge.value());
-        if at == NONE {
+        let entries = attachments.entries_of(label.real_edge);
+        if entries.is_empty() {
             return Ok(());
         }
         // Only for an edge with stops: the rest of this search doesn't pay for it.
@@ -1470,11 +1287,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                 )?
                 .cost
         };
-        while at != NONE {
-            let Some(entry) = attachments.edge_stops.get(at as usize).copied() else {
+        for at in entries {
+            let Some(entry) = attachments.entry(at) else {
                 break;
             };
-            at = entry.next;
             // A seed takes no edge status, so a later label can still come back around onto
             // the seed's edge and improve a stop on it: only a whole edge's one label counts.
             if label.inner.predecessor().is_some() {
@@ -1511,7 +1327,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             if cost.cost > self.max_cost {
                 continue;
             }
-            let best = &mut self.stop_best[entry.stop as usize];
+            // A stop past the bound ones is only in a corrupt file: unreachable.
+            let Some(best) = self.stop_best.get_mut(entry.stop as usize) else {
+                continue;
+            };
             if best.stamp != self.epoch || cost.cost < best.key {
                 if best.stamp != self.epoch {
                     self.touched_stops.push(entry.stop);
@@ -1555,7 +1374,11 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// Fails on unreadable tiles.
     pub fn stop_seeds(&mut self, stop: StopId) -> Result<Vec<TableSeed>, WalkError> {
-        let Some(point) = self.attachments.as_ref().and_then(|a| a.snaps.point(stop)) else {
+        let Some(point) = self
+            .attachments
+            .as_ref()
+            .and_then(|a| a.snaps().point(stop))
+        else {
             return Ok(Vec::new());
         };
         let mut seeds = vec![TableSeed {
@@ -1739,22 +1562,6 @@ mod sparse_tests {
         states.reset(100);
         assert_eq!(states.get(1 << 30), UNSET);
         states.forget(1 << 30);
-    }
-
-    #[test]
-    fn attached_edges_keep_every_key_as_they_grow() {
-        let mut attached = AttachedEdges::default();
-        assert_eq!(attached.get(5), NONE, "an empty table has no key");
-        let mut expected = HashMap::new();
-        for (i, n) in numbers(11).take(5_000).enumerate() {
-            let edge = (n % 20_000) * (1 << 25);
-            attached.insert(edge, i as u32);
-            expected.insert(edge, i as u32);
-            assert_eq!(attached.get(edge), i as u32);
-        }
-        for (&edge, &value) in &expected {
-            assert_eq!(attached.get(edge), value);
-        }
     }
 
     #[test]

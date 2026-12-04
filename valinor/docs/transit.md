@@ -885,7 +885,11 @@ its own search storage, never the shared bindings.
 
 They're written by the build step that writes prepared transfer tables
 (`valinor-transit-build prepare`), as one flat file per mode under `prepared/`, keyed like a
-prepared table (manifest, loaded feeds, mode), and mapped. A build opened read-only without
+prepared table (manifest, loaded feeds, mode) and by the street tiles present (their build and
+the list of tile IDs), and mapped. The file is grouped by street tile, so a city's searches read
+a city's part of it. When tiles arrive in a phone's tile directory, the first plan after
+`refresh_tiles` binds the stops again, once for every worker, in memory; the next open
+publishes bindings for the new tiles. A build opened read-only without
 them, or without its prepared tables, is refused with an error naming the step to run. A
 writable build (a phone's) builds and publishes them at first open, as it does prepared tables.
 
@@ -990,6 +994,7 @@ never built on a device.
 valinor-transit-build compile --input <fetch-output> --output <build-dir>
 valinor-transit-build transfers --compiled <build-dir> --street-tiles <tiles> --output <build-dir>
 valinor-transit-build feed-index --build <build-dir> --output <staging-dir>
+valinor-transit-build prepare --build <build-dir> --street-tiles <tiles> [--feeds-file <file>]
 ```
 
 `compile` writes one timetable per feed to `timetables/`.
@@ -1024,6 +1029,11 @@ Stops are addressed as `(feed index, stop number)` where the feed index is the p
 in the manifest. A client decodes the tiles of its feeds, and
 `transfer_tile::assemble_transfer_table` gathers them into one `TransferTable` in the
 client's own stop numbering; walks to feeds it doesn't have are left out.
+
+`prepare` writes what a planner maps at open under the build's `prepared/`, for one feed set
+(every compiled feed by default) and the street tiles plans will use: each mode's flat transfer
+table and stop bindings (see "Stop bindings"). A server's read-only build needs it; a phone's
+first open does it.
 
 `feed-index` writes what a client fetches to choose and install feeds, for publishing
 beside the build (see `feed_index`). Its `index/<x>/<y>.json` lists, for each zoom 6 tile, the

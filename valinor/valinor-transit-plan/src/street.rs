@@ -37,6 +37,7 @@ use valinor_sif::{AnyCosting, TravelMode as SifMode};
 use valinor_thor::{Leg as ThorLeg, Retention, Thor, ThorConfig, Workspace};
 use valinor_transit::{Router, Seconds, StopId, StopTable};
 use valinor_walk::paths::{access_leg, route_paths};
+use valinor_walk::transfer_tile::TransferMode;
 use valinor_walk::{
     AccessSide, CYCLING_ACCESS_COST_FACTOR, DEFAULT_TRANSFER_SECONDS, SnapConfig, SnappedStop,
     StopAttachments, StopSnaps, StopTables, TableRequest, TableSeed, TableTransfers, TableWalk,
@@ -46,7 +47,9 @@ use valinor_walk::{
 #[cfg(any(test, feature = "test-support"))]
 use valinor_walk::snap_stops;
 
-use crate::build::{BuildLoadError, TransitBuild};
+use crate::build::{
+    BindingsSource, BuildLoadError, BuildLoadReport, LoadOptions, StreetKey, TransitBuild,
+};
 use crate::departures::{DeparturesRequest, departures};
 use crate::error::{PlanError, StateError};
 use crate::nearby::{
@@ -62,9 +65,7 @@ use crate::response::{
     StopDeparturesResponse, VehicleUpdate, WalkManeuver, WalkPath, lower,
 };
 use crate::ride::{RideRequest, ride};
-use crate::state::{
-    Departing, ModeSnaps, StateConfig, StopSnapper, TransitSnapshot, TransitState,
-};
+use crate::state::{Departing, StateConfig, StopSnapper, TransitSnapshot, TransitState};
 use crate::stop_departures::{StopDeparturesRequest, stop_departures};
 use crate::window_cache::{SystemClock, WindowCache};
 
@@ -330,13 +331,58 @@ impl ModeBindings {
     /// # Errors
     ///
     /// If a tile can't be read, or the snaps are of another street build.
-    fn build(tiles: &TileSets, snaps: &ModeSnaps) -> Result<Self, StreetError> {
+    fn build(
+        tiles: &TileSets,
+        snaps: &dyn Fn(TravelMode) -> Arc<StopSnaps>,
+    ) -> Result<Self, StreetError> {
         let attach = |mode| -> Result<Arc<StopAttachments>, StreetError> {
             Ok(Arc::new(StopAttachments::new(
                 tiles,
                 any_costing(mode)?,
-                Arc::clone(snaps.for_mode(mode)),
+                snaps(mode),
             )?))
+        };
+        Ok(Self {
+            walking: attach(TravelMode::Walking)?,
+            cycling: attach(TravelMode::Cycling)?,
+            wheelchair: attach(TravelMode::Wheelchair)?,
+        })
+    }
+
+    /// Each mode's bindings of a build's base stops, from its `prepared/` directory
+    /// (see [`BindingsSource::bindings`]), or built in memory without a build.
+    ///
+    /// # Errors
+    ///
+    /// If a build opened without writing has none, a tile can't be read, the snaps are of
+    /// another street build, or the bindings can't be written or mapped.
+    fn open(
+        tiles: &TileSets,
+        snaps: &dyn Fn(TravelMode) -> Arc<StopSnaps>,
+        source: Option<&BindingsSource>,
+    ) -> Result<Self, OpenPlannerError> {
+        let Some(source) = source else {
+            return Ok(Self::build(tiles, snaps)?);
+        };
+        let mut ids: Vec<u64> = tiles
+            .current_tile_ids()
+            .map_err(|e| StreetError::Walk(e.into()))?
+            .iter()
+            .map(GraphId::value)
+            .collect();
+        let street = StreetKey::new(u32::from(tiles.build_id().value()), &mut ids);
+        let attach = |mode| -> Result<Arc<StopAttachments>, OpenPlannerError> {
+            let snaps = snaps(mode);
+            let bindings = source.bindings(
+                transfer_mode(mode),
+                street,
+                Arc::clone(&snaps),
+                || -> Result<StopAttachments, OpenPlannerError> {
+                    let costing = any_costing(mode)?;
+                    Ok(StopAttachments::new(tiles, costing, snaps).map_err(StreetError::Walk)?)
+                },
+            )?;
+            Ok(Arc::new(bindings))
         };
         Ok(Self {
             walking: attach(TravelMode::Walking)?,
@@ -354,12 +400,19 @@ impl ModeBindings {
     }
 }
 
+/// The transfer tiles' name for a travel mode.
+fn transfer_mode(mode: TravelMode) -> TransferMode {
+    match mode {
+        TravelMode::Walking => TransferMode::Walking,
+        TravelMode::Cycling => TransferMode::Cycling,
+        TravelMode::Wheelchair => TransferMode::Wheelchair,
+    }
+}
+
 /// The shared bindings, and the tile sets' [`TileSets::generation`] they were made at.
 struct SharedBindings {
     generation: u64,
     modes: ModeBindings,
-    /// The snaps they bind, to bind again when tiles arrive.
-    snaps: ModeSnaps,
 }
 
 /// One travel mode's search storage in one worker.
@@ -980,7 +1033,9 @@ impl<'a> WorkerPool<'a> {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         if shared.generation != generation {
-            shared.modes = ModeBindings::build(self.tiles, &shared.snaps)?;
+            let modes = shared.modes.clone();
+            shared.modes =
+                ModeBindings::build(self.tiles, &|mode| Arc::clone(modes.for_mode(mode).snaps()))?;
             shared.generation = generation;
         }
         Ok(shared.modes.clone())
@@ -1214,6 +1269,15 @@ pub enum OpenPlannerError {
     Street(#[from] StreetError),
 }
 
+/// What [`StreetPlanner::prepare`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrepareReport {
+    /// What the transfer tables were prepared from.
+    pub build: BuildLoadReport,
+    /// Stops bound to the street tiles, per mode (walking, cycling, wheelchair).
+    pub attached_stops: [usize; 3],
+}
+
 /// The error of [`StreetPlanner::plan`].
 pub type StreetPlanError = PlanError<WalkError, StreetError>;
 
@@ -1259,6 +1323,7 @@ impl StreetPlanner {
         }
         let has_wheelchair = build.has_wheelchair;
         let manifest_id = build.manifest_id;
+        let bindings = build.bindings;
         let transfers = BaseTransfers::Loaded {
             walking: Arc::new(build.walking),
             cycling: Arc::new(build.cycling),
@@ -1274,7 +1339,58 @@ impl StreetPlanner {
             config,
             has_wheelchair,
             manifest_id,
+            Some(&bindings),
         )
+    }
+
+    /// Prepares a build to be opened without writing: assembles its flat transfer tables, and
+    /// binds its stops to these street tiles, under its `prepared/` directory.
+    ///
+    /// This is `valinor-transit-build prepare`, for a server whose build is a read-only image:
+    /// run it on the build before making the image. A phone needn't, as its first open does it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_build_for`], or if a file can't be written.
+    pub fn prepare<P: AsRef<Path>>(
+        directory: &Path,
+        feeds: Option<&[String]>,
+        tile_sets: &[P],
+    ) -> Result<PrepareReport, OpenPlannerError> {
+        let build = TransitBuild::load_with_options(directory, feeds, LoadOptions::default())?;
+        let tiles = TileSets::open(tile_sets)?;
+        if u32::from(tiles.build_id().value()) != build.valhalla_build_id {
+            return Err(OpenPlannerError::Build(
+                BuildLoadError::StreetBuildMismatch {
+                    manifest: build.valhalla_build_id,
+                    tiles: u32::from(tiles.build_id().value()),
+                },
+            ));
+        }
+        let (walking, cycling, wheelchair) = (
+            Arc::new(build.walking_snaps),
+            Arc::new(build.cycling_snaps),
+            Arc::new(build.wheelchair_snaps),
+        );
+        let modes = ModeBindings::open(
+            &tiles,
+            &|mode| {
+                Arc::clone(match mode {
+                    TravelMode::Walking => &walking,
+                    TravelMode::Cycling => &cycling,
+                    TravelMode::Wheelchair => &wheelchair,
+                })
+            },
+            Some(&build.bindings),
+        )?;
+        Ok(PrepareReport {
+            build: build.report,
+            attached_stops: [
+                modes.walking.attached_stops(),
+                modes.cycling.attached_stops(),
+                modes.wheelchair.attached_stops(),
+            ],
+        })
     }
 
     /// Opens a compiled timetable over tile sets, building its walks in memory.
@@ -1302,7 +1418,7 @@ impl StreetPlanner {
             cycling_seconds: config.max_cycling_transfer_seconds,
             wheelchair_seconds: config.max_wheelchair_transfer_seconds,
         };
-        Self::open_tiles(set, tiles, transfers, config, true, 0)
+        Self::open_tiles(set, tiles, transfers, config, true, 0, None)
     }
 
     fn open_tiles(
@@ -1312,6 +1428,7 @@ impl StreetPlanner {
         config: StreetConfig,
         has_wheelchair: bool,
         manifest_id: u64,
+        bindings: Option<&BindingsSource>,
     ) -> Result<Self, OpenPlannerError> {
         let snapper = TileSnapper {
             tiles: Arc::clone(&tiles),
@@ -1330,8 +1447,7 @@ impl StreetPlanner {
         // Before any query, so that no query binds stops.
         let bindings = SharedBindings {
             generation: tiles.generation(),
-            modes: ModeBindings::build(&tiles, &snaps)?,
-            snaps,
+            modes: ModeBindings::open(&tiles, &|mode| Arc::clone(snaps.for_mode(mode)), bindings)?,
         };
         let state = Arc::new(state);
         state

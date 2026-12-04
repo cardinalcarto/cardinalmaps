@@ -1543,3 +1543,122 @@ fn the_feed_index_places_each_stop_and_its_manifest_parts_open_one_feed() {
     .expect("replace");
     assert_eq!(replaced, report);
 }
+
+/// Each answer as JSON, from a planner over a build opened without writing anything.
+fn read_only_plans_of(
+    build: &Path,
+    requests: &[valinor_transit_plan::TransitRequest],
+) -> Result<Vec<serde_json::Value>, String> {
+    use valinor_transit_plan::{LoadOptions, StreetConfig, StreetPlanner};
+    let options = LoadOptions {
+        write_prepared: false,
+        ..LoadOptions::default()
+    };
+    let loaded = TransitBuild::load_with_options(build, None, options)
+        .map_err(|error| format!("load: {error}"))?;
+    let planner = StreetPlanner::from_build(loaded, &[street_tiles()], StreetConfig::default())
+        .map_err(|error| format!("open: {error}"))?;
+    requests
+        .iter()
+        .map(|request| {
+            let response = planner
+                .plan(request, "en-US", &|| false)
+                .map_err(|error| format!("plan: {error}"))?;
+            Ok(serde_json::to_value(&response).expect("json"))
+        })
+        .collect()
+}
+
+/// A build of two feeds with their transfers, and requests that ride both.
+fn two_feed_build() -> (TempDir, TempDir, Vec<valinor_transit_plan::TransitRequest>) {
+    use valinor_gtfs::LatLon;
+    use valinor_transit_plan::TransitRequest;
+
+    let (input, build, _report) = compiled_feeds(&[
+        Feed {
+            id: "feed-a",
+            stops: &grid(0.0, 40),
+        },
+        Feed {
+            id: "feed-b",
+            stops: &grid(0.0006, 40),
+        },
+    ]);
+    transfers::run(&transfer_options(build.path(), build.path())).expect("transfers");
+    // As in `concurrent_opens_plan_like_a_single_threaded_open`.
+    let departure = 1_781_502_900;
+    let near_first = LatLon {
+        lat: 42.5046,
+        lon: 1.5153,
+    };
+    let near_last = LatLon {
+        lat: 42.5141,
+        lon: 1.5225,
+    };
+    let requests = vec![
+        TransitRequest::new(near_first, near_last, departure, departure - 60),
+        TransitRequest::new(near_last, near_first, departure, departure - 60),
+    ];
+    (input, build, requests)
+}
+
+/// A build opened without writing, and not prepared, is refused with an error naming the step
+/// that prepares it, and nothing is written.
+#[test]
+fn a_read_only_build_without_prepare_is_refused_readably() {
+    let (_input, build, requests) = two_feed_build();
+    let before = tree(build.path());
+    let error = read_only_plans_of(build.path(), &requests).expect_err("not prepared");
+    assert!(error.contains("walking transfer table"), "{error}");
+    assert!(error.contains("valinor-transit-build prepare"), "{error}");
+    assert!(tree(build.path()) == before, "nothing was written");
+
+    // Transfer tables alone aren't enough: the stop bindings are prepared too.
+    TransitBuild::load(build.path(), None).expect("prepares the tables");
+    let tables = tree(build.path());
+    let error = read_only_plans_of(build.path(), &requests).expect_err("no bindings");
+    assert!(error.contains("walking stop bindings"), "{error}");
+    assert!(error.contains("valinor-transit-build prepare"), "{error}");
+    assert!(tree(build.path()) == tables, "nothing was written");
+}
+
+/// Once prepared, a build opens without writing anything, and plans as a writable open does.
+#[test]
+fn a_prepared_build_opens_read_only_and_plans_the_same() {
+    let (_input, build, requests) = two_feed_build();
+    let fresh = copy_build(build.path());
+    let writable = plans_of(fresh.path(), None, &requests).expect("writable plans");
+
+    let report =
+        valinor_transit_plan::StreetPlanner::prepare(build.path(), None, &[street_tiles()])
+            .expect("prepares");
+    assert!(report.attached_stops[0] > 0, "{report:?}");
+    let bindings: Vec<String> = prepared_tables(build.path())
+        .into_iter()
+        .filter(|name| name.starts_with("bindings-"))
+        .collect();
+    assert_eq!(bindings.len(), 3, "one per mode: {bindings:?}");
+
+    let prepared = tree(build.path());
+    let read_only = read_only_plans_of(build.path(), &requests).expect("read-only plans");
+    assert!(read_only == writable, "plans differ");
+    assert!(tree(build.path()) == prepared, "nothing was written");
+    // Preparing again, or opening writable, finds everything in place and writes nothing.
+    let inodes = || -> Vec<u64> {
+        use std::os::unix::fs::MetadataExt as _;
+        prepared_tables(build.path())
+            .iter()
+            .map(|name| {
+                fs::metadata(build.path().join("prepared").join(name))
+                    .expect("metadata")
+                    .ino()
+            })
+            .collect()
+    };
+    let before = inodes();
+    valinor_transit_plan::StreetPlanner::prepare(build.path(), None, &[street_tiles()])
+        .expect("prepares again");
+    assert!(plans_of(build.path(), None, &requests).expect("plans") == writable);
+    assert_eq!(inodes(), before, "no file was replaced");
+    assert!(tree(build.path()) == prepared);
+}

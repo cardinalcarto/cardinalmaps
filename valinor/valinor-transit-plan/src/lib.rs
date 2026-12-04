@@ -63,7 +63,9 @@ mod street_tests;
 #[cfg(test)]
 mod testing;
 
-pub use build::{BuildLoadError, BuildLoadReport, TransitBuild, default_decode_limits};
+pub use build::{
+    BuildLoadError, BuildLoadReport, LoadOptions, TransitBuild, default_decode_limits,
+};
 pub use departures::{DeparturesRequest, departures, departures_pinned};
 pub use error::{Missing, NotRunning, PlanError, StateError};
 pub use json::{
@@ -95,7 +97,8 @@ pub use stop_departures::{
     MAX_STOP_DEPARTURES_SECONDS, StopDeparturesRequest, stop_departures, stop_departures_pinned,
 };
 pub use street::{
-    OpenPlannerError, ServiceLimits, StreetConfig, StreetError, StreetPlanError, StreetPlanner,
+    OpenPlannerError, PrepareReport, ServiceLimits, StreetConfig, StreetError, StreetPlanError,
+    StreetPlanner,
 };
 pub use window_cache::{SystemClock, WallClock, WindowCache};
 #[cfg(test)]

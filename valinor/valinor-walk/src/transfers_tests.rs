@@ -16,8 +16,9 @@ use valinor_transit::{
 
 use super::review_tests::snaps_of;
 use super::tile_tests::{costing_named, random_stops};
+use crate::attachments::StopAttachments;
 use crate::snap::StopSnaps;
-use crate::table::{AccessSide, StopAttachments, StopTables, TableRequest};
+use crate::table::{AccessSide, StopTables, TableRequest};
 use crate::transfers::{Hop, TableTransfers, TableWalk, TransferTable, sorted_walks_from};
 
 const TILES: [u64; 5] = [762_485, 762_486, 763_925, 763_926, 763_927];
@@ -901,4 +902,82 @@ impl TransferSink<TableWalk> for CollectingSink {
     fn reach(&mut self, arrival: TransferArrival<TableWalk>) {
         self.0.push(arrival.stop);
     }
+}
+
+/// Attachments written to a file and mapped are the attachments built in memory: the same
+/// entries on every edge, and the same walks, with nothing on the heap.
+#[test]
+fn mapped_attachments_equal_built_ones() {
+    use crate::attachments::{AttachmentsFileError, SIDE_ALONG};
+
+    let sets = andorra();
+    let provider = &sets;
+    let costing = costing_named("pedestrian");
+    let points = random_stops(&provider, &TILES, 120, 41);
+    let snaps = snaps_of(&provider, &points);
+    let built =
+        StopAttachments::new(provider, costing.clone(), Arc::clone(&snaps)).expect("attach");
+    let entries = built.all_entries();
+    assert!(built.attached_stops() > 100, "most random stops snap");
+    // Every attached stop is on its own edge, and on the opposing edge from the other end.
+    for stop in 0..snaps.stop_count() as u32 {
+        let Some(point) = snaps.point(StopId::new(stop)) else {
+            continue;
+        };
+        let (_, on_edge) = entries
+            .iter()
+            .find(|(edge, _)| *edge == point.edge)
+            .expect("the stop's edge is attached");
+        assert!(
+            on_edge.iter().any(|e| e.stop == stop
+                && e.side == SIDE_ALONG
+                && e.percent == point.percent_along)
+        );
+    }
+
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("bindings.bin");
+    let key = [7; 32];
+    let mut bytes = Vec::new();
+    built.write_flat(&mut bytes, &key).expect("write");
+    std::fs::write(&path, &bytes).expect("save");
+    // SAFETY: the test's own file, not modified while mapped.
+    let mapped =
+        unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) }.expect("maps");
+    assert_eq!(mapped.all_entries(), entries);
+    assert_eq!(mapped.attached_stops(), built.attached_stops());
+    assert_eq!(mapped.bytes(), 0, "a mapped file is page cache, not heap");
+
+    let walks = |attachments: StopAttachments| {
+        let mut tables = StopTables::new(provider, costing.clone());
+        tables.bind_shared(Arc::new(attachments));
+        let mut found = Vec::new();
+        for from in 0..snaps.stop_count() as u32 {
+            let seeds = tables.stop_seeds(StopId::new(from)).expect("seeds");
+            let request = TableRequest {
+                side: AccessSide::Access,
+                seeds: &seeds,
+                max_seconds: RADIUS,
+                interrupt: &|| false,
+            };
+            assert!(tables.search(&request).expect("search"));
+            found.extend(
+                sorted_walks_from(&tables, StopId::new(from))
+                    .into_iter()
+                    .map(|Hop { stop, seconds }| (from, stop, seconds)),
+            );
+        }
+        found
+    };
+    assert_eq!(walks(mapped), walks(built));
+
+    // SAFETY: as above, for each of these.
+    let wrong_key = unsafe { StopAttachments::map_flat(&path, &[8; 32], Arc::clone(&snaps)) };
+    assert!(matches!(wrong_key, Err(AttachmentsFileError::KeyMismatch)));
+    let fewer = Arc::new(StopSnaps::new(snaps.build_id(), snaps.stop_count() - 1));
+    let other = unsafe { StopAttachments::map_flat(&path, &key, fewer) };
+    assert!(matches!(other, Err(AttachmentsFileError::OtherSnaps(_))));
+    std::fs::write(&path, &bytes[..bytes.len() - 1]).expect("truncate");
+    let short = unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) };
+    assert!(matches!(short, Err(AttachmentsFileError::Invalid(_))));
 }
