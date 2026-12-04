@@ -2,8 +2,8 @@
 
 A server image release is `KIND-image/DATE/`, holding `KIND.sqfs` (`data_pipeline`'s
 `SquashfsImage` of what a server needs: for routing, `tiles.tar` and `valhalla.json`; for
-transit, the build directory as `valinor-transit-build` writes it, without `prepared/`) and a
-`release.json`. It is published apart from
+transit, the build directory with the `prepared/` that `valinor-transit-build prepare` writes)
+and a `release.json`. It is published apart from
 the release it was packed from, so adding an image to a complete release, which never changes,
 doesn't mean uploading that release's files again. `release.json` names that release and copies
 the fields a server pairs images by: for routing, the Valhalla build ID; for transit, the manifest

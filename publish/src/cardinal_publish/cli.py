@@ -78,7 +78,7 @@ def parser():
                       help="the kind of release the image was packed from")
     step.add_argument("--image", type=Path, required=True,
                       help="the KIND.sqfs SquashfsImage made of it (routing: tiles.tar and valhalla.json; "
-                           "transit: the build, without prepared/)")
+                           "transit: the build, with prepared/ from valinor-transit-build prepare)")
     step.add_argument("--release", required=True, help="the date of the release it was packed from")
     step.add_argument("--date", required=True, help="this image release's date, YYYY-MM-DD[.N]")
     step.add_argument("--build-commit", help="the Cardinal commit the image was made with, for release.json")

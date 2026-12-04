@@ -238,11 +238,16 @@ and its routing release, whose build ID must be the routing image's.
 
 A routing image holds `tiles.tar` and `valhalla.json`: `data_pipeline`'s
 `squashfs-image` over the release's `routing/`. A transit image holds the
-build directory as `valinor-transit-build` writes it (`timetables/`,
-`transfers/`, `realtime.json`), without `prepared/`. Prepared transfer
-tables depend on which feeds a server loads, so a server writes them outside
-the image; until `valinor-server` can be given a writable directory for
-them, it can't serve a read-only transit image.
+build directory (`timetables/`, `transfers/`, `realtime.json`) and the
+`prepared/` directory that `valinor-transit-build prepare --build DIR
+--street-tiles tiles.tar [--feeds-file FILE]` writes: each mode's transfer
+table and stop bindings for the feeds the server loads, over the routing
+image's tiles. Run it on the build before packing the image. A server mounts
+the image read-only and passes the mount as `--transit-build`, with
+`--transit-cache DIR` on writable local disk for the service window's files
+(about 12.5 GB each for the planet; two during a day's rollover). It refuses
+a build without `prepare`'s output for its feeds and tiles. See "Serving the
+planet" in `valinor/docs/transit.md`.
 
 ### Geocoder
 
