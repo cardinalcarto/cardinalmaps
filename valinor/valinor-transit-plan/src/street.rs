@@ -1093,6 +1093,14 @@ pub enum OpenPlannerError {
     /// The thread that builds service windows couldn't be started.
     #[error("start the thread that builds transit windows: {0}")]
     WindowThread(std::io::Error),
+    /// A window cache was given for a timetable built in memory. Window files are named by
+    /// their build's manifest ID, which such a timetable doesn't have, so another one could
+    /// reuse its windows.
+    #[error(
+        "transit windows are cached only for a loaded build with a manifest; \
+         a timetable built in memory can't use a window cache directory"
+    )]
+    WindowCacheNeedsManifest,
 }
 
 /// The error of [`StreetPlanner::plan`].
@@ -1161,16 +1169,22 @@ impl StreetPlanner {
     /// Opens a compiled timetable over tile sets, building its walks in memory.
     ///
     /// For tests and tools only: production builds its tables offline, and loads them as tiles.
+    /// Its windows are built on the heap: it has no manifest ID to name window files by, so
+    /// it takes no [`StreetConfig::window_cache`].
     ///
     /// # Errors
     ///
-    /// If the tiles can't be opened or the timetable can't be built.
+    /// If `config` has a window cache, the tiles can't be opened, or the timetable can't be
+    /// built.
     #[cfg(any(test, feature = "test-support"))]
     pub fn open_with_built_transfers<P: AsRef<Path>>(
         set: TimetableSet,
         tile_sets: &[P],
         config: StreetConfig,
     ) -> Result<Self, OpenPlannerError> {
+        if config.window_cache.is_some() {
+            return Err(OpenPlannerError::WindowCacheNeedsManifest);
+        }
         let tiles = Arc::new(TileSets::open(tile_sets)?);
         let transfers = BaseTransfers::Build {
             walking_seconds: config.max_walking_transfer_seconds,

@@ -30,7 +30,10 @@ tempfile = { workspace = true }
 tower = { workspace = true }
 valhalla-graphtile = { workspace = true }
 valinor-gtfs = { path = "../valinor-gtfs" }
+valinor-transit-build = { path = "../valinor-transit-build" }
 valinor-transit-plan = { path = "../valinor-transit-plan", features = ["test-support"] }
+valinor-walk = { path = "../valinor-walk" }
+zip = { workspace = true }
 
 [lints]
 workspace = true

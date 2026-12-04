@@ -3443,7 +3443,10 @@ dependencies = [
  "valinor-router",
  "valinor-sif",
  "valinor-thor",
+ "valinor-transit-build",
  "valinor-transit-plan",
+ "valinor-walk",
+ "zip",
 ]
 
 [[package]]

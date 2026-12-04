@@ -187,32 +187,37 @@ fn opens_the_configured_tiles() {
 
 /// A small synthetic feed over the Andorra fixture, with service every day for years,
 /// so that the server's real clock always falls inside its coverage.
-fn transit_state(token: Option<&str>) -> Arc<app::AppState> {
-    transit_state_in(token, None)
-}
+const TRANSIT_FEED: [(&str, &str); 6] = [
+    (
+        "agency.txt",
+        "agency_name,agency_timezone,agency_url\nAndorra Bus,Europe/Andorra,https://b.test\n",
+    ),
+    (
+        "routes.txt",
+        "route_id,route_short_name,route_type\nL1,1,3\n",
+    ),
+    (
+        "stops.txt",
+        "stop_id,stop_name,stop_lat,stop_lon\nA,Plaça,42.5078,1.5211\nB,Meritxell,42.5095,1.5345\n",
+    ),
+    (
+        "calendar.txt",
+        "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
+         DAILY,1,1,1,1,1,1,1,20260101,20361231\n",
+    ),
+    ("trips.txt", "route_id,service_id,trip_id\nL1,DAILY,T1\n"),
+    (
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,09:00:00,09:00:00,A,1\nT1,09:08:00,09:08:00,B,2\n",
+    ),
+];
 
-/// [`transit_state`], with its service window served from files in `cache`, as a server's is.
-fn transit_state_in(token: Option<&str>, cache: Option<&Path>) -> Arc<app::AppState> {
-    let source = valinor_gtfs::InMemorySource::new()
-        .with(
-            "agency.txt",
-            "agency_name,agency_timezone,agency_url\nAndorra Bus,Europe/Andorra,https://b.test\n",
-        )
-        .with("routes.txt", "route_id,route_short_name,route_type\nL1,1,3\n")
-        .with(
-            "stops.txt",
-            "stop_id,stop_name,stop_lat,stop_lon\nA,Plaça,42.5078,1.5211\nB,Meritxell,42.5095,1.5345\n",
-        )
-        .with(
-            "calendar.txt",
-            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
-             DAILY,1,1,1,1,1,1,1,20260101,20361231\n",
-        )
-        .with("trips.txt", "route_id,service_id,trip_id\nL1,DAILY,T1\n")
-        .with(
-            "stop_times.txt",
-            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,09:00:00,09:00:00,A,1\nT1,09:08:00,09:08:00,B,2\n",
-        );
+/// [`TRANSIT_FEED`], compiled with its walks built in memory, as a phone's is.
+fn transit_state(token: Option<&str>) -> Arc<app::AppState> {
+    let source = TRANSIT_FEED.iter().fold(
+        valinor_gtfs::InMemorySource::new(),
+        |source, (name, text)| source.with(name, text),
+    );
     let compiled = valinor_gtfs::compile(vec![valinor_gtfs::FeedInput {
         id: valinor_gtfs::FeedId::try_new("bus".to_owned()).unwrap(),
         source: Box::new(source),
@@ -222,12 +227,91 @@ fn transit_state_in(token: Option<&str>, cache: Option<&Path>) -> Arc<app::AppSt
     let planner = valinor_transit_plan::StreetPlanner::open_with_built_transfers(
         valinor_gtfs::TimetableSet::single(timetable).unwrap(),
         &[fixtures().join("andorra-tiles.tar")],
+        valinor_transit_plan::StreetConfig::default(),
+    )
+    .unwrap();
+    transit_state_with(planner, token)
+}
+
+/// [`TRANSIT_FEED`] built into `build` by `valinor-transit-build`'s stages, and served with its
+/// service window in files in `cache`, as a server's is.
+fn transit_state_in(build: &Path, cache: &Path) -> Arc<app::AppState> {
+    use std::io::Write as _;
+    use std::num::NonZeroUsize;
+    use valinor_transit_build::{compile, feeds, transfers};
+
+    let input = tempfile::tempdir().unwrap();
+    std::fs::create_dir(input.path().join("feeds")).unwrap();
+    let archive = input.path().join("feeds/bus.gtfs.zip");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        for (name, text) in TRANSIT_FEED {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    let (sha256, bytes) = feeds::sha256_of_file(&archive).unwrap();
+    let document = serde_json::json!({
+        "transitous_commit": "test",
+        "fetched_at": "2026-01-01T00:00:00Z",
+        "feeds": [{
+            "id": "bus",
+            "region": "ad",
+            "name": "bus",
+            "file": "feeds/bus.gtfs.zip",
+            "sha256": sha256,
+            "bytes": bytes,
+            "license": {"spdx": "CC0-1.0"},
+            "source": {"name": "bus", "kind": "test"},
+        }],
+    });
+    std::fs::write(
+        input.path().join(feeds::FEEDS_FILE),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    let one = NonZeroUsize::new(1).unwrap();
+    compile::run(&compile::CompileOptions {
+        input: input.path().to_path_buf(),
+        output: build.to_path_buf(),
+        threads: one,
+        retry_failed: false,
+        seated_wait_seconds: valinor_gtfs::DEFAULT_SEATED_WAIT_SECONDS,
+    })
+    .unwrap();
+    transfers::run(&transfers::TransferOptions {
+        compiled: build.to_path_buf(),
+        street_tiles: fixtures().join("andorra-tiles.tar"),
+        output: build.to_path_buf(),
+        threads: one,
+        max_seconds_walking: 900,
+        max_seconds_cycling: 900,
+        max_seconds_wheelchair: 900,
+        zstd_level: 3,
+        modes: valinor_walk::transfer_tile::TransferMode::ALL.to_vec(),
+        snap: valinor_walk::SnapConfig::default(),
+        prune_dominated: false,
+    })
+    .unwrap();
+    let planner = valinor_transit_plan::StreetPlanner::from_build(
+        valinor_transit_plan::TransitBuild::load(build, None).unwrap(),
+        &[fixtures().join("andorra-tiles.tar")],
         valinor_transit_plan::StreetConfig {
-            window_cache: cache.map(Path::to_path_buf),
+            window_cache: Some(cache.to_path_buf()),
             ..valinor_transit_plan::StreetConfig::default()
         },
     )
     .unwrap();
+    transit_state_with(planner, None)
+}
+
+/// A server with Andorra's streets and `planner`'s transit.
+fn transit_state_with(
+    planner: valinor_transit_plan::StreetPlanner,
+    token: Option<&str>,
+) -> Arc<app::AppState> {
     let router = Router::open(
         RouterConfig::default(),
         &[fixtures().join("andorra-tiles.tar")],
@@ -266,8 +350,9 @@ async fn plans_transit_on_its_own_path() {
 
 #[tokio::test]
 async fn transit_serves_its_window_from_its_cache_and_refuses_departures_outside_it() {
+    let build = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let state = transit_state_in(None, Some(cache.path()));
+    let state = transit_state_in(build.path(), cache.path());
     // The window was built when the planner opened, into the cache directory.
     let files = std::fs::read_dir(cache.path()).unwrap().count();
     assert_eq!(files, 1);

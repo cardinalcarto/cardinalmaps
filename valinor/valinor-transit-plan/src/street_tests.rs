@@ -14,7 +14,7 @@ use valinor_gtfs_rt::proto::alert::Effect;
 use crate::plan::{PlanStage, TransitRequest, TravelMode};
 use crate::response::{JourneyLeg, PlanResponse};
 use crate::state::FeedUpdate;
-use crate::street::{StreetConfig, StreetPlanner};
+use crate::street::{OpenPlannerError, StreetConfig, StreetPlanner};
 use crate::testing::{alert_entity, encoded_feed, route_stop_selector};
 
 const FEED: &str = "andorra";
@@ -324,6 +324,32 @@ fn a_modes_tables_share_one_copy_of_their_stop_attachments() {
     assert_eq!(cycling.1, 1);
     assert!(cycling.0 >= 2);
     assert_eq!(wheelchair, (0, 0), "wheelchair wasn't planned");
+}
+
+/// Window files are named by their build's manifest ID: a timetable built in memory has none,
+/// so two of them would share each other's windows.
+#[test]
+fn a_timetable_built_in_memory_refuses_a_window_cache() {
+    let config = StreetConfig {
+        window_cache: Some(std::env::temp_dir()),
+        ..StreetConfig::default()
+    };
+    let error = StreetPlanner::open_with_built_transfers(
+        TimetableSet::single(timetable()).expect("set"),
+        &[tiles()],
+        config,
+    )
+    .expect_err("refused");
+    assert!(
+        matches!(error, OpenPlannerError::WindowCacheNeedsManifest),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("only for a loaded build with a manifest"),
+        "{error}"
+    );
 }
 
 /// A planner over [`timetable`] with this limit on what an idle worker keeps,
