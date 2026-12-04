@@ -7,17 +7,31 @@
 
 use std::marker::PhantomData;
 use std::ptr::NonNull;
+use std::sync::OnceLock;
 
 use memmap2::MmapMut;
 
-/// The granularity at which written memory is counted: the page size, or more.
+/// The page size, the granularity at which written memory is counted, read from the system once.
 ///
-/// Apple's systems and some Android devices use 16 KiB pages; counting in 16 KiB elsewhere
-/// would only overstate what is held.
-#[cfg(any(target_vendor = "apple", target_os = "android"))]
-const PAGE: usize = 16 * 1024;
-#[cfg(not(any(target_vendor = "apple", target_os = "android")))]
-const PAGE: usize = 4 * 1024;
+/// It differs between systems running the same build: 16 KiB on Apple's systems and some
+/// Android devices, 4 KiB on others, 64 KiB under some Linux kernels. Where it can't be read
+/// (not unix), or reads as something other than a power of two, it is taken as 4 KiB.
+fn page_size() -> usize {
+    static PAGE_SIZE: OnceLock<usize> = OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        #[cfg(unix)]
+        {
+            // SAFETY: `sysconf` reads a system setting; it has no preconditions.
+            let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+            if let Ok(size) = usize::try_from(size)
+                && size.is_power_of_two()
+            {
+                return size;
+            }
+        }
+        4 * 1024
+    })
+}
 
 /// A type whose all-zero bytes are a valid value.
 ///
@@ -47,6 +61,8 @@ pub(super) struct ZeroedArray<T> {
     /// One bit per page of `map` written since it was mapped or last released.
     written: Vec<u64>,
     written_pages: usize,
+    /// The page size's base-two logarithm ([`page_size`]), kept here to count pages by shifting.
+    page_shift: u32,
     _cells: PhantomData<T>,
 }
 
@@ -66,13 +82,14 @@ impl<T> ZeroedArray<T> {
             map: None,
             written: Vec::new(),
             written_pages: 0,
+            page_shift: page_size().trailing_zeros(),
             _cells: PhantomData,
         }
     }
 
     /// Bytes of memory the array holds: the pages written since it was mapped or released.
     pub(super) fn resident_bytes(&self) -> usize {
-        self.written_pages * PAGE + self.written.capacity() * size_of::<u64>()
+        (self.written_pages << self.page_shift) + self.written.capacity() * size_of::<u64>()
     }
 }
 
@@ -103,7 +120,7 @@ impl<T: Zeroable> ZeroedArray<T> {
                 .unwrap_or_else(|| unreachable!("a memory map is never at address zero"));
             self.map = Some(map);
             self.capacity = len;
-            self.written = vec![0; bytes.div_ceil(PAGE).div_ceil(64)];
+            self.written = vec![0; bytes.div_ceil(1 << self.page_shift).div_ceil(64)];
             self.written_pages = 0;
         }
         self.len = len;
@@ -118,8 +135,8 @@ impl<T: Zeroable> ZeroedArray<T> {
     pub(super) fn get_mut(&mut self, index: usize) -> &mut T {
         assert!(index < self.len, "cell {index} of {}", self.len);
         let start = index * size_of::<T>();
-        self.mark(start / PAGE);
-        self.mark((start + size_of::<T>() - 1) / PAGE);
+        self.mark(start >> self.page_shift);
+        self.mark((start + size_of::<T>() - 1) >> self.page_shift);
         // SAFETY: `index < len <= capacity`, so the cell lies in the map, which is page-aligned
         // and so aligned for `T`. Its bytes are zeros or a `T` written here, both valid `T`s.
         // `&mut self` makes this the only reference to it.
@@ -202,7 +219,7 @@ mod tests {
         *array.get_mut(10) = 7;
         *array.get_mut(11) = 8;
         *array.get_mut(40_000_000) = 9;
-        assert_eq!(array.resident_bytes(), bitmap + 2 * PAGE);
+        assert_eq!(array.resident_bytes(), bitmap + 2 * page_size());
         assert_eq!((array[10], array[11], array[40_000_000]), (7, 8, 9));
     }
 
@@ -213,11 +230,12 @@ mod tests {
         // SAFETY: an array of bytes.
         unsafe impl Zeroable for Wide {}
         let mut array = ZeroedArray::<Wide>::new();
-        array.resize(4 * PAGE / 3000 + 1);
+        array.resize(4 * page_size() / 3000 + 1);
         let bitmap = array.resident_bytes();
-        // Cell 1 spans bytes 3000..6000, across the first page boundary.
-        array.get_mut(1).0[0] = 1;
-        assert_eq!(array.resident_bytes(), bitmap + 2 * PAGE);
+        // A power of two is never a multiple of 3000, so this cell spans the first page
+        // boundary.
+        array.get_mut(page_size() / 3000).0[0] = 1;
+        assert_eq!(array.resident_bytes(), bitmap + 2 * page_size());
     }
 
     #[test]
@@ -233,7 +251,7 @@ mod tests {
         assert_eq!((array[5], array[999_999]), (0, 0));
         *array.get_mut(5) = 3;
         assert_eq!(array[5], 3);
-        assert_eq!(array.resident_bytes(), bitmap + PAGE);
+        assert_eq!(array.resident_bytes(), bitmap + page_size());
     }
 
     #[test]

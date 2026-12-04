@@ -5691,6 +5691,7 @@ dependencies = [
 name = "valinor-transit"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "memmap2",
  "nutype",
  "thiserror 2.0.21",

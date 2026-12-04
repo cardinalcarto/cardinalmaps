@@ -13,6 +13,9 @@ memmap2 = { workspace = true }
 nutype = { workspace = true }
 thiserror = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 insta = { workspace = true }
 proptest = { workspace = true }
