@@ -19,14 +19,15 @@ use crate::error::BuildError;
 use crate::ids::{DaySlot, RouteId, Seconds, StopId};
 use crate::snapshot::Snapshot;
 use crate::timetable::{
-    Arena, BaseWindow, BlockRef, ResolvedBlock, RouteAttributes, StopRouteIndex, offset_of,
+    ArenaBuilder, BaseWindow, BlockRef, OnHeap, ResolvedBlock, RouteAttributes, StopRouteIndex,
+    offset_of,
 };
 
 /// Builds a [`Snapshot`] with real-time changes over a [`BaseWindow`].
 #[derive(Debug)]
 pub struct OverlayBuilder {
     base: Arc<BaseWindow>,
-    arena: Arena,
+    arena: ArenaBuilder<OnHeap>,
     directory: Vec<BlockRef>,
     attributes: Vec<RouteAttributes>,
     min_change: Vec<i32>,
@@ -43,7 +44,7 @@ impl OverlayBuilder {
     pub fn new(base: Arc<BaseWindow>) -> Self {
         let base_route_stops = vec![None; base.route_count()];
         Self {
-            arena: Arena::new(),
+            arena: ArenaBuilder::new(),
             directory: base.directory.clone(),
             attributes: base.attributes.clone(),
             min_change: base.min_change.clone(),
@@ -159,7 +160,7 @@ impl OverlayBuilder {
     ///
     /// If an index would exceed its `u32` offsets.
     pub fn build(self) -> Result<Arc<Snapshot>, BuildError> {
-        let arena = self.arena;
+        let arena = self.arena.finish();
         let additions = StopRouteIndex::build(
             self.min_change.len(),
             self.added_routes.iter().map(|&(route, start, length)| {

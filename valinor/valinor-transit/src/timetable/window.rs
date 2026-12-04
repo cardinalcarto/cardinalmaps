@@ -5,6 +5,7 @@ use crate::error::BuildError;
 use crate::ids::DaySlot;
 use crate::ids::{RouteId, ServiceDay, StopId};
 use crate::timetable::arena::{Arena, BlockRef, offset_of};
+use crate::timetable::column::{Column, Plain};
 use crate::timetable::pairs::TransferPairs;
 
 /// A [`BaseWindow::min_change`] for a stop where a rider arriving by trip can't board another.
@@ -15,7 +16,7 @@ pub(crate) const NO_CHANGE: i32 = i32::MAX;
 /// The set is held as bits so a [`crate::RouteFilter`] is a mask test on the route,
 /// not a per-trip check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct RouteAttributes(u8);
+pub struct RouteAttributes(pub(crate) u8);
 
 impl RouteAttributes {
     /// No attributes.
@@ -42,10 +43,14 @@ impl core::ops::BitOr for RouteAttributes {
 
 /// One occurrence of a route at a stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
 pub(crate) struct RouteOccurrence {
     pub(crate) route: u32,
     pub(crate) position: u32,
 }
+
+// SAFETY: `repr(C)` of two `u32`s, so no padding, and any bit pattern is valid.
+unsafe impl Plain for RouteOccurrence {}
 
 /// For each stop, the routes serving it at each of their positions there.
 ///
@@ -53,8 +58,8 @@ pub(crate) struct RouteOccurrence {
 #[derive(Debug, Clone, Default)]
 pub struct StopRouteIndex {
     /// `offsets[s]..offsets[s + 1]` is stop `s`'s run of `entries`. Empty means no entries.
-    offsets: Vec<u32>,
-    entries: Vec<RouteOccurrence>,
+    pub(crate) offsets: Column<u32>,
+    pub(crate) entries: Column<RouteOccurrence>,
 }
 
 impl StopRouteIndex {
@@ -95,7 +100,10 @@ impl StopRouteIndex {
                 *slot += 1;
             }
         }
-        Ok(Self { offsets, entries })
+        Ok(Self {
+            offsets: offsets.into(),
+            entries: entries.into(),
+        })
     }
 
     /// The occurrences at a stop; empty when the index has no entries for it.

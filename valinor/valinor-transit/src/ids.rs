@@ -59,6 +59,8 @@ impl Seconds {
     const_fn,
     derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)
 )]
+// Transparent, so that a mapped window file can hold it as its integer (see `Plain`).
+#[repr(transparent)]
 pub struct StopId(u32);
 
 impl StopId {
@@ -77,6 +79,8 @@ impl StopId {
     const_fn,
     derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)
 )]
+// Transparent, so that a mapped window file can hold it as its integer (see `Plain`).
+#[repr(transparent)]
 pub struct RouteId(u32);
 
 impl RouteId {
@@ -92,6 +96,8 @@ impl RouteId {
     const_fn,
     derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)
 )]
+// Transparent, so that a mapped window file can hold it as its integer (see `Plain`).
+#[repr(transparent)]
 pub struct TripId(u32);
 
 /// A calendar: the set of dates on which some trips run.
@@ -123,6 +129,8 @@ pub struct ServiceDate(u32);
     const_fn,
     derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)
 )]
+// Transparent, so that a mapped window file can hold it as its integer (see `Plain`).
+#[repr(transparent)]
 pub struct DaySlot(u8);
 
 impl DaySlot {
