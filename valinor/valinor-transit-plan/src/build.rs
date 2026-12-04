@@ -280,6 +280,14 @@ pub struct LoadOptions {
     /// Without it (a server's read-only image), a build lacking a prepared transfer table or stop
     /// bindings is refused with [`BuildLoadError::NotPrepared`], and nothing is written.
     pub write_prepared: bool,
+    /// Whether each timetable's and stop snap file's SHA-256 is checked against the manifest
+    /// (the default).
+    ///
+    /// A phone assembles its build from separate downloads and checks them. A server trusts its
+    /// image, whose own SHA-256 was checked when it was downloaded, and skips hashing every
+    /// timetable at start. Either way, the manifest ID, the street build ID, and each
+    /// timetable's feed and stop count are checked.
+    pub verify_checksums: bool,
     /// The bound on one tile's decompressed size.
     pub limits: DecodeLimits,
 }
@@ -288,6 +296,7 @@ impl Default for LoadOptions {
     fn default() -> Self {
         Self {
             write_prepared: true,
+            verify_checksums: true,
             limits: default_decode_limits(),
         }
     }
@@ -445,7 +454,8 @@ impl TransitBuild {
     ///
     /// # Performance
     ///
-    /// Hashes each timetable, validates and maps it, and stats each tile.
+    /// Hashes each timetable (unless [`LoadOptions::verify_checksums`] is off), validates and
+    /// maps it, and stats each tile.
     /// Only when a table has to be assembled does it decode tiles, once.
     ///
     /// # Errors
@@ -517,7 +527,11 @@ impl TransitBuild {
         let selected = select_feeds(&manifest, feeds)?;
         let mut files = Vec::with_capacity(selected.len());
         for &index in &selected {
-            files.push(load_timetable(directory, &manifest.feeds[index])?);
+            files.push(load_timetable(
+                directory,
+                &manifest.feeds[index],
+                options.verify_checksums,
+            )?);
         }
         let set = TimetableSet::new(files)?;
 
@@ -600,6 +614,7 @@ impl TransitBuild {
             &selected,
             &set,
             build_id,
+            options.verify_checksums,
         )?;
         let cycling_snaps = load_snaps(
             directory,
@@ -608,6 +623,7 @@ impl TransitBuild {
             &selected,
             &set,
             build_id,
+            options.verify_checksums,
         )?;
         let wheelchair_snaps = if manifest.wheelchair_bound_seconds.is_some() {
             load_snaps(
@@ -617,6 +633,7 @@ impl TransitBuild {
                 &selected,
                 &set,
                 build_id,
+                options.verify_checksums,
             )?
         } else {
             StopSnaps::new(build_id, set.stop_count())
@@ -725,23 +742,30 @@ fn select_feeds(
     Ok(selected.into_iter().collect())
 }
 
+/// Maps a feed's timetable, checking its SHA-256 if `verify`, and its feed and stop count.
 fn load_timetable(
     directory: &Path,
     feed: &ManifestFeedFile,
+    verify: bool,
 ) -> Result<LoadedTimetable, BuildLoadError> {
     let relative = feed
         .timetable
         .as_deref()
         .ok_or_else(|| BuildLoadError::NotCompiled(feed.id.clone()))?;
     let path = inside_build(directory, relative)?;
-    let found = hex(&sha256_of_file(&path, MAX_TIMETABLE_BYTES)?);
-    let expected = feed.timetable_sha256.as_deref().unwrap_or_default();
-    if found != expected {
-        return Err(BuildLoadError::TimetableMismatch {
-            feed: feed.id.clone(),
-            expected: expected.to_owned(),
-            found,
-        });
+    if verify {
+        let found = hex(&sha256_of_file(&path, MAX_TIMETABLE_BYTES)?);
+        let expected = feed.timetable_sha256.as_deref().unwrap_or_default();
+        if found != expected {
+            return Err(BuildLoadError::TimetableMismatch {
+                feed: feed.id.clone(),
+                expected: expected.to_owned(),
+                found,
+            });
+        }
+    } else {
+        // What hashing would have checked before mapping: a file that can't block a read.
+        check_regular(&path, MAX_TIMETABLE_BYTES)?;
     }
     // SAFETY: a timetable under a build directory is published by renaming over it, and
     // `TransitBuild::load`'s documentation forbids modifying it in place while it is open.
@@ -838,7 +862,8 @@ fn hex(bytes: &[u8]) -> String {
 /// The largest saved stop snap file that will be read, in bytes.
 const MAX_SNAP_FILE_BYTES: u64 = 1 << 30;
 
-/// Reads each loaded feed's saved snaps for a mode into one table in the set's numbering.
+/// Reads each loaded feed's saved snaps for a mode into one table in the set's numbering,
+/// checking each file's SHA-256 if `verify`.
 fn load_snaps(
     directory: &Path,
     mode: TransferMode,
@@ -846,6 +871,7 @@ fn load_snaps(
     selected: &[usize],
     set: &TimetableSet,
     build_id: BuildId,
+    verify: bool,
 ) -> Result<StopSnaps, BuildLoadError> {
     let mut snaps = StopSnaps::new(build_id, set.stop_count());
     for (&index, part) in selected.iter().zip(set.parts()) {
@@ -863,12 +889,14 @@ fn load_snaps(
         };
         let path = inside_build(directory, &entry.file)?;
         let bytes = read_bounded(&path, MAX_SNAP_FILE_BYTES)?;
-        let found = hex(&Sha256::digest(&bytes));
-        if found != entry.sha256 {
-            return Err(BuildLoadError::Snaps {
-                feed: feed.id.clone(),
-                reason: format!("its SHA-256 is {found}, the manifest says {}", entry.sha256),
-            });
+        if verify {
+            let found = hex(&Sha256::digest(&bytes));
+            if found != entry.sha256 {
+                return Err(BuildLoadError::Snaps {
+                    feed: feed.id.clone(),
+                    reason: format!("its SHA-256 is {found}, the manifest says {}", entry.sha256),
+                });
+            }
         }
         let count = u32::try_from(part.compiled().stop_count()).unwrap_or(u32::MAX);
         let decoded =

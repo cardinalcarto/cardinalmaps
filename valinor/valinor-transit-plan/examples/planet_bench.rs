@@ -4,7 +4,8 @@
 //! ```text
 //! cargo run --release -p valinor-transit-plan --example planet_bench -- \
 //!     --build DIR --tiles TILES.tar [--feeds-file FILE] [--trips FILE] [--date YYYY-MM-DD] \
-//!     [--times 08:00,12:00,17:00] [--repeat N] [--threads N] [--cache DIR]
+//!     [--times 08:00,12:00,17:00] [--repeat N] [--threads N] [--cache DIR] [--read-only]
+//!     [--trusted]
 //! ```
 //!
 //! - `--feeds-file`: feed IDs to load, one per line (all of the build's when absent).
@@ -16,6 +17,9 @@
 //! - `--cache`: a writable directory for the service window's file, as a server has; the window
 //!   is then built when the planner opens. Without it, the window is built on the heap by the
 //!   first plan.
+//! - `--read-only`: open the build as a server does, writing nothing; it must have been prepared
+//!   (`valinor-transit-build prepare`) for these feeds and tiles.
+//! - `--trusted`: skip checking timetables' and snap files' SHA-256, as a server does.
 //!
 //! It prints the time to open the planner, the first plan apart (it pays for anything built
 //! lazily), each city's p50, p95 and maximum over the rest, and the peak live heap (counted by
@@ -40,7 +44,7 @@ use std::time::Instant;
 
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
-use valinor_transit_plan::{StreetConfig, StreetPlanner, TransitBuild};
+use valinor_transit_plan::{LoadOptions, StreetConfig, StreetPlanner, TransitBuild};
 
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static PEAK: AtomicU64 = AtomicU64::new(0);
@@ -218,7 +222,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let started = Instant::now();
-    let build = TransitBuild::load(&build_dir, feeds.as_deref())?;
+    let read_only = std::env::args().any(|arg| arg == "--read-only");
+    let options = LoadOptions {
+        write_prepared: !read_only,
+        verify_checksums: !std::env::args().any(|arg| arg == "--trusted"),
+        ..LoadOptions::default()
+    };
+    let build = TransitBuild::load_with_options(&build_dir, feeds.as_deref(), options)?;
     println!(
         "loaded {} feeds, {} stops in {:.1} s; {}",
         build.set.part_count(),
