@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run --release -p valinor-transit-plan --example planet_bench -- \
 //!     --build DIR --tiles TILES.tar [--feeds-file FILE] [--trips FILE] [--date YYYY-MM-DD] \
-//!     [--times 08:00,12:00,17:00] [--repeat N] [--threads N]
+//!     [--times 08:00,12:00,17:00] [--repeat N] [--threads N] [--cache DIR]
 //! ```
 //!
 //! - `--feeds-file`: feed IDs to load, one per line (all of the build's when absent).
@@ -13,6 +13,9 @@
 //! - `--date`: the local service date of every departure; tomorrow (UTC) when absent.
 //! - Each trip is planned at each of `--times`, local, `--repeat` times (2 by default), as if
 //!   asked two hours before it departs. `--threads` plan concurrently (1 by default).
+//! - `--cache`: a writable directory for the service window's file, as a server has; the window
+//!   is then built when the planner opens. Without it, the window is built on the heap by the
+//!   first plan.
 //!
 //! It prints the time to open the planner, the first plan apart (it pays for anything built
 //! lazily), each city's p50, p95 and maximum over the rest, and the peak live heap (counted by
@@ -223,7 +226,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         started.elapsed().as_secs_f64(),
         memory()
     );
-    let planner = StreetPlanner::from_build(build, &[tiles.as_str()], StreetConfig::default())?;
+    let config = StreetConfig {
+        window_cache: flag("cache").map(PathBuf::from),
+        ..StreetConfig::default()
+    };
+    let planner = StreetPlanner::from_build(build, &[tiles.as_str()], config)?;
     println!(
         "opened the planner after {:.1} s; {}",
         started.elapsed().as_secs_f64(),

@@ -26,6 +26,26 @@
 //!
 //! Each of these transitions has a test in `scenario_tests.rs`.
 //!
+//! # Served windows
+//!
+//! By default a window is built on the heap when a query first needs it, for whatever dates the
+//! query departs on. A server instead calls [`TransitState::serve_windows`]: the window for the
+//! present (yesterday, today, and tomorrow in each file) is written to a file in a cache
+//! directory and mapped, before any query, and the window then follows a [`WallClock`] rather
+//! than queries' `now`:
+//!
+//! | From | Event | To |
+//! |---|---|---|
+//! | Starting | `serve_windows` | Ready (window built, or reused from its file) |
+//! | Ready | a departure outside the window | Ready; refused, [`StateError::OutOfWindow`] |
+//! | Ready | the window nears its end ([`TransitState::maintain_windows`]) | Ready, next window built |
+//! | Next window built | the current one's end | Ready, windows swapped; the old file is deleted once no snapshot holds it |
+//! | Ready | building the next window fails | Ready, retrying with backoff |
+//! | Retrying | the current window's end | Not ready: queries are refused, [`StateError::NotReady`] |
+//! | Not ready | a build succeeds | Ready, windows swapped |
+//!
+//! Each of these transitions has a test in `window_tests.rs`.
+//!
 //! # Concurrency
 //!
 //! The published pointer sits behind a read-write lock that only guards cloning an `Arc`,
@@ -39,7 +59,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, TryLockError};
 
-use valinor_gtfs::{GtfsRoute, LoadedTimetable, TimetableSet};
+use tracing::{info, warn};
+use valinor_gtfs::{GtfsRoute, LatLon, LoadedTimetable, TimetableSet, civil_date_of};
 use valinor_gtfs_rt::{
     DecodeError, FeedId, FeedInput, FeedKind, FeedStatus, NewStop, OverlayOptions, OverlayStats,
     RiderData, build_overlay,
@@ -52,8 +73,10 @@ use crate::lookup::CompiledLookup;
 use crate::plan::TravelMode;
 use crate::response::{VehicleUpdate, vehicle_update};
 use crate::window::{
-    WindowData, calendar_date, dates_around, dates_of_service_day, required_dates,
+    WindowData, any_service_at, calendar_date, coverage_end, dates_around, dates_of_service_day,
+    outside_dates, required_dates,
 };
+use crate::window_cache::{WallClock, WindowCache};
 
 /// Materialized windows kept for reuse: the current one, its predecessor, and an on-demand one.
 ///
@@ -62,6 +85,33 @@ const WINDOW_CACHE_SIZE: usize = 3;
 
 /// On-demand snapshots kept, each tied to one state of the feeds.
 const ON_DEMAND_CACHE_SIZE: usize = 2;
+
+/// How long before a served window stops covering the present the next one is built, in
+/// seconds: long enough for a planet's window, and for retries if that fails.
+pub(crate) const NEXT_WINDOW_LEAD_SECONDS: i64 = 2 * 3600;
+
+/// The wait after a first failed build of the next window, in seconds; it doubles with each
+/// failure in a row, up to [`RETRY_MAX_SECONDS`].
+pub(crate) const RETRY_FIRST_SECONDS: i64 = 30;
+
+/// The longest wait between attempts to build the next window, in seconds.
+const RETRY_MAX_SECONDS: i64 = 1800;
+
+/// How far around a file's stops a place counts as near it, in degrees.
+///
+/// Generous: a file counted near a place it isn't only makes a refusal at the window's edge
+/// more likely, never an answer wrong.
+const NEAR_PADDING_DEGREES: f64 = 0.5;
+
+/// Where a request departs from, so that its departure is checked against the window being
+/// served in the right files' clocks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Departing<'a> {
+    /// From a place: the files with stops near it.
+    Near(LatLon),
+    /// From a stop of a feed: that feed's file.
+    InFeed(&'a str),
+}
 
 /// Fixed choices made when a [`TransitState`] is created.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -415,6 +465,56 @@ pub struct TransitState {
     base_snaps: Option<ModeSnaps>,
     /// Bumped by every ingest, so a pin can see a snapshot is behind without taking the mutex.
     feed_generation: AtomicU64,
+    /// The served window, once [`Self::serve_windows`] has been called.
+    served: Option<Served>,
+}
+
+/// Windows served from files, following a clock; see the module documentation.
+#[derive(Debug)]
+struct Served {
+    cache: WindowCache,
+    clock: Arc<dyn WallClock>,
+    current: RwLock<ServedWindow>,
+    maintenance: Mutex<Maintenance>,
+    /// Per file, its stops' `[south, west, north, east]`, or `None` if none has a place.
+    bounds: Vec<Option<[f64; 4]>>,
+}
+
+/// A served window and how long it covers the present.
+#[derive(Debug, Clone)]
+struct ServedWindow {
+    window: Arc<WindowData>,
+    /// When it stops covering the present, or `None` if it never does.
+    covers_until: Option<i64>,
+}
+
+/// The next window, while it's being prepared.
+#[derive(Debug, Default)]
+struct Maintenance {
+    /// A window built ahead of time, and when it takes over.
+    next: Option<(i64, ServedWindow)>,
+    /// Failed builds in a row.
+    failures: u32,
+    /// When to try again after a failure.
+    retry_at: Option<i64>,
+}
+
+impl Served {
+    fn current(&self) -> ServedWindow {
+        self.current
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn ready(&self) -> bool {
+        let covers_until = self
+            .current
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .covers_until;
+        covers_until.is_none_or(|end| self.clock.now() < end)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -524,7 +624,179 @@ impl TransitState {
             snapper,
             base_snaps,
             feed_generation: AtomicU64::new(0),
+            served: None,
         })
+    }
+
+    /// Serves windows from files in `cache` from now on, following `clock`, starting with the
+    /// window for the clock's present, which this builds (or maps, if its file is there).
+    ///
+    /// From then on no window is built in a query: a departure on a date outside the window is
+    /// refused, and [`Self::maintain_windows`] builds the next window before it's needed.
+    /// Other window files of this build and feed set are deleted.
+    ///
+    /// # Performance
+    ///
+    /// Builds a window, writing it to disk: seconds to minutes for a planet.
+    ///
+    /// # Errors
+    ///
+    /// If no file has service at the clock's present, or the window can't be written.
+    pub fn serve_windows(
+        &mut self,
+        cache: WindowCache,
+        clock: Arc<dyn WallClock>,
+    ) -> Result<(), StateError> {
+        let now = clock.now();
+        let current = build_served(&self.data.set, &cache, now)?;
+        if let Some(file) = &current.window.file {
+            cache.remove_others(&[file]);
+        }
+        let bounds = part_bounds(&self.data.set);
+        *self
+            .current
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        let writer = self
+            .writer
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        writer.windows.clear();
+        writer.on_demand.clear();
+        self.served = Some(Served {
+            cache,
+            clock,
+            current: RwLock::new(current),
+            maintenance: Mutex::new(Maintenance::default()),
+            bounds,
+        });
+        Ok(())
+    }
+
+    /// Whether queries can be answered: always, unless windows are served (see
+    /// [`Self::serve_windows`]) and the one in service no longer covers the present.
+    pub fn is_ready(&self) -> bool {
+        self.served.as_ref().is_none_or(Served::ready)
+    }
+
+    /// Does what's due for the served windows at the clock's present, and says when to call
+    /// again, in POSIX seconds; `None` if windows aren't served or nothing is ever due.
+    ///
+    /// Swaps in a window built ahead once the current one's end comes; builds the next window
+    /// once that end is near ([`NEXT_WINDOW_LEAD_SECONDS`]), and if it fails, logs it and tries
+    /// again later, waiting longer after each failure. Queries keep using the current window
+    /// meanwhile. [`Self::spawn_window_thread`] calls this in a loop.
+    pub fn maintain_windows(&self) -> Option<i64> {
+        let served = self.served.as_ref()?;
+        let mut maintenance = served
+            .maintenance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = served.clock.now();
+        if let Some((at, _)) = &maintenance.next
+            && now >= *at
+            && let Some((_, next)) = maintenance.next.take()
+        {
+            self.install(served, next);
+        }
+        let current = served.current();
+        let end = current.covers_until?;
+        let due = maintenance.next.is_none()
+            && now >= end - NEXT_WINDOW_LEAD_SECONDS
+            && maintenance.retry_at.is_none_or(|retry| now >= retry);
+        if due {
+            // The window for the moment this one ends, or for now if that has passed.
+            let target = end.max(now);
+            match build_served(&self.data.set, &served.cache, target) {
+                Ok(next) => {
+                    maintenance.failures = 0;
+                    maintenance.retry_at = None;
+                    info!(
+                        "built the next transit window, {} days, for {target}",
+                        next.window.dates.len()
+                    );
+                    if served.clock.now() >= target {
+                        self.install(served, next);
+                    } else {
+                        maintenance.next = Some((target, next));
+                    }
+                }
+                Err(error) => {
+                    maintenance.failures = maintenance.failures.saturating_add(1);
+                    let wait = RETRY_FIRST_SECONDS
+                        .saturating_mul(1 << maintenance.failures.min(16).saturating_sub(1))
+                        .min(RETRY_MAX_SECONDS);
+                    maintenance.retry_at = Some(served.clock.now() + wait);
+                    warn!(
+                        "couldn't build the next transit window (attempt {}), trying again in                          {wait} s: {error}",
+                        maintenance.failures
+                    );
+                }
+            }
+        }
+        let current = served.current();
+        let end = current.covers_until?;
+        Some(match (&maintenance.next, maintenance.retry_at) {
+            (Some((at, _)), _) => *at,
+            (None, Some(retry)) => retry,
+            (None, None) => end - NEXT_WINDOW_LEAD_SECONDS,
+        })
+    }
+
+    /// Puts `next` in service, retires the window it replaces, and publishes a snapshot of it.
+    fn install(&self, served: &Served, next: ServedWindow) {
+        let old = core::mem::replace(
+            &mut *served
+                .current
+                .write()
+                .unwrap_or_else(PoisonError::into_inner),
+            next,
+        );
+        if let Some(file) = &old.window.file {
+            file.retire();
+        }
+        drop(old);
+        info!("swapped in the next transit window");
+        // At once, so the old window's file can go as soon as in-flight queries finish.
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = self.rebuild(&mut writer, served.clock.now()) {
+            warn!("couldn't publish a snapshot of the new transit window: {error}");
+        }
+    }
+
+    /// Starts a thread that calls [`Self::maintain_windows`] whenever it's due, for as long as
+    /// this state exists. Does nothing unless windows are served.
+    ///
+    /// # Errors
+    ///
+    /// If the thread can't be started.
+    pub fn spawn_window_thread(self: &Arc<Self>) -> std::io::Result<()> {
+        let Some(served) = &self.served else {
+            return Ok(());
+        };
+        let clock = Arc::clone(&served.clock);
+        let state = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("transit-windows".to_owned())
+            .spawn(move || {
+                while let Some(state) = state.upgrade() {
+                    let wake = state.maintain_windows();
+                    drop(state);
+                    clock.sleep_until(wake.unwrap_or(i64::MAX));
+                }
+            })?;
+        Ok(())
+    }
+
+    /// The window in service, when windows are served.
+    #[cfg(test)]
+    pub(crate) fn served_window(&self) -> Option<Arc<WindowData>> {
+        Some(self.served.as_ref()?.current().window)
+    }
+
+    /// The loaded timetables.
+    pub fn timetables(&self) -> &TimetableSet {
+        &self.data.set
     }
 
     /// The feeds this timetable can take real-time data for.
@@ -640,6 +912,9 @@ impl TransitState {
     ///
     /// If `now` is outside the timetable's coverage and no snapshot covers it.
     pub fn pin(&self, now: i64) -> Result<Arc<TransitSnapshot>, StateError> {
+        if !self.is_ready() {
+            return Err(StateError::NotReady);
+        }
         let current = self.read_current();
         if let Some(snapshot) = &current
             && !self.is_out_of_date(snapshot, now)
@@ -653,7 +928,7 @@ impl TransitState {
                 // A rebuild is running. If this snapshot is only behind on feed bytes,
                 // that rebuild will catch it up, and a query needn't wait for it.
                 if let Some(snapshot) = current
-                    && !Self::is_wrong_at(&self.data.set, &snapshot, now)
+                    && !self.is_wrong_at(&snapshot, now)
                 {
                     return Ok(snapshot);
                 }
@@ -683,6 +958,9 @@ impl TransitState {
         earliest: i64,
         latest: i64,
     ) -> Result<Arc<TransitSnapshot>, StateError> {
+        if self.served.is_some() {
+            return self.pin_served_departure(now, earliest, None);
+        }
         let needed = required_dates(&self.data.set, earliest, latest)?;
         match self.pin(now) {
             Ok(current) if current.window.covers(&needed) => return Ok(current),
@@ -691,6 +969,62 @@ impl TransitState {
             Err(error) => return Err(error),
         }
         self.pin_on_demand(now, needed)
+    }
+
+    /// [`Self::pin_for_departure`], for a request departing from somewhere in particular.
+    ///
+    /// When windows are served, the departure's service date in the files `from` names must be
+    /// in the window, or it's refused; in [`Self::pin_for_departure`], every file's must.
+    /// Otherwise this is [`Self::pin_for_departure`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::pin_for_departure`], and [`StateError::OutOfWindow`].
+    pub fn pin_departing(
+        &self,
+        now: i64,
+        earliest: i64,
+        latest: i64,
+        from: Departing<'_>,
+    ) -> Result<Arc<TransitSnapshot>, StateError> {
+        let Some(served) = &self.served else {
+            return self.pin_for_departure(now, earliest, latest);
+        };
+        let parts: Vec<usize> = match from {
+            Departing::Near(place) => served
+                .bounds
+                .iter()
+                .enumerate()
+                .filter(|(_, bounds)| bounds.is_some_and(|b| near(b, place)))
+                .map(|(part, _)| part)
+                .collect(),
+            Departing::InFeed(feed) => self
+                .data
+                .set
+                .part_of_feed(feed)
+                .map(|part| part.index())
+                .into_iter()
+                .collect(),
+        };
+        self.pin_served_departure(now, earliest, Some(&parts))
+    }
+
+    /// The served window's snapshot, if the departure's service date in `parts` (every file
+    /// with `None`) is in it.
+    fn pin_served_departure(
+        &self,
+        now: i64,
+        earliest: i64,
+        parts: Option<&[usize]>,
+    ) -> Result<Arc<TransitSnapshot>, StateError> {
+        if !any_service_at(&self.data.set, earliest) {
+            return Err(StateError::DateNotCovered(earliest));
+        }
+        let snapshot = self.pin(now)?;
+        if let Some(date) = outside_dates(&self.data.set, &snapshot.window.dates, earliest, parts) {
+            return Err(out_of_window(date));
+        }
+        Ok(snapshot)
     }
 
     /// The snapshot for a query about the trips of one service date.
@@ -707,6 +1041,13 @@ impl TransitState {
         now: i64,
         date: ServiceDate,
     ) -> Result<Arc<TransitSnapshot>, StateError> {
+        if self.served.is_some() {
+            let snapshot = self.pin(now)?;
+            if !snapshot.window.covers(&[date]) {
+                return Err(out_of_window(date));
+            }
+            return Ok(snapshot);
+        }
         match self.pin(now) {
             Ok(current) if current.window.covers(&[date]) => return Ok(current),
             Ok(_) | Err(StateError::DateNotCovered(_)) => {}
@@ -765,13 +1106,21 @@ impl TransitState {
 
     fn is_out_of_date(&self, snapshot: &TransitSnapshot, now: i64) -> bool {
         snapshot.feed_generation != self.feed_generation.load(Ordering::Acquire)
-            || Self::is_wrong_at(&self.data.set, snapshot, now)
+            || self.is_wrong_at(snapshot, now)
     }
 
     /// Whether a snapshot is wrong at `now`, rather than only behind the newest feed bytes.
-    fn is_wrong_at(set: &TimetableSet, snapshot: &TransitSnapshot, now: i64) -> bool {
-        snapshot.center.as_deref() != Some(dates_around(set, now).as_slice())
-            || Self::stale_flipped(snapshot, now)
+    ///
+    /// A served window is wrong once another is in service; otherwise a window is wrong once
+    /// the dates around `now` differ from those it was built for.
+    fn is_wrong_at(&self, snapshot: &TransitSnapshot, now: i64) -> bool {
+        let window_wrong = match &self.served {
+            Some(served) => !Arc::ptr_eq(&snapshot.window, &served.current().window),
+            None => {
+                snapshot.center.as_deref() != Some(dates_around(&self.data.set, now).as_slice())
+            }
+        };
+        window_wrong || Self::stale_flipped(snapshot, now)
     }
 
     /// Whether any feed's staleness differs at `now` from what the snapshot applied.
@@ -784,13 +1133,17 @@ impl TransitState {
     }
 
     fn rebuild(&self, writer: &mut Writer, now: i64) -> Result<Arc<TransitSnapshot>, StateError> {
-        let center = dates_around(&self.data.set, now);
-        if center.is_empty() {
-            return Err(StateError::DateNotCovered(now));
-        }
-        let window = self.window(writer, center.clone())?;
+        let (window, center) = if let Some(served) = &self.served {
+            (served.current().window, None)
+        } else {
+            let center = dates_around(&self.data.set, now);
+            if center.is_empty() {
+                return Err(StateError::DateNotCovered(now));
+            }
+            (self.window(writer, center.clone())?, Some(center))
+        };
         let generation = self.feed_generation.load(Ordering::Acquire);
-        let built = Arc::new(self.build_snapshot(writer, window, Some(center), generation, now)?);
+        let built = Arc::new(self.build_snapshot(writer, window, center, generation, now)?);
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&built));
         Ok(built)
     }
@@ -847,6 +1200,59 @@ impl TransitState {
             feed_generation,
         })
     }
+}
+
+/// The served window for the moment `at`: yesterday, today, and tomorrow in each file.
+fn build_served(
+    set: &TimetableSet,
+    cache: &WindowCache,
+    at: i64,
+) -> Result<ServedWindow, StateError> {
+    let dates = dates_around(set, at);
+    if dates.is_empty() {
+        return Err(StateError::DateNotCovered(at));
+    }
+    let window = Arc::new(WindowData::materialize_in(set, dates, cache)?);
+    Ok(ServedWindow {
+        covers_until: coverage_end(set, &window.dates, at),
+        window,
+    })
+}
+
+/// The refusal of a departure on `date`.
+fn out_of_window(date: ServiceDate) -> StateError {
+    StateError::OutOfWindow(
+        civil_date_of(date).map_or_else(|_| date.to_string(), |d| d.to_string()),
+    )
+}
+
+/// Each file's stops' `[south, west, north, east]`, or `None` if none has a place.
+fn part_bounds(set: &TimetableSet) -> Vec<Option<[f64; 4]>> {
+    set.parts()
+        .map(|part| {
+            let compiled = part.compiled();
+            let count = u32::try_from(compiled.stop_count()).unwrap_or(u32::MAX);
+            (0..count)
+                .filter_map(|raw| compiled.stop(StopId::new(raw))?.coordinate)
+                .fold(None, |bounds: Option<[f64; 4]>, at| {
+                    let [south, west, north, east] =
+                        bounds.unwrap_or([at.lat, at.lon, at.lat, at.lon]);
+                    Some([
+                        south.min(at.lat),
+                        west.min(at.lon),
+                        north.max(at.lat),
+                        east.max(at.lon),
+                    ])
+                })
+        })
+        .collect()
+}
+
+/// Whether `place` is within [`NEAR_PADDING_DEGREES`] of `bounds`.
+fn near([south, west, north, east]: [f64; 4], place: LatLon) -> bool {
+    let pad = NEAR_PADDING_DEGREES;
+    (south - pad..=north + pad).contains(&place.lat)
+        && (west - pad..=east + pad).contains(&place.lon)
 }
 
 /// Every static stop's coordinates as `(lon, lat)`, by the set's stop number.

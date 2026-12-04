@@ -265,6 +265,8 @@ pub struct TransitBuild {
     pub has_wheelchair: bool,
     /// The manifest's street build, checked when opening a planner.
     pub valhalla_build_id: u32,
+    /// The manifest's ID, which names window files in a planner's cache directory.
+    pub manifest_id: u64,
     /// What was found on disk.
     pub report: BuildLoadReport,
 }
@@ -459,6 +461,7 @@ impl TransitBuild {
             wheelchair_snaps,
             has_wheelchair: manifest.wheelchair_bound_seconds.is_some(),
             valhalla_build_id: manifest.valhalla_build_id,
+            manifest_id,
             report,
         })
     }

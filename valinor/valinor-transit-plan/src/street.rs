@@ -12,7 +12,7 @@
 
 use core::fmt;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use illuvatar::Odin;
@@ -62,8 +62,9 @@ use crate::response::{
     StopDeparturesResponse, VehicleUpdate, WalkManeuver, WalkPath, lower,
 };
 use crate::ride::{RideRequest, ride};
-use crate::state::{StateConfig, StopSnapper, TransitSnapshot, TransitState};
+use crate::state::{Departing, StateConfig, StopSnapper, TransitSnapshot, TransitState};
 use crate::stop_departures::{StopDeparturesRequest, stop_departures};
+use crate::window_cache::{SystemClock, WindowCache};
 
 /// The farthest an origin or destination may be from a usable street, in meters.
 const LOCATION_SEARCH_CUTOFF_M: u32 = 500;
@@ -130,7 +131,7 @@ impl Default for ServiceLimits {
 }
 
 /// Choices for a [`StreetPlanner`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct StreetConfig {
     /// Passed through to the state owner.
     pub state: StateConfig,
@@ -150,6 +151,14 @@ pub struct StreetConfig {
     pub max_cycling_transfer_seconds: u32,
     /// The longest transfer between two stops in a wheelchair, in seconds.
     pub max_wheelchair_transfer_seconds: u32,
+    /// A writable directory on local disk for service window files; see
+    /// [`TransitState::serve_windows`]. A server needs one: with it, the window is built when
+    /// the planner opens, rebuilt in the background before each service day ends, and never
+    /// built in a query, and departures outside it are refused.
+    ///
+    /// Without one (a phone), a window is built on the heap when a query first needs it,
+    /// for whatever date it departs on.
+    pub window_cache: Option<PathBuf>,
 }
 
 impl Default for StreetConfig {
@@ -162,6 +171,7 @@ impl Default for StreetConfig {
             max_walking_transfer_seconds: DEFAULT_TRANSFER_SECONDS,
             max_cycling_transfer_seconds: DEFAULT_TRANSFER_SECONDS,
             max_wheelchair_transfer_seconds: DEFAULT_TRANSFER_SECONDS,
+            window_cache: None,
         }
     }
 }
@@ -1080,6 +1090,9 @@ pub enum OpenPlannerError {
     /// The build can't be loaded or isn't consistent.
     #[error(transparent)]
     Build(#[from] BuildLoadError),
+    /// The thread that builds service windows couldn't be started.
+    #[error("start the thread that builds transit windows: {0}")]
+    WindowThread(std::io::Error),
 }
 
 /// The error of [`StreetPlanner::plan`].
@@ -1126,6 +1139,7 @@ impl StreetPlanner {
             ));
         }
         let has_wheelchair = build.has_wheelchair;
+        let manifest_id = build.manifest_id;
         let transfers = BaseTransfers::Loaded {
             walking: Arc::new(build.walking),
             cycling: Arc::new(build.cycling),
@@ -1134,7 +1148,14 @@ impl StreetPlanner {
             cycling_snaps: Arc::new(build.cycling_snaps),
             wheelchair_snaps: Arc::new(build.wheelchair_snaps),
         };
-        Self::open_tiles(build.set, tiles, transfers, config, has_wheelchair)
+        Self::open_tiles(
+            build.set,
+            tiles,
+            transfers,
+            config,
+            has_wheelchair,
+            manifest_id,
+        )
     }
 
     /// Opens a compiled timetable over tile sets, building its walks in memory.
@@ -1156,7 +1177,7 @@ impl StreetPlanner {
             cycling_seconds: config.max_cycling_transfer_seconds,
             wheelchair_seconds: config.max_wheelchair_transfer_seconds,
         };
-        Self::open_tiles(set, tiles, transfers, config, true)
+        Self::open_tiles(set, tiles, transfers, config, true, 0)
     }
 
     fn open_tiles(
@@ -1165,13 +1186,22 @@ impl StreetPlanner {
         transfers: BaseTransfers,
         config: StreetConfig,
         has_wheelchair: bool,
+        manifest_id: u64,
     ) -> Result<Self, OpenPlannerError> {
         let snapper = TileSnapper {
             tiles: Arc::clone(&tiles),
             config: config.snap,
             transfers,
         };
-        let state = TransitState::with_snapper(set, config.state, Box::new(snapper))?;
+        let mut state = TransitState::with_snapper(set, config.state, Box::new(snapper))?;
+        if let Some(directory) = config.window_cache {
+            let cache = WindowCache::open(&directory, manifest_id, state.timetables())?;
+            state.serve_windows(cache, Arc::new(SystemClock))?;
+        }
+        let state = Arc::new(state);
+        state
+            .spawn_window_thread()
+            .map_err(OpenPlannerError::WindowThread)?;
         let cell = Cell::new(tiles, |tiles| WorkerPool {
             tiles,
             idle: Mutex::new(Vec::new()),
@@ -1182,7 +1212,7 @@ impl StreetPlanner {
         });
         Ok(Self {
             cell,
-            state: Arc::new(state),
+            state,
             limits: config.limits,
             has_wheelchair,
         })
@@ -1232,9 +1262,12 @@ impl StreetPlanner {
             ));
         }
         require_mode_built(request.mode, self.has_wheelchair)?;
-        let snapshot = self
-            .state
-            .pin_for_departure(request.now, request.departure, latest_unix)?;
+        let snapshot = self.state.pin_departing(
+            request.now,
+            request.departure,
+            latest_unix,
+            Departing::Near(request.origin),
+        )?;
         let now = Timestamp::from_second(request.now)
             .map_err(|_| PlanError::InvalidRequest("now is out of range"))?;
         self.cell.with_dependent(|_, pool| {
@@ -1476,9 +1509,12 @@ impl StreetPlanner {
             ));
         }
         require_mode_built(request.mode, self.has_wheelchair)?;
-        let snapshot = self
-            .state
-            .pin_for_departure(request.now, request.time, latest)?;
+        let snapshot = self.state.pin_departing(
+            request.now,
+            request.time,
+            latest,
+            Departing::Near(request.location),
+        )?;
         let now = Timestamp::from_second(request.now)
             .map_err(|_| PlanError::InvalidRequest("now is out of range"))?;
         self.cell.with_dependent(|_, pool| {

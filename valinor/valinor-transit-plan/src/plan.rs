@@ -12,7 +12,7 @@ use crate::error::PlanError;
 use crate::response::{
     JourneyStart, NoJourneysReason, PlanResponse, WalkPath, build_response, empty_response,
 };
-use crate::state::{TransitSnapshot, TransitState};
+use crate::state::{Departing, TransitSnapshot, TransitState};
 
 /// The longest departure window a query may ask for.
 ///
@@ -440,7 +440,12 @@ where
     A: AccessEgressSearch<Walk = T::Walk>,
 {
     let latest_unix = validated_latest(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.departure, latest_unix)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.departure,
+        latest_unix,
+        Departing::Near(request.origin),
+    )?;
     plan_pinned(&snapshot, router, access_egress, request, interrupt)
 }
 

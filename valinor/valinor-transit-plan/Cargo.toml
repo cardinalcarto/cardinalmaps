@@ -23,6 +23,8 @@ serde_with = { workspace = true }
 # Unique, exclusively created temporary files for publishing prepared tables.
 tempfile = { workspace = true }
 thiserror = { workspace = true }
+# Logs the background building of service windows.
+tracing = { workspace = true }
 valhalla-graphtile = { workspace = true }
 valhalla-proto = { workspace = true }
 valhalla-response = { workspace = true }

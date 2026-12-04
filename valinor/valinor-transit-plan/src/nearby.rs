@@ -33,7 +33,7 @@ use crate::response::{
     NearbyResponse, RouteDetailResponse, RouteLookupError, build_nearby, build_route_detail,
     empty_nearby,
 };
-use crate::state::{TransitSnapshot, TransitState};
+use crate::state::{Departing, TransitSnapshot, TransitState};
 
 /// How long a walk to a stop may be by default, in seconds.
 ///
@@ -215,7 +215,12 @@ where
     A: AccessEgressSearch,
 {
     let latest = validated_nearby(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.time, latest)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.time,
+        latest,
+        Departing::Near(request.location),
+    )?;
     nearby_pinned(&snapshot, access, request, interrupt)
 }
 
@@ -277,7 +282,12 @@ where
     A: Error + 'static,
 {
     let latest = validated_route(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.time, latest)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.time,
+        latest,
+        Departing::InFeed(&request.feed),
+    )?;
     route_detail_pinned(&snapshot, request, interrupt)
 }
 
