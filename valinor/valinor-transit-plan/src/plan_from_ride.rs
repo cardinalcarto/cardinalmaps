@@ -159,6 +159,7 @@ where
     // No direct route is searched: the rider is on a vehicle, not at a place to set off from.
     let direct = DirectSearch::NotSearched;
     if egress.is_empty() {
+        access_egress.recycle_table(egress);
         return Ok(empty_response(
             snapshot,
             &plan,
@@ -181,6 +182,8 @@ where
             SearchError::Interrupted => PlanError::Interrupted,
             other => PlanError::Search(other),
         })?;
+
+    access_egress.recycle_table(egress);
 
     access_egress.enter_stage(PlanStage::Assemble);
     build_response(

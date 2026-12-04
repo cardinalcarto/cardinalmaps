@@ -6,7 +6,7 @@ use crate::raptor::labels::Labels;
 use crate::raptor::router::OnBoard;
 use crate::raptor::scan::scan_lane;
 use crate::snapshot::Snapshot;
-use crate::stop_table::{RouteFilter, StopTable};
+use crate::stop_table::{Costs, RouteFilter, StopTable};
 use crate::timetable::{INFINITY, RouteOccurrence};
 use crate::transfer::{
     Clock, TransferArrival, TransferOutcome, TransferRequest, TransferSearch, TransferSeed,
@@ -212,7 +212,7 @@ fn seed_on_board<P: Copy>(
     snapshot: &Snapshot,
     ride: OnBoard,
     filter: RouteFilter,
-    target_costs: &[i32],
+    target_costs: Costs<'_>,
     labels: &mut Labels<P>,
 ) {
     let Some(lane) = snapshot.lane(ride.lane) else {
@@ -248,7 +248,7 @@ fn seed_on_board<P: Copy>(
             ride.lane,
             ride.row + 1,
             (ride.board_position, position),
-            target_costs.get(stop).copied().unwrap_or(INFINITY),
+            target_costs.at_or_infinity(stop),
         );
     }
 }

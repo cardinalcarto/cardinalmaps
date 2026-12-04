@@ -23,6 +23,7 @@ mod snapshot;
 mod stop_table;
 mod timetable;
 mod transfer;
+pub mod zeroed;
 
 #[cfg(test)]
 mod label_memory_tests;

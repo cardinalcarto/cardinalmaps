@@ -453,6 +453,48 @@ fn a_timetable_built_in_memory_refuses_a_window_cache() {
 }
 
 #[test]
+fn a_worker_fills_the_same_access_and_egress_tables_query_after_query() {
+    let planner = planner_keeping(usize::MAX);
+    let walking = request(TravelMode::Walking);
+    let want = plan(&planner, &walking);
+    let idle = planner.idle_workers();
+    let (count, bytes) = idle[0].spare_tables[0];
+    assert_eq!(count, 2, "the plan gave its access and egress tables back");
+    assert!(
+        bytes > 0,
+        "and they hold the pages of the stops they reached"
+    );
+    // What the worker keeps counts the tables it keeps.
+    let held = idle[0].retained_bytes;
+    assert!(held > bytes);
+
+    // Planned again on those tables, and from the other end, which writes other stops.
+    let mut back = walking;
+    std::mem::swap(&mut back.origin, &mut back.destination);
+    let fresh_back = plan(&planner_keeping(usize::MAX), &back);
+    assert_eq!(
+        plan(&planner, &back),
+        fresh_back,
+        "no stop of the last query left over"
+    );
+    assert_eq!(plan(&planner, &walking), want);
+    let idle = planner.idle_workers();
+    assert_eq!(idle[0].spare_tables[0].0, 2, "reused, not added to");
+    assert_eq!(idle[0].spare_tables[1..], [(0, 0), (0, 0)]);
+
+    // Over its limit, the worker releases its storage: the tables give their pages back,
+    // and plans on them are the same.
+    let tight = planner_keeping(held - 1);
+    assert_eq!(plan(&tight, &walking), want);
+    let idle = tight.idle_workers();
+    assert_eq!(idle.len(), 1, "kept, released");
+    let (count, released) = idle[0].spare_tables[0];
+    assert_eq!(count, 2);
+    assert!(released < bytes, "released to {released} bytes of {bytes}");
+    assert_eq!(plan(&tight, &walking), want);
+}
+
+#[test]
 fn every_worker_shares_the_planners_stop_bindings() {
     let planner = planner();
     let request = request(TravelMode::Walking);

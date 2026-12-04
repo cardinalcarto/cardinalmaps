@@ -38,6 +38,7 @@ use valinor_sif::{
     Cost, Costing, CostingError, EdgeAccess, EdgeLabel, InternalTurn, Label, LabelState,
     TimeContext, TravelMode,
 };
+use valinor_transit::zeroed::{Zeroable, ZeroedArray};
 use valinor_transit::{Seconds, StopId, StopTable};
 
 use crate::attachments::{SIDE_ALONG, SIDE_OPPOSING, StopAttachments};
@@ -294,6 +295,7 @@ fn trim<T>(buffer: &mut Vec<T>, used: usize, floor: usize) {
     }
 }
 
+/// A stop's best entry in a search: current only while `stamp` is the search's epoch.
 #[derive(Clone, Copy, Debug)]
 struct StopBest {
     stamp: u32,
@@ -302,6 +304,9 @@ struct StopBest {
     label: u32,
     percent: f32,
 }
+
+// SAFETY: integers and floats; all zeros is a stale entry, since epochs are never zero.
+unsafe impl Zeroable for StopBest {}
 
 /// A queue key: the sort cost, ordered as `f32::total_cmp` orders it.
 ///
@@ -430,9 +435,10 @@ pub struct StopTables<P: GraphTileProvider, C: Costing> {
     max_cost: f32,
     /// Replaces [`cost_factor`], for measuring it.
     cost_factor_override: Option<f32>,
-    stop_best: Vec<StopBest>,
-    /// `(epoch, number of the stop's two directed edges settled so far)`.
-    stop_visits: Vec<(u32, u8)>,
+    /// By stop; zeroed, so it holds only the pages of the stops searches reach.
+    stop_best: ZeroedArray<StopBest>,
+    /// By stop: `(epoch, the stop's two directed edges settled so far)`; zeroed like `stop_best`.
+    stop_visits: ZeroedArray<(u32, u8)>,
     /// How many stops still have a directed edge left to settle in this search.
     stops_pending: usize,
     terminate_when_stops_settled: bool,
@@ -455,8 +461,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             limit: 0.0,
             max_cost: 0.0,
             cost_factor_override: None,
-            stop_best: Vec::new(),
-            stop_visits: Vec::new(),
+            stop_best: ZeroedArray::new(),
+            stop_visits: ZeroedArray::new(),
             stops_pending: 0,
             terminate_when_stops_settled: true,
             touched_stops: Vec::new(),
@@ -491,7 +497,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// # Performance
     ///
-    /// Sizes this worker's per-stop arrays for all the stops, and nothing else.
+    /// Sizes this worker's per-stop arrays for all the stops, which maps their address range
+    /// and writes nothing: they hold memory only for the stops searches reach.
     ///
     /// Forgets any new stops bound with [`Self::bind_new_stops`] if these are other attachments.
     pub fn bind_shared(&mut self, attachments: Arc<StopAttachments>) {
@@ -502,8 +509,9 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         {
             return;
         }
-        self.stop_best.clear();
-        self.stop_visits.clear();
+        // Entries of other stops: give them back, though their stamps are stale anyway.
+        self.stop_best.release();
+        self.stop_visits.release();
         self.new_stops = None;
         self.attachments = Some(attachments);
         self.size_stop_arrays();
@@ -538,20 +546,14 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             .map(|a| a.snaps())
     }
 
-    /// Sizes the per-stop arrays for every bound stop, keeping what is there.
+    /// Sizes the per-stop arrays for every bound stop.
+    ///
+    /// Their entries are all stale after this, read as zeros or not: the next search starts a
+    /// new epoch.
     fn size_stop_arrays(&mut self) {
         let stops = self.snaps().map_or(0, |snaps| snaps.stop_count());
-        self.stop_best.resize(
-            stops,
-            StopBest {
-                stamp: 0,
-                key: f32::INFINITY,
-                secs: 0.0,
-                label: NONE,
-                percent: 0.0,
-            },
-        );
-        self.stop_visits.resize(stops, (0, 0));
+        self.stop_best.resize(stops);
+        self.stop_visits.resize(stops);
     }
 
     /// Forgets the bound stops, so that the next [`Self::bind`] attaches them again
@@ -568,14 +570,16 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     }
 
     /// Gives back the storage of the last search: its labels, queue, edge states,
-    /// and the list of stops it reached.
+    /// the list of stops it reached, and the pages of the per-stop arrays it wrote.
     ///
-    /// Keeps what doesn't depend on a search: the bound stops (their attachments and per-stop
-    /// arrays) and the graph's dense numbering. The next search allocates again what it needs,
-    /// rather than reusing the room the last one left, and finds the same walks.
-    /// The last search's legs and reached stops can't be read after this.
+    /// Keeps what doesn't depend on a search: the bound stops (their attachments, and the
+    /// per-stop arrays' address ranges) and the graph's dense numbering. The next search
+    /// allocates again what it needs, rather than reusing the room the last one left, and
+    /// finds the same walks. The last search's legs and reached stops can't be read after this.
     pub fn release_search(&mut self) {
         self.advance_epoch();
+        self.stop_best.release();
+        self.stop_visits.release();
         self.labels = Vec::new();
         self.queue = BinaryHeap::new();
         self.touched_stops = Vec::new();
@@ -596,8 +600,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     fn advance_epoch(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
-            self.stop_best.iter_mut().for_each(|s| s.stamp = 0);
-            self.stop_visits.fill((0, 0));
+            // Stamps from 2^32 searches ago would look current: zero them all,
+            // by giving the pages back rather than writing every entry.
+            self.stop_best.release();
+            self.stop_visits.release();
             self.epoch = 1;
         }
     }
@@ -616,8 +622,9 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// # Performance
     ///
     /// Runs once per query per direction; reuses its storage between queries.
-    /// Allocates a table of `stop_count` entries; a caller only reading the few stops a search
-    /// reached should use [`Self::search`] and [`Self::reached_stops`] instead.
+    /// Makes a new table, which maps an address range for `stop_count` stops but holds memory
+    /// only for the stops it reaches; [`Self::compute_into`] fills a table kept from an
+    /// earlier query instead.
     ///
     /// # Errors
     ///
@@ -627,10 +634,34 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         stop_count: usize,
         request: &TableRequest<'_>,
     ) -> Result<Option<StopTable>, WalkError> {
-        if !self.search(request)? {
-            return Ok(None);
-        }
         let mut table = StopTable::new(stop_count);
+        Ok(self
+            .compute_into(&mut table, stop_count, request)?
+            .then_some(table))
+    }
+
+    /// Computes a table as [`Self::compute`] does, into `table`, which is first
+    /// [reset](StopTable::reset) to `stop_count` stops.
+    ///
+    /// Returns `Ok(false)` if `request.interrupt` asks to stop, leaving `table` empty.
+    ///
+    /// # Performance
+    ///
+    /// Writes only the stops this search reaches and those the table's last query reached.
+    ///
+    /// # Errors
+    ///
+    /// Fails on unreadable tiles or a costing error, leaving `table` empty.
+    pub fn compute_into(
+        &mut self,
+        table: &mut StopTable,
+        stop_count: usize,
+        request: &TableRequest<'_>,
+    ) -> Result<bool, WalkError> {
+        table.reset(stop_count);
+        if !self.search(request)? {
+            return Ok(false);
+        }
         let mut reached = 0;
         for (stop, secs) in self.reached_stops() {
             if table.set(stop, secs).is_ok() {
@@ -638,7 +669,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             }
         }
         self.stats.stops_reached += reached;
-        Ok(Some(table))
+        Ok(true)
     }
 
     /// Runs one search, reporting what it reached only through [`Self::reached_stops`].
@@ -1248,10 +1279,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// always no cheaper than the first time, so an edge counts once however often it settles.
     /// Once both have settled, the entry is final, and when every stop's is, the search can stop.
     fn visit_stop(&mut self, stop: u32, side: u8) {
-        let Some(visits) = self.stop_visits.get_mut(stop as usize) else {
+        if stop as usize >= self.stop_visits.len() {
             return;
-        };
-        if note_visit(visits, self.epoch, side) {
+        }
+        if note_visit(self.stop_visits.get_mut(stop as usize), self.epoch, side) {
             self.stops_pending = self.stops_pending.saturating_sub(1);
         }
     }
@@ -1388,14 +1419,14 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                 continue;
             }
             // A stop past the bound ones is only in a corrupt file: unreachable.
-            let Some(best) = self.stop_best.get_mut(entry.stop as usize) else {
+            let Some(&best) = self.stop_best.get(entry.stop as usize) else {
                 continue;
             };
             if best.stamp != self.epoch || cost.cost < best.key {
                 if best.stamp != self.epoch {
                     self.touched_stops.push(entry.stop);
                 }
-                *best = StopBest {
+                *self.stop_best.get_mut(entry.stop as usize) = StopBest {
                     stamp: self.epoch,
                     key: cost.cost,
                     secs: cost.secs,
@@ -1468,14 +1499,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                     .map(|a| a.bytes())
                     .sum(),
             ),
-            (
-                "stop_best",
-                self.stop_best.capacity() * size_of::<StopBest>(),
-            ),
-            (
-                "stop_visits",
-                self.stop_visits.capacity() * size_of::<(u32, u8)>(),
-            ),
+            ("stop_best", self.stop_best.resident_bytes()),
+            ("stop_visits", self.stop_visits.resident_bytes()),
             (
                 "queue",
                 self.queue.capacity() * size_of::<Reverse<(Key, u32)>>(),
@@ -1545,6 +1570,19 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             end_percent,
             secs: best.secs,
         })
+    }
+}
+
+#[cfg(test)]
+impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
+    /// Makes the next search's epoch wrap to zero.
+    pub(crate) fn wind_epoch_to_wrap(&mut self) {
+        self.epoch = u32::MAX;
+    }
+
+    /// Bytes the per-stop arrays hold.
+    pub(crate) fn stop_array_bytes(&self) -> usize {
+        self.stop_best.resident_bytes() + self.stop_visits.resident_bytes()
     }
 }
 

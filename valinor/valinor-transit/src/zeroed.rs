@@ -4,6 +4,11 @@
 //! These arrays are anonymous memory maps: the kernel backs a page only once it is written,
 //! and an unwritten page reads as zeros. Each array counts the pages it has written, so what
 //! the labels report holding is what they hold, not what they span.
+//!
+//! The RAPTOR labels use them, as do the per-stop arrays of the street searches in
+//! `valinor-walk` and the [`crate::StopTable`]s they fill: anything per stop that a search
+//! keeps per worker. A zero must be a stale entry: typically a stamp no search has, as the
+//! labels' versions never are zero. See "Serving the planet" in `docs/transit.md`.
 
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -39,10 +44,14 @@ fn page_size() -> usize {
 ///
 /// Zeroed memory must be a valid value of the type: its fields are integers, newtypes of
 /// integers, `MaybeUninit`, or enums with a `repr` whose zero discriminant is a variant.
-pub(super) unsafe trait Zeroable: Copy {}
+pub unsafe trait Zeroable: Copy {}
 
 // SAFETY: integers.
+unsafe impl Zeroable for u8 {}
+// SAFETY: integers.
 unsafe impl Zeroable for u32 {}
+// SAFETY: integers.
+unsafe impl Zeroable for i32 {}
 // SAFETY: integers.
 unsafe impl Zeroable for u64 {}
 // SAFETY: a pair of values that are valid as zeros is valid as zeros.
@@ -51,7 +60,7 @@ unsafe impl<A: Zeroable, B: Zeroable> Zeroable for (A, B) {}
 /// A fixed-length array of `T`, all zeros until written, that knows how much it has written.
 ///
 /// Growing it maps a new, zeroed array: earlier contents aren't kept.
-pub(super) struct ZeroedArray<T> {
+pub struct ZeroedArray<T> {
     /// The first cell, in `map`; dangling while there is no map.
     cells: NonNull<T>,
     len: usize,
@@ -74,7 +83,7 @@ unsafe impl<T: Sync> Sync for ZeroedArray<T> {}
 
 impl<T> ZeroedArray<T> {
     /// An empty array, which holds no memory.
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             cells: NonNull::dangling(),
             len: 0,
@@ -88,7 +97,7 @@ impl<T> ZeroedArray<T> {
     }
 
     /// Bytes of memory the array holds: the pages written since it was mapped or released.
-    pub(super) fn resident_bytes(&self) -> usize {
+    pub fn resident_bytes(&self) -> usize {
         (self.written_pages << self.page_shift) + self.written.capacity() * size_of::<u64>()
     }
 }
@@ -102,13 +111,13 @@ impl<T: Zeroable> ZeroedArray<T> {
     /// # Panics
     ///
     /// If the system refuses the memory map (address space, not memory: nothing is written).
-    pub(super) fn resize(&mut self, len: usize) {
+    pub fn resize(&mut self, len: usize) {
         if len > self.capacity {
             let bytes = len
                 .checked_mul(size_of::<T>())
-                .unwrap_or_else(|| panic!("{len} label cells overflow the address space"));
+                .unwrap_or_else(|| panic!("{len} zeroed cells overflow the address space"));
             let map = MmapMut::map_anon(bytes)
-                .unwrap_or_else(|error| panic!("mapping {bytes} bytes of labels: {error}"));
+                .unwrap_or_else(|error| panic!("mapping {bytes} bytes of zeroed cells: {error}"));
             // Pages are counted one by one, so they must stay that size.
             #[cfg(target_os = "linux")]
             {
@@ -132,7 +141,7 @@ impl<T: Zeroable> ZeroedArray<T> {
     ///
     /// If `index` is out of bounds.
     #[inline]
-    pub(super) fn get_mut(&mut self, index: usize) -> &mut T {
+    pub fn get_mut(&mut self, index: usize) -> &mut T {
         assert!(index < self.len, "cell {index} of {}", self.len);
         let start = index * size_of::<T>();
         self.mark(start >> self.page_shift);
@@ -160,7 +169,7 @@ impl<T: Zeroable> ZeroedArray<T> {
     /// # Panics
     ///
     /// If the system refuses the advice, which it does only for a bad range.
-    pub(super) fn release(&mut self) {
+    pub fn release(&mut self) {
         if self.written_pages == 0 {
             return;
         }
@@ -169,7 +178,7 @@ impl<T: Zeroable> ZeroedArray<T> {
             // SAFETY: `&mut self` means no reference into the map is alive. `MADV_DONTNEED` on a
             // private anonymous map makes its pages read as zeros, a valid `T` (`Zeroable`).
             unsafe { map.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }
-                .unwrap_or_else(|error| panic!("releasing labels: {error}"));
+                .unwrap_or_else(|error| panic!("releasing zeroed cells: {error}"));
         }
         #[cfg(not(unix))]
         {
@@ -180,6 +189,12 @@ impl<T: Zeroable> ZeroedArray<T> {
         }
         self.written.fill(0);
         self.written_pages = 0;
+    }
+}
+
+impl<T> Default for ZeroedArray<T> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

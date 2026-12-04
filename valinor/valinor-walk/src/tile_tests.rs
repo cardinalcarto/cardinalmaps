@@ -865,6 +865,117 @@ fn releasing_a_search_gives_back_its_storage_and_changes_no_answer() {
     assert_eq!(legs(&tables), egress_legs);
 }
 
+#[test]
+fn a_table_search_over_many_stops_holds_only_the_stops_it_reaches() {
+    let (mut narrow, snaps, points) = tables_fixture();
+    let stops = snaps.stop_count();
+    // The same stops, then a million more that aren't on the streets: a planet's worth of stop
+    // numbers, of which a search reaches only the first few hundred.
+    let total = 1_000_000;
+    let mut many = StopSnaps::new(snaps.build_id(), total);
+    for (i, &point) in points.iter().enumerate() {
+        many.insert(
+            StopId::new(i as u32),
+            crate::snap::SnappedStop {
+                result: Ok(point),
+                quality: crate::snap::SnapQuality::Connected,
+                build_id: Some(snaps.build_id()),
+            },
+        )
+        .expect("insert");
+    }
+    let mut wide = StopTables::new(andorra(), pedestrian());
+    wide.bind(Arc::new(many)).expect("bind");
+    let unwritten = wide.stop_array_bytes();
+    assert!(unwritten < 4096, "only the page bitmaps: {unwritten}");
+
+    let table = access_table_for(&mut wide, AccessSide::Access, points[0], total);
+    let want = access_table_for(&mut narrow, AccessSide::Access, points[0], stops);
+    assert_eq!(table.stop_count(), total);
+    assert_eq!(
+        table.reachable().collect::<Vec<_>>(),
+        want.reachable().collect::<Vec<_>>()
+    );
+    assert!(table.reachable().count() > 50);
+    // 300 stops' entries span a few pages, where filled arrays would be 28 MB.
+    let held = wide.stop_array_bytes();
+    assert!(
+        held <= unwritten + 6 * 4096,
+        "{held} bytes of per-stop arrays"
+    );
+    assert!(
+        table.resident_bytes() < 64 * 1024,
+        "{}",
+        table.resident_bytes()
+    );
+    // Reused for the next query, the table writes only the stops either query reached.
+    let mut reused = table;
+    wide.compute_into(
+        &mut reused,
+        total,
+        &TableRequest {
+            side: AccessSide::Egress,
+            seeds: &[TableSeed {
+                edge: points[0].edge,
+                percent_along: points[0].percent_along,
+                initial: 0.0,
+            }],
+            max_seconds: 3600,
+            interrupt: &|| false,
+        },
+    )
+    .expect("table");
+    let egress = access_table_for(&mut narrow, AccessSide::Egress, points[0], stops);
+    assert_eq!(
+        reused.reachable().collect::<Vec<_>>(),
+        egress.reachable().collect::<Vec<_>>()
+    );
+    assert!(reused.resident_bytes() < 64 * 1024);
+}
+
+#[test]
+fn releasing_a_search_gives_back_the_pages_of_its_stop_arrays() {
+    let (mut tables, snaps, points) = tables_fixture();
+    let stops = snaps.stop_count();
+    let unwritten = tables.stop_array_bytes();
+    let first = access_table_for(&mut tables, AccessSide::Access, points[0], stops);
+    assert!(tables.stop_array_bytes() > unwritten);
+    tables.release_search();
+    assert_eq!(tables.stop_array_bytes(), unwritten);
+    let again = access_table_for(&mut tables, AccessSide::Access, points[0], stops);
+    assert_eq!(
+        again.reachable().collect::<Vec<_>>(),
+        first.reachable().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn table_search_stamps_wrap_without_reading_old_entries() {
+    let stops_of = |table: &valinor_transit::StopTable| table.reachable().collect::<Vec<_>>();
+    let (mut tables, snaps, points) = tables_fixture();
+    let stops = snaps.stop_count();
+    let legs = |tables: &StopTables<_, _>| -> Vec<_> {
+        (0..stops)
+            .map(|i| tables.leg(StopId::new(i as u32)))
+            .collect()
+    };
+    // The first search writes its entries with the first epoch, which the wrap comes back to.
+    let access = access_table_for(&mut tables, AccessSide::Access, points[0], stops);
+    let access_legs = legs(&tables);
+    tables.wind_epoch_to_wrap();
+    let egress = access_table_for(&mut tables, AccessSide::Egress, points[0], stops);
+
+    let (mut fresh, _, _) = tables_fixture();
+    let want = access_table_for(&mut fresh, AccessSide::Egress, points[0], stops);
+    assert_eq!(stops_of(&egress), stops_of(&want));
+    assert_eq!(legs(&tables), legs(&fresh));
+    assert_ne!(legs(&fresh), access_legs, "the old entries would show");
+    // And searches go on after the wrap.
+    let again = access_table_for(&mut tables, AccessSide::Access, points[0], stops);
+    assert_eq!(stops_of(&again), stops_of(&access));
+    assert_eq!(legs(&tables), access_legs);
+}
+
 /// Whether two directed edges are each other's opposing edges, in the Andorra fixture.
 fn is_opposing_of(a: GraphId, b: GraphId) -> bool {
     let provider = andorra();

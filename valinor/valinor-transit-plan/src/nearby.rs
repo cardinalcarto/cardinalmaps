@@ -255,6 +255,7 @@ where
         return Err(PlanError::Interrupted);
     }
     if table.is_empty() {
+        access.recycle_table(table);
         return Ok(empty_nearby(snapshot, request));
     }
     access.enter_stage(PlanStage::Departures);
@@ -262,6 +263,7 @@ where
         .reachable()
         .map(|(stop, seconds)| (stop, seconds.into_inner()))
         .collect();
+    access.recycle_table(table);
     let response = build_nearby(snapshot, request, &reachable, interrupt);
     access.enter_stage(PlanStage::Assemble);
     response.ok_or(PlanError::Interrupted)

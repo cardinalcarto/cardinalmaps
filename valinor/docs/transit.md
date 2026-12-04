@@ -870,6 +870,7 @@ Targets:
 | Service window | mapped from the cache directory | about 12.5 GB of files per window |
 | Graph tiles | mapped from the routing tiles | as read |
 | Labels, per worker | heap, only the pages a search touches | a city's stops, not the planet's |
+| Street searches' per-stop entries and stop tables, per worker | heap, only the pages a search touches | a city's stops, not the planet's |
 | Real-time overlay, new stops | heap | proportional to real-time data |
 
 Nothing sized by the whole network is built in a query, and nothing sized by the whole
@@ -910,6 +911,20 @@ that served many cities holds about the cap plus one query's labels. Pages are c
 system's page size, read at run time (4 KiB on most, 16 KiB on Apple systems and some Android
 devices, 64 KiB under some Linux kernels; 4 KiB where it can't be read), with transparent huge
 pages turned off for the arrays so that the count is what the kernel holds.
+
+### Street searches
+
+A worker's street searches (`StopTables` in `valinor-walk`: access, egress, and drawing
+transfers, per mode) keep a best entry and a visit count per stop. Like labels, these are
+zeroed arrays over every stop, current only where their stamp is the search's epoch, so a
+search makes resident only the pages of stops it reaches; a worker over its limit gives the
+pages back (`release_search`), as does an epoch's wrap. A worker's retained bytes count the
+pages, not the span.
+
+The access and egress `StopTable`s a query hands the router are the same: costs by stop in a
+zeroed array, a never-written cell reading as unreachable. Making one maps an address range and
+writes nothing. A query gives its tables back when it's done (`recycle_table`), and the worker
+fills them again for the next query, clearing only the stops the last one reached.
 
 ### Service window
 

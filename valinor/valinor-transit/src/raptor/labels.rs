@@ -14,8 +14,8 @@
 use std::mem::MaybeUninit;
 
 use crate::ids::{LaneRef, StopId};
-use crate::raptor::zeroed::{Zeroable, ZeroedArray};
 use crate::timetable::{INFINITY, NO_CHANGE};
+use crate::zeroed::{Zeroable, ZeroedArray};
 
 /// Which kind of label a boarding used.
 ///

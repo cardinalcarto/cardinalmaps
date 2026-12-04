@@ -437,8 +437,14 @@ struct ModeWorker<'a> {
     egress: StopTables<&'a TileSets, AnyCosting>,
     /// Routes the transfers of a result.
     transfer: StopTables<&'a TileSets, AnyCosting>,
+    /// Access and egress tables that queries have given back
+    /// ([`AccessEgressSearch::recycle_table`]), for the next query to fill.
+    spare_tables: Vec<StopTable>,
     costing: AnyCosting,
 }
+
+/// How many given-back tables a mode's searches keep: one for access, one for egress.
+const SPARE_TABLES: usize = 2;
 
 impl<'a> ModeWorker<'a> {
     fn new(tiles: &'a TileSets, mode: TravelMode) -> Result<Self, StreetError> {
@@ -454,6 +460,7 @@ impl<'a> ModeWorker<'a> {
             access,
             egress,
             transfer: StopTables::new(tiles, any_costing(mode)?),
+            spare_tables: Vec::new(),
             costing: any_costing(mode)?,
         })
     }
@@ -466,6 +473,7 @@ impl ModeWorker<'_> {
         [&self.access, &self.egress, &self.transfer]
             .iter()
             .map(|table| table.bytes_without_attachments())
+            .chain(self.spare_tables.iter().map(StopTable::resident_bytes))
             .fold(
                 self.router
                     .transfers()
@@ -482,6 +490,7 @@ impl ModeWorker<'_> {
         self.access.release_search();
         self.egress.release_search();
         self.transfer.release_search();
+        self.spare_tables.iter_mut().for_each(StopTable::release);
     }
 
     /// Forgets the tiles this mode's searches have read, and those they found missing,
@@ -553,6 +562,8 @@ struct StreetSearch<'w, 'a> {
     mode_worker_access: &'w mut StopTables<&'a TileSets, AnyCosting>,
     mode_worker_egress: &'w mut StopTables<&'a TileSets, AnyCosting>,
     mode_worker_transfer: &'w mut StopTables<&'a TileSets, AnyCosting>,
+    /// The mode worker's given-back tables.
+    spare_tables: &'w mut Vec<StopTable>,
     /// The planner's bindings of the base stops for this mode.
     bindings: Arc<StopAttachments>,
     costing: &'w AnyCosting,
@@ -572,6 +583,11 @@ struct StreetSearch<'w, 'a> {
 }
 
 impl StreetSearch<'_, '_> {
+    /// A table to fill: one a query gave back, or a new one.
+    fn spare_table(&mut self) -> StopTable {
+        self.spare_tables.pop().unwrap_or_else(|| StopTable::new(0))
+    }
+
     /// A snapped stop's point on the street network.
     fn stop_point(snaps: &StopSnaps, stop: StopId) -> Option<(f64, f64)> {
         snaps.point(stop).map(|snap| snap.point)
@@ -784,6 +800,12 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         Some(walk.seconds)
     }
 
+    fn recycle_table(&mut self, table: StopTable) {
+        if self.spare_tables.len() < SPARE_TABLES {
+            self.spare_tables.push(table);
+        }
+    }
+
     fn tables(
         &mut self,
         request: &AccessEgressRequest<'_>,
@@ -807,7 +829,9 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         }
 
         (self.probe)(PlanStage::AccessTable);
-        let access = self.mode_worker_access.compute(
+        let mut access = self.spare_table();
+        let access_done = self.mode_worker_access.compute_into(
+            &mut access,
             stop_count,
             &TableRequest {
                 side: AccessSide::Access,
@@ -817,7 +841,9 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
             },
         )?;
         (self.probe)(PlanStage::EgressTable);
-        let egress = self.mode_worker_egress.compute(
+        let mut egress = self.spare_table();
+        let egress_done = self.mode_worker_egress.compute_into(
+            &mut egress,
             stop_count,
             &TableRequest {
                 side: AccessSide::Egress,
@@ -826,11 +852,11 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 interrupt,
             },
         )?;
-        let (access, egress) = match (access, egress) {
-            (Some(access), Some(egress)) => (access, egress),
+        if !(access_done && egress_done) {
             // Interrupted: empty tables, and the profile reports the interrupt.
-            _ => (StopTable::new(stop_count), StopTable::new(stop_count)),
-        };
+            access.reset(stop_count);
+            egress.reset(stop_count);
+        }
         (self.probe)(PlanStage::DirectRoute);
         let direct = self.direct(&origin, &destination, request.origin, request.destination);
         Ok(AccessEgressTables {
@@ -856,7 +882,10 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
             return Err(StreetError::NoStreetNearby("location"));
         }
         (self.probe)(PlanStage::AccessTable);
-        let access = self.mode_worker_access.compute(
+        let mut access = self.spare_table();
+        // Interrupted, this leaves the table empty, and the caller reports the interrupt.
+        self.mode_worker_access.compute_into(
+            &mut access,
             stop_count,
             &TableRequest {
                 side: AccessSide::Access,
@@ -865,8 +894,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 interrupt,
             },
         )?;
-        // Interrupted: an empty table, and the caller reports the interrupt.
-        Ok(access.unwrap_or_else(|| StopTable::new(stop_count)))
+        Ok(access)
     }
 
     fn egress_table(
@@ -885,7 +913,10 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
             return Err(StreetError::NoStreetNearby("destination"));
         }
         (self.probe)(PlanStage::EgressTable);
-        let egress = self.mode_worker_egress.compute(
+        let mut egress = self.spare_table();
+        // Interrupted, this leaves the table empty, and the caller reports the interrupt.
+        self.mode_worker_egress.compute_into(
+            &mut egress,
             stop_count,
             &TableRequest {
                 side: AccessSide::Egress,
@@ -894,8 +925,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 interrupt,
             },
         )?;
-        // Interrupted: an empty table, and the caller reports the interrupt.
-        Ok(egress.unwrap_or_else(|| StopTable::new(stop_count)))
+        Ok(egress)
     }
 
     fn access_path(
@@ -1702,6 +1732,7 @@ impl StreetPlanner {
             access,
             egress,
             transfer,
+            spare_tables,
             costing,
         } = match context.mode {
             TravelMode::Walking => walking,
@@ -1715,6 +1746,7 @@ impl StreetPlanner {
             mode_worker_access: access,
             mode_worker_egress: egress,
             mode_worker_transfer: transfer,
+            spare_tables,
             bindings,
             costing,
             thor,
@@ -1875,6 +1907,8 @@ pub(crate) struct IdleWorker {
     pub(crate) shared: [bool; 3],
     /// The heap bytes of the planner's shared bindings, all modes.
     pub(crate) shared_bytes: usize,
+    /// Per mode: the given-back tables it keeps, and the bytes they hold.
+    pub(crate) spare_tables: [(usize, usize); 3],
 }
 
 #[cfg(test)]
@@ -1920,6 +1954,15 @@ impl StreetPlanner {
                     shared_bytes: bindings.walking.bytes()
                         + bindings.cycling.bytes()
                         + bindings.wheelchair.bytes(),
+                    spare_tables: [&worker.walking, &worker.cycling, &worker.wheelchair].map(
+                        |mode| {
+                            let tables = &mode.spare_tables;
+                            (
+                                tables.len(),
+                                tables.iter().map(StopTable::resident_bytes).sum(),
+                            )
+                        },
+                    ),
                 })
                 .collect()
         })

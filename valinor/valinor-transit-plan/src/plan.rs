@@ -328,6 +328,10 @@ pub trait AccessEgressSearch {
         Ok(self.tables(&both, interrupt)?.egress)
     }
 
+    /// Takes back a table this search returned, once the query is done with it, so that a
+    /// later query can fill it again rather than make a new one. By default, drops it.
+    fn recycle_table(&mut self, _table: StopTable) {}
+
     /// The walking path from the origin to `stop`, or `None` if it has none to show.
     ///
     /// # Errors
@@ -489,7 +493,10 @@ where
         } else {
             NoJourneysReason::NoEgress
         };
-        return Ok(empty_response(snapshot, request, reason, &tables.direct));
+        let response = empty_response(snapshot, request, reason, &tables.direct);
+        access_egress.recycle_table(tables.access);
+        access_egress.recycle_table(tables.egress);
+        return Ok(response);
     }
 
     access_egress.enter_stage(PlanStage::Search);
@@ -511,14 +518,17 @@ where
         })?;
 
     access_egress.enter_stage(PlanStage::Assemble);
-    build_response(
+    let response = build_response(
         snapshot,
         request,
         profile,
         &tables.direct,
-        (access_egress, JourneyStart::Origin),
+        (&mut *access_egress, JourneyStart::Origin),
     )
-    .map_err(PlanError::AccessEgress)
+    .map_err(PlanError::AccessEgress);
+    access_egress.recycle_table(tables.access);
+    access_egress.recycle_table(tables.egress);
+    response
 }
 
 pub(crate) fn window_time<T: Error + 'static, A: Error + 'static>(
