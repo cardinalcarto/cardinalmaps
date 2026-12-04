@@ -1,0 +1,16 @@
+[
+  {"name": "Paris", "tz": "Europe/Paris", "origin": [48.8674, 2.3634], "destination": [48.8530, 2.3690]},
+  {"name": "Paris", "tz": "Europe/Paris", "origin": [48.8443, 2.3744], "destination": [48.8738, 2.2950]},
+  {"name": "Berlin", "tz": "Europe/Berlin", "origin": [52.5219, 13.4132], "destination": [52.5096, 13.3760]},
+  {"name": "Berlin", "tz": "Europe/Berlin", "origin": [52.5251, 13.3694], "destination": [52.4751, 13.4281]},
+  {"name": "London", "tz": "Europe/London", "origin": [51.5308, -0.1238], "destination": [51.5014, -0.1419]},
+  {"name": "Tokyo", "tz": "Asia/Tokyo", "origin": [35.6812, 139.7671], "destination": [35.6595, 139.7005]},
+  {"name": "Tokyo", "tz": "Asia/Tokyo", "origin": [35.7289, 139.7101], "destination": [35.6284, 139.7387]},
+  {"name": "Sao Paulo", "tz": "America/Sao_Paulo", "origin": [-23.5505, -46.6333], "destination": [-23.5614, -46.6559]},
+  {"name": "Sydney", "tz": "Australia/Sydney", "origin": [-33.8688, 151.2093], "destination": [-33.8908, 151.2743]},
+  {"name": "Chicago", "tz": "America/Chicago", "origin": [41.8781, -87.6298], "destination": [41.9214, -87.6513]},
+  {"name": "New York", "tz": "America/New_York", "origin": [40.7506, -73.9935], "destination": [40.7061, -74.0087]},
+  {"name": "Seattle", "tz": "America/Los_Angeles", "origin": [47.6097, -122.3331], "destination": [47.6553, -122.3035]},
+  {"name": "Madrid", "tz": "Europe/Madrid", "origin": [40.4169, -3.7035], "destination": [40.4530, -3.6883]},
+  {"name": "Zurich", "tz": "Europe/Zurich", "origin": [47.3779, 8.5403], "destination": [47.3667, 8.5500]}
+]

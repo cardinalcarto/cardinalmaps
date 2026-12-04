@@ -841,6 +841,113 @@ headsign. There are about as many pages as there were directions, and the JSON i
 larger (8 to 134 KB), for `soonest_departure` and `continues_as`; measured warm with the
 planet's street tiles on 2026-11-13.
 
+## Serving the planet
+
+One `valinor-server` serves transit for the whole planet build (2,165 feeds, 4.29 million
+stops in 2026-11): trips within a city, anywhere. There's one planner over every feed. Choosing
+feeds per city doesn't work: national feeds (Germany's DELFI has 496,000 stops, and
+international stations put it in Paris's cells) would put whole countries into any city's set.
+
+Targets:
+
+- **p95 under 500 ms** for a plan within a city (60-minute window), with several plans at once.
+- **Under 8 GB of anonymous memory** (heap), however many cities have been asked about.
+  Memory-mapped files don't count: their pages are page cache, which the kernel can drop and
+  read again. Measure `RssAnon`, not RSS.
+- **A read-only build**, mounted from an image, plus a writable local cache directory.
+
+`examples/planet_bench.rs` in `valinor-transit-plan` measures all three, with
+`examples/planet_trips.json`.
+
+### Where memory goes
+
+| What | Where | Size, planet |
+|---|---|---|
+| Timetables | mapped from the build | 13 GB of files |
+| Prepared transfer tables | mapped from the build (`prepared/`) | 11 GB of files |
+| Stop bindings, per mode | mapped from the build (`prepared/`) | about 0.5 GB per mode |
+| Service window | mapped from the cache directory | about 12.5 GB of files per window |
+| Graph tiles | mapped from the routing tiles | as read |
+| Labels, per worker | heap, only the pages a search touches | a city's stops, not the planet's |
+| Real-time overlay, new stops | heap | proportional to real-time data |
+
+Nothing sized by the whole network is built in a query, and nothing sized by the whole
+network is on the heap.
+
+### Stop bindings
+
+A mode's stop bindings (`StopAttachments`: where each stop meets the street graph) depend
+only on the build: its snaps, the street tiles, and the mode's costing. Every worker uses the
+same ones, through one `Arc` per mode per planner. A worker's retained bytes, which decide
+whether it's kept for the next query (`ServiceLimits::max_retained_worker_bytes`), count only
+its own search storage, never the shared bindings.
+
+They're written by the build step that writes prepared transfer tables
+(`valinor-transit-build prepare`), as one flat file per mode under `prepared/`, keyed like a
+prepared table (manifest, loaded feeds, mode), and mapped. A build opened read-only without
+them, or without its prepared tables, is refused with an error naming the step to run. A
+writable build (a phone's) builds and publishes them at first open, as it does prepared tables.
+
+### Labels
+
+A search's labels are flat arrays over every stop and round (see "Memory layout"), and a label
+whose stamp isn't the search's version reads as unreached. The arrays are allocated zeroed and
+never filled: stamp zero is never a search's version, so the kernel's zero pages read as
+unreached, and only pages of stops a search reaches become resident. When the version wraps,
+or a worker's resident labels exceed a cap, the worker gives the pages back to the kernel
+(`madvise(MADV_DONTNEED)`, which reads as zeros again) instead of filling them.
+
+### Service window
+
+The window (yesterday, today and tomorrow in each feed's clock) is written to a file in the
+cache directory as it's built, and mapped. Building it never holds the window on the heap. A
+window file is named by the manifest ID, the loaded feeds and its first service date, and is
+published by renaming, like a prepared table.
+
+A departure whose service date isn't in the window (in the departure's feed's clock: before
+yesterday or after tomorrow) is refused with a readable error (kind `out_of_window`): transit
+plans from yesterday up to tomorrow. No window is built for other dates.
+
+Before a service day ends, a background thread builds the next window. Queries keep using the
+current one, which already covers tomorrow, until the new one is swapped in. A window's file
+is deleted once no snapshot holds it.
+
+### Cache directory
+
+`valinor-server --transit-cache DIR` names a writable directory on local disk for window files.
+It's required, and checked at start. Files of another manifest or feed set are deleted at
+start. Without a cache directory given, a library caller (a phone) uses the build directory,
+as today.
+
+### Startup checks
+
+A server trusts its build: the image's SHA-256 was checked when it was downloaded. So it doesn't
+hash timetables or snap files at start (13 GB for the planet). It still checks the manifest ID,
+the street build ID, and each timetable's feed and stop count. A phone, which assembles its
+build from separate downloads, keeps checking every SHA-256.
+
+### Real-time new stops
+
+A GTFS-RT stop that isn't in the static feed goes in a side table of snaps and bindings, next to
+the new stops' walks (already a side table, see "Several timetables at once"). The base snaps
+and bindings are never copied or rebuilt for an overlay, so a feed with new stops costs only its
+own stops.
+
+### States and transitions
+
+| From | Event | To | Notes |
+|---|---|---|---|
+| Starting | Build mapped and checked, cache directory writable | Building the window | Missing `prepare` output or an unwritable cache directory: exit with an error naming it |
+| Building the window | Done | Ready, port open | Old window files deleted |
+| Ready | A plan | Ready | Takes an idle worker or a new one; never binds stops or builds a window |
+| Ready | Departure outside the window | Ready | Refused, `out_of_window` |
+| Ready | A service day nears its end | Ready, next window building | Queries use the current window |
+| Next window building | Done | Ready, windows swapped | The old file is deleted once no snapshot holds it |
+| Next window building | Fails (disk full, I/O) | Ready, retrying with backoff | Logged; if the current window stops covering now, readiness fails rather than answering wrongly |
+| Ready | Real-time push | Ready | Overlay rebuilt; new stops in the side table |
+
+Each row has a test.
+
 ## Offline build
 
 `valinor-transit-build` runs the offline stages, each a plain command with explicit

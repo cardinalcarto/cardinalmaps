@@ -546,6 +546,10 @@ impl TransitState {
     }
 
     /// Ingests a message with an independent absolute cache expiry (POSIX seconds).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::ingest`].
     pub fn ingest_with_expiry(
         &self,
         update: FeedUpdate<'_>,
