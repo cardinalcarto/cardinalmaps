@@ -241,8 +241,8 @@ mod tests {
         // Beyond every page size in use, so its cells couldn't all be aligned in a map.
         #[derive(Clone, Copy)]
         #[repr(align(1048576))]
-        struct Huge(u8);
-        // SAFETY: a byte, and padding.
+        struct Huge;
+        // SAFETY: no bytes.
         unsafe impl Zeroable for Huge {}
         ZeroedArray::<Huge>::new().resize(1);
     }
