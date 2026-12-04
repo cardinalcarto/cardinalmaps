@@ -90,8 +90,8 @@ pub use response::{
 };
 pub use ride::{RideRequest, ride, ride_pinned};
 pub use state::{
-    Departing, FeedUpdate, IngestAndRefresh, IngestOutcome, ModeSnaps, StateConfig, StopLocation,
-    StopSnapper, TransitSnapshot, TransitState,
+    Departing, FeedUpdate, IngestAndRefresh, IngestOutcome, ModeSnaps, NewStopTables, StateConfig,
+    StopLocation, StopSnapper, TransitSnapshot, TransitState,
 };
 pub use stop_departures::{
     MAX_STOP_DEPARTURES_SECONDS, StopDeparturesRequest, stop_departures, stop_departures_pinned,

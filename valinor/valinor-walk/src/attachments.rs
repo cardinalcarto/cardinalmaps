@@ -184,6 +184,28 @@ impl StopAttachments {
         Self::build(&mut graph, snaps, stops)
     }
 
+    /// Attaches only the stops of `snaps` from `first` on: the side table of a GTFS-RT
+    /// overlay's new stops, which a table search consults after the base stops' attachments
+    /// ([`StopTables::bind_new_stops`](crate::StopTables::bind_new_stops)).
+    ///
+    /// # Performance
+    ///
+    /// Proportional to the new stops, not to the stops before `first`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn for_new_stops<P: GraphTileProvider, C: Costing>(
+        provider: P,
+        costing: C,
+        snaps: Arc<StopSnaps>,
+        first: usize,
+    ) -> Result<Self, WalkError> {
+        let mut graph = LazyGraph::numbering_only(provider, costing);
+        let stops = first.min(snaps.stop_count())..snaps.stop_count();
+        Self::build(&mut graph, snaps, stops)
+    }
+
     /// Attaches the stops of `stops`, by number, of `snaps` to the street network.
     pub(crate) fn build<P: GraphTileProvider, C: Costing>(
         graph: &mut LazyGraph<P, C>,

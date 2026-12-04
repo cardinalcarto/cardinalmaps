@@ -416,6 +416,9 @@ pub struct StopTables<P: GraphTileProvider, C: Costing> {
     graph: LazyGraph<P, C>,
     /// Where the bound stops are on the network, and the snaps they came from.
     attachments: Option<Arc<StopAttachments>>,
+    /// Where a GTFS-RT overlay's new stops are, consulted after `attachments`, and the snaps of
+    /// all the stops, new and old.
+    new_stops: Option<Arc<StopAttachments>>,
 
     labels: Vec<TableLabel>,
     edge_states: EdgeStates,
@@ -444,6 +447,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         Self {
             graph: LazyGraph::numbering_only(provider, costing),
             attachments: None,
+            new_stops: None,
             labels: Vec::new(),
             edge_states: EdgeStates::default(),
             epoch: 0,
@@ -467,10 +471,11 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// Refuses snaps from a different tile build, or tiles it can't read.
     pub fn bind(&mut self, snaps: Arc<StopSnaps>) -> Result<(), WalkError> {
-        if self
-            .attachments
-            .as_ref()
-            .is_some_and(|a| Arc::ptr_eq(a.snaps(), &snaps))
+        if self.new_stops.is_none()
+            && self
+                .attachments
+                .as_ref()
+                .is_some_and(|a| Arc::ptr_eq(a.snaps(), &snaps))
         {
             return Ok(());
         }
@@ -487,6 +492,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// # Performance
     ///
     /// Sizes this worker's per-stop arrays for all the stops, and nothing else.
+    ///
+    /// Forgets any new stops bound with [`Self::bind_new_stops`] if these are other attachments.
     pub fn bind_shared(&mut self, attachments: Arc<StopAttachments>) {
         if self
             .attachments
@@ -495,8 +502,45 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         {
             return;
         }
-        let stops = attachments.snaps().stop_count();
         self.stop_best.clear();
+        self.stop_visits.clear();
+        self.new_stops = None;
+        self.attachments = Some(attachments);
+        self.size_stop_arrays();
+    }
+
+    /// Adds a GTFS-RT overlay's new stops (from [`StopAttachments::for_new_stops`]) to the stops
+    /// bound with [`Self::bind_shared`], or with `None`, takes away those of an earlier overlay.
+    ///
+    /// Their snaps cover every stop, so they also become the snaps a search reads.
+    ///
+    /// # Performance
+    ///
+    /// Grows or shrinks this worker's per-stop arrays by the new stops; the base stops'
+    /// attachments are kept as they are.
+    pub fn bind_new_stops(&mut self, new_stops: Option<Arc<StopAttachments>>) {
+        let same = match (&self.new_stops, &new_stops) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.new_stops = new_stops;
+            self.size_stop_arrays();
+        }
+    }
+
+    /// The snaps of every bound stop: the new stops' when there are any, which cover the rest.
+    fn snaps(&self) -> Option<&Arc<StopSnaps>> {
+        self.new_stops
+            .as_ref()
+            .or(self.attachments.as_ref())
+            .map(|a| a.snaps())
+    }
+
+    /// Sizes the per-stop arrays for every bound stop, keeping what is there.
+    fn size_stop_arrays(&mut self) {
+        let stops = self.snaps().map_or(0, |snaps| snaps.stop_count());
         self.stop_best.resize(
             stops,
             StopBest {
@@ -507,15 +551,14 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                 percent: 0.0,
             },
         );
-        self.stop_visits.clear();
         self.stop_visits.resize(stops, (0, 0));
-        self.attachments = Some(attachments);
     }
 
     /// Forgets the bound stops, so that the next [`Self::bind`] attaches them again
     /// (for tiles that have arrived since: a stop whose tile was absent wasn't attached).
     pub fn unbind(&mut self) {
         self.attachments = None;
+        self.new_stops = None;
     }
 
     /// The attachments of the bound stops, to bind another search of the same stops to
@@ -671,7 +714,11 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         }
         self.touched_stops.clear();
         self.stats = TableStats::default();
-        self.stops_pending = self.attachments.as_ref().map_or(0, |a| a.attached_stops());
+        self.stops_pending = [&self.attachments, &self.new_stops]
+            .into_iter()
+            .flatten()
+            .map(|a| a.attached_stops())
+            .sum();
         self.edge_states.reset(self.graph.edge_count());
         self.edge_states.trim();
 
@@ -755,11 +802,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
 
     /// The largest whole cost of a bound stop's two directed edges, or `None` if it isn't snapped.
     fn stop_tail(&mut self, stop: StopId) -> Result<Option<f32>, WalkError> {
-        let Some(point) = self
-            .attachments
-            .as_ref()
-            .and_then(|a| a.snaps().point(stop))
-        else {
+        let Some(point) = self.snaps().and_then(|snaps| snaps.point(stop)) else {
             return Ok(None);
         };
         let Some(tile) = self.tile_handle(point.edge)? else {
@@ -1253,15 +1296,32 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// A stop's entry is its cheapest offer within the cost bound, whatever its seconds:
     /// a costlier route that fits must not replace a cheaper one that doesn't.
     fn reach_stops(&mut self, index: u32, label: &TableLabel) -> Result<(), WalkError> {
-        let Some(attachments) = self.attachments.as_ref() else {
-            return Ok(());
-        };
-        let entries = attachments.entries_of(label.real_edge);
-        if entries.is_empty() {
-            return Ok(());
+        if let Some(attachments) = self.attachments.as_ref() {
+            let entries = attachments.entries_of(label.real_edge);
+            if !entries.is_empty() {
+                // Only for an edge with stops: the rest of this search doesn't pay for it.
+                let attachments = Arc::clone(attachments);
+                self.reach_stops_in(index, label, &attachments, entries)?;
+            }
         }
-        // Only for an edge with stops: the rest of this search doesn't pay for it.
-        let attachments = Arc::clone(attachments);
+        if let Some(attachments) = self.new_stops.as_ref() {
+            let entries = attachments.entries_of(label.real_edge);
+            if !entries.is_empty() {
+                let attachments = Arc::clone(attachments);
+                self.reach_stops_in(index, label, &attachments, entries)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Offers the stops of `entries` of `attachments`, which are on a settled label's real edge.
+    fn reach_stops_in(
+        &mut self,
+        index: u32,
+        label: &TableLabel,
+        attachments: &StopAttachments,
+        entries: core::ops::Range<usize>,
+    ) -> Result<(), WalkError> {
         let Some(tile) = self.tile_handle(label.real_edge)? else {
             return Ok(());
         };
@@ -1374,11 +1434,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// Fails on unreadable tiles.
     pub fn stop_seeds(&mut self, stop: StopId) -> Result<Vec<TableSeed>, WalkError> {
-        let Some(point) = self
-            .attachments
-            .as_ref()
-            .and_then(|a| a.snaps().point(stop))
-        else {
+        let Some(point) = self.snaps().and_then(|snaps| snaps.point(stop)) else {
             return Ok(Vec::new());
         };
         let mut seeds = vec![TableSeed {
@@ -1406,7 +1462,11 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             ("edge_state", self.edge_states.bytes()),
             (
                 STOP_ATTACHMENTS,
-                self.attachments.as_ref().map_or(0, |a| a.bytes()),
+                [&self.attachments, &self.new_stops]
+                    .into_iter()
+                    .flatten()
+                    .map(|a| a.bytes())
+                    .sum(),
             ),
             (
                 "stop_best",

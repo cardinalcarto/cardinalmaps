@@ -65,7 +65,9 @@ use crate::response::{
     StopDeparturesResponse, VehicleUpdate, WalkManeuver, WalkPath, lower,
 };
 use crate::ride::{RideRequest, ride};
-use crate::state::{Departing, StateConfig, StopSnapper, TransitSnapshot, TransitState};
+use crate::state::{
+    Departing, ModeSnaps, NewStopTables, StateConfig, StopSnapper, TransitSnapshot, TransitState,
+};
 use crate::stop_departures::{StopDeparturesRequest, stop_departures};
 use crate::window_cache::{SystemClock, WindowCache};
 
@@ -282,38 +284,19 @@ fn approximate_meters(a: LatLon, b: LatLon) -> f64 {
     (dx * dx + dy * dy).sqrt() * EARTH_RADIUS_METERS
 }
 
-/// Binds `table` to `snaps`, sharing `bound`'s attachments if it is bound to the same snaps.
+/// Binds `table` to the planner's shared `bindings` of the base stops, and to the snapshot's
+/// side table of its overlay's new stops, if it has any.
 ///
-/// A mode's access, egress, and transfer tables reach the same stops, and attachments are keyed
-/// by graph ID rather than by a table's own numbering, so one copy serves all three.
-fn bind_like(
-    table: &mut StopTables<&TileSets, AnyCosting>,
-    bound: &StopTables<&TileSets, AnyCosting>,
-    snaps: &Arc<StopSnaps>,
-) -> Result<(), WalkError> {
-    match bound.attachments() {
-        Some(attachments) if Arc::ptr_eq(attachments.snaps(), snaps) => {
-            table.bind_shared(Arc::clone(attachments));
-            Ok(())
-        }
-        _ => table.bind(Arc::clone(snaps)),
-    }
-}
-
-/// Binds `table` to the planner's shared bindings when the query's stops are the base stops.
-///
-/// A snapshot whose overlay added stops has snaps of its own, which `table` binds itself.
+/// Neither is built here: the base stops are bound when the planner opens, and new stops when
+/// the snapshot is built, so a query binds nothing.
 fn bind_stops(
     table: &mut StopTables<&TileSets, AnyCosting>,
     bindings: &Arc<StopAttachments>,
-    snaps: &Arc<StopSnaps>,
-) -> Result<(), WalkError> {
-    if Arc::ptr_eq(bindings.snaps(), snaps) {
-        table.bind_shared(Arc::clone(bindings));
-        Ok(())
-    } else {
-        table.bind(Arc::clone(snaps))
-    }
+    snaps: &ModeSnaps,
+    mode: TravelMode,
+) {
+    table.bind_shared(Arc::clone(bindings));
+    table.bind_new_stops(snaps.new_stop_bindings(mode).cloned());
 }
 
 /// Each travel mode's stop bindings (where every base stop meets the street graph),
@@ -415,6 +398,37 @@ struct SharedBindings {
     modes: ModeBindings,
 }
 
+/// The planner's bindings of the base stops, held by its worker pool and its snapper.
+struct Bindings(RwLock<SharedBindings>);
+
+impl Bindings {
+    /// The bindings, made again first if tiles have arrived since they were made
+    /// (a stop whose tile was missing wasn't attached).
+    ///
+    /// Only a planner over tile directories sees tiles arrive; over tarballs, this never binds.
+    ///
+    /// # Errors
+    ///
+    /// If binding again fails.
+    fn current(&self, tiles: &TileSets) -> Result<ModeBindings, StreetError> {
+        let generation = tiles.generation();
+        {
+            let shared = self.0.read().unwrap_or_else(PoisonError::into_inner);
+            if shared.generation == generation {
+                return Ok(shared.modes.clone());
+            }
+        }
+        let mut shared = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        if shared.generation != generation {
+            let modes = shared.modes.clone();
+            shared.modes =
+                ModeBindings::build(tiles, &|mode| Arc::clone(modes.for_mode(mode).snaps()))?;
+            shared.generation = generation;
+        }
+        Ok(shared.modes.clone())
+    }
+}
+
 /// One travel mode's search storage in one worker.
 struct ModeWorker<'a> {
     router: Router<TableTransfers>,
@@ -446,23 +460,12 @@ impl<'a> ModeWorker<'a> {
 }
 
 impl ModeWorker<'_> {
-    /// What this mode's searches keep for the next query, in bytes, counting stop attachments
-    /// that its tables share once, and never the planner's `shared` bindings.
-    fn retained_bytes(&self, shared: &Arc<StopAttachments>) -> usize {
-        let tables = [&self.access, &self.egress, &self.transfer];
-        let mut attachments: Vec<&Arc<StopAttachments>> = Vec::new();
-        for table in tables {
-            if let Some(a) = table.attachments()
-                && !Arc::ptr_eq(a, shared)
-                && !attachments.iter().any(|seen| Arc::ptr_eq(seen, a))
-            {
-                attachments.push(a);
-            }
-        }
-        tables
+    /// What this mode's searches keep for the next query, in bytes: never the stop bindings,
+    /// which the planner (base stops) and snapshots (new stops) share among workers.
+    fn retained_bytes(&self) -> usize {
+        [&self.access, &self.egress, &self.transfer]
             .iter()
             .map(|table| table.bytes_without_attachments())
-            .chain(attachments.iter().map(|a| a.bytes()))
             .fold(
                 self.router
                     .transfers()
@@ -515,17 +518,12 @@ impl<'a> Worker<'a> {
         })
     }
 
-    /// What this worker's searches keep for the next query, in bytes,
-    /// besides the planner's `shared` bindings.
-    fn retained_bytes(&self, shared: &ModeBindings) -> usize {
-        [
-            (&self.walking, TravelMode::Walking),
-            (&self.cycling, TravelMode::Cycling),
-            (&self.wheelchair, TravelMode::Wheelchair),
-        ]
-        .into_iter()
-        .map(|(worker, mode)| worker.retained_bytes(shared.for_mode(mode)))
-        .fold(self.workspace.retained_bytes(), usize::saturating_add)
+    /// What this worker's searches keep for the next query, in bytes, besides stop bindings.
+    fn retained_bytes(&self) -> usize {
+        [&self.walking, &self.cycling, &self.wheelchair]
+            .into_iter()
+            .map(ModeWorker::retained_bytes)
+            .fold(self.workspace.retained_bytes(), usize::saturating_add)
     }
 
     /// Gives back what every mode's searches keep from their last query.
@@ -628,15 +626,12 @@ impl StreetSearch<'_, '_> {
         // The search that found this walk, so the drawn route matches its seconds: a walk from a
         // base stop to a GTFS-RT new stop was found by a backward search from the new stop.
         // It runs at the table's own limit, which sets the search's cost bound.
-        bind_like(
+        bind_stops(
             self.mode_worker_transfer,
-            self.mode_worker_access,
-            request
-                .snapshot
-                .snaps()
-                .ok_or(StreetError::NoSnaps)?
-                .for_mode(request.mode),
-        )?;
+            &self.bindings,
+            request.snapshot.snaps().ok_or(StreetError::NoSnaps)?,
+            request.mode,
+        );
         let (seed_stop, target_stop) = match walk.search {
             AccessSide::Access => (walk.from, walk.to),
             AccessSide::Egress => (walk.to, walk.from),
@@ -794,14 +789,10 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         request: &AccessEgressRequest<'_>,
         interrupt: &dyn Fn() -> bool,
     ) -> Result<AccessEgressTables, StreetError> {
-        let snaps = request
-            .snapshot
-            .snaps()
-            .ok_or(StreetError::NoSnaps)?
-            .for_mode(request.mode);
+        let snaps = request.snapshot.snaps().ok_or(StreetError::NoSnaps)?;
         let stop_count = request.snapshot.snapshot().stop_count();
-        bind_stops(self.mode_worker_access, &self.bindings, snaps)?;
-        bind_like(self.mode_worker_egress, self.mode_worker_access, snaps)?;
+        bind_stops(self.mode_worker_access, &self.bindings, snaps, request.mode);
+        bind_stops(self.mode_worker_egress, &self.bindings, snaps, request.mode);
 
         (self.probe)(PlanStage::Locate);
         let origin = correlated(self.tiles, self.costing, self.snap, request.origin)?;
@@ -854,13 +845,9 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         request: &AccessRequest<'_>,
         interrupt: &dyn Fn() -> bool,
     ) -> Result<StopTable, StreetError> {
-        let snaps = request
-            .snapshot
-            .snaps()
-            .ok_or(StreetError::NoSnaps)?
-            .for_mode(request.mode);
+        let snaps = request.snapshot.snaps().ok_or(StreetError::NoSnaps)?;
         let stop_count = request.snapshot.snapshot().stop_count();
-        bind_stops(self.mode_worker_access, &self.bindings, snaps)?;
+        bind_stops(self.mode_worker_access, &self.bindings, snaps, request.mode);
 
         (self.probe)(PlanStage::Locate);
         let origin = correlated(self.tiles, self.costing, self.snap, request.origin)?;
@@ -887,13 +874,9 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         request: &EgressRequest<'_>,
         interrupt: &dyn Fn() -> bool,
     ) -> Result<StopTable, StreetError> {
-        let snaps = request
-            .snapshot
-            .snaps()
-            .ok_or(StreetError::NoSnaps)?
-            .for_mode(request.mode);
+        let snaps = request.snapshot.snaps().ok_or(StreetError::NoSnaps)?;
         let stop_count = request.snapshot.snapshot().stop_count();
-        bind_stops(self.mode_worker_egress, &self.bindings, snaps)?;
+        bind_stops(self.mode_worker_egress, &self.bindings, snaps, request.mode);
 
         (self.probe)(PlanStage::Locate);
         let destination = correlated(self.tiles, self.costing, self.snap, request.destination)?;
@@ -989,7 +972,7 @@ struct WorkerPool<'a> {
     tiles: &'a TileSets,
     idle: Mutex<Vec<Worker<'a>>>,
     /// Every worker's bindings of the base stops.
-    bindings: RwLock<SharedBindings>,
+    bindings: Arc<Bindings>,
     odin: Odin,
     limits: ServiceLimits,
     retention: Retention,
@@ -1012,50 +995,24 @@ impl<'a> WorkerPool<'a> {
         }
     }
 
-    /// The shared bindings of the base stops, made again first if tiles have arrived since
-    /// they were made (a stop whose tile was missing wasn't attached).
-    ///
-    /// Only a planner over tile directories sees tiles arrive; over tarballs, this never binds.
+    /// The shared bindings of the base stops; see [`Bindings::current`].
     ///
     /// # Errors
     ///
     /// If binding again fails.
     fn bindings(&self) -> Result<ModeBindings, StreetError> {
-        let generation = self.tiles.generation();
-        {
-            let shared = self.bindings.read().unwrap_or_else(PoisonError::into_inner);
-            if shared.generation == generation {
-                return Ok(shared.modes.clone());
-            }
-        }
-        let mut shared = self
-            .bindings
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if shared.generation != generation {
-            let modes = shared.modes.clone();
-            shared.modes =
-                ModeBindings::build(self.tiles, &|mode| Arc::clone(modes.for_mode(mode).snaps()))?;
-            shared.generation = generation;
-        }
-        Ok(shared.modes.clone())
+        self.bindings.current(self.tiles)
     }
 
     /// Keeps a worker for the next query, unless it holds too much or enough are idle.
     fn put(&self, mut worker: Worker<'a>) {
         // Thor's searches keep their storage until their next start; give it back now.
         worker.workspace.trim();
-        let shared = self
-            .bindings
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .modes
-            .clone();
-        if worker.retained_bytes(&shared) > self.limits.max_retained_worker_bytes {
+        if worker.retained_bytes() > self.limits.max_retained_worker_bytes {
             // The searches' storage is what grows from query to query (and from mode to mode);
             // the next query allocates what it needs again.
             worker.release_search();
-            if worker.retained_bytes(&shared) > self.limits.max_retained_worker_bytes {
+            if worker.retained_bytes() > self.limits.max_retained_worker_bytes {
                 // What is left (bound stops, the graph's numbering, Thor's retention)
                 // is still too much: let the worker go.
                 return;
@@ -1081,6 +1038,26 @@ struct TileSnapper {
     tiles: Arc<TileSets>,
     config: SnapConfig,
     transfers: BaseTransfers,
+    snaps: BaseSnaps,
+    /// The base stops' bindings, which an overlay's new stops' walks are searched over.
+    bindings: Arc<Bindings>,
+}
+
+/// Each mode's snaps of the static stops.
+struct BaseSnaps {
+    walking: Arc<StopSnaps>,
+    cycling: Arc<StopSnaps>,
+    wheelchair: Arc<StopSnaps>,
+}
+
+impl BaseSnaps {
+    fn for_mode(&self, mode: TravelMode) -> Arc<StopSnaps> {
+        Arc::clone(match mode {
+            TravelMode::Walking => &self.walking,
+            TravelMode::Cycling => &self.cycling,
+            TravelMode::Wheelchair => &self.wheelchair,
+        })
+    }
 }
 
 /// Where a planner's walks between stops come from.
@@ -1090,9 +1067,6 @@ enum BaseTransfers {
         walking: Arc<TransferTable>,
         cycling: Arc<TransferTable>,
         wheelchair: Arc<TransferTable>,
-        walking_snaps: Arc<StopSnaps>,
-        cycling_snaps: Arc<StopSnaps>,
-        wheelchair_snaps: Arc<StopSnaps>,
     },
     /// Built in memory from the street network, for tests.
     #[cfg(any(test, feature = "test-support"))]
@@ -1110,32 +1084,14 @@ impl fmt::Debug for TileSnapper {
 }
 
 impl StopSnapper for TileSnapper {
+    /// The snaps made before the state, which the base stops' bindings were made from.
     fn snap_all(
         &self,
         mode: TravelMode,
         stops: &[(f64, f64)],
     ) -> Result<Arc<StopSnaps>, WalkError> {
-        match &self.transfers {
-            BaseTransfers::Loaded {
-                walking_snaps,
-                cycling_snaps,
-                wheelchair_snaps,
-                ..
-            } => {
-                let _ = stops;
-                Ok(Arc::clone(match mode {
-                    TravelMode::Walking => walking_snaps,
-                    TravelMode::Cycling => cycling_snaps,
-                    TravelMode::Wheelchair => wheelchair_snaps,
-                }))
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            BaseTransfers::Build { .. } => {
-                let tiles: &TileSets = &self.tiles;
-                let costing = any_costing(mode).map_err(snap_setup_error)?;
-                snap_stops(&tiles, &costing, &self.config, tiles.build_id(), stops).map(Arc::new)
-            }
-        }
+        let _ = stops;
+        Ok(self.snaps.for_mode(mode))
     }
 
     fn snap_one(&self, mode: TravelMode, ll: (f64, f64)) -> Result<SnappedStop, WalkError> {
@@ -1184,17 +1140,46 @@ impl StopSnapper for TileSnapper {
         }
     }
 
-    fn add_transfers(
+    fn add_new_stops(
         &self,
         mode: TravelMode,
         base: &TransferTable,
         snaps: &Arc<StopSnaps>,
         new_stops: &[StopId],
-    ) -> Result<TransferTable, WalkError> {
+    ) -> Result<NewStopTables, WalkError> {
         let tiles: &TileSets = &self.tiles;
         let costing = any_costing(mode).map_err(snap_setup_error)?;
-        base.with_new_stops(&tiles, &costing, snaps, new_stops, &|| false)?
-            .ok_or(WalkError::NoCandidates)
+        let base_bindings = Arc::clone(
+            self.bindings
+                .current(tiles)
+                .map_err(|error| match error {
+                    StreetError::Walk(error) => error,
+                    _ => WalkError::NoCandidates,
+                })?
+                .for_mode(mode),
+        );
+        // The new stops are numbered past every base stop the bindings cover.
+        let first = base_bindings.snaps().stop_count();
+        let bindings = Arc::new(StopAttachments::for_new_stops(
+            tiles,
+            costing.clone(),
+            Arc::clone(snaps),
+            first,
+        )?);
+        let transfers = base
+            .with_new_stops_bound(
+                &tiles,
+                &costing,
+                &base_bindings,
+                &bindings,
+                new_stops,
+                &|| false,
+            )?
+            .ok_or(WalkError::NoCandidates)?;
+        Ok(NewStopTables {
+            bindings,
+            transfers,
+        })
     }
 }
 
@@ -1328,14 +1313,16 @@ impl StreetPlanner {
             walking: Arc::new(build.walking),
             cycling: Arc::new(build.cycling),
             wheelchair: Arc::new(build.wheelchair),
-            walking_snaps: Arc::new(build.walking_snaps),
-            cycling_snaps: Arc::new(build.cycling_snaps),
-            wheelchair_snaps: Arc::new(build.wheelchair_snaps),
+        };
+        let snaps = BaseSnaps {
+            walking: Arc::new(build.walking_snaps),
+            cycling: Arc::new(build.cycling_snaps),
+            wheelchair: Arc::new(build.wheelchair_snaps),
         };
         Self::open_tiles(
             build.set,
             tiles,
-            transfers,
+            (transfers, snaps),
             config,
             has_wheelchair,
             manifest_id,
@@ -1418,37 +1405,50 @@ impl StreetPlanner {
             cycling_seconds: config.max_cycling_transfer_seconds,
             wheelchair_seconds: config.max_wheelchair_transfer_seconds,
         };
-        Self::open_tiles(set, tiles, transfers, config, true, 0, None)
+        let points = crate::state::stop_points(&set);
+        let snap = |mode| -> Result<Arc<StopSnaps>, OpenPlannerError> {
+            let provider: &TileSets = &tiles;
+            let costing = any_costing(mode)?;
+            let snaps = snap_stops(&provider, &costing, &config.snap, tiles.build_id(), &points)
+                .map_err(StreetError::Walk)?;
+            Ok(Arc::new(snaps))
+        };
+        let snaps = BaseSnaps {
+            walking: snap(TravelMode::Walking)?,
+            cycling: snap(TravelMode::Cycling)?,
+            wheelchair: snap(TravelMode::Wheelchair)?,
+        };
+        Self::open_tiles(set, tiles, (transfers, snaps), config, true, 0, None)
     }
 
+    /// Opens a planner over tiles, with the base stops' walks and snaps, binding the stops
+    /// first (from `source`'s `prepared/` directory, or in memory without one).
     fn open_tiles(
         set: TimetableSet,
         tiles: Arc<TileSets>,
-        transfers: BaseTransfers,
+        (transfers, snaps): (BaseTransfers, BaseSnaps),
         config: StreetConfig,
         has_wheelchair: bool,
         manifest_id: u64,
-        bindings: Option<&BindingsSource>,
+        source: Option<&BindingsSource>,
     ) -> Result<Self, OpenPlannerError> {
+        // Before any query, so that no query binds stops.
+        let bindings = Arc::new(Bindings(RwLock::new(SharedBindings {
+            generation: tiles.generation(),
+            modes: ModeBindings::open(&tiles, &|mode| snaps.for_mode(mode), source)?,
+        })));
         let snapper = TileSnapper {
             tiles: Arc::clone(&tiles),
             config: config.snap,
             transfers,
+            snaps,
+            bindings: Arc::clone(&bindings),
         };
         let mut state = TransitState::with_snapper(set, config.state, Box::new(snapper))?;
         if let Some(directory) = config.window_cache {
             let cache = WindowCache::open(&directory, manifest_id, state.timetables())?;
             state.serve_windows(cache, Arc::new(SystemClock))?;
         }
-        let snaps = state
-            .base_snaps()
-            .cloned()
-            .ok_or(OpenPlannerError::Street(StreetError::NoSnaps))?;
-        // Before any query, so that no query binds stops.
-        let bindings = SharedBindings {
-            generation: tiles.generation(),
-            modes: ModeBindings::open(&tiles, &|mode| Arc::clone(snaps.for_mode(mode)), bindings)?,
-        };
         let state = Arc::new(state);
         state
             .spawn_window_thread()
@@ -1456,7 +1456,7 @@ impl StreetPlanner {
         let cell = Cell::new(tiles, |tiles| WorkerPool {
             tiles,
             idle: Mutex::new(Vec::new()),
-            bindings: RwLock::new(bindings),
+            bindings,
             odin: Odin::default(),
             limits: config.limits,
             retention: config.retention,
@@ -1906,7 +1906,7 @@ impl StreetPlanner {
                 .unwrap_or_else(PoisonError::into_inner)
                 .iter()
                 .map(|worker| IdleWorker {
-                    retained_bytes: worker.retained_bytes(&bindings),
+                    retained_bytes: worker.retained_bytes(),
                     attachments: [
                         attachments(&worker.walking),
                         attachments(&worker.cycling),
@@ -1923,6 +1923,12 @@ impl StreetPlanner {
                 })
                 .collect()
         })
+    }
+
+    /// The planner's shared bindings of the base stops for a mode.
+    pub(crate) fn shared_bindings(&self, mode: TravelMode) -> Arc<StopAttachments> {
+        self.cell
+            .with_dependent(|_, pool| Arc::clone(pool.bindings().expect("bindings").for_mode(mode)))
     }
 
     /// Plans the same request on `workers` workers at once, so that each is a different one,

@@ -2,6 +2,7 @@
 
 use core::cell::Cell;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use insta::assert_json_snapshot;
 use valinor_gtfs::{
@@ -273,6 +274,100 @@ fn an_added_stop_is_snapped_with_its_overlay() {
             .point(new_stop)
             .is_some()
     );
+}
+
+/// A trip added by real-time data from a new stop near Plaça to Meritxell, and the new stop.
+fn added_trip_from_a_new_stop() -> Vec<u8> {
+    let mut stop = crate::testing::entity("stop-new");
+    stop.stop = Some(proto::Stop {
+        stop_id: Some("NEW".to_owned()),
+        stop_lat: Some(42.5085),
+        stop_lon: Some(1.5255),
+        ..proto::Stop::default()
+    });
+    let time = |stop: &str, unix: i64| {
+        let event = proto::trip_update::StopTimeEvent {
+            time: Some(unix),
+            ..proto::trip_update::StopTimeEvent::default()
+        };
+        proto::trip_update::StopTimeUpdate {
+            stop_id: Some(stop.to_owned()),
+            arrival: Some(event),
+            departure: Some(event),
+            ..proto::trip_update::StopTimeUpdate::default()
+        }
+    };
+    let mut trip = crate::testing::descriptor("X1", "20260615", None);
+    trip.route_id = Some("L1".to_owned());
+    trip.set_schedule_relationship(proto::trip_descriptor::ScheduleRelationship::New);
+    let mut added = crate::testing::entity("tu-x1");
+    added.trip_update = Some(proto::TripUpdate {
+        trip,
+        stop_time_update: vec![time("NEW", at(9, 1)), time("B", at(9, 6))],
+        ..proto::TripUpdate::default()
+    });
+    encoded_feed(at(8, 50), vec![stop, added])
+}
+
+/// A push with new stops binds them in a side table: the base stops' bindings stay the
+/// planner's, pointer for pointer, and plans board at the new stop.
+#[test]
+fn new_stops_are_bound_beside_the_base_bindings() {
+    let planner = planner();
+    let request = TransitRequest::new(
+        LatLon {
+            lat: 42.5085,
+            lon: 1.5255,
+        },
+        LatLon {
+            lat: 42.5095,
+            lon: 1.5345,
+        },
+        at(8, 58),
+        at(8, 54),
+    );
+    let before = plan(&planner, &request);
+    let base = planner.shared_bindings(TravelMode::Walking);
+
+    let bytes = added_trip_from_a_new_stop();
+    planner
+        .state()
+        .ingest(FeedUpdate {
+            feed: FEED,
+            kind: FeedKind::TripUpdates,
+            bytes: Some(&bytes),
+            received_at: at(8, 50),
+            stale_after: None,
+        })
+        .expect("known feed");
+    let snapshot = planner.state().pin(at(8, 54)).expect("pin");
+    let new_stop = snapshot.new_stops().first().expect("the new stop").stop;
+    let snaps = snapshot.snaps().expect("snaps");
+    for mode in [TravelMode::Walking, TravelMode::Cycling] {
+        let side = snaps.new_stop_bindings(mode).expect("a side table");
+        assert_eq!(side.attached_stops(), 1, "{mode:?}: only the new stop");
+        assert!(side.snaps().point(new_stop).is_some());
+    }
+
+    let after = plan(&planner, &request);
+    assert_ne!(after, before);
+    let boards_new = after.journeys.iter().any(|journey| {
+        journey.legs.iter().any(|leg| match leg {
+            JourneyLeg::Transit(ride) => ride
+                .stops
+                .first()
+                .is_some_and(|visit| visit.stop.stop_id == "NEW"),
+            _ => false,
+        })
+    });
+    assert!(boards_new, "a journey boards at the new stop: {after:?}");
+    assert!(
+        Arc::ptr_eq(&planner.shared_bindings(TravelMode::Walking), &base),
+        "the base bindings weren't rebuilt"
+    );
+    for worker in planner.idle_workers() {
+        assert!(worker.shared[0], "workers kept the planner's base bindings");
+    }
 }
 
 #[test]

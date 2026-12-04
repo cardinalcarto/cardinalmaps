@@ -30,6 +30,7 @@ use valinor_transit::{
 };
 use zerocopy::little_endian::{U16, U32};
 
+use crate::attachments::StopAttachments;
 use crate::error::WalkError;
 use crate::flat_table::{
     Columns, FlatTableError, MappedTable, TableKey, map_flat, map_flat_file, write_flat,
@@ -265,20 +266,64 @@ impl TransferTable {
         P: GraphTileProvider + Clone,
         C: Costing + Clone,
     {
-        let stop_count = snaps.stop_count().max(self.stop_count);
-        let mut added: BTreeMap<u32, Vec<Hop>> = BTreeMap::new();
-        let is_new: BTreeSet<u32> = new_stops.iter().map(|s| s.into_inner()).collect();
         let mut tables = StopTables::new(provider.clone(), costing.clone());
         tables.bind(Arc::clone(snaps))?;
+        self.add_new_stops(&mut tables, snaps.stop_count(), new_stops, interrupt)
+    }
+
+    /// As [`Self::with_new_stops`], searching over stops already bound: the base stops'
+    /// shared `bindings`, and the new stops' side table `new_stop_bindings`
+    /// ([`StopAttachments::for_new_stops`]), whose snaps cover every stop.
+    ///
+    /// # Performance
+    ///
+    /// Two searches per new stop; nothing is bound for the base stops.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with_new_stops`].
+    pub fn with_new_stops_bound<P, C>(
+        &self,
+        provider: &P,
+        costing: &C,
+        bindings: &Arc<StopAttachments>,
+        new_stop_bindings: &Arc<StopAttachments>,
+        new_stops: &[StopId],
+        interrupt: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Self>, WalkError>
+    where
+        P: GraphTileProvider + Clone,
+        C: Costing + Clone,
+    {
+        let mut tables = StopTables::new(provider.clone(), costing.clone());
+        tables.bind_shared(Arc::clone(bindings));
+        tables.bind_new_stops(Some(Arc::clone(new_stop_bindings)));
+        let stop_count = new_stop_bindings.snaps().stop_count();
+        self.add_new_stops(&mut tables, stop_count, new_stops, interrupt)
+    }
+
+    /// The searches of [`Self::with_new_stops`], over `tables` bound to `stop_count` stops.
+    fn add_new_stops<P, C>(
+        &self,
+        tables: &mut StopTables<P, C>,
+        stop_count: usize,
+        new_stops: &[StopId],
+        interrupt: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Self>, WalkError>
+    where
+        P: GraphTileProvider,
+        C: Costing,
+    {
+        let stop_count = stop_count.max(self.stop_count);
+        let mut added: BTreeMap<u32, Vec<Hop>> = BTreeMap::new();
+        let is_new: BTreeSet<u32> = new_stops.iter().map(|s| s.into_inner()).collect();
         for &stop in new_stops {
             let new_stop = stop.into_inner();
-            let Some(out) = self.walks_around(&mut tables, stop, AccessSide::Access, interrupt)?
-            else {
+            let Some(out) = self.walks_around(tables, stop, AccessSide::Access, interrupt)? else {
                 return Ok(None);
             };
             added.entry(new_stop).or_default().extend(out);
-            let Some(into) = self.walks_around(&mut tables, stop, AccessSide::Egress, interrupt)?
-            else {
+            let Some(into) = self.walks_around(tables, stop, AccessSide::Egress, interrupt)? else {
                 return Ok(None);
             };
             // A walk between two new stops is the one the forward search of its origin found.

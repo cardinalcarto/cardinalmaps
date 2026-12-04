@@ -66,7 +66,7 @@ use valinor_gtfs_rt::{
     RiderData, build_overlay,
 };
 use valinor_transit::{RouteId, ServiceDate, Snapshot, StopId};
-use valinor_walk::{SnappedStop, StopSnaps, TransferTable, WalkError};
+use valinor_walk::{SnappedStop, StopAttachments, StopSnaps, TransferTable, WalkError};
 
 use crate::error::StateError;
 use crate::lookup::CompiledLookup;
@@ -192,18 +192,33 @@ pub trait StopSnapper: core::fmt::Debug + Send + Sync {
         snaps: &Arc<StopSnaps>,
     ) -> Result<Arc<TransferTable>, WalkError>;
 
-    /// A table that adds an overlay's new stops to `base`, for `snaps` that cover them.
+    /// What an overlay's new stops add for a travel mode, for `snaps` that cover them and every
+    /// base stop: their bindings, and a table that adds their walks to `base`.
+    ///
+    /// Both are side tables: the base stops' bindings and walks are used as they are.
     ///
     /// # Errors
     ///
     /// If a tile can't be read, or the snaps are of a different build.
-    fn add_transfers(
+    fn add_new_stops(
         &self,
         mode: TravelMode,
         base: &TransferTable,
         snaps: &Arc<StopSnaps>,
         new_stops: &[StopId],
-    ) -> Result<TransferTable, WalkError>;
+    ) -> Result<NewStopTables, WalkError>;
+}
+
+/// What a GTFS-RT overlay's new stops add for one travel mode; see
+/// [`StopSnapper::add_new_stops`].
+#[derive(Debug)]
+pub struct NewStopTables {
+    /// Where the new stops meet the street graph
+    /// ([`StopAttachments::for_new_stops`]), consulted after the base stops' bindings.
+    pub bindings: Arc<StopAttachments>,
+    /// The base walks with the new stops' walks added in a side table
+    /// ([`TransferTable::with_new_stops`]).
+    pub transfers: TransferTable,
 }
 
 /// Each travel mode's snaps of a snapshot's stops.
@@ -215,6 +230,8 @@ pub struct ModeSnaps {
     walking_transfers: Arc<TransferTable>,
     cycling_transfers: Arc<TransferTable>,
     wheelchair_transfers: Arc<TransferTable>,
+    /// Each mode's bindings of an overlay's new stops, if it has any.
+    new_stops: Option<[Arc<StopAttachments>; 3]>,
 }
 
 impl ModeSnaps {
@@ -225,6 +242,17 @@ impl ModeSnaps {
             TravelMode::Cycling => &self.cycling,
             TravelMode::Wheelchair => &self.wheelchair,
         }
+    }
+
+    /// Where an overlay's new stops meet the street graph for a travel mode, consulted after
+    /// the base stops' bindings; `None` without new stops.
+    pub fn new_stop_bindings(&self, mode: TravelMode) -> Option<&Arc<StopAttachments>> {
+        let [walking, cycling, wheelchair] = self.new_stops.as_ref()?;
+        Some(match mode {
+            TravelMode::Walking => walking,
+            TravelMode::Cycling => cycling,
+            TravelMode::Wheelchair => wheelchair,
+        })
     }
 
     /// The precomputed walks between stops for a travel mode.
@@ -244,7 +272,7 @@ impl ModeSnaps {
         if new_stops.is_empty() {
             return Ok(self.clone());
         }
-        // Shares the static table's cost only: a new-stop overlay is rare.
+        // A clone shares the base stops' snaps, so the copies cost only the new stops.
         let (mut walking, mut cycling, mut wheelchair) = (
             (*self.walking).clone(),
             (*self.cycling).clone(),
@@ -259,19 +287,19 @@ impl ModeSnaps {
         let (walking, cycling, wheelchair) =
             (Arc::new(walking), Arc::new(cycling), Arc::new(wheelchair));
         let stops: Vec<StopId> = new_stops.iter().map(|stop| stop.stop).collect();
-        let walking_transfers = snapper.add_transfers(
+        let walking_new = snapper.add_new_stops(
             TravelMode::Walking,
             &self.walking_transfers,
             &walking,
             &stops,
         )?;
-        let cycling_transfers = snapper.add_transfers(
+        let cycling_new = snapper.add_new_stops(
             TravelMode::Cycling,
             &self.cycling_transfers,
             &cycling,
             &stops,
         )?;
-        let wheelchair_transfers = snapper.add_transfers(
+        let wheelchair_new = snapper.add_new_stops(
             TravelMode::Wheelchair,
             &self.wheelchair_transfers,
             &wheelchair,
@@ -281,9 +309,14 @@ impl ModeSnaps {
             walking,
             cycling,
             wheelchair,
-            walking_transfers: Arc::new(walking_transfers),
-            cycling_transfers: Arc::new(cycling_transfers),
-            wheelchair_transfers: Arc::new(wheelchair_transfers),
+            walking_transfers: Arc::new(walking_new.transfers),
+            cycling_transfers: Arc::new(cycling_new.transfers),
+            wheelchair_transfers: Arc::new(wheelchair_new.transfers),
+            new_stops: Some([
+                walking_new.bindings,
+                cycling_new.bindings,
+                wheelchair_new.bindings,
+            ]),
         })
     }
 }
@@ -609,6 +642,7 @@ impl TransitState {
                     walking_transfers,
                     cycling_transfers,
                     wheelchair_transfers,
+                    new_stops: None,
                 })
             }
         };
@@ -797,11 +831,6 @@ impl TransitState {
     /// The loaded timetables.
     pub fn timetables(&self) -> &TimetableSet {
         &self.data.set
-    }
-
-    /// Each mode's snaps of the static stops, made once, when a street network is attached.
-    pub(crate) fn base_snaps(&self) -> Option<&ModeSnaps> {
-        self.base_snaps.as_ref()
     }
 
     /// The feeds this timetable can take real-time data for.
@@ -1264,7 +1293,7 @@ fn near([south, west, north, east]: [f64; 4], place: LatLon) -> bool {
 ///
 /// A stop with no coordinates is at `(0, 0)`, where no tile set has a street, so it stays
 /// unsnapped; the table keeps its numbering.
-fn stop_points(set: &TimetableSet) -> Vec<(f64, f64)> {
+pub(crate) fn stop_points(set: &TimetableSet) -> Vec<(f64, f64)> {
     let mut points = Vec::with_capacity(set.stop_count());
     for part in set.parts() {
         let count = u32::try_from(part.compiled().stop_count()).unwrap_or(u32::MAX);

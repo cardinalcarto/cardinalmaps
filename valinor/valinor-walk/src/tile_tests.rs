@@ -670,8 +670,8 @@ fn snapping_a_location_goes_through_loki() {
     assert!(snapped.point(StopId::new(0)).is_some());
     assert!(snapped.point(StopId::new(1)).is_none());
     assert_eq!(
-        snapped.reports(),
-        &[crate::SnapReport::Unsnapped(StopId::new(1))]
+        snapped.reports().copied().collect::<Vec<_>>(),
+        [crate::SnapReport::Unsnapped(StopId::new(1))]
     );
     // Snapping a single stop later, as a GTFS-RT overlay does.
     let one = crate::snap_stop(
@@ -1088,12 +1088,10 @@ fn wa_fixture(
     .expect("snap");
     let unsnapped = snaps
         .reports()
-        .iter()
         .filter(|r| matches!(r, crate::SnapReport::Unsnapped(_)))
         .count();
     let disconnected = snaps
         .reports()
-        .iter()
         .filter(|r| matches!(r, crate::SnapReport::Disconnected(..)))
         .count();
     println!(

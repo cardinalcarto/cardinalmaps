@@ -981,3 +981,94 @@ fn mapped_attachments_equal_built_ones() {
     let short = unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) };
     assert!(matches!(short, Err(AttachmentsFileError::Invalid(_))));
 }
+
+/// New stops searched over the base stops' shared bindings and a side table of only the new
+/// stops find what binding every stop anew does, and copying the snaps for them leaves the base
+/// snaps shared.
+#[test]
+fn new_stops_in_a_side_table_match_binding_every_stop() {
+    use crate::snap::{SnapQuality, SnappedStop};
+
+    let sets = andorra();
+    let provider = &sets;
+    let costing = costing_named("pedestrian");
+    let points = random_stops(&provider, &TILES, 90, 23);
+    let all = snaps_of(&provider, &points);
+    let base = snaps_of(&provider, &points[..80]);
+    let new_stops: Vec<StopId> = (80..90).map(StopId::new).collect();
+    // An overlay's copy: the base snaps, shared, and the new stops inserted past them.
+    let mut overlay = (*base).clone();
+    for &stop in &new_stops {
+        let point = all.point(stop);
+        overlay
+            .insert(
+                stop,
+                SnappedStop {
+                    result: point.ok_or(crate::snap::SnapFailure::NothingNearby),
+                    quality: SnapQuality::Connected,
+                    build_id: point.map(|_| all.build_id()),
+                },
+            )
+            .expect("same build");
+    }
+    assert_eq!(overlay.stop_count(), 90);
+    assert_eq!(base.stop_count(), 80, "the base is unchanged");
+    let overlay = Arc::new(overlay);
+
+    let table = built(&provider, &costing, &base, 1);
+    let rebound = table
+        .with_new_stops(&provider, &costing, &overlay, &new_stops, &|| false)
+        .expect("grow")
+        .expect("not interrupted");
+    let bindings =
+        Arc::new(StopAttachments::new(provider, costing.clone(), Arc::clone(&base)).expect("bind"));
+    let side = Arc::new(
+        StopAttachments::for_new_stops(provider, costing.clone(), Arc::clone(&overlay), 80)
+            .expect("bind new"),
+    );
+    let attached_new = (80..90)
+        .filter(|&stop| overlay.point(StopId::new(stop)).is_some())
+        .count();
+    assert_eq!(side.attached_stops(), attached_new, "only the new stops");
+    let bound = table
+        .with_new_stops_bound(&provider, &costing, &bindings, &side, &new_stops, &|| false)
+        .expect("grow")
+        .expect("not interrupted");
+    assert_eq!(bound, rebound);
+    assert!(
+        pairs(&bound).len() > pairs(&table).len(),
+        "walks were added"
+    );
+
+    // A search bound the same way reaches what one bound to every stop does.
+    let mut shared = StopTables::new(provider, costing.clone());
+    shared.bind_shared(Arc::clone(&bindings));
+    shared.bind_new_stops(Some(Arc::clone(&side)));
+    let mut whole = StopTables::new(provider, costing.clone());
+    whole.bind(Arc::clone(&overlay)).expect("bind");
+    for from in [3_u32, 81, 85] {
+        let walks = |tables: &mut StopTables<&TileSets, AnyCosting>| {
+            let seeds = tables.stop_seeds(StopId::new(from)).expect("seeds");
+            assert!(
+                tables
+                    .search(&TableRequest {
+                        side: AccessSide::Egress,
+                        seeds: &seeds,
+                        max_seconds: RADIUS,
+                        interrupt: &|| false,
+                    })
+                    .expect("search")
+            );
+            sorted_walks_from(tables, StopId::new(from))
+        };
+        assert_eq!(walks(&mut shared), walks(&mut whole), "from {from}");
+    }
+    // Taking the new stops away again leaves the base stops.
+    shared.bind_new_stops(None);
+    assert!(
+        shared
+            .stop_seeds(StopId::new(85))
+            .expect("seeds")
+            .is_empty()
+    );
+}

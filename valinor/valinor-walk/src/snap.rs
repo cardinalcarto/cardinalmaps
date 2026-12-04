@@ -7,6 +7,8 @@
 //! Snapping one stop is cheap and needs no global state,
 //! as new stops can arrive with a GTFS-RT overlay at any time.
 
+use std::sync::Arc;
+
 use valhalla_graphtile::GraphId;
 use valhalla_graphtile::graph_tile::{BuildId, GraphTile};
 use valhalla_graphtile::tile_provider::GraphTileProvider;
@@ -130,11 +132,29 @@ pub enum SnapReport {
 /// Bound to the build of the tiles the stops were snapped on:
 /// searches over other tiles are refused, as [`TileSets`](https://docs.rs/valinor-router)
 /// refuses to mix builds.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// A clone shares the stops it has with the original, so a GTFS-RT overlay's copy with its new
+/// stops [inserted](Self::insert) past them costs only the new stops.
+#[derive(Clone, Debug)]
 pub struct StopSnaps {
     build_id: BuildId,
-    points: Vec<Option<SnapPoint>>,
-    reports: Vec<SnapReport>,
+    /// The snaps of the stops a clone shares.
+    points: Arc<Vec<Option<SnapPoint>>>,
+    /// The snaps of stops numbered past `points`, inserted into this copy.
+    added: Vec<Option<SnapPoint>>,
+    reports: Arc<Vec<SnapReport>>,
+    /// The reports of stops inserted into this copy past `points`.
+    added_reports: Vec<SnapReport>,
+}
+
+impl PartialEq for StopSnaps {
+    /// Equal when they have the same build, stops, snaps, and reports, however shared.
+    fn eq(&self, other: &Self) -> bool {
+        self.build_id == other.build_id
+            && self.stop_count() == other.stop_count()
+            && self.points().eq(other.points())
+            && self.reports().eq(other.reports())
+    }
 }
 
 impl StopSnaps {
@@ -142,9 +162,16 @@ impl StopSnaps {
     pub fn new(build_id: BuildId, stop_count: usize) -> Self {
         Self {
             build_id,
-            points: vec![None; stop_count],
-            reports: Vec::new(),
+            points: Arc::new(vec![None; stop_count]),
+            added: Vec::new(),
+            reports: Arc::default(),
+            added_reports: Vec::new(),
         }
+    }
+
+    /// Every stop's snap, by number.
+    fn points(&self) -> impl Iterator<Item = &Option<SnapPoint>> {
+        self.points.iter().chain(&self.added)
     }
 
     /// The build these snaps were made on.
@@ -156,17 +183,26 @@ impl StopSnaps {
     /// How many stops this table covers.
     #[inline]
     pub fn stop_count(&self) -> usize {
-        self.points.len()
+        self.points.len() + self.added.len()
     }
 
     /// The snap of a stop, if it has one.
     pub fn point(&self, stop: StopId) -> Option<SnapPoint> {
-        self.points.get(index(stop)).copied().flatten()
+        let at = index(stop);
+        match at.checked_sub(self.points.len()) {
+            None => self.points.get(at).copied().flatten(),
+            Some(added) => self.added.get(added).copied().flatten(),
+        }
     }
 
     /// The stops that were not snapped, or that landed on a disconnected piece of the network.
-    pub fn reports(&self) -> &[SnapReport] {
-        &self.reports
+    pub fn reports(&self) -> impl Iterator<Item = &SnapReport> {
+        self.reports.iter().chain(&self.added_reports)
+    }
+
+    /// How many [reports](Self::reports) there are.
+    pub fn report_count(&self) -> usize {
+        self.reports.len() + self.added_reports.len()
     }
 
     /// Adds one more stop's snap, keyed by its [`StopId`], growing the table if needed.
@@ -187,19 +223,24 @@ impl StopSnaps {
             });
         }
         let at = index(stop);
-        if at >= self.points.len() {
-            self.points.resize(at + 1, None);
-        }
-        match snapped.result {
-            Ok(point) => {
-                self.points[at] = Some(point);
-                if snapped.quality == SnapQuality::Disconnected {
-                    self.reports.push(SnapReport::Disconnected(stop, point));
-                }
+        let point = snapped.result.ok();
+        let report = match snapped.result {
+            Ok(point) => (snapped.quality == SnapQuality::Disconnected)
+                .then_some(SnapReport::Disconnected(stop, point)),
+            Err(SnapFailure::NothingNearby) => Some(SnapReport::Unsnapped(stop)),
+        };
+        match at.checked_sub(self.points.len()) {
+            // A stop this copy shares: copied first if another copy shares it too.
+            None => {
+                Arc::make_mut(&mut self.points)[at] = point;
+                Arc::make_mut(&mut self.reports).extend(report);
             }
-            Err(SnapFailure::NothingNearby) => {
-                self.points[at] = None;
-                self.reports.push(SnapReport::Unsnapped(stop));
+            Some(added) => {
+                if added >= self.added.len() {
+                    self.added.resize(added + 1, None);
+                }
+                self.added[added] = point;
+                self.added_reports.extend(report);
             }
         }
         Ok(())
@@ -223,12 +264,16 @@ impl StopSnaps {
         {
             return Err(WalkError::TooLarge);
         }
-        for (&id, point) in ids.iter().zip(&part.points) {
-            self.points[id as usize] = *point;
+        for (&id, point) in ids.iter().zip(part.points()) {
+            let at = id as usize;
+            match at.checked_sub(self.points.len()) {
+                None => Arc::make_mut(&mut self.points)[at] = *point,
+                Some(added) => self.added[added] = *point,
+            }
         }
-        for report in &part.reports {
+        for report in part.reports() {
             let remap = |stop: StopId| StopId::new(ids[index(stop)]);
-            self.reports.push(match *report {
+            Arc::make_mut(&mut self.reports).push(match *report {
                 SnapReport::Unsnapped(stop) => SnapReport::Unsnapped(remap(stop)),
                 SnapReport::Disconnected(stop, point) => {
                     SnapReport::Disconnected(remap(stop), point)
@@ -240,7 +285,7 @@ impl StopSnaps {
 
     /// Whether every stop in the table has a snap.
     pub fn all_snapped(&self) -> bool {
-        self.points.iter().all(Option::is_some)
+        self.points().all(Option::is_some)
     }
 }
 
@@ -421,5 +466,76 @@ mod tests {
         };
         assert_eq!(config.loki_config(), LokiConfig::default());
         assert_eq!(checked_reachability(config), (10, 10));
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    fn snapped(edge: u64) -> SnappedStop {
+        SnappedStop {
+            result: Ok(SnapPoint {
+                edge: GraphId::try_from_id(edge).expect("an ID"),
+                percent_along: 0.5,
+                distance_m: 1.0,
+                point: (1.5, 42.5),
+            }),
+            quality: SnapQuality::Connected,
+            build_id: Some(BuildId::new(7)),
+        }
+    }
+
+    /// A copy with stops inserted past the ones it has shares those, and costs only the new.
+    #[test]
+    fn a_copy_with_new_stops_shares_the_old_ones() {
+        let mut base = StopSnaps::new(BuildId::new(7), 3);
+        base.insert(StopId::new(1), snapped(11)).expect("insert");
+        let mut copy = base.clone();
+        copy.insert(StopId::new(4), snapped(44)).expect("insert");
+        copy.insert(
+            StopId::new(5),
+            SnappedStop {
+                result: Err(SnapFailure::NothingNearby),
+                quality: SnapQuality::Disconnected,
+                build_id: None,
+            },
+        )
+        .expect("insert");
+        assert!(
+            Arc::ptr_eq(&base.points, &copy.points),
+            "shared, not copied"
+        );
+        assert_eq!((base.stop_count(), copy.stop_count()), (3, 6));
+        assert_eq!(copy.point(StopId::new(1)), base.point(StopId::new(1)));
+        assert!(copy.point(StopId::new(3)).is_none());
+        assert!(copy.point(StopId::new(4)).is_some());
+        assert!(base.point(StopId::new(4)).is_none());
+        assert_eq!(
+            copy.reports().copied().collect::<Vec<_>>(),
+            [SnapReport::Unsnapped(StopId::new(5))]
+        );
+        assert_eq!(base.report_count(), 0);
+
+        // Changing a shared stop copies first, leaving the original as it was.
+        copy.insert(StopId::new(0), snapped(10)).expect("insert");
+        assert!(!Arc::ptr_eq(&base.points, &copy.points));
+        assert!(base.point(StopId::new(0)).is_none());
+        // Equality is of contents, however they're shared.
+        let mut same = StopSnaps::new(BuildId::new(7), 6);
+        for (stop, edge) in [(0, 10), (1, 11), (4, 44)] {
+            same.insert(StopId::new(stop), snapped(edge))
+                .expect("insert");
+        }
+        same.insert(
+            StopId::new(5),
+            SnappedStop {
+                result: Err(SnapFailure::NothingNearby),
+                quality: SnapQuality::Disconnected,
+                build_id: None,
+            },
+        )
+        .expect("insert");
+        assert_eq!(same, copy);
     }
 }
