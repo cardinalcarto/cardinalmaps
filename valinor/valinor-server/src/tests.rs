@@ -2,6 +2,7 @@ use super::*;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 use valinor_sif::SpeedProfile;
 
@@ -187,6 +188,11 @@ fn opens_the_configured_tiles() {
 /// A small synthetic feed over the Andorra fixture, with service every day for years,
 /// so that the server's real clock always falls inside its coverage.
 fn transit_state(token: Option<&str>) -> Arc<app::AppState> {
+    transit_state_in(token, None)
+}
+
+/// [`transit_state`], with its service window served from files in `cache`, as a server's is.
+fn transit_state_in(token: Option<&str>, cache: Option<&Path>) -> Arc<app::AppState> {
     let source = valinor_gtfs::InMemorySource::new()
         .with(
             "agency.txt",
@@ -216,7 +222,10 @@ fn transit_state(token: Option<&str>) -> Arc<app::AppState> {
     let planner = valinor_transit_plan::StreetPlanner::open_with_built_transfers(
         valinor_gtfs::TimetableSet::single(timetable).unwrap(),
         &[fixtures().join("andorra-tiles.tar")],
-        valinor_transit_plan::StreetConfig::default(),
+        valinor_transit_plan::StreetConfig {
+            window_cache: cache.map(Path::to_path_buf),
+            ..valinor_transit_plan::StreetConfig::default()
+        },
     )
     .unwrap();
     let router = Router::open(
@@ -253,6 +262,55 @@ async fn plans_transit_on_its_own_path() {
     // Valhalla's paths still answer alongside it.
     let (status, ..) = send(&state, request("GET", "/status", "")).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn transit_serves_its_window_from_its_cache_and_refuses_departures_outside_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let state = transit_state_in(None, Some(cache.path()));
+    // The window was built when the planner opened, into the cache directory.
+    let files = std::fs::read_dir(cache.path()).unwrap().count();
+    assert_eq!(files, 1);
+
+    let (status, _, body) = send(&state, request("GET", "/transit/ready", "")).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["ready"], true);
+
+    let (status, _, _) = send(&state, request("POST", "/transit/plan", PLAN)).await;
+    assert_eq!(status, StatusCode::OK);
+    let next_week = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 7 * 86_400;
+    let late = format!(
+        r#"{{"origin":{{"lat":42.5078,"lon":1.5205}},"destination":{{"lat":42.5100,"lon":1.5350}},"departure":{next_week}}}"#
+    );
+    let (status, _, body) = send(&state, request("POST", "/transit/plan", &late)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["kind"], "out_of_window");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("transit plans from yesterday up to tomorrow")
+    );
+}
+
+#[test]
+fn transit_needs_a_cache_directory() {
+    let cli = Cli::try_parse_from([
+        "valinor-server",
+        "--config",
+        "valhalla.json",
+        "--transit-build",
+        "/nonexistent/build",
+    ])
+    .unwrap();
+    let error = open_transit(&cli, &[]).err().expect("refused").to_string();
+    assert!(error.contains("--transit-cache"), "{error}");
 }
 
 /// 2030-06-03 08:55 in Andorra, five minutes before the fixture's daily trip leaves `A`.
