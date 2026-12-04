@@ -210,6 +210,10 @@ pub(crate) fn round_results<P: Copy>(labels: &Labels<P>, direction: Direction) -
     out
 }
 
+/// The label memory a router keeps between queries unless told otherwise:
+/// see [`Router::set_max_label_bytes`].
+pub const DEFAULT_MAX_LABEL_BYTES: usize = 256 * 1024 * 1024;
+
 /// Runs transit searches, reusing its memory between them.
 ///
 /// Holds the two sets of labels and the transfer search.
@@ -219,6 +223,7 @@ pub struct Router<S: TransferSearch> {
     pub(crate) transfers: S,
     pub(crate) forward: Labels<S::Parent>,
     pub(crate) backward: Labels<S::Parent>,
+    max_label_bytes: usize,
 }
 
 impl<S: TransferSearch> Router<S> {
@@ -228,26 +233,47 @@ impl<S: TransferSearch> Router<S> {
             transfers,
             forward: Labels::new(),
             backward: Labels::new(),
+            max_label_bytes: DEFAULT_MAX_LABEL_BYTES,
         }
     }
 
-    /// Bytes of label storage both directions' searches hold, used or not.
+    /// Bytes of memory both directions' labels hold.
     ///
-    /// The labels are sized by the snapshot's stops and the query's rounds,
-    /// and kept between searches so a search doesn't fill them anew.
+    /// The labels span every stop of the snapshot and every round of the query, but only
+    /// the pages searches have written hold memory: about the stops they reached, since the
+    /// labels were last released. They are kept between searches, so a search over stops an
+    /// earlier one reached costs no new memory.
     #[must_use]
     pub fn label_bytes(&self) -> usize {
         self.forward.bytes() + self.backward.bytes()
     }
 
-    /// Gives back both directions' label storage.
+    /// Gives back both directions' label memory.
     ///
-    /// The next search allocates and fills its labels again, which costs time in proportion
-    /// to the snapshot's stops and the query's rounds; its results are the same.
+    /// The labels keep their address ranges and read as unreached, so the next search costs
+    /// only the pages it writes, as any search does; its results are the same.
     /// No [`SearchRun`] can be alive meanwhile: each one borrows the router.
     pub fn release_labels(&mut self) {
-        self.forward = Labels::new();
-        self.backward = Labels::new();
+        self.forward.release();
+        self.backward.release();
+    }
+
+    /// Sets how much label memory ([`Self::label_bytes`]) the router may carry into a query:
+    /// a query that starts with more releases it first ([`Self::release_labels`]).
+    ///
+    /// A router that serves queries all over a large network writes labels for each place
+    /// it is asked about; this keeps it to about this much, plus one query's labels.
+    /// The default is [`DEFAULT_MAX_LABEL_BYTES`].
+    pub fn set_max_label_bytes(&mut self, bytes: usize) {
+        self.max_label_bytes = bytes;
+    }
+
+    /// Releases the labels if they hold more than [`Self::set_max_label_bytes`] allows.
+    /// Called as each query starts; a query's searches share its labels.
+    fn trim_labels(&mut self) {
+        if self.label_bytes() > self.max_label_bytes {
+            self.release_labels();
+        }
     }
 
     /// The transfer search, to reconstruct walks from a journey's parent handles.
@@ -274,6 +300,7 @@ impl<S: TransferSearch> Router<S> {
         interrupt: &dyn Fn() -> bool,
     ) -> Result<SearchRun<'r, S>, SearchError<S::Error>> {
         query.validate()?;
+        self.trim_labels();
         search::run::<false, S>(
             &query.input(Direction::Forward, &[]),
             &mut self.forward,
@@ -304,6 +331,7 @@ impl<S: TransferSearch> Router<S> {
         interrupt: &dyn Fn() -> bool,
     ) -> Result<SearchRun<'r, S>, SearchError<S::Error>> {
         query.validate()?;
+        self.trim_labels();
         search::run::<true, S>(
             &query.input(Direction::Backward, &[]),
             &mut self.backward,
@@ -363,6 +391,7 @@ impl<S: TransferSearch> Router<S> {
         if earliest > latest {
             return Err(QueryError::EmptyWindow.into());
         }
+        self.trim_labels();
         profile::run_profile(self, query, earliest, latest, options, interrupt)
     }
 
@@ -383,6 +412,7 @@ impl<S: TransferSearch> Router<S> {
         interrupt: &dyn Fn() -> bool,
     ) -> Result<Profile<S::Walk>, SearchError<S::Error>> {
         query.validate()?;
+        self.trim_labels();
         profile::run_leave_at(self, query, at, options, interrupt)
     }
 
@@ -416,6 +446,7 @@ impl<S: TransferSearch> Router<S> {
     ) -> Result<Profile<S::Walk>, SearchError<S::Error>> {
         query.validate()?;
         let earliest = query.earliest().ok_or(QueryError::OnBoard)?;
+        self.trim_labels();
         search::run::<false, S>(
             &query.input(),
             &mut self.forward,

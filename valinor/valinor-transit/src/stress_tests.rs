@@ -501,9 +501,12 @@ fn released_labels_give_the_same_answers() {
             let want = answers(kept.forward(&query, time, &|| false).unwrap());
             let got = answers(released.forward(&query, time, &|| false).unwrap());
             assert_eq!(got, want, "seed {seed} forward");
-            assert!(released.label_bytes() > 0);
+            let held = released.label_bytes();
+            assert!(held > 0);
             released.release_labels();
-            assert_eq!(released.label_bytes(), 0);
+            // What is left is the record of which pages are written: none now.
+            assert!(released.label_bytes() < held);
+            assert_eq!(released.forward.paged_bytes(), released.forward.bytes());
 
             let want = answers(kept.backward(&query, time, &|| false).unwrap());
             let got = answers(released.backward(&query, time, &|| false).unwrap());

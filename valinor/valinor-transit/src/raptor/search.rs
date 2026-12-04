@@ -89,7 +89,7 @@ pub(super) fn run<const BACK: bool, S: TransferSearch>(
         routes.sort_unstable();
         for &route in &routes {
             let route = route as usize;
-            let start_position = labels.route_marks[route].1 as usize;
+            let start_position = labels.route_mark(route).1 as usize;
             for day in 0..day_count {
                 let block_ref = snapshot.block_ref(route, day);
                 let arena = arenas[usize::from(block_ref.arena)];
@@ -266,7 +266,7 @@ fn collect_routes<const BACK: bool, P: Copy>(
         if !filter.allows(snapshot.attributes[route]) {
             return;
         }
-        let mark = &mut labels.route_marks[route];
+        let mark = labels.route_mark_mut(route);
         if mark.0 == epoch {
             mark.1 = if BACK {
                 mark.1.max(occurrence.position)

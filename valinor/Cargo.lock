@@ -3587,6 +3587,7 @@ name = "valinor-transit"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "memmap2",
  "nutype",
  "proptest",
  "thiserror 2.0.21",

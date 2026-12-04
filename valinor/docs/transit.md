@@ -897,6 +897,14 @@ unreached, and only pages of stops a search reaches become resident. When the ve
 or a worker's resident labels exceed a cap, the worker gives the pages back to the kernel
 (`madvise(MADV_DONTNEED)`, which reads as zeros again) instead of filling them.
 
+Each array keeps a bitmap of the pages it has written since it was last given back, and a
+router's label bytes (part of a worker's retained bytes) are those pages, not the arrays'
+span. A router whose labels hold more than its cap as a query starts
+(`Router::set_max_label_bytes`, 256 MiB by default) gives them back first, so a worker
+that served many cities holds about the cap plus one query's labels. Pages are counted at
+4 KiB (16 KiB on Apple systems and Android), with transparent huge pages turned off for the
+arrays so that the count is what the kernel holds.
+
 ### Service window
 
 The window (yesterday, today and tomorrow in each feed's clock) is written to a file in the

@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+memmap2 = { workspace = true }
 nutype = { workspace = true }
 thiserror = { workspace = true }
 
