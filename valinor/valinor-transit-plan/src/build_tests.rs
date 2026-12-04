@@ -13,7 +13,7 @@ use valinor_transit::StopId;
 use valinor_walk::transfer_tile::{TileWalk, TransferMode, TransferTile, TransferTileRow};
 use valinor_walk::{SavedSnap, WalkError, encode_snap_file};
 
-use crate::build::{BuildLoadError, TransitBuild};
+use crate::build::{BuildLoadError, MAX_MANIFEST_BYTES, TransitBuild};
 use crate::error::PlanError;
 use crate::plan::{TransitRequest, TravelMode};
 use crate::street::{OpenPlannerError, StreetConfig, StreetPlanner};
@@ -232,6 +232,27 @@ fn loads_every_compiled_feed_across_tiles_and_feeds() {
         Some(95)
     );
     assert_eq!(build.walking.stop_count(), 4);
+}
+
+/// The size is checked before anything is read, so the test's file is sparse.
+#[test]
+fn a_manifest_over_the_limit_is_refused() {
+    let fixture = Fixture::new();
+    let path = fixture.path().join("transfers/manifest.json");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("open");
+    file.set_len(MAX_MANIFEST_BYTES + 1).expect("grow");
+    let error = TransitBuild::load(fixture.path(), None).expect_err("too large");
+    assert!(
+        matches!(
+            &error,
+            BuildLoadError::UnsuitableFile { path: found, limit }
+                if *found == path && *limit == MAX_MANIFEST_BYTES
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]

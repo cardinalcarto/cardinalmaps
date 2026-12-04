@@ -42,7 +42,10 @@ pub fn default_decode_limits() -> DecodeLimits {
 pub(crate) const MAX_TIMETABLE_BYTES: u64 = 4 << 30;
 
 /// The largest manifest that will be read, in bytes.
-const MAX_MANIFEST_BYTES: u64 = 256 << 20;
+///
+/// A planet build's is 290 MB (2,190 feeds, December 2026). Nine tenths of it is the
+/// list of every tile, which loading skips.
+pub(crate) const MAX_MANIFEST_BYTES: u64 = 512 << 20;
 
 /// The largest compressed transfer tile that will be read, in bytes.
 const MAX_TILE_BYTES: u64 = 256 << 20;
