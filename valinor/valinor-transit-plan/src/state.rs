@@ -799,6 +799,11 @@ impl TransitState {
         &self.data.set
     }
 
+    /// Each mode's snaps of the static stops, made once, when a street network is attached.
+    pub(crate) fn base_snaps(&self) -> Option<&ModeSnaps> {
+        self.base_snaps.as_ref()
+    }
+
     /// The feeds this timetable can take real-time data for.
     pub fn feeds(&self) -> &[FeedId] {
         &self.data.feeds

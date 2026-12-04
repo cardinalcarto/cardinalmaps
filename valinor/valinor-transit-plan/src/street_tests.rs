@@ -320,6 +320,11 @@ fn a_modes_tables_share_one_copy_of_their_stop_attachments() {
     let [walking, cycling, wheelchair] = idle[0].attachments;
     // Access, egress, and the drawn transfer's table, all on one copy.
     assert_eq!(walking, (3, 1));
+    assert_eq!(
+        idle[0].shared,
+        [true, true, true],
+        "and it is the planner's"
+    );
     // Cycling draws no transfer here; access and egress share.
     assert_eq!(cycling.1, 1);
     assert!(cycling.0 >= 2);
@@ -349,6 +354,57 @@ fn a_timetable_built_in_memory_refuses_a_window_cache() {
             .to_string()
             .contains("only for a loaded build with a manifest"),
         "{error}"
+    );
+}
+
+#[test]
+fn every_worker_shares_the_planners_stop_bindings() {
+    let planner = planner();
+    let request = request(TravelMode::Walking);
+    let want = plan(&planner, &request);
+    planner.plan_on_workers(&request, 3);
+    let idle = planner.idle_workers();
+    assert_eq!(
+        idle.len(),
+        3,
+        "three workers planned at once, and all are kept"
+    );
+    for worker in &idle {
+        let [walking, cycling, wheelchair] = worker.attachments;
+        assert_eq!(
+            walking,
+            (3, 1),
+            "access, egress, and the drawn transfer, on one copy"
+        );
+        assert!(
+            worker.shared[0],
+            "the copy is the planner's, not built in the plan"
+        );
+        assert_eq!((cycling, wheelchair), ((0, 0), (0, 0)));
+    }
+    assert_eq!(
+        plan(&planner, &request),
+        want,
+        "plans on kept workers are the same"
+    );
+}
+
+#[test]
+fn a_workers_retained_bytes_leave_out_the_shared_bindings() {
+    // Room only for what a worker's own searches keep: with the bindings counted, it would go.
+    let roomy = planner_keeping(usize::MAX);
+    plan(&roomy, &request(TravelMode::Walking));
+    let held = roomy.idle_workers()[0].retained_bytes;
+
+    let tight = planner_keeping(held);
+    plan(&tight, &request(TravelMode::Walking));
+    let idle = tight.idle_workers();
+    assert_eq!(idle.len(), 1, "the worker survives its query");
+    assert_eq!(idle[0].retained_bytes, held);
+    assert!(idle[0].shared[0]);
+    assert!(
+        idle[0].shared_bytes > 0,
+        "counted, the bindings would put it over"
     );
 }
 
