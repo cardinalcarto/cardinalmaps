@@ -353,9 +353,17 @@ async fn transit_serves_its_window_from_its_cache_and_refuses_departures_outside
     let build = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let state = transit_state_in(build.path(), cache.path());
-    // The window was built when the planner opened, into the cache directory.
-    let files = std::fs::read_dir(cache.path()).unwrap().count();
-    assert_eq!(files, 1);
+    // The window was built when the planner opened, into the cache directory. Within two hours
+    // of the feed's midnight the next window is built at once too, so there can be two.
+    let windows = std::fs::read_dir(cache.path())
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("window-") && name.ends_with(".bin")
+        })
+        .count();
+    assert!((1..=2).contains(&windows), "{windows} window files");
 
     let (status, _, body) = send(&state, request("GET", "/transit/ready", "")).await;
     assert_eq!(status, StatusCode::OK);
