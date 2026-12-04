@@ -19,11 +19,20 @@ import boto3
 import certifi
 import urllib3
 from botocore.config import Config
+from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
 BUCKET = os.environ.get('BUCKET_NAME', 'cardinal-carto-public')
 RELEASES = os.environ.get('RELEASES_URL', f'https://{BUCKET}.t3.tigrisfiles.io/releases').rstrip('/')
-INTERVAL = 60
+# Each upload is a billed storage write; feeds stay well inside clients' 300 s expiry.
+INTERVAL = int(os.environ.get('GTFS_RT_INTERVAL', '120'))
+# Clients check once a minute, so refreshing faster only costs writes.
+MIN_INTERVAL = 60
+REPORT_INTERVAL = 60
+# The planner's limits on agency header age (valinor-gtfs-rt feed.rs), either side of
+# now: a message past them is withdrawn rather than published.
+STALE_AFTER = 10 * 60
+ALERTS_STALE_AFTER = 30 * 60
 RETRY_INTERVAL = 15
 MAX_RETRY_INTERVAL = 300
 MAX_BYTES = 32 * 1024 * 1024
@@ -99,23 +108,40 @@ def sources(http):
 class RefreshResult:
     fetched_at: int | None = None
     failed_stage: str | None = None
+    # Why the feed now has no public object ('empty', 'stale', or 'invalid'), if so.
+    withdrawn: str | None = None
 
     @property
     def succeeded(self):
         return self.failed_stage is None and self.fetched_at is not None
 
 
-def validate(body):
-    """Validate the complete protobuf before replacing the public object."""
+def validate(body, now):
+    """Validate the complete protobuf, returning its header timestamp and, if it
+    shouldn't be published, why not ('empty' or 'stale'). Raise if it's invalid."""
     message = gtfs_realtime_pb2.FeedMessage.FromString(body.read())
     if not message.header.IsInitialized() or not message.header.gtfs_realtime_version:
         raise ValueError('invalid GTFS-RT message')
     if message.header.incrementality == gtfs_realtime_pb2.FeedHeader.DIFFERENTIAL:
         raise ValueError('differential feeds are unsupported')
-    return message.header.timestamp if message.header.HasField('timestamp') else None
+    timestamp = message.header.timestamp if message.header.HasField('timestamp') else None
+    if not message.entity:
+        return timestamp, 'empty'
+    # Judged by content: the manifest doesn't say what a feed carries.
+    alerts_only = all(entity.HasField('alert') and not entity.HasField('trip_update')
+                      and not entity.HasField('vehicle') for entity in message.entity)
+    # Dated too far ahead is stale too: a broken clock, which would never age out.
+    if timestamp is not None and abs(now - timestamp) > (ALERTS_STALE_AFTER if alerts_only else STALE_AFTER):
+        return timestamp, 'stale'
+    return timestamp, None
 
 
-def refresh(s3, http, url, validators, due_at):
+def refresh(s3, http, url, validators, due_at, withdrawn=False):
+    """Download one feed and publish it, or withdraw it if it's empty, stale, or invalid.
+
+    Withdrawing deletes the public object, so clients get a 404; with withdrawn (this
+    process already deleted it) there is nothing more to do.
+    """
     key = object_key(url)
     start = time.monotonic()
     cpu_start = time.thread_time()
@@ -136,15 +162,34 @@ def refresh(s3, http, url, validators, due_at):
             downloaded = time.monotonic()
             downloaded_cpu = time.thread_time()
             stage = 'validation'
+            invalid = None
+            header_timestamp = None
             # The protobuf runtime still needs the whole message in memory. Limit
             # simultaneous parses independently of the number of network workers.
             with validators:
                 validating = time.monotonic()
                 validating_cpu = time.thread_time()
                 body.seek(0)
-                header_timestamp = validate(body)
+                try:
+                    header_timestamp, reason = validate(body, fetched_at)
+                # Only bad upstream bytes withdraw the feed; local I/O or resource
+                # failures fall through as ordinary failures and keep the object.
+                except (DecodeError, ValueError) as error:
+                    invalid, reason = error, 'invalid'
             validated = time.monotonic()
             validated_cpu = time.thread_time()
+            if reason is not None:
+                if not withdrawn:
+                    stage = 'delete'
+                    s3.delete_object(Bucket=BUCKET, Key=key)
+                if invalid is not None:
+                    LOG.warning('withdrew %s: %s stage=validation deleted=%s queue_s=%.2f',
+                                key, type(invalid).__name__, not withdrawn, max(0, start - due_at))
+                elif not withdrawn:
+                    LOG.info('withdrew %s reason=%s header_timestamp=%s fetched_at=%d',
+                             key, reason, header_timestamp, fetched_at)
+                return RefreshResult(fetched_at=fetched_at, withdrawn=reason,
+                                     failed_stage='validation' if invalid is not None else None)
             stage = 'upload'
             body.seek(0)
             s3.put_object(Bucket=BUCKET, Key=key, Body=body, ContentLength=size,
@@ -180,6 +225,8 @@ class FeedSchedule:
     failures: int = 0
     last_success: int | None = None
     interval: int | None = None
+    # Whether this process deleted the public object; None until it publishes or deletes.
+    withdrawn: bool | None = None
 
 
 class Scheduler:
@@ -214,16 +261,22 @@ class Scheduler:
 
     def complete(self, url, result, now):
         self.running.remove(url)
-        outcome = 'success' if result.succeeded else result.failed_stage or 'unknown'
+        outcome = result.withdrawn or ('success' if result.succeeded else result.failed_stage or 'unknown')
         self.outcomes[outcome] = self.outcomes.get(outcome, 0) + 1
         if url not in self.active:
             del self.feeds[url]
             return
         feed = self.feeds[url]
-        if result.succeeded:
+        # Ages and intervals describe public objects, so only uploads count.
+        if result.withdrawn:
+            feed.withdrawn = True
+            feed.last_success = feed.interval = None
+        elif result.succeeded:
+            feed.withdrawn = False
             if feed.last_success is not None:
                 feed.interval = result.fetched_at - feed.last_success
             feed.last_success = result.fetched_at
+        if result.succeeded:
             feed.failures = 0
             # Measure from dispatch, not an overdue deadline: avoid catch-up bursts.
             feed.due_at = max(now, feed.started_at + INTERVAL)
@@ -236,8 +289,13 @@ class Scheduler:
     def next_due(self):
         return self.deadlines[0][0] if self.deadlines else math.inf
 
+    def withdrawn(self, url):
+        return self.feeds[url].withdrawn is True
+
     def report(self, now, wall_now, cpu_seconds):
-        feeds = [self.feeds[url] for url in self.active]
+        # Withdrawn feeds have no public object on purpose; keep them out of ages.
+        withdrawn = sum(self.withdrawn(url) for url in self.active)
+        feeds = [self.feeds[url] for url in self.active if not self.withdrawn(url)]
         ages = sorted(max(0, wall_now - f.last_success) for f in feeds if f.last_success is not None)
         intervals = sorted(f.interval for f in feeds if f.interval is not None)
         queued = [max(0, now - self.feeds[url].due_at) for url in self.active - self.running
@@ -246,12 +304,12 @@ class Scheduler:
         def percentile(values, p):
             return values[math.ceil(len(values) * p) - 1] if values else None
 
-        LOG.info('scheduler feeds=%d running=%d overdue=%d oldest_queue_s=%.1f '
+        LOG.info('scheduler feeds=%d withdrawn=%d running=%d overdue=%d oldest_queue_s=%.1f '
                  'never_refreshed=%d age_over_120s=%d age_over_300s=%d '
                  'age_p50_s=%s age_p95_s=%s age_p99_s=%s '
                  'interval_p50_s=%s interval_p95_s=%s interval_p99_s=%s '
                  'outcomes=%s cpu_s=%.2f peak_rss_kib=%d',
-                 len(feeds), len(self.running), len(queued), max(queued, default=0),
+                 len(feeds) + withdrawn, withdrawn, len(self.running), len(queued), max(queued, default=0),
                  len(feeds) - len(ages), sum(a >= 120 for a in ages), sum(a >= 300 for a in ages),
                  *(percentile(ages, p) for p in (0.5, 0.95, 0.99)),
                  *(percentile(intervals, p) for p in (0.5, 0.95, 0.99)),
@@ -289,12 +347,13 @@ def run(s3):
             if manifest is None and now >= next_manifest:
                 manifest = manifests.submit(sources, http)
             for due_at, url in scheduler.ready(now, WORKERS - len(pending)):
-                pending[pool.submit(refresh, s3, http, url, validators, due_at)] = url
+                pending[pool.submit(refresh, s3, http, url, validators, due_at,
+                                    scheduler.withdrawn(url))] = url
             if now >= next_report:
                 cpu = time.process_time()
                 scheduler.report(now, int(time.time()), cpu - last_cpu)
                 last_cpu = cpu
-                next_report = now + INTERVAL
+                next_report = now + REPORT_INTERVAL
             wake = min(next_report, next_manifest if manifest is None else math.inf,
                        scheduler.next_due() if len(pending) < WORKERS else math.inf)
             futures = list(pending) + ([manifest] if manifest is not None else [])
@@ -312,6 +371,8 @@ def main():
     logging.getLogger('urllib3').setLevel(logging.CRITICAL + 1)
     if WORKERS < 1 or VALIDATORS < 1:
         raise ValueError('worker and validator counts must be positive')
+    if INTERVAL < MIN_INTERVAL:
+        raise ValueError(f'GTFS_RT_INTERVAL must be at least {MIN_INTERVAL} seconds')
     s3 = boto3.client('s3', endpoint_url=os.environ.get('AWS_ENDPOINT_URL_S3',
                       os.environ.get('AWS_ENDPOINT_URL', 'https://t3.storage.dev')),
                       region_name=os.environ.get('AWS_REGION', 'auto'),

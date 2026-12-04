@@ -233,6 +233,46 @@ void main() {
   });
 
   test(
+    'a deleted message clears what was held, on the usual schedule',
+    () async {
+      var now = DateTime.utc(2026, 11, 13, 8);
+      var deleted = false;
+      var requests = 0;
+      final feeds = RealtimeFeeds(
+        () => Future.value([source('https://a.test/tripupdates.pb')]),
+        cacheUrl: cacheUrl,
+        clock: () => now,
+        client: MockClient((request) async {
+          requests++;
+          return deleted ? http.Response('', 404) : reply([1], now);
+        }),
+      );
+      expect((await feeds.fresh()).single.bytes, [1]);
+      deleted = true;
+      now = now.add(const Duration(seconds: 60));
+      final arrived = feeds.arrived();
+      expect(await arrived.pending, isTrue);
+      final cleared = feeds.arrived().feeds.single;
+      expect(
+        (cleared.kind, cleared.bytes),
+        (TransitFeedKind.tripUpdates, null),
+      );
+      // Checked again after the usual minute, not the failure retry, and cleared once.
+      now = now.add(const Duration(seconds: 59));
+      await feeds.prefetch();
+      expect(requests, 2);
+      now = now.add(const Duration(seconds: 1));
+      expect(await feeds.prefetch(), 0);
+      expect(requests, 3);
+      expect(feeds.arrived().feeds, isEmpty);
+      deleted = false;
+      now = now.add(const Duration(seconds: 60));
+      await feeds.prefetch();
+      expect(feeds.arrived().feeds.single.bytes, [1]);
+    },
+  );
+
+  test(
     'accepts small future clock skew without changing absolute expiry',
     () async {
       final now = DateTime.utc(2026, 11, 13, 8);
