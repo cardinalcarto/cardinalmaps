@@ -38,7 +38,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
 use valinor_sif::ControlScales;
 use valinor_thor::SharedSpeedProfile;
-use valinor_transit_plan::{ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
+use valinor_transit_plan::{LoadOptions, ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
 
 mod app;
 mod profile_source;
@@ -104,6 +104,9 @@ struct Cli {
 
     /// A transit build directory (`valinor-transit-build`), to serve `/transit/...`.
     /// Without one, those paths are unknown, as any others are.
+    ///
+    /// It's opened read-only and trusted (its checksums aren't checked), so it must have been
+    /// prepared for these feeds and tiles with `valinor-transit-build prepare`.
     #[arg(env, long)]
     transit_build: Option<PathBuf>,
 
@@ -185,7 +188,14 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         );
     };
     let feeds = (!cli.transit_feeds.is_empty()).then_some(cli.transit_feeds.as_slice());
-    let build = TransitBuild::load(path, feeds)
+    // A server trusts its image, whose SHA-256 was checked when it was downloaded, and writes
+    // nothing into it: what it maps at open was made by `valinor-transit-build prepare`.
+    let options = LoadOptions {
+        write_prepared: false,
+        verify_checksums: false,
+        ..LoadOptions::default()
+    };
+    let build = TransitBuild::load_with_options(path, feeds, options)
         .with_context(|| format!("load the transit build {}", path.display()))?;
     // Absent tiles are expected for a device's partial download, not for a server.
     info!(
