@@ -317,7 +317,8 @@ RAPTOR is fast because of cache hits on data the prefetcher can predict. Nothing
   or calendar checks in the scan.
 - The compiled file stores service-day-relative times and calendars.
   At load, and at each rollover, the active trips for yesterday, today, and tomorrow
-  are materialized into a contiguous window. Other dates are built on demand.
+  are materialized into a contiguous window. A server serves only that window (see "Service
+  window"); without a cache directory, other dates are built on demand.
 - A route directory gives each route its block, which is in the base window or in the overlay arena.
   Both use the same layout, and the scan is the same code for both.
 - Labels are flat arrays indexed by stop and round, cleared by version stamps.
@@ -913,20 +914,42 @@ cache directory as it's built, and mapped. Building it never holds the window on
 window file is named by the manifest ID, the loaded feeds and its first service date, and is
 published by renaming, like a prepared table.
 
+The arena and the stop-to-route index are read from the mapping in the same layout as a window
+on the heap (a column is a `Vec` or a section of the mapping, behind one slice), so the scan is
+the same code. The per-stop and per-route tables, which every snapshot copies anyway, are read
+onto the heap. Building writes the times straight into the file and spills the arena's other
+columns to scratch files, appended at the end; mapping checks the key and every offset the scan
+slices with, so a damaged file is rebuilt rather than read out of bounds.
+
 A departure whose service date isn't in the window (in the departure's feed's clock: before
-yesterday or after tomorrow) is refused with a readable error (kind `out_of_window`): transit
-plans from yesterday up to tomorrow. No window is built for other dates.
+yesterday or after tomorrow) is refused with a readable error (kind `out_of_window`, HTTP 400):
+transit plans from yesterday up to tomorrow. No window is built for other dates. The departure's
+feeds are those of the stop a request names (departures, a stop's departures, a route), or for
+a request from a place (a plan, nearby), every file with stops within half a degree of it: a
+feed counted that isn't the rider's only makes a refusal at the window's edge more likely,
+never an answer wrong. A request about one service date's trips (a ride, a plan from a ride)
+is refused if that date isn't in the window.
 
 Before a service day ends, a background thread builds the next window. Queries keep using the
 current one, which already covers tomorrow, until the new one is swapped in. A window's file
 is deleted once no snapshot holds it.
 
+The window follows the planner's clock (`WallClock`), not queries' `now`. It stops covering the
+present when some feed's service day turns over and the day after its new one isn't in it; the
+next window, for that moment, is built two hours before and swapped in at it. A failed build is
+logged and tried again after 30 s, doubling up to 30 minutes. `GET /transit/ready` is 503
+(`not_ready`) while the window in use doesn't cover the present, and queries are refused the
+same way.
+
 ### Cache directory
 
 `valinor-server --transit-cache DIR` names a writable directory on local disk for window files.
 It's required, and checked at start. Files of another manifest or feed set are deleted at
-start. Without a cache directory given, a library caller (a phone) uses the build directory,
-as today.
+start, and so are other windows of this one once the present's is ready; the window in service
+when the server stops is kept, and the next start maps it if its key matches. One server uses a
+directory at a time. Without a cache directory given, a library caller (a phone) keeps its
+windows on the heap and builds other dates on demand, as before: a phone's window is small, and
+an offline rider may plan for next week.
 
 ### Startup checks
 
