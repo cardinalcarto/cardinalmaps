@@ -474,7 +474,13 @@ impl BaseWindow {
         }
         for lane in arena.lanes.iter() {
             let stops = u64::from(lane.stop_count);
-            let times = (u64::from(lane.trip_count) + 2) * stops * 2;
+            // A damaged lane's counts can overflow even a `u64`.
+            let Some(times) = (u64::from(lane.trip_count) + 2)
+                .checked_mul(stops)
+                .and_then(|cells| cells.checked_mul(2))
+            else {
+                return Err("a lane is out of bounds");
+            };
             if lane.route.index() >= route_count
                 || lane.day.index() >= day_count
                 || !within(lane.stops_start, stops, arena.stops.len())
@@ -771,6 +777,16 @@ mod tests {
         let mut bad = bytes.clone();
         let lane = section(Section::Lanes);
         bad[lane..lane + 4].copy_from_slice(&u32::MAX.to_ne_bytes());
+        let error = damaged(&bad).expect_err("refused");
+        assert!(
+            matches!(error, WindowFileError::Invalid("a lane is out of bounds")),
+            "{error}"
+        );
+        // A lane whose time grid is too large to count: its stop and trip counts follow its
+        // four starts.
+        let mut bad = bytes.clone();
+        bad[lane + 16..lane + 20].copy_from_slice(&u32::MAX.to_ne_bytes());
+        bad[lane + 20..lane + 24].copy_from_slice(&u32::MAX.to_ne_bytes());
         let error = damaged(&bad).expect_err("refused");
         assert!(
             matches!(error, WindowFileError::Invalid("a lane is out of bounds")),
