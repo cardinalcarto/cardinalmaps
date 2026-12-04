@@ -210,6 +210,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Result<_, _>>()?;
     let repeat: usize = flag("repeat").map_or(Ok(2), |n| n.parse())?;
     let threads: usize = flag("threads").map_or(Ok(1), |n| n.parse())?;
+    if threads == 0 {
+        return Err("--threads must be at least 1".into());
+    }
 
     let started = Instant::now();
     let build = TransitBuild::load(&build_dir, feeds.as_deref())?;
@@ -229,8 +232,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let requests = requests(&trips, date, &departure_times, repeat)?;
     let (first, rest) = requests.split_first().ok_or("no trips")?;
+    // The peak covers the cold first plan as well as the rest.
+    let peak_anon = AtomicU64::new(status_bytes("RssAnon:"));
     let t = Instant::now();
     let response = planner.plan_json(first.body.as_bytes(), first.now, &|| false);
+    peak_anon.fetch_max(status_bytes("RssAnon:"), Ordering::Relaxed);
     println!(
         "first plan ({}): {:.3} s, HTTP {}; ready after {:.1} s; {}",
         first.city,
@@ -242,7 +248,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let latencies: Mutex<BTreeMap<String, Vec<f64>>> = Mutex::new(BTreeMap::new());
     let failures = AtomicUsize::new(0);
-    let peak_anon = AtomicU64::new(status_bytes("RssAnon:"));
     let next = AtomicUsize::new(0);
     let wall = Instant::now();
     std::thread::scope(|scope| {
