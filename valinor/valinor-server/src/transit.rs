@@ -9,6 +9,7 @@
 //! | `POST /transit/departures` | Every route's departures between two stops around a moment: [`valinor_transit_plan::DeparturesRequestBody`] in, a `DeparturesResponse` out. |
 //! | `POST /transit/stop_departures` | Every route's departures from one stop in a span of time: [`valinor_transit_plan::StopDeparturesRequestBody`] in, a `StopDeparturesResponse` out. |
 //! | `GET /transit/vehicle/{feed}/{id}` | A vehicle's latest real-time state. |
+//! | `GET /transit/ready` | Whether transit can answer: 200, or 503 (`not_ready`) while the service window in use no longer covers the present because building the next one keeps failing. A readiness probe. |
 //! | `PUT /transit/feeds/{feed}/{kind}` | Operator ingest of GTFS-RT bytes, authenticated by a shared secret. |
 //!
 //! The server fetches nothing itself. An operator's own job pushes each feed to the ingest
@@ -68,6 +69,7 @@ pub fn routes(state: &Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .route("/transit/departures", post(departures))
         .route("/transit/stop_departures", post(stop_departures))
         .route("/transit/vehicle/{feed}/{id}", get(vehicle))
+        .route("/transit/ready", get(ready))
         .route("/transit/feeds/{feed}/{kind}", put(ingest))
 }
 
@@ -226,6 +228,25 @@ async fn vehicle(
         transit.planner.vehicle_json(&feed, &id, unix_now())
     })
     .await
+}
+
+/// Whether transit can answer queries; cheap, so it doesn't wait for a worker.
+async fn ready(State(state): State<Arc<AppState>>) -> Response {
+    let Some(transit) = state.transit() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if transit.planner.state().is_ready() {
+        json_response(JsonResponse {
+            status: 200,
+            body: br#"{"ready":true}"#.to_vec(),
+        })
+    } else {
+        error_response(
+            503,
+            "not_ready",
+            "the service window is out of date, and the next one isn't built yet",
+        )
+    }
 }
 
 /// Parses the feed kind in an ingest path.

@@ -1,7 +1,9 @@
 //! Errors from the state owner and the query API.
 
+use std::path::PathBuf;
+
 use thiserror::Error;
-use valinor_transit::{BuildError, SearchError};
+use valinor_transit::{BuildError, SearchError, WindowFileError};
 
 /// Why the state owner could not do what was asked.
 #[derive(Debug, Error)]
@@ -35,6 +37,30 @@ pub enum StateError {
     /// A request needs more service days than one window may hold.
     #[error("build a window of {0} service days")]
     WindowTooLong(usize),
+    /// A request's departure is on a service date, as `YYYY-MM-DD`, that the window being
+    /// served doesn't have.
+    #[error("plan on service date {0}: transit plans from yesterday up to tomorrow")]
+    OutOfWindow(String),
+    /// The window being served no longer covers the present: building the next one has
+    /// failed so far.
+    #[error("serve transit: the service window is out of date, and the next one isn't built yet")]
+    NotReady,
+    /// The cache directory for window files can't be used.
+    #[error("use {path} as the transit cache directory: {source}")]
+    CacheDirectory {
+        /// The directory.
+        path: PathBuf,
+        /// Why it can't be used.
+        source: std::io::Error,
+    },
+    /// A window file couldn't be written or mapped.
+    #[error("write the service window {path}: {source}")]
+    WindowFile {
+        /// The window's file.
+        path: PathBuf,
+        /// What went wrong.
+        source: WindowFileError,
+    },
 }
 
 /// Why a query failed.

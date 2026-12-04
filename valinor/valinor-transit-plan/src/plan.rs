@@ -12,7 +12,7 @@ use crate::error::PlanError;
 use crate::response::{
     JourneyStart, NoJourneysReason, PlanResponse, WalkPath, build_response, empty_response,
 };
-use crate::state::{TransitSnapshot, TransitState};
+use crate::state::{Departing, TransitSnapshot, TransitState};
 
 /// The longest departure window a query may ask for.
 ///
@@ -328,6 +328,10 @@ pub trait AccessEgressSearch {
         Ok(self.tables(&both, interrupt)?.egress)
     }
 
+    /// Takes back a table this search returned, once the query is done with it, so that a
+    /// later query can fill it again rather than make a new one. By default, drops it.
+    fn recycle_table(&mut self, _table: StopTable) {}
+
     /// The walking path from the origin to `stop`, or `None` if it has none to show.
     ///
     /// # Errors
@@ -440,7 +444,12 @@ where
     A: AccessEgressSearch<Walk = T::Walk>,
 {
     let latest_unix = validated_latest(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.departure, latest_unix)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.departure,
+        latest_unix,
+        Departing::Near(request.origin),
+    )?;
     plan_pinned(&snapshot, router, access_egress, request, interrupt)
 }
 
@@ -474,6 +483,35 @@ where
             interrupt,
         )
         .map_err(PlanError::AccessEgress)?;
+    let response = plan_over_tables(
+        snapshot,
+        router,
+        access_egress,
+        request,
+        latest_unix,
+        &tables,
+        interrupt,
+    );
+    // Recycled however the query ended, so that a cancelled or failed one keeps them too.
+    access_egress.recycle_table(tables.access);
+    access_egress.recycle_table(tables.egress);
+    response
+}
+
+/// [`plan_pinned`]'s search and response, over its access and egress tables.
+fn plan_over_tables<T, A>(
+    snapshot: &TransitSnapshot,
+    router: &mut Router<T>,
+    access_egress: &mut A,
+    request: &TransitRequest,
+    latest_unix: i64,
+    tables: &AccessEgressTables,
+    interrupt: &dyn Fn() -> bool,
+) -> Result<PlanResponse, PlanError<T::Error, A::Error>>
+where
+    T: TransferSearch,
+    A: AccessEgressSearch<Walk = T::Walk>,
+{
     if interrupt() {
         // A search over empty tables would finish before ever checking the interrupt.
         return Err(PlanError::Interrupted);

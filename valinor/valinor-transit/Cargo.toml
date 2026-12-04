@@ -9,8 +9,15 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Labels (anonymous maps) and window files (materialized windows in a cache directory).
+memmap2 = { workspace = true }
 nutype = { workspace = true }
+# Scratch files for the sections of a window file that are written while it is built.
+tempfile = { workspace = true }
 thiserror = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }

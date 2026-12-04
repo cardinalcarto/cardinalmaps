@@ -28,9 +28,8 @@ import (
 // The GDAL that cuts elevation tiles: Ubuntu noble's, matching the pinned Valhalla image's base.
 const routingGdalVersion = "3.8.4+dfsg-3ubuntu3"
 
-// The btrfs-progs that makes release images: Debian trixie's, whose mkfs.btrfs can fill and
-// compress an image from a directory without mounting it (--rootdir with --compress).
-const btrfsProgsVersion = "6.14-1"
+// The squashfs-tools that makes release images (see SquashfsImage): Debian trixie's.
+const squashfsToolsVersion = "1:4.6.1-1"
 
 const (
 	buildImage        = "maven:3.9-eclipse-temurin-25"
@@ -78,9 +77,9 @@ func New(ws *dagger.Workspace) *DataPipeline {
 // into a release: a directory holding
 //
 //   - tiles.mbtiles;
-//   - routing/ (see RoutingTiles), and routing.btrfs, an image of the same
-//     tiles.tar and valhalla.json for servers (see BtrfsImage);
-//   - geocoder.btrfs, an image holding everything the geocoder serves: the
+//   - routing/ (see RoutingTiles), and routing.sqfs, an image of the same
+//     tiles.tar and valhalla.json for servers (see SquashfsImage);
+//   - geocoder.sqfs, an image holding everything the geocoder serves: the
 //     index as index/, and the categorical models and query tagger it's
 //     given, as categories/ and tagger.model; and geocoder.json, a copy of
 //     the index's airmail-index.json (its schema version), so the image
@@ -155,7 +154,7 @@ func (m *DataPipeline) Build(
 	// RoutingTiles.
 	// +optional
 	gedtmService *dagger.Service,
-	// The zstd level the images are compressed at; see BtrfsImage.
+	// The zstd level the images are compressed at; see SquashfsImage.
 	// +default=3
 	imageCompressionLevel int,
 ) (*dagger.Directory, error) {
@@ -206,12 +205,12 @@ func (m *DataPipeline) Build(
 	}
 	// valhalla.json names tiles.tar relative to itself, so the image's root
 	// holds both, and Valinor maps the tarball as a whole.
-	routingImage, err := m.BtrfsImage(ctx, routing, imageCompressionLevel)
+	routingImage, err := m.SquashfsImage(ctx, routing, imageCompressionLevel)
 	if err != nil {
 		return nil, err
 	}
 	// Everything the geocoder serves, so a server needs only the image.
-	geocoderImage, err := m.BtrfsImage(ctx, dag.Directory().
+	geocoderImage, err := m.SquashfsImage(ctx, dag.Directory().
 		WithDirectory("index", index).
 		WithDirectory("categories", categories).
 		WithFile("tagger.model", tagger), imageCompressionLevel)
@@ -220,46 +219,48 @@ func (m *DataPipeline) Build(
 	}
 	return dag.Directory().
 		WithFile("tiles.mbtiles", tiles).
-		WithFile("geocoder.btrfs", geocoderImage).
+		WithFile("geocoder.sqfs", geocoderImage).
 		WithFile("geocoder.json", index.File("airmail-index.json")).
 		WithDirectory("routing", routing).
-		WithFile("routing.btrfs", routingImage), nil
+		WithFile("routing.sqfs", routingImage), nil
 }
 
-// Packs a directory into a read-only btrfs filesystem image, its files
-// compressed with zstd, for servers to download as one file and mount
-// (mount -o loop,ro): the kernel decompresses pages as they're read, so the
-// files stay memory-mappable while the image, on disk and in transit, is
-// compressed. mkfs.btrfs fills the image from the directory (--rootdir)
-// without mounting anything, so no privileges are needed, and shrinks it to
-// what it holds. Images aren't byte-reproducible: btrfs records when it was
-// made, so compare what they hold, not their hashes.
-func (m *DataPipeline) BtrfsImage(
+// Packs a directory into a read-only SquashFS image, its files compressed
+// with zstd in 128 KiB blocks, for servers to download as one file and mount
+// (mount -o loop,ro): the kernel decompresses a block when a page of it is
+// read, so the files stay memory-mappable while the image, on disk and in
+// transit, is compressed. mksquashfs needs no privileges and compresses on
+// every core; the planet's routing tiles (107 GB) pack in minutes, where
+// mkfs.btrfs --rootdir --compress took hours on one core and left about 30%
+// of its image as zeroed space. Times and owners are fixed, so the same files
+// give the same image, byte for byte.
+func (m *DataPipeline) SquashfsImage(
 	ctx context.Context,
 	// What the image's root directory holds.
 	dir *dagger.Directory,
-	// zstd level, 1 (fastest) to 15 (smallest).
+	// zstd level, 1 (fastest) to 22 (smallest).
 	// +default=3
 	compressionLevel int,
 ) (*dagger.File, error) {
-	if compressionLevel < 1 || compressionLevel > 15 {
-		return nil, fmt.Errorf("compression level %d isn't between 1 and 15", compressionLevel)
+	if compressionLevel < 1 || compressionLevel > 22 {
+		return nil, fmt.Errorf("compression level %d isn't between 1 and 22", compressionLevel)
 	}
 	ctr, err := dag.Container().
 		From(poiServiceRuntime).
-		WithExec([]string{"sh", "-c", "apt-get update && apt-get install -y --no-install-recommends btrfs-progs=" + btrfsProgsVersion + " && rm -rf /var/lib/apt/lists/*"}).
+		WithExec([]string{"sh", "-c", "apt-get update && apt-get install -y --no-install-recommends squashfs-tools=" + squashfsToolsVersion + " && rm -rf /var/lib/apt/lists/*"}).
 		WithMountedDirectory("/rootdir", dir).
 		WithExec([]string{"mkdir", "-p", "/out"}).
-		// mkfs.btrfs needs the file to exist, or it reports that it can't stat it.
-		WithExec([]string{"truncate", "-s", "0", "/out/image.btrfs"}).
-		WithExec([]string{"mkfs.btrfs", "--quiet", "--rootdir", "/rootdir",
-			"--compress", fmt.Sprintf("zstd:%d", compressionLevel), "--shrink", "/out/image.btrfs"}).
-		WithExec([]string{"btrfs", "check", "--readonly", "/out/image.btrfs"}).
+		WithExec([]string{"mksquashfs", "/rootdir", "/out/image.sqfs", "-noappend", "-quiet", "-no-progress",
+			"-comp", "zstd", "-Xcompression-level", fmt.Sprint(compressionLevel), "-b", "131072",
+			"-no-xattrs", "-all-root", "-mkfs-time", "0", "-all-time", "0"}).
+		// Reads the superblock and every directory and inode back.
+		WithExec([]string{"unsquashfs", "-s", "/out/image.sqfs"}).
+		WithExec([]string{"sh", "-c", "unsquashfs -l -no-progress /out/image.sqfs >/dev/null"}).
 		Sync(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return ctr.File("/out/image.btrfs"), nil
+	return ctr.File("/out/image.sqfs"), nil
 }
 
 // The poi_service executable. It shares airmail's importance code, so that

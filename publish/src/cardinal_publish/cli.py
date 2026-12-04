@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import geocoder, latest, mapfile, poi, routing, transit, wof
+from . import geocoder, latest, mapfile, poi, routing, server_image, transit, wof
 from .common import PublishError, check_date
 from .target import DirTarget, Publisher, State, parse_target
 
@@ -29,8 +29,11 @@ def add_target_args(parser, required=True):
     parser.add_argument("--prefix", default="releases", help="key prefix in the bucket (default: releases)")
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT, help=f"S3 endpoint (default: {DEFAULT_ENDPOINT}, Tigris)")
     parser.add_argument("--region", default="auto", help="S3 region (default: auto)")
-    parser.add_argument("--access-key-id", help="S3 access key ID")
-    parser.add_argument("--secret-access-key", help="S3 secret access key")
+    # From the environment by default, so keys needn't be on a command line other users can see.
+    parser.add_argument("--access-key-id", default=os.environ.get("AWS_ACCESS_KEY_ID"),
+                        help="S3 access key ID (default: $AWS_ACCESS_KEY_ID)")
+    parser.add_argument("--secret-access-key", default=os.environ.get("AWS_SECRET_ACCESS_KEY"),
+                        help="S3 secret access key (default: $AWS_SECRET_ACCESS_KEY)")
     parser.add_argument("--jobs", type=int, default=32, help="concurrent uploads (default: 32)")
     parser.add_argument("--state", type=Path,
                         help="where to remember what's published (default: a file per target under "
@@ -50,13 +53,13 @@ def parser():
     step.add_argument("--source", help="what the tiles were built from, for release.json (e.g. planet-261005)")
     step.add_argument("--build-commit", help="the Cardinal commit the tiles were built with, for release.json")
     step.add_argument("--image", type=Path,
-                      help="the build's routing.btrfs, the same tiles as an image for servers, uploaded beside them")
+                      help="the build's routing.sqfs, the same tiles as a SquashFS image for servers, uploaded beside them")
     step.add_argument("--part-size-mib", type=int, default=128, help="the image's multipart part size (default: 128 MiB)")
 
     step = steps.add_parser("geocoder",
-                            help="publish the geocoder index's btrfs image, for servers, and its models, for phones")
+                            help="publish the geocoder index's SquashFS image, for servers, and its models, for phones")
     add_target_args(step)
-    step.add_argument("--image", type=Path, help="the build's geocoder.btrfs")
+    step.add_argument("--image", type=Path, help="the build's geocoder.sqfs")
     step.add_argument("--metadata", type=Path,
                       help="the build's geocoder.json, which gives the index's schema version (with --image)")
     step.add_argument("--tagger", type=Path, help="the tagger.model build was given, uploaded loose for phones")
@@ -66,6 +69,19 @@ def parser():
     step.add_argument("--date", required=True, help="the release date, YYYY-MM-DD[.N]")
     step.add_argument("--source", help="what the index was built from, for release.json")
     step.add_argument("--build-commit", help="the Cardinal commit the index was built with, for release.json")
+    step.add_argument("--part-size-mib", type=int, default=128, help="multipart part size (default: 128 MiB)")
+
+    step = steps.add_parser("image", help="publish a server image of a published routing or transit release, "
+                                          "on its own, as KIND-image/DATE/")
+    add_target_args(step)
+    step.add_argument("--kind", required=True, choices=sorted(server_image.IDENTITY),
+                      help="the kind of release the image was packed from")
+    step.add_argument("--image", type=Path, required=True,
+                      help="the KIND.sqfs SquashfsImage made of it (routing: tiles.tar and valhalla.json; "
+                           "transit: the build, with prepared/ from valinor-transit-build prepare)")
+    step.add_argument("--release", required=True, help="the date of the release it was packed from")
+    step.add_argument("--date", required=True, help="this image release's date, YYYY-MM-DD[.N]")
+    step.add_argument("--build-commit", help="the Cardinal commit the image was made with, for release.json")
     step.add_argument("--part-size-mib", type=int, default=128, help="multipart part size (default: 128 MiB)")
 
     step = steps.add_parser("wof", help="publish the Who's On First admin SpatiaLite database, for wof_service")
@@ -158,7 +174,7 @@ def run(args):
     state = State(state_path)
     try:
         jobs = args.jobs
-        if args.step in ("map", "geocoder", "wof"):
+        if args.step in ("map", "geocoder", "wof", "image"):
             # Parts are large; a few in flight fill the uplink.
             jobs = min(jobs, 8)
         publisher = Publisher(target, args.prefix, state, jobs, args.dry_run)
@@ -174,6 +190,9 @@ def run(args):
             geocoder.run(publisher, resolved(args.image), resolved(args.metadata), check_date(args.date),
                          args.source, args.build_commit, args.part_size_mib << 20,
                          resolved(args.tagger), resolved(args.categories))
+        elif args.step == "image":
+            server_image.run(publisher, args.kind, args.image.resolve(), check_date(args.date), args.release,
+                             args.build_commit, args.part_size_mib << 20)
         elif args.step == "wof":
             wof.run(publisher, args.database.resolve(), check_date(args.date), args.source, args.part_size_mib << 20)
         elif args.step == "map":

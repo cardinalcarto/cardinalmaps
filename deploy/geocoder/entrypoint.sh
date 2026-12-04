@@ -4,10 +4,12 @@
 #
 #   1. Fetch the release's release.json; refuse to start, touching nothing, if it's missing,
 #      isn't a geocoder release of that date, or has an index schema this airmail can't read.
-#   2. If the volume holds geocoder.btrfs with the release's size and SHA-256, use it.
+#   2. If the volume holds this release's image (geocoder.sha256, written once the image is in
+#      place, holds the SHA-256 it was checked against), use it without hashing it again.
 #   3. Otherwise clear the volume, keeping only a partial download of this same release.
-#   4. Download the image, resuming a partial download, and check its size and SHA-256 before
-#      it becomes geocoder.btrfs. A mismatch deletes the download and exits non-zero.
+#   4. Download the image (geocoder.sqfs), resuming a partial download, and check its size and
+#      SHA-256 before it becomes geocoder.sqfs. A mismatch deletes the download and exits
+#      non-zero. Then write geocoder.sha256.
 #   5. Mount it read-only and exec airmail on its index/, categories/ and tagger.model.
 #
 # Environment:
@@ -36,7 +38,8 @@ esac
 [ -d "$volume" ] || die "no volume at $volume"
 
 prefix="${base%/}/geocoder/$release"
-image="$volume/geocoder.btrfs"
+image="$volume/geocoder.sqfs"
+marker="$volume/geocoder.sha256"
 partial="$volume/geocoder-$release.partial"
 
 # 1. The release, checked before anything on the volume changes.
@@ -52,6 +55,10 @@ schema=$(jq -er .schema_version "$manifest") || die "$prefix/release.json has no
 file=$(jq -er .image.file "$manifest") || die "$prefix/release.json names no image"
 bytes=$(jq -er .image.bytes "$manifest") || die "$prefix/release.json gives no image size"
 sha256=$(jq -er .image.sha256 "$manifest") || die "$prefix/release.json gives no image SHA-256"
+case $file in
+  *.sqfs) ;;
+  *) die "$prefix/release.json's image is $file, not a SquashFS image (*.sqfs)" ;;
+esac
 readable=$(cat "$schema_file") || die "can't read $schema_file"
 [ "$schema" = "$readable" ] ||
   die "geocoder $release has index schema $schema, but this airmail reads schema $readable"
@@ -61,12 +68,11 @@ sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 
 # 2. The image already there, if it's this release's.
 ready=0
-if [ -f "$image" ]; then
-  if [ "$(size_of "$image")" = "$bytes" ]; then
-    log "checking the SHA-256 of $image ($bytes bytes)"
-    [ "$(sha_of "$image")" = "$sha256" ] && ready=1
-  fi
-  [ $ready = 1 ] || log "$image isn't geocoder $release's image"
+if [ -f "$image" ] && [ -f "$marker" ] && [ "$(cat "$marker")" = "$sha256" ] &&
+  [ "$(size_of "$image")" = "$bytes" ]; then
+  ready=1
+elif [ -f "$image" ]; then
+  log "$image isn't geocoder $release's image"
 fi
 
 if [ $ready = 0 ]; then
@@ -95,6 +101,8 @@ if [ $ready = 0 ]; then
     die "the download of $prefix/$file doesn't match release.json's size and SHA-256; deleted it"
   fi
   mv "$partial" "$image"
+  sync
+  echo "$sha256" > "$marker.tmp" && mv "$marker.tmp" "$marker"
   sync
 fi
 

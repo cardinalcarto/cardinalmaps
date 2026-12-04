@@ -13,7 +13,7 @@ use valinor_transit::StopId;
 use valinor_walk::transfer_tile::{TileWalk, TransferMode, TransferTile, TransferTileRow};
 use valinor_walk::{SavedSnap, WalkError, encode_snap_file};
 
-use crate::build::{BuildLoadError, TransitBuild};
+use crate::build::{BuildLoadError, LoadOptions, TransitBuild};
 use crate::error::PlanError;
 use crate::plan::{TransitRequest, TravelMode};
 use crate::street::{OpenPlannerError, StreetConfig, StreetPlanner};
@@ -48,6 +48,30 @@ fn feed_bytes(id: &str, stops: &[(&str, f64, f64)]) -> Vec<u8> {
                 stops[0].0, stops[1].0
             ),
         );
+    compile(vec![FeedInput {
+        id: FeedId::try_new(id.to_owned()).expect("id"),
+        source: Box::new(source),
+    }])
+    .expect("compiles")
+    .bytes
+}
+
+/// A feed that compiles to no stops: its only trip has no stop times.
+fn stopless_feed_bytes(id: &str) -> Vec<u8> {
+    let source = InMemorySource::new()
+        .with(
+            "agency.txt",
+            "agency_name,agency_timezone,agency_url\nAG,America/Los_Angeles,https://a.test\n",
+        )
+        .with("routes.txt", "route_id,route_short_name,route_type\nR1,1,3\n")
+        .with("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\n")
+        .with(
+            "calendar.txt",
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
+             WK,1,1,1,1,1,1,1,20260601,20260630\n",
+        )
+        .with("trips.txt", "route_id,service_id,trip_id\nR1,WK,T1\n")
+        .with("stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n");
     compile(vec![FeedInput {
         id: FeedId::try_new(id.to_owned()).expect("id"),
         source: Box::new(source),
@@ -386,6 +410,64 @@ fn a_timetable_not_matching_the_manifest_is_refused() {
     ));
 }
 
+/// Opened as a server opens its image: checksums trusted.
+fn load_trusted(dir: &Path, feeds: Option<&[String]>) -> Result<TransitBuild, BuildLoadError> {
+    let options = LoadOptions {
+        verify_checksums: false,
+        ..LoadOptions::default()
+    };
+    TransitBuild::load_with_options(dir, feeds, options)
+}
+
+/// A trusted build skips hashing timetables and snap files, and checks everything else.
+#[test]
+fn a_trusted_build_skips_checksums_but_checks_contents() {
+    let fixture = Fixture::new();
+    // Different bytes, same feed and stop count: only the checksum tells them apart.
+    fs::write(
+        fixture.path().join("timetables/one.timetable"),
+        feed_bytes("one", &[("A", 47.60, -122.33), ("B", 47.62, -122.33)]),
+    )
+    .expect("write");
+    let snaps = fixture.path().join("transfers/snaps/walking/two.bin");
+    let mut bytes = fs::read(&snaps).expect("read");
+    bytes.push(0);
+    fs::write(&snaps, &bytes).expect("write");
+    assert!(matches!(
+        TransitBuild::load(fixture.path(), None),
+        Err(BuildLoadError::TimetableMismatch { .. })
+    ));
+    assert!(matches!(
+        TransitBuild::load(fixture.path(), Some(&Fixture::feeds(&["two"]))),
+        Err(BuildLoadError::Snaps { .. })
+    ));
+    let trusted = load_trusted(fixture.path(), Some(&Fixture::feeds(&["one"]))).expect("loads");
+    assert_eq!(trusted.set.stop_count(), 2);
+    // A snap file is still decoded, and one that doesn't decode is still refused.
+    assert!(matches!(
+        load_trusted(fixture.path(), Some(&Fixture::feeds(&["two"]))),
+        Err(BuildLoadError::Snaps { .. })
+    ));
+
+    let mut fixture = Fixture::new();
+    fixture.manifest["feeds"][0]["stop_count"] = json!(5);
+    fixture.write_manifest();
+    assert!(matches!(
+        load_trusted(fixture.path(), Some(&Fixture::feeds(&["one"]))),
+        Err(BuildLoadError::TimetableContents { .. })
+    ));
+    fixture.manifest["feeds"][0]["stop_count"] = json!(2);
+    fixture.manifest["feeds"][0]["timetable"] = json!("timetables/two.timetable");
+    fixture.write_manifest();
+    assert!(
+        matches!(
+            load_trusted(fixture.path(), Some(&Fixture::feeds(&["one"]))),
+            Err(BuildLoadError::TimetableContents { .. })
+        ),
+        "another feed's timetable"
+    );
+}
+
 #[test]
 fn a_tile_of_another_build_is_refused() {
     let mut fixture = Fixture::new();
@@ -419,6 +501,34 @@ fn a_timetable_with_the_wrong_contents_is_refused() {
     assert!(matches!(
         TransitBuild::load(fixture.path(), Some(&Fixture::feeds(&["one"]))),
         Err(BuildLoadError::TimetableContents { .. })
+    ));
+}
+
+#[test]
+fn a_feed_without_stops_needs_no_snaps() {
+    // The planet build has a compiled feed with no stops, for which it saves no snap files.
+    let mut fixture = Fixture::new();
+    let bytes = stopless_feed_bytes("empty");
+    fs::write(fixture.path().join("timetables/empty.timetable"), &bytes).expect("write");
+    fixture.manifest["feeds"][1] = json!({
+        "id": "empty",
+        "timetable": "timetables/empty.timetable",
+        "timetable_sha256": hex_sha(&bytes),
+        "stop_count": 0,
+        "transfer_tiles": { "walking": [], "cycling": [] },
+        "stop_snaps": {},
+    });
+    fixture.write_manifest();
+    let build = TransitBuild::load(fixture.path(), None).expect("loads");
+    assert_eq!(build.set.part_count(), 3);
+    assert_eq!(build.walking.stop_count(), 4);
+
+    // A feed with stops still needs its snaps.
+    fixture.manifest["feeds"][0]["stop_snaps"] = json!({});
+    fixture.write_manifest();
+    assert!(matches!(
+        TransitBuild::load(fixture.path(), None),
+        Err(BuildLoadError::MissingSnaps { .. })
     ));
 }
 

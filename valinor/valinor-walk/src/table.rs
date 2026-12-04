@@ -38,8 +38,10 @@ use valinor_sif::{
     Cost, Costing, CostingError, EdgeAccess, EdgeLabel, InternalTurn, Label, LabelState,
     TimeContext, TravelMode,
 };
+use valinor_transit::zeroed::{Zeroable, ZeroedArray};
 use valinor_transit::{Seconds, StopId, StopTable};
 
+use crate::attachments::{SIDE_ALONG, SIDE_OPPOSING, StopAttachments};
 use crate::error::WalkError;
 use crate::graph::LazyGraph;
 use crate::snap::StopSnaps;
@@ -172,20 +174,6 @@ impl Label for TableLabel {
     );
 }
 
-/// Where a stop is attached to a directed edge.
-#[derive(Clone, Copy, Debug)]
-struct EdgeStop {
-    stop: u32,
-    percent: f32,
-    next: u32,
-    /// Which of the stop's two directed edges this is, as one bit of a visit mask.
-    side: u8,
-}
-
-/// The bit of a stop's visit mask for the directed edge it was snapped along.
-const SIDE_ALONG: u8 = 1;
-/// The bit of a stop's visit mask for the edge's opposing edge.
-const SIDE_OPPOSING: u8 = 2;
 /// A visit mask with both of a stop's directed edges settled.
 const SIDE_BOTH: u8 = SIDE_ALONG | SIDE_OPPOSING;
 
@@ -289,181 +277,6 @@ impl EdgeStates {
     }
 }
 
-/// The first of a directed edge's attached stops, sized by the edges with stops.
-///
-/// Keyed by the edge's raw graph ID, so one index can serve every worker of a large build
-/// without tying them to one worker's dense numbering.
-#[derive(Debug, Default)]
-struct AttachedEdges {
-    /// `(raw graph ID, first attachment)`, open addressed; a power of two long, or empty.
-    slots: Vec<(u64, u32)>,
-    len: usize,
-}
-
-impl AttachedEdges {
-    /// No graph ID is all ones: the ID fits in 46 bits.
-    const EMPTY: (u64, u32) = (u64::MAX, NONE);
-
-    fn bytes(&self) -> usize {
-        self.slots.capacity() * size_of::<(u64, u32)>()
-    }
-
-    #[inline]
-    fn start(&self, edge: u64) -> usize {
-        // Fibonacci hashing: graph IDs are clustered, so spread them over the table.
-        let hashed = (edge.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize;
-        hashed & (self.slots.len() - 1)
-    }
-
-    /// The first attachment of `edge`, or [`NONE`].
-    #[inline]
-    fn get(&self, edge: u64) -> u32 {
-        if self.slots.is_empty() {
-            return NONE;
-        }
-        let mask = self.slots.len() - 1;
-        let mut at = self.start(edge);
-        loop {
-            let (key, value) = self.slots[at];
-            if key == edge {
-                return value;
-            }
-            if key == Self::EMPTY.0 {
-                return NONE;
-            }
-            at = (at + 1) & mask;
-        }
-    }
-
-    fn insert(&mut self, edge: u64, value: u32) {
-        if (self.len + 1) * 2 > self.slots.len() {
-            let old = core::mem::take(&mut self.slots);
-            self.slots = vec![Self::EMPTY; (old.len() * 2).max(64)];
-            for (key, stored) in old {
-                if key != Self::EMPTY.0 {
-                    self.place(key, stored);
-                }
-            }
-        }
-        if self.place(edge, value) {
-            self.len += 1;
-        }
-    }
-
-    /// Stores a value, returning whether the key is new.
-    fn place(&mut self, edge: u64, value: u32) -> bool {
-        let mask = self.slots.len() - 1;
-        let mut at = self.start(edge);
-        loop {
-            let key = self.slots[at].0;
-            if key == edge || key == Self::EMPTY.0 {
-                self.slots[at] = (edge, value);
-                return key == Self::EMPTY.0;
-            }
-            at = (at + 1) & mask;
-        }
-    }
-}
-
-/// Every bound stop's place on the street network, built once and shared by a build's workers.
-///
-/// A table search reaches stops through this index, which depends only on the snaps and the tiles.
-/// [`StopTables::bind`] builds one for its own use; a build that binds many workers to the same
-/// stops builds it once with [`StopAttachments::new`] and gives each [`StopTables::bind_shared`],
-/// so a planet-sized stop list is held once rather than once per thread.
-#[derive(Debug)]
-pub struct StopAttachments {
-    snaps: Arc<StopSnaps>,
-    edges: AttachedEdges,
-    edge_stops: Vec<EdgeStop>,
-    attached_stops: usize,
-}
-
-impl StopAttachments {
-    /// Attaches every snapped stop in `snaps` to the street network.
-    ///
-    /// # Errors
-    ///
-    /// Refuses snaps from a different tile build, or tiles it can't read.
-    pub fn new<P: GraphTileProvider, C: Costing>(
-        provider: P,
-        costing: C,
-        snaps: Arc<StopSnaps>,
-    ) -> Result<Self, WalkError> {
-        let mut graph = LazyGraph::numbering_only(provider, costing);
-        Self::build(&mut graph, snaps)
-    }
-
-    fn build<P: GraphTileProvider, C: Costing>(
-        graph: &mut LazyGraph<P, C>,
-        snaps: Arc<StopSnaps>,
-    ) -> Result<Self, WalkError> {
-        let mut attachments = Self {
-            snaps,
-            edges: AttachedEdges::default(),
-            edge_stops: Vec::new(),
-            attached_stops: 0,
-        };
-        let snaps = Arc::clone(&attachments.snaps);
-        for stop in 0..snaps.stop_count() {
-            // Keys are graph IDs, so dense numbers are only needed for one stop at a time;
-            // forgetting them keeps a planet of stops under the dense numbering's limit.
-            if stop.is_multiple_of(4096) {
-                graph.forget_tiles();
-            }
-            let stop_u = u32::try_from(stop).map_err(|_| WalkError::TooLarge)?;
-            let Some(point) = snaps.point(StopId::new(stop_u)) else {
-                continue;
-            };
-            // A snap's tile can be absent: an offline area holds only part of the network,
-            // and a stop outside it is unreachable, exactly as if it had no snap.
-            let Some(build) = graph.build_id_of(point.edge)? else {
-                continue;
-            };
-            if build != snaps.build_id() {
-                return Err(WalkError::BuildMismatch {
-                    snaps: snaps.build_id(),
-                    tiles: build,
-                });
-            }
-            let Some(description) = graph.describe_edge(point.edge)? else {
-                continue;
-            };
-            attachments.attach(point.edge.value(), stop_u, point.percent_along, SIDE_ALONG);
-            attachments.attach(
-                description.opposing_id.value(),
-                stop_u,
-                1.0 - point.percent_along,
-                SIDE_OPPOSING,
-            );
-            attachments.attached_stops += 1;
-        }
-        Ok(attachments)
-    }
-
-    fn attach(&mut self, edge: u64, stop: u32, percent: f32, side: u8) {
-        let next = self.edges.get(edge);
-        let index = u32::try_from(self.edge_stops.len()).unwrap_or(NONE);
-        self.edge_stops.push(EdgeStop {
-            stop,
-            percent,
-            next,
-            side,
-        });
-        self.edges.insert(edge, index);
-    }
-
-    /// The snaps these attachments were built from.
-    pub fn snaps(&self) -> &Arc<StopSnaps> {
-        &self.snaps
-    }
-
-    /// Bytes held.
-    pub fn bytes(&self) -> usize {
-        self.edges.bytes() + self.edge_stops.capacity() * size_of::<EdgeStop>()
-    }
-}
-
 /// The part of [`StopTables::memory_parts`] that [`StopTables::bind_shared`] may share.
 const STOP_ATTACHMENTS: &str = "stop attachments";
 
@@ -482,6 +295,7 @@ fn trim<T>(buffer: &mut Vec<T>, used: usize, floor: usize) {
     }
 }
 
+/// A stop's best entry in a search: current only while `stamp` is the search's epoch.
 #[derive(Clone, Copy, Debug)]
 struct StopBest {
     stamp: u32,
@@ -490,6 +304,9 @@ struct StopBest {
     label: u32,
     percent: f32,
 }
+
+// SAFETY: integers and floats; all zeros is a stale entry, since epochs are never zero.
+unsafe impl Zeroable for StopBest {}
 
 /// A queue key: the sort cost, ordered as `f32::total_cmp` orders it.
 ///
@@ -604,6 +421,9 @@ pub struct StopTables<P: GraphTileProvider, C: Costing> {
     graph: LazyGraph<P, C>,
     /// Where the bound stops are on the network, and the snaps they came from.
     attachments: Option<Arc<StopAttachments>>,
+    /// Where a GTFS-RT overlay's new stops are, consulted after `attachments`, and the snaps of
+    /// all the stops, new and old.
+    new_stops: Option<Arc<StopAttachments>>,
 
     labels: Vec<TableLabel>,
     edge_states: EdgeStates,
@@ -615,9 +435,10 @@ pub struct StopTables<P: GraphTileProvider, C: Costing> {
     max_cost: f32,
     /// Replaces [`cost_factor`], for measuring it.
     cost_factor_override: Option<f32>,
-    stop_best: Vec<StopBest>,
-    /// `(epoch, number of the stop's two directed edges settled so far)`.
-    stop_visits: Vec<(u32, u8)>,
+    /// By stop; zeroed, so it holds only the pages of the stops searches reach.
+    stop_best: ZeroedArray<StopBest>,
+    /// By stop: `(epoch, the stop's two directed edges settled so far)`; zeroed like `stop_best`.
+    stop_visits: ZeroedArray<(u32, u8)>,
     /// How many stops still have a directed edge left to settle in this search.
     stops_pending: usize,
     terminate_when_stops_settled: bool,
@@ -632,6 +453,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         Self {
             graph: LazyGraph::numbering_only(provider, costing),
             attachments: None,
+            new_stops: None,
             labels: Vec::new(),
             edge_states: EdgeStates::default(),
             epoch: 0,
@@ -639,8 +461,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             limit: 0.0,
             max_cost: 0.0,
             cost_factor_override: None,
-            stop_best: Vec::new(),
-            stop_visits: Vec::new(),
+            stop_best: ZeroedArray::new(),
+            stop_visits: ZeroedArray::new(),
             stops_pending: 0,
             terminate_when_stops_settled: true,
             touched_stops: Vec::new(),
@@ -655,16 +477,18 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// Refuses snaps from a different tile build, or tiles it can't read.
     pub fn bind(&mut self, snaps: Arc<StopSnaps>) -> Result<(), WalkError> {
-        if self
-            .attachments
-            .as_ref()
-            .is_some_and(|a| Arc::ptr_eq(&a.snaps, &snaps))
+        if self.new_stops.is_none()
+            && self
+                .attachments
+                .as_ref()
+                .is_some_and(|a| Arc::ptr_eq(a.snaps(), &snaps))
         {
             return Ok(());
         }
         // As in `WalkSearch::bind`: a failure below must not leave the old attachments in place.
         self.attachments = None;
-        let attachments = StopAttachments::build(&mut self.graph, snaps)?;
+        let stops = 0..snaps.stop_count();
+        let attachments = StopAttachments::build(&mut self.graph, snaps, stops)?;
         self.bind_shared(Arc::new(attachments));
         Ok(())
     }
@@ -673,7 +497,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// # Performance
     ///
-    /// Sizes this worker's per-stop arrays for all the stops, and nothing else.
+    /// Sizes this worker's per-stop arrays for all the stops, which maps their address range
+    /// and writes nothing: they hold memory only for the stops searches reach.
+    ///
+    /// Forgets any new stops bound with [`Self::bind_new_stops`] if these are other attachments.
     pub fn bind_shared(&mut self, attachments: Arc<StopAttachments>) {
         if self
             .attachments
@@ -682,27 +509,58 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         {
             return;
         }
-        let stops = attachments.snaps.stop_count();
-        self.stop_best.clear();
-        self.stop_best.resize(
-            stops,
-            StopBest {
-                stamp: 0,
-                key: f32::INFINITY,
-                secs: 0.0,
-                label: NONE,
-                percent: 0.0,
-            },
-        );
-        self.stop_visits.clear();
-        self.stop_visits.resize(stops, (0, 0));
+        // Entries of other stops: give them back, though their stamps are stale anyway.
+        self.stop_best.release();
+        self.stop_visits.release();
+        self.new_stops = None;
         self.attachments = Some(attachments);
+        self.size_stop_arrays();
+    }
+
+    /// Adds a GTFS-RT overlay's new stops (from [`StopAttachments::for_new_stops`]) to the stops
+    /// bound with [`Self::bind_shared`], or with `None`, takes away those of an earlier overlay.
+    ///
+    /// Their snaps cover every stop, so they also become the snaps a search reads.
+    ///
+    /// # Performance
+    ///
+    /// Grows or shrinks this worker's per-stop arrays by the new stops; the base stops'
+    /// attachments are kept as they are.
+    pub fn bind_new_stops(&mut self, new_stops: Option<Arc<StopAttachments>>) {
+        let same = match (&self.new_stops, &new_stops) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.new_stops = new_stops;
+            self.size_stop_arrays();
+        }
+    }
+
+    /// The snaps of every bound stop: the new stops' when there are any, which cover the rest.
+    fn snaps(&self) -> Option<&Arc<StopSnaps>> {
+        self.new_stops
+            .as_ref()
+            .or(self.attachments.as_ref())
+            .map(|a| a.snaps())
+    }
+
+    /// Sizes the per-stop arrays for every bound stop.
+    ///
+    /// Their entries are all stale after this, read as zeros or not: the next search starts a
+    /// new epoch.
+    fn size_stop_arrays(&mut self) {
+        let stops = self.snaps().map_or(0, |snaps| snaps.stop_count());
+        self.stop_best.resize(stops);
+        self.stop_visits.resize(stops);
     }
 
     /// Forgets the bound stops, so that the next [`Self::bind`] attaches them again
     /// (for tiles that have arrived since: a stop whose tile was absent wasn't attached).
     pub fn unbind(&mut self) {
         self.attachments = None;
+        self.new_stops = None;
     }
 
     /// The attachments of the bound stops, to bind another search of the same stops to
@@ -712,14 +570,16 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     }
 
     /// Gives back the storage of the last search: its labels, queue, edge states,
-    /// and the list of stops it reached.
+    /// the list of stops it reached, and the pages of the per-stop arrays it wrote.
     ///
-    /// Keeps what doesn't depend on a search: the bound stops (their attachments and per-stop
-    /// arrays) and the graph's dense numbering. The next search allocates again what it needs,
-    /// rather than reusing the room the last one left, and finds the same walks.
-    /// The last search's legs and reached stops can't be read after this.
+    /// Keeps what doesn't depend on a search: the bound stops (their attachments, and the
+    /// per-stop arrays' address ranges) and the graph's dense numbering. The next search
+    /// allocates again what it needs, rather than reusing the room the last one left, and
+    /// finds the same walks. The last search's legs and reached stops can't be read after this.
     pub fn release_search(&mut self) {
         self.advance_epoch();
+        self.stop_best.release();
+        self.stop_visits.release();
         self.labels = Vec::new();
         self.queue = BinaryHeap::new();
         self.touched_stops = Vec::new();
@@ -740,8 +600,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     fn advance_epoch(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
-            self.stop_best.iter_mut().for_each(|s| s.stamp = 0);
-            self.stop_visits.fill((0, 0));
+            // Stamps from 2^32 searches ago would look current: zero them all,
+            // by giving the pages back rather than writing every entry.
+            self.stop_best.release();
+            self.stop_visits.release();
             self.epoch = 1;
         }
     }
@@ -760,8 +622,9 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// # Performance
     ///
     /// Runs once per query per direction; reuses its storage between queries.
-    /// Allocates a table of `stop_count` entries; a caller only reading the few stops a search
-    /// reached should use [`Self::search`] and [`Self::reached_stops`] instead.
+    /// Makes a new table, which maps an address range for `stop_count` stops but holds memory
+    /// only for the stops it reaches; [`Self::compute_into`] fills a table kept from an
+    /// earlier query instead.
     ///
     /// # Errors
     ///
@@ -771,10 +634,34 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         stop_count: usize,
         request: &TableRequest<'_>,
     ) -> Result<Option<StopTable>, WalkError> {
-        if !self.search(request)? {
-            return Ok(None);
-        }
         let mut table = StopTable::new(stop_count);
+        Ok(self
+            .compute_into(&mut table, stop_count, request)?
+            .then_some(table))
+    }
+
+    /// Computes a table as [`Self::compute`] does, into `table`, which is first
+    /// [reset](StopTable::reset) to `stop_count` stops.
+    ///
+    /// Returns `Ok(false)` if `request.interrupt` asks to stop, leaving `table` empty.
+    ///
+    /// # Performance
+    ///
+    /// Writes only the stops this search reaches and those the table's last query reached.
+    ///
+    /// # Errors
+    ///
+    /// Fails on unreadable tiles or a costing error, leaving `table` empty.
+    pub fn compute_into(
+        &mut self,
+        table: &mut StopTable,
+        stop_count: usize,
+        request: &TableRequest<'_>,
+    ) -> Result<bool, WalkError> {
+        table.reset(stop_count);
+        if !self.search(request)? {
+            return Ok(false);
+        }
         let mut reached = 0;
         for (stop, secs) in self.reached_stops() {
             if table.set(stop, secs).is_ok() {
@@ -782,7 +669,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             }
         }
         self.stats.stops_reached += reached;
-        Ok(Some(table))
+        Ok(true)
     }
 
     /// Runs one search, reporting what it reached only through [`Self::reached_stops`].
@@ -858,7 +745,11 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         }
         self.touched_stops.clear();
         self.stats = TableStats::default();
-        self.stops_pending = self.attachments.as_ref().map_or(0, |a| a.attached_stops);
+        self.stops_pending = [&self.attachments, &self.new_stops]
+            .into_iter()
+            .flatten()
+            .map(|a| a.attached_stops())
+            .sum();
         self.edge_states.reset(self.graph.edge_count());
         self.edge_states.trim();
 
@@ -942,7 +833,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
 
     /// The largest whole cost of a bound stop's two directed edges, or `None` if it isn't snapped.
     fn stop_tail(&mut self, stop: StopId) -> Result<Option<f32>, WalkError> {
-        let Some(point) = self.attachments.as_ref().and_then(|a| a.snaps.point(stop)) else {
+        let Some(point) = self.snaps().and_then(|snaps| snaps.point(stop)) else {
             return Ok(None);
         };
         let Some(tile) = self.tile_handle(point.edge)? else {
@@ -1388,10 +1279,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// always no cheaper than the first time, so an edge counts once however often it settles.
     /// Once both have settled, the entry is final, and when every stop's is, the search can stop.
     fn visit_stop(&mut self, stop: u32, side: u8) {
-        let Some(visits) = self.stop_visits.get_mut(stop as usize) else {
+        if stop as usize >= self.stop_visits.len() {
             return;
-        };
-        if note_visit(visits, self.epoch, side) {
+        }
+        if note_visit(self.stop_visits.get_mut(stop as usize), self.epoch, side) {
             self.stops_pending = self.stops_pending.saturating_sub(1);
         }
     }
@@ -1436,15 +1327,32 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// A stop's entry is its cheapest offer within the cost bound, whatever its seconds:
     /// a costlier route that fits must not replace a cheaper one that doesn't.
     fn reach_stops(&mut self, index: u32, label: &TableLabel) -> Result<(), WalkError> {
-        let Some(attachments) = self.attachments.as_ref() else {
-            return Ok(());
-        };
-        let mut at = attachments.edges.get(label.real_edge.value());
-        if at == NONE {
-            return Ok(());
+        if let Some(attachments) = self.attachments.as_ref() {
+            let entries = attachments.entries_of(label.real_edge);
+            if !entries.is_empty() {
+                // Only for an edge with stops: the rest of this search doesn't pay for it.
+                let attachments = Arc::clone(attachments);
+                self.reach_stops_in(index, label, &attachments, entries)?;
+            }
         }
-        // Only for an edge with stops: the rest of this search doesn't pay for it.
-        let attachments = Arc::clone(attachments);
+        if let Some(attachments) = self.new_stops.as_ref() {
+            let entries = attachments.entries_of(label.real_edge);
+            if !entries.is_empty() {
+                let attachments = Arc::clone(attachments);
+                self.reach_stops_in(index, label, &attachments, entries)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Offers the stops of `entries` of `attachments`, which are on a settled label's real edge.
+    fn reach_stops_in(
+        &mut self,
+        index: u32,
+        label: &TableLabel,
+        attachments: &StopAttachments,
+        entries: core::ops::Range<usize>,
+    ) -> Result<(), WalkError> {
         let Some(tile) = self.tile_handle(label.real_edge)? else {
             return Ok(());
         };
@@ -1470,11 +1378,10 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                 )?
                 .cost
         };
-        while at != NONE {
-            let Some(entry) = attachments.edge_stops.get(at as usize).copied() else {
+        for at in entries {
+            let Some(entry) = attachments.entry(at) else {
                 break;
             };
-            at = entry.next;
             // A seed takes no edge status, so a later label can still come back around onto
             // the seed's edge and improve a stop on it: only a whole edge's one label counts.
             if label.inner.predecessor().is_some() {
@@ -1511,12 +1418,15 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             if cost.cost > self.max_cost {
                 continue;
             }
-            let best = &mut self.stop_best[entry.stop as usize];
+            // A stop past the bound ones is only in a corrupt file: unreachable.
+            let Some(&best) = self.stop_best.get(entry.stop as usize) else {
+                continue;
+            };
             if best.stamp != self.epoch || cost.cost < best.key {
                 if best.stamp != self.epoch {
                     self.touched_stops.push(entry.stop);
                 }
-                *best = StopBest {
+                *self.stop_best.get_mut(entry.stop as usize) = StopBest {
                     stamp: self.epoch,
                     key: cost.cost,
                     secs: cost.secs,
@@ -1555,7 +1465,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     ///
     /// Fails on unreadable tiles.
     pub fn stop_seeds(&mut self, stop: StopId) -> Result<Vec<TableSeed>, WalkError> {
-        let Some(point) = self.attachments.as_ref().and_then(|a| a.snaps.point(stop)) else {
+        let Some(point) = self.snaps().and_then(|snaps| snaps.point(stop)) else {
             return Ok(Vec::new());
         };
         let mut seeds = vec![TableSeed {
@@ -1583,16 +1493,14 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             ("edge_state", self.edge_states.bytes()),
             (
                 STOP_ATTACHMENTS,
-                self.attachments.as_ref().map_or(0, |a| a.bytes()),
+                [&self.attachments, &self.new_stops]
+                    .into_iter()
+                    .flatten()
+                    .map(|a| a.bytes())
+                    .sum(),
             ),
-            (
-                "stop_best",
-                self.stop_best.capacity() * size_of::<StopBest>(),
-            ),
-            (
-                "stop_visits",
-                self.stop_visits.capacity() * size_of::<(u32, u8)>(),
-            ),
+            ("stop_best", self.stop_best.resident_bytes()),
+            ("stop_visits", self.stop_visits.resident_bytes()),
             (
                 "queue",
                 self.queue.capacity() * size_of::<Reverse<(Key, u32)>>(),
@@ -1662,6 +1570,19 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             end_percent,
             secs: best.secs,
         })
+    }
+}
+
+#[cfg(test)]
+impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
+    /// Makes the next search's epoch wrap to zero.
+    pub(crate) fn wind_epoch_to_wrap(&mut self) {
+        self.epoch = u32::MAX;
+    }
+
+    /// Bytes the per-stop arrays hold.
+    pub(crate) fn stop_array_bytes(&self) -> usize {
+        self.stop_best.resident_bytes() + self.stop_visits.resident_bytes()
     }
 }
 
@@ -1739,22 +1660,6 @@ mod sparse_tests {
         states.reset(100);
         assert_eq!(states.get(1 << 30), UNSET);
         states.forget(1 << 30);
-    }
-
-    #[test]
-    fn attached_edges_keep_every_key_as_they_grow() {
-        let mut attached = AttachedEdges::default();
-        assert_eq!(attached.get(5), NONE, "an empty table has no key");
-        let mut expected = HashMap::new();
-        for (i, n) in numbers(11).take(5_000).enumerate() {
-            let edge = (n % 20_000) * (1 << 25);
-            attached.insert(edge, i as u32);
-            expected.insert(edge, i as u32);
-            assert_eq!(attached.get(edge), i as u32);
-        }
-        for (&edge, &value) in &expected {
-            assert_eq!(attached.get(edge), value);
-        }
     }
 
     #[test]

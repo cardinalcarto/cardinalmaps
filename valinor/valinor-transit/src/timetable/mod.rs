@@ -7,12 +7,14 @@
 
 mod arena;
 mod builder;
+mod column;
 mod lanes;
 mod pairs;
 mod window;
+mod window_file;
 
 pub use arena::ArenaUsage;
-pub(crate) use arena::{Arena, BlockRef, INFINITY, Lane, offset_of};
+pub(crate) use arena::{Arena, ArenaBuilder, BlockRef, INFINITY, Lane, OnHeap, offset_of};
 pub use builder::{
     PatternKey, StopKey, StopTime, Timetable, TimetableBuilder, TimetableSource, WindowPart,
     materialize_parts,
@@ -24,3 +26,4 @@ pub use pairs::{PairRule, TransferPair, TransferPairs};
 pub(crate) use window::NO_CHANGE;
 pub(crate) use window::RouteOccurrence;
 pub use window::{BaseWindow, RouteAttributes, StopRouteIndex};
+pub use window_file::{WINDOW_FILE_MAGIC, WindowFileError, WindowKey, write_window_file};

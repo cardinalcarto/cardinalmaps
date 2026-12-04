@@ -10,7 +10,7 @@ use crate::error::BuildError;
 use crate::ids::{
     DaySlot, RouteId, Seconds, ServiceDate, ServiceDay, ServiceId, StopId, Time, TripId,
 };
-use crate::timetable::arena::{Arena, BlockRef, offset_of};
+use crate::timetable::arena::{ArenaBuilder, ArenaStore, BlockRef, OnHeap, offset_of};
 use crate::timetable::lanes::{ResolvedBlock, ResolvedTrip, StopEvent, StopRules};
 use crate::timetable::pairs::{PairRule, TransferPair, TransferPairs};
 use crate::timetable::window::NO_CHANGE;
@@ -564,6 +564,8 @@ pub struct WindowPart<'a> {
 /// `days` gives the date of each slot and is kept as the window's [`BaseWindow::days`];
 /// a part's own clock for each slot is in [`WindowPart::day_offsets`].
 ///
+/// The window is on the heap. [`crate::write_window_file`] lays out the same window in a file.
+///
 /// # Performance
 ///
 /// Runs once per window, not per query; it evaluates every calendar of every part.
@@ -572,14 +574,70 @@ pub struct WindowPart<'a> {
 ///
 /// If there are too many days, a part's `day_offsets` differs from `days` in length,
 /// a shifted time leaves the supported range, or a table grows past its `u32` offsets.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one linear concatenation of the parts' tables"
-)]
 pub fn materialize_parts(
     parts: &[WindowPart<'_>],
     days: &[ServiceDay],
 ) -> Result<BaseWindow, BuildError> {
+    let mut arena = ArenaBuilder::<OnHeap>::new();
+    let tables = lay_out(parts, days, &mut arena)?;
+    let index = StopRouteIndex::build(
+        tables.min_change.len(),
+        tables
+            .route_stops
+            .iter()
+            .enumerate()
+            .map(|(route, &(start, length))| {
+                (
+                    route,
+                    &arena.stops[start as usize..(start + length) as usize],
+                )
+            }),
+    )?;
+    let pairs = TransferPairs::new(tables.min_change.len(), &tables.pairs)?;
+    Ok(BaseWindow::new(
+        arena.finish(),
+        tables.directory,
+        tables.attributes,
+        tables.route_stops,
+        tables.min_change,
+        tables.transfer_times,
+        pairs,
+        tables.stop_access,
+        index,
+        days.to_vec(),
+    ))
+}
+
+/// A window's tables other than its arena, as [`lay_out`] makes them.
+pub(crate) struct WindowTables {
+    /// Flat by `(route, day)`; every block is in arena zero.
+    pub(crate) directory: Vec<BlockRef>,
+    pub(crate) attributes: Vec<RouteAttributes>,
+    pub(crate) route_stops: Vec<(u32, u32)>,
+    pub(crate) min_change: Vec<i32>,
+    pub(crate) transfer_times: Vec<i32>,
+    /// In the window's stop numbering, not yet indexed.
+    pub(crate) pairs: Vec<TransferPair>,
+    pub(crate) stop_access: Vec<bool>,
+}
+
+/// Lays out the active trips of `parts` in `arena`, and returns the window's other tables.
+///
+/// See [`materialize_parts`]. The arena is written in order, block after block,
+/// so it may be written to files as it grows.
+///
+/// # Errors
+///
+/// As [`materialize_parts`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear concatenation of the parts' tables"
+)]
+pub(crate) fn lay_out<K: ArenaStore>(
+    parts: &[WindowPart<'_>],
+    days: &[ServiceDay],
+    arena: &mut ArenaBuilder<K>,
+) -> Result<WindowTables, BuildError> {
     if days.is_empty() {
         return Err(BuildError::NoDays);
     }
@@ -600,7 +658,6 @@ pub fn materialize_parts(
     // Checked here so that the per-stop and per-route additions below can't overflow.
     offset_of(route_total)?;
     offset_of(stop_total)?;
-    let mut arena = Arena::new();
     let mut directory = Vec::with_capacity(route_total * days.len());
     let mut attributes = Vec::with_capacity(route_total);
     let mut route_stops = Vec::with_capacity(route_total);
@@ -684,21 +741,7 @@ pub fn materialize_parts(
         stop_base += offset_of(stop_count)?;
         route_base += offset_of(timetable.route_count())?;
     }
-
-    let pairs = TransferPairs::new(min_change.len(), &pairs)?;
-    let index = StopRouteIndex::build(
-        min_change.len(),
-        route_stops
-            .iter()
-            .enumerate()
-            .map(|(route, &(start, length))| {
-                let stops = &arena.stops[start as usize..(start + length) as usize];
-                (route, stops)
-            }),
-    )?;
-
-    Ok(BaseWindow::new(
-        arena,
+    Ok(WindowTables {
         directory,
         attributes,
         route_stops,
@@ -706,9 +749,7 @@ pub fn materialize_parts(
         transfer_times,
         pairs,
         stop_access,
-        index,
-        days.to_vec(),
-    ))
+    })
 }
 
 /// Shifts a service-day-relative time onto a window's clock.

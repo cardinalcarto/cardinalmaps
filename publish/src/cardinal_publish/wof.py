@@ -5,7 +5,7 @@ A wof release is `wof/DATE/`, holding:
 - `whosonfirst-data-admin.spatial.db`, the database, uncompressed, as one resumable multipart
   upload. A server downloads it whole onto its volume and opens it read-only, and an
   uncompressed object lets an interrupted download resume with a range request (`curl -C -`),
-  as a btrfs image does. A multipart upload carries no `x-amz-meta-sha256`, so `release.json`
+  as a server image does. A multipart upload carries no `x-amz-meta-sha256`, so `release.json`
   records the database's size and SHA-256 under `database`.
 
 Phones don't download the database: they fetch places from a `wof_service`, so `latest.json`

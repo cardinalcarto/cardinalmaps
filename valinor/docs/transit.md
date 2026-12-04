@@ -317,7 +317,8 @@ RAPTOR is fast because of cache hits on data the prefetcher can predict. Nothing
   or calendar checks in the scan.
 - The compiled file stores service-day-relative times and calendars.
   At load, and at each rollover, the active trips for yesterday, today, and tomorrow
-  are materialized into a contiguous window. Other dates are built on demand.
+  are materialized into a contiguous window. A server serves only that window (see "Service
+  window"); without a cache directory, other dates are built on demand.
 - A route directory gives each route its block, which is in the base window or in the overlay arena.
   Both use the same layout, and the scan is the same code for both.
 - Labels are flat arrays indexed by stop and round, cleared by version stamps.
@@ -841,6 +842,163 @@ headsign. There are about as many pages as there were directions, and the JSON i
 larger (8 to 134 KB), for `soonest_departure` and `continues_as`; measured warm with the
 planet's street tiles on 2026-11-13.
 
+## Serving the planet
+
+One `valinor-server` serves transit for the whole planet build (2,165 feeds, 4.29 million
+stops in 2026-11): trips within a city, anywhere. There's one planner over every feed. Choosing
+feeds per city doesn't work: national feeds (Germany's DELFI has 496,000 stops, and
+international stations put it in Paris's cells) would put whole countries into any city's set.
+
+Targets:
+
+- **p95 under 500 ms** for a plan within a city (60-minute window), with several plans at once.
+- **Under 8 GB of anonymous memory** (heap), however many cities have been asked about.
+  Memory-mapped files don't count: their pages are page cache, which the kernel can drop and
+  read again. Measure `RssAnon`, not RSS.
+- **A read-only build**, mounted from an image, plus a writable local cache directory.
+
+`examples/planet_bench.rs` in `valinor-transit-plan` measures all three, with
+`examples/planet_trips.json`.
+
+### Where memory goes
+
+| What | Where | Size, planet |
+|---|---|---|
+| Timetables | mapped from the build | 13 GB of files |
+| Prepared transfer tables | mapped from the build (`prepared/`) | 11 GB of files |
+| Stop bindings, per mode | mapped from the build (`prepared/`) | about 0.5 GB per mode |
+| Service window | mapped from the cache directory | about 12.5 GB of files per window |
+| Graph tiles | mapped from the routing tiles | as read |
+| Labels, per worker | heap, only the pages a search touches | a city's stops, not the planet's |
+| Street searches' per-stop entries and stop tables, per worker | heap, only the pages a search touches | a city's stops, not the planet's |
+| Real-time overlay, new stops | heap | proportional to real-time data |
+
+Nothing sized by the whole network is built in a query, and nothing sized by the whole
+network is on the heap.
+
+### Stop bindings
+
+A mode's stop bindings (`StopAttachments`: where each stop meets the street graph) depend
+only on the build: its snaps, the street tiles, and the mode's costing. Every worker uses the
+same ones, through one `Arc` per mode per planner. A worker's retained bytes, which decide
+whether it's kept for the next query (`ServiceLimits::max_retained_worker_bytes`), count only
+its own search storage, never the shared bindings.
+
+They're written by the build step that writes prepared transfer tables
+(`valinor-transit-build prepare`), as one flat file per mode under `prepared/`, keyed like a
+prepared table (manifest, loaded feeds, mode) and by the street tiles present (their build and
+the list of tile IDs), and mapped. The file is grouped by street tile, so a city's searches read
+a city's part of it. When tiles arrive in a phone's tile directory, the first plan after
+`refresh_tiles` binds the stops again, once for every worker, in memory; the next open
+publishes bindings for the new tiles. A build opened read-only without
+them, or without its prepared tables, is refused with an error naming the step to run. A
+writable build (a phone's) builds and publishes them at first open, as it does prepared tables.
+
+### Labels
+
+A search's labels are flat arrays over every stop and round (see "Memory layout"), and a label
+whose stamp isn't the search's version reads as unreached. The arrays are allocated zeroed and
+never filled: stamp zero is never a search's version, so the kernel's zero pages read as
+unreached, and only pages of stops a search reaches become resident. When the version wraps,
+or a worker's resident labels exceed a cap, the worker gives the pages back to the kernel
+(`madvise(MADV_DONTNEED)`, which reads as zeros again) instead of filling them.
+
+Each array keeps a bitmap of the pages it has written since it was last given back, and a
+router's label bytes (part of a worker's retained bytes) are those pages, not the arrays'
+span. A router whose labels hold more than its cap as a query starts
+(`Router::set_max_label_bytes`, 256 MiB by default) gives them back first, so a worker
+that served many cities holds about the cap plus one query's labels. Pages are counted at the
+system's page size, read at run time (4 KiB on most, 16 KiB on Apple systems and some Android
+devices, 64 KiB under some Linux kernels; 4 KiB where it can't be read), with transparent huge
+pages turned off for the arrays so that the count is what the kernel holds.
+
+### Street searches
+
+A worker's street searches (`StopTables` in `valinor-walk`: access, egress, and drawing
+transfers, per mode) keep a best entry and a visit count per stop. Like labels, these are
+zeroed arrays over every stop, current only where their stamp is the search's epoch, so a
+search makes resident only the pages of stops it reaches; a worker over its limit gives the
+pages back (`release_search`), as does an epoch's wrap. A worker's retained bytes count the
+pages, not the span.
+
+The access and egress `StopTable`s a query hands the router are the same: costs by stop in a
+zeroed array, a never-written cell reading as unreachable. Making one maps an address range and
+writes nothing. A query gives its tables back when it's done (`recycle_table`), and the worker
+fills them again for the next query, clearing only the stops the last one reached.
+
+### Service window
+
+The window (yesterday, today and tomorrow in each feed's clock) is written to a file in the
+cache directory as it's built, and mapped. Building it never holds the window on the heap. A
+window file is named by the manifest ID, the loaded feeds and its first service date, and is
+published by renaming, like a prepared table.
+
+The arena and the stop-to-route index are read from the mapping in the same layout as a window
+on the heap (a column is a `Vec` or a section of the mapping, behind one slice), so the scan is
+the same code. The per-stop and per-route tables, which every snapshot copies anyway, are read
+onto the heap. Building writes the times straight into the file and spills the arena's other
+columns to scratch files, appended at the end; mapping checks the key and every offset the scan
+slices with, so a damaged file is rebuilt rather than read out of bounds.
+
+A departure whose service date isn't in the window (in the departure's feed's clock: before
+yesterday or after tomorrow) is refused with a readable error (kind `out_of_window`, HTTP 400):
+transit plans from yesterday up to tomorrow. No window is built for other dates. The departure's
+feeds are those of the stop a request names (departures, a stop's departures, a route), or for
+a request from a place (a plan, nearby), every file with stops within half a degree of it: a
+feed counted that isn't the rider's only makes a refusal at the window's edge more likely,
+never an answer wrong. A request about one service date's trips (a ride, a plan from a ride)
+is refused if that date isn't in the window.
+
+Before a service day ends, a background thread builds the next window. Queries keep using the
+current one, which already covers tomorrow, until the new one is swapped in. A window's file
+is deleted once no snapshot holds it.
+
+The window follows the planner's clock (`WallClock`), not queries' `now`. It stops covering the
+present when some feed's service day turns over and the day after its new one isn't in it; the
+next window, for that moment, is built two hours before and swapped in at it. A failed build is
+logged and tried again after 30 s, doubling up to 30 minutes. `GET /transit/ready` is 503
+(`not_ready`) while the window in use doesn't cover the present, and queries are refused the
+same way.
+
+### Cache directory
+
+`valinor-server --transit-cache DIR` names a writable directory on local disk for window files.
+It's required, and checked at start. Files of another manifest or feed set are deleted at
+start, and so are other windows of this one once the present's is ready; the window in service
+when the server stops is kept, and the next start maps it if its key matches. One server uses a
+directory at a time. Without a cache directory given, a library caller (a phone) keeps its
+windows on the heap and builds other dates on demand, as before: a phone's window is small, and
+an offline rider may plan for next week.
+
+### Startup checks
+
+A server trusts its build: the image's SHA-256 was checked when it was downloaded. So it doesn't
+hash timetables or snap files at start (13 GB for the planet). It still checks the manifest ID,
+the street build ID, and each timetable's feed and stop count. A phone, which assembles its
+build from separate downloads, keeps checking every SHA-256.
+
+### Real-time new stops
+
+A GTFS-RT stop that isn't in the static feed goes in a side table of snaps and bindings, next to
+the new stops' walks (already a side table, see "Several timetables at once"). The base snaps
+and bindings are never copied or rebuilt for an overlay, so a feed with new stops costs only its
+own stops.
+
+### States and transitions
+
+| From | Event | To | Notes |
+|---|---|---|---|
+| Starting | Build mapped and checked, cache directory writable | Building the window | Missing `prepare` output or an unwritable cache directory: exit with an error naming it |
+| Building the window | Done | Ready, port open | Old window files deleted |
+| Ready | A plan | Ready | Takes an idle worker or a new one; never binds stops or builds a window |
+| Ready | Departure outside the window | Ready | Refused, `out_of_window` |
+| Ready | A service day nears its end | Ready, next window building | Queries use the current window |
+| Next window building | Done | Ready, windows swapped | The old file is deleted once no snapshot holds it |
+| Next window building | Fails (disk full, I/O) | Ready, retrying with backoff | Logged; if the current window stops covering now, readiness fails rather than answering wrongly |
+| Ready | Real-time push | Ready | Overlay rebuilt; new stops in the side table |
+
+Each row has a test.
+
 ## Offline build
 
 `valinor-transit-build` runs the offline stages, each a plain command with explicit
@@ -851,6 +1009,7 @@ never built on a device.
 valinor-transit-build compile --input <fetch-output> --output <build-dir>
 valinor-transit-build transfers --compiled <build-dir> --street-tiles <tiles> --output <build-dir>
 valinor-transit-build feed-index --build <build-dir> --output <staging-dir>
+valinor-transit-build prepare --build <build-dir> --street-tiles <tiles> [--feeds-file <file>]
 ```
 
 `compile` writes one timetable per feed to `timetables/`.
@@ -885,6 +1044,11 @@ Stops are addressed as `(feed index, stop number)` where the feed index is the p
 in the manifest. A client decodes the tiles of its feeds, and
 `transfer_tile::assemble_transfer_table` gathers them into one `TransferTable` in the
 client's own stop numbering; walks to feeds it doesn't have are left out.
+
+`prepare` writes what a planner maps at open under the build's `prepared/`, for one feed set
+(every compiled feed by default) and the street tiles plans will use: each mode's flat transfer
+table and stop bindings (see "Stop bindings"). A server's read-only build needs it; a phone's
+first open does it.
 
 `feed-index` writes what a client fetches to choose and install feeds, for publishing
 beside the build (see `feed_index`). Its `index/<x>/<y>.json` lists, for each zoom 6 tile, the

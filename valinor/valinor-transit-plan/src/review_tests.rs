@@ -150,6 +150,7 @@ fn review_new_stop_outside_tiles_does_not_break_planning() {
                 .unwrap()
                 .for_mode(TravelMode::Walking)
                 .reports()
+                .collect::<Vec<_>>()
         );
         assert_eq!(answer.status, 200, "{label}");
     }

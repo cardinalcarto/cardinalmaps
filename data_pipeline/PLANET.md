@@ -16,9 +16,9 @@ result before moving on.
 | Query tagger (`tagger.model`) | airmail `tagger train` | the geocoder |
 | Contour lines (`contours.osm.pbf`) | `contours` (Dagger) | the map tiles |
 | Map tiles (`tiles.mbtiles`, then `planet.pmtiles`) | `build` (Dagger), then `cardinal-publish map-convert` | the tileserver, the app |
-| Geocoder image: index, categorical models and tagger (`geocoder.btrfs`, with `geocoder.json`) | `build` (Dagger) | the geocoder |
+| Geocoder image: index, categorical models and tagger (`geocoder.sqfs`, with `geocoder.json`) | `build` (Dagger) | the geocoder |
 | Routing tiles (`routing/tiles.tar`, `valhalla.json`) | `build` (Dagger) | the app offline (published loose), transit |
-| Routing tiles as a btrfs image (`routing.btrfs`) | `build` (Dagger) | Valinor on servers |
+| Routing tiles as a SquashFS image (`routing.sqfs`) | `build` (Dagger) | Valinor on servers |
 | Transit timetables and transfers | `valinor-transit-build` | Valinor, the app offline |
 | Published releases in a bucket | `cardinal-publish` | the app |
 
@@ -58,9 +58,9 @@ Put everything on one fast 4 TB disk formatted with a copy-on-write filesystem. 
 | GEDTM cut into 1° tiles, for contours | 279 GB |
 | `contours.osm.pbf` | 149 GB |
 | `tiles.mbtiles` | 363 GB, plus 775 GB of Planetiler sort data while building |
-| Geocoder index | 146 GB uncompressed, inside the engine only. Its image, `geocoder.btrfs`, is smaller. |
+| Geocoder index | 146 GB uncompressed, inside the engine only. Its image, `geocoder.sqfs`, is smaller. |
 | `routing/tiles.tar` | 107 GB, plus about as much in graph tiles, and 150–220 GB of elevation tiles, while building |
-| `routing.btrfs` | the same tiles again, compressed |
+| `routing.sqfs` | the same tiles again, compressed (47 GB) |
 | Transit build | about 25 GB, plus the fetch cache |
 | `planet.pmtiles` | 324 GB, plus temporary files the size of the MBTiles |
 
@@ -77,7 +77,7 @@ to delete.
 | [uv](https://docs.astral.sh/uv/) | any recent | `cardinal-publish` |
 | GDAL (`gdalinfo`, `gdal_translate`) | 3.8 or newer | cutting GEDTM for contours |
 | curl, bunzip2, md5sum, git, sqlite3 | any | downloads and checks |
-| btrfs-progs | 6.x | only to inspect the images the build makes (Dagger packs them itself) |
+| squashfs-tools | 4.x | only to inspect the images the build makes (Dagger packs them itself) |
 | [osmium-tool](https://osmcode.org/osmium-tool/) | any recent | only to inspect files |
 
 ## 2. Paths
@@ -411,10 +411,10 @@ every release:
   "vegan" or "Bäckerei";
 - the query tagger, which reads which words of a query are what.
 
-`build` requires both, and packs them into `geocoder.btrfs`. If you kept
+`build` requires both, and packs them into `geocoder.sqfs`. If you kept
 the previous release's models in `$MODELS`, reuse them and skip this
 section. To get them back out of a published image, run
-`btrfs restore geocoder.btrfs DIR`, which copies out `categories/` and
+`unsquashfs -d DIR geocoder.sqfs`, which copies out `categories/` and
 `tagger.model` along with the index.
 
 ### Categorical models
@@ -590,12 +590,12 @@ The steps run one at a time, since each can use most of the machine:
    the elevation stage, cuts `.hgt` tiles under the graph
    (`routing_elevation.py`, about an hour), adds elevation and grades to
    every edge, and packs `routing/tiles.tar` with `routing/valhalla.json`.
-6. **Images:** packs two read-only btrfs filesystem images for servers, with
-   their files compressed with zstd (`BtrfsImage` in `main.go`):
-   - `routing.btrfs` holds `tiles.tar` and `valhalla.json` at its root.
+6. **Images:** packs two read-only SquashFS images for servers, with their
+   files compressed with zstd (`SquashfsImage` in `main.go`):
+   - `routing.sqfs` holds `tiles.tar` and `valhalla.json` at its root.
      Valinor maps the tarball whole: one mapping, where loose tiles would
      need one per tile.
-   - `geocoder.btrfs` holds everything the geocoder serves: the index as
+   - `geocoder.sqfs` holds everything the geocoder serves: the index as
      `index/`, plus the `categories/` and `tagger.model` you passed in.
 
 The output is `$CARDINAL_OUT/release/`:
@@ -603,32 +603,32 @@ The output is `$CARDINAL_OUT/release/`:
 | Path | What |
 |---|---|
 | `tiles.mbtiles` | the map tiles |
-| `geocoder.btrfs` | `index/`, `categories/` and `tagger.model` inside the image |
+| `geocoder.sqfs` | `index/`, `categories/` and `tagger.model` inside the image |
 | `geocoder.json` | the index's `airmail-index.json`, giving its schema version without mounting the image |
 | `routing/tiles.tar`, `routing/valhalla.json` | the routing tiles, for the loose phone upload and transit |
-| `routing.btrfs` | the same two files in an image, for servers |
+| `routing.sqfs` | the same two files in an image, for servers |
 
 The index and the models aren't exported loose; keep your copies of the
 models in `$MODELS` for the next release. To look inside an image without mounting
-it, use `btrfs restore IMAGE DIR` (from btrfs-progs), which copies its files
-out.
+it, use `unsquashfs -d DIR IMAGE` (from squashfs-tools), which copies its
+files out.
 
 **How servers use the images.** A server downloads an image and mounts it
 read-only:
 
 ```sh
-sudo mount -o loop,ro geocoder.btrfs /srv/geocoder
+sudo mount -o loop,ro geocoder.sqfs /srv/geocoder
 ```
 
-The kernel decompresses pages as they're read, so the files can be
-memory-mapped as usual. The image stays compressed on disk and in transit.
+The kernel decompresses a block when a page of it is read, so the files can
+be memory-mapped as usual. The image stays compressed on disk and in transit.
 
-`--image-compression-level` sets the zstd level, from 1 to 15 (default 3).
+`--image-compression-level` sets the zstd level, from 1 to 22 (default 3).
 Higher levels make smaller images but take longer to build. Reads cost
 about the same at any level.
 
-Images aren't byte-reproducible, because btrfs records when it was made. To
-compare two builds, compare what the images hold, not the images' hashes.
+Images are byte-reproducible: times and owners in them are fixed, so two
+builds of the same files give the same hash.
 
 Each step can also run on its own, with the same flags where they apply:
 `tiles`, `index`, `routing-tiles`, `topo-tiles`. `data_pipeline/README.md`
@@ -654,15 +654,12 @@ Check the results:
 sqlite3 $CARDINAL_OUT/release/tiles.mbtiles "select name, value from metadata where name in ('format','minzoom','maxzoom')"
 tar tf $CARDINAL_OUT/release/routing/tiles.tar | grep -c '\.gph$'
 cat $CARDINAL_OUT/release/geocoder.json
-btrfs filesystem show $CARDINAL_OUT/release/geocoder.btrfs
-btrfs filesystem show $CARDINAL_OUT/release/routing.btrfs
+unsquashfs -s $CARDINAL_OUT/release/geocoder.sqfs
+unsquashfs -s $CARDINAL_OUT/release/routing.sqfs
 ```
 
-`btrfs filesystem show` and `btrfs restore` work on an image file without
-root.
-
-`btrfs filesystem show` prints how much data the image holds. Even a tiny
-image is about 100 MB, because btrfs reserves fixed space for its metadata.
+`unsquashfs -s` prints an image's superblock (compression, block size,
+size), and `unsquashfs -l` lists its files, both without root.
 
 To serve the routing tiles locally and try some routes, see `valinor/` and
 `k8s/README.md`.
@@ -681,7 +678,7 @@ GEDTM. Add those yourself for a planet with contours and elevation. See
 
 `k8s/release.sh` and the example geocoder deployment still expect a loose
 `index/` in the release, which `build` no longer writes. Until they're
-updated for `geocoder.btrfs`, build planet releases with the commands above.
+updated for `geocoder.sqfs`, build planet releases with the commands above.
 
 ## 9. Transit
 
@@ -785,7 +782,7 @@ publish different data on the same day, it goes up as `DATE.1`.
 
 ```sh
 uv run cardinal-publish routing "${target[@]}" \
-  --tar $CARDINAL_OUT/release/routing/tiles.tar --image $CARDINAL_OUT/release/routing.btrfs \
+  --tar $CARDINAL_OUT/release/routing/tiles.tar --image $CARDINAL_OUT/release/routing.sqfs \
   --date $RELEASE_DATE --source planet-$PLANET_DATE --build-commit $BUILD_COMMIT
 ```
 
@@ -794,7 +791,7 @@ This uploads two things:
 - **loose tiles, for phones:** it reads the tarball once, without extracting
   it, and uploads 209,841 tiles plus their indexes, in about 15 minutes at
   1 Gbit/s;
-- **`routing.btrfs`, for servers:** one resumable multipart upload.
+- **`routing.sqfs`, for servers:** one resumable multipart upload.
 
 The release's `release.json` records the image's size and SHA-256.
 
@@ -833,11 +830,11 @@ step fails.
 
 ```sh
 uv run cardinal-publish geocoder "${target[@]}" \
-  --image $CARDINAL_OUT/release/geocoder.btrfs --metadata $CARDINAL_OUT/release/geocoder.json \
+  --image $CARDINAL_OUT/release/geocoder.sqfs --metadata $CARDINAL_OUT/release/geocoder.json \
   --date $RELEASE_DATE --source planet-$PLANET_DATE --build-commit $BUILD_COMMIT
 ```
 
-This uploads `geocoder.btrfs` as one resumable multipart upload, under
+This uploads `geocoder.sqfs` as one resumable multipart upload, under
 `releases/geocoder/DATE/`. Its `release.json` records:
 
 - the image's size and SHA-256;
@@ -877,11 +874,11 @@ Not covered here:
 - **Map tiles:** `deploy/pmtiles-accelerator/` serves every map release in
   the bucket from a few regions with go-pmtiles. For a single server,
   Martin can serve `tiles.mbtiles` directly (`k8s/`).
-- **Geocoder:** `airmail_service` serves a mounted `geocoder.btrfs`: its
+- **Geocoder:** `airmail_service` serves a mounted `geocoder.sqfs`: its
   `index/`, `categories/` and `tagger.model`. The tiles and the index it serves must come from the same
   build, since they agree on POI identifiers. See `k8s/README.md`.
 - **Routing:** `valinor-server` serves `tiles.tar` with its `valhalla.json`,
-  from a mounted `routing.btrfs` or from `routing/`. See `k8s/README.md` and
+  from a mounted `routing.sqfs` or from `routing/`. See `k8s/README.md` and
   `valinor/docs/routing.md`.
 - **The example deployment:** `k8s/README.md` sets up all three behind one
   hostname, plus the POI database and its daily updater.

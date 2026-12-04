@@ -2,6 +2,7 @@
 
 use core::cell::Cell;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use insta::assert_json_snapshot;
 use valinor_gtfs::{
@@ -11,10 +12,12 @@ use valinor_gtfs_rt::FeedKind;
 use valinor_gtfs_rt::proto;
 use valinor_gtfs_rt::proto::alert::Effect;
 
+use crate::error::PlanError;
+use crate::nearby::NearbyRequest;
 use crate::plan::{PlanStage, TransitRequest, TravelMode};
 use crate::response::{JourneyLeg, PlanResponse};
 use crate::state::FeedUpdate;
-use crate::street::{StreetConfig, StreetPlanner};
+use crate::street::{OpenPlannerError, StreetConfig, StreetPlanner};
 use crate::testing::{alert_entity, encoded_feed, route_stop_selector};
 
 const FEED: &str = "andorra";
@@ -275,6 +278,100 @@ fn an_added_stop_is_snapped_with_its_overlay() {
     );
 }
 
+/// A trip added by real-time data from a new stop near Plaça to Meritxell, and the new stop.
+fn added_trip_from_a_new_stop() -> Vec<u8> {
+    let mut stop = crate::testing::entity("stop-new");
+    stop.stop = Some(proto::Stop {
+        stop_id: Some("NEW".to_owned()),
+        stop_lat: Some(42.5085),
+        stop_lon: Some(1.5255),
+        ..proto::Stop::default()
+    });
+    let time = |stop: &str, unix: i64| {
+        let event = proto::trip_update::StopTimeEvent {
+            time: Some(unix),
+            ..proto::trip_update::StopTimeEvent::default()
+        };
+        proto::trip_update::StopTimeUpdate {
+            stop_id: Some(stop.to_owned()),
+            arrival: Some(event),
+            departure: Some(event),
+            ..proto::trip_update::StopTimeUpdate::default()
+        }
+    };
+    let mut trip = crate::testing::descriptor("X1", "20260615", None);
+    trip.route_id = Some("L1".to_owned());
+    trip.set_schedule_relationship(proto::trip_descriptor::ScheduleRelationship::New);
+    let mut added = crate::testing::entity("tu-x1");
+    added.trip_update = Some(proto::TripUpdate {
+        trip,
+        stop_time_update: vec![time("NEW", at(9, 1)), time("B", at(9, 6))],
+        ..proto::TripUpdate::default()
+    });
+    encoded_feed(at(8, 50), vec![stop, added])
+}
+
+/// A push with new stops binds them in a side table: the base stops' bindings stay the
+/// planner's, pointer for pointer, and plans board at the new stop.
+#[test]
+fn new_stops_are_bound_beside_the_base_bindings() {
+    let planner = planner();
+    let request = TransitRequest::new(
+        LatLon {
+            lat: 42.5085,
+            lon: 1.5255,
+        },
+        LatLon {
+            lat: 42.5095,
+            lon: 1.5345,
+        },
+        at(8, 58),
+        at(8, 54),
+    );
+    let before = plan(&planner, &request);
+    let base = planner.shared_bindings(TravelMode::Walking);
+
+    let bytes = added_trip_from_a_new_stop();
+    planner
+        .state()
+        .ingest(FeedUpdate {
+            feed: FEED,
+            kind: FeedKind::TripUpdates,
+            bytes: Some(&bytes),
+            received_at: at(8, 50),
+            stale_after: None,
+        })
+        .expect("known feed");
+    let snapshot = planner.state().pin(at(8, 54)).expect("pin");
+    let new_stop = snapshot.new_stops().first().expect("the new stop").stop;
+    let snaps = snapshot.snaps().expect("snaps");
+    for mode in [TravelMode::Walking, TravelMode::Cycling] {
+        let side = snaps.new_stop_bindings(mode).expect("a side table");
+        assert_eq!(side.attached_stops(), 1, "{mode:?}: only the new stop");
+        assert!(side.snaps().point(new_stop).is_some());
+    }
+
+    let after = plan(&planner, &request);
+    assert_ne!(after, before);
+    let boards_new = after.journeys.iter().any(|journey| {
+        journey.legs.iter().any(|leg| match leg {
+            JourneyLeg::Transit(ride) => ride
+                .stops
+                .first()
+                .is_some_and(|visit| visit.stop.stop_id == "NEW"),
+            _ => false,
+        })
+    });
+    assert!(boards_new, "a journey boards at the new stop: {after:?}");
+    assert!(
+        Arc::ptr_eq(&planner.shared_bindings(TravelMode::Walking), &base),
+        "the base bindings weren't rebuilt"
+    );
+    for worker in planner.idle_workers() {
+        assert!(worker.shared[0], "workers kept the planner's base bindings");
+    }
+}
+
 #[test]
 fn json_requests_round_trip_and_report_errors() {
     let planner = planner();
@@ -320,10 +417,164 @@ fn a_modes_tables_share_one_copy_of_their_stop_attachments() {
     let [walking, cycling, wheelchair] = idle[0].attachments;
     // Access, egress, and the drawn transfer's table, all on one copy.
     assert_eq!(walking, (3, 1));
+    assert_eq!(
+        idle[0].shared,
+        [true, true, true],
+        "and it is the planner's"
+    );
     // Cycling draws no transfer here; access and egress share.
     assert_eq!(cycling.1, 1);
     assert!(cycling.0 >= 2);
     assert_eq!(wheelchair, (0, 0), "wheelchair wasn't planned");
+}
+
+/// Window files are named by their build's manifest ID: a timetable built in memory has none,
+/// so two of them would share each other's windows.
+#[test]
+fn a_timetable_built_in_memory_refuses_a_window_cache() {
+    let config = StreetConfig {
+        window_cache: Some(std::env::temp_dir()),
+        ..StreetConfig::default()
+    };
+    let error = StreetPlanner::open_with_built_transfers(
+        TimetableSet::single(timetable()).expect("set"),
+        &[tiles()],
+        config,
+    )
+    .expect_err("refused");
+    assert!(
+        matches!(error, OpenPlannerError::WindowCacheNeedsManifest),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("only for a loaded build with a manifest"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_worker_fills_the_same_access_and_egress_tables_query_after_query() {
+    let planner = planner_keeping(usize::MAX);
+    let walking = request(TravelMode::Walking);
+    let want = plan(&planner, &walking);
+    let idle = planner.idle_workers();
+    let (count, bytes) = idle[0].spare_tables[0];
+    assert_eq!(count, 2, "the plan gave its access and egress tables back");
+    assert!(
+        bytes > 0,
+        "and they hold the pages of the stops they reached"
+    );
+    // What the worker keeps counts the tables it keeps.
+    let held = idle[0].retained_bytes;
+    assert!(held > bytes);
+
+    // Planned again on those tables, and from the other end, which writes other stops.
+    let mut back = walking;
+    std::mem::swap(&mut back.origin, &mut back.destination);
+    let fresh_back = plan(&planner_keeping(usize::MAX), &back);
+    assert_eq!(
+        plan(&planner, &back),
+        fresh_back,
+        "no stop of the last query left over"
+    );
+    assert_eq!(plan(&planner, &walking), want);
+    let idle = planner.idle_workers();
+    assert_eq!(idle[0].spare_tables[0].0, 2, "reused, not added to");
+    assert_eq!(idle[0].spare_tables[1..], [(0, 0), (0, 0)]);
+
+    // Over its limit, the worker releases its storage: the tables give their pages back,
+    // and plans on them are the same.
+    let tight = planner_keeping(held - 1);
+    assert_eq!(plan(&tight, &walking), want);
+    let idle = tight.idle_workers();
+    assert_eq!(idle.len(), 1, "kept, released");
+    let (count, released) = idle[0].spare_tables[0];
+    assert_eq!(count, 2);
+    assert!(released < bytes, "released to {released} bytes of {bytes}");
+    assert_eq!(plan(&tight, &walking), want);
+}
+
+/// A cancelled query gives its access and egress tables back as a finished one does.
+#[test]
+fn an_interrupted_query_leaves_the_spare_tables_in_place() {
+    let planner = planner_keeping(usize::MAX);
+    let walking = request(TravelMode::Walking);
+    let interrupted = planner.plan(&walking, "en-US", &|| true);
+    assert!(
+        matches!(interrupted, Err(PlanError::Interrupted)),
+        "{interrupted:?}"
+    );
+    let spares = |planner: &StreetPlanner| planner.idle_workers()[0].spare_tables[0].0;
+    assert_eq!(spares(&planner), 2, "the plan's access and egress tables");
+
+    let nearby = NearbyRequest::new(walking.origin, walking.departure, walking.now);
+    let interrupted = planner.nearby(&nearby, &|| true);
+    assert!(
+        matches!(interrupted, Err(PlanError::Interrupted)),
+        "{interrupted:?}"
+    );
+    assert_eq!(
+        spares(&planner),
+        2,
+        "nearby's access table, taken and given back"
+    );
+
+    let want = plan(&planner_keeping(usize::MAX), &walking);
+    assert_eq!(plan(&planner, &walking), want, "the tables fill again");
+    assert_eq!(spares(&planner), 2);
+}
+
+#[test]
+fn every_worker_shares_the_planners_stop_bindings() {
+    let planner = planner();
+    let request = request(TravelMode::Walking);
+    let want = plan(&planner, &request);
+    planner.plan_on_workers(&request, 3);
+    let idle = planner.idle_workers();
+    assert_eq!(
+        idle.len(),
+        3,
+        "three workers planned at once, and all are kept"
+    );
+    for worker in &idle {
+        let [walking, cycling, wheelchair] = worker.attachments;
+        assert_eq!(
+            walking,
+            (3, 1),
+            "access, egress, and the drawn transfer, on one copy"
+        );
+        assert!(
+            worker.shared[0],
+            "the copy is the planner's, not built in the plan"
+        );
+        assert_eq!((cycling, wheelchair), ((0, 0), (0, 0)));
+    }
+    assert_eq!(
+        plan(&planner, &request),
+        want,
+        "plans on kept workers are the same"
+    );
+}
+
+#[test]
+fn a_workers_retained_bytes_leave_out_the_shared_bindings() {
+    // Room only for what a worker's own searches keep: with the bindings counted, it would go.
+    let roomy = planner_keeping(usize::MAX);
+    plan(&roomy, &request(TravelMode::Walking));
+    let held = roomy.idle_workers()[0].retained_bytes;
+
+    let tight = planner_keeping(held);
+    plan(&tight, &request(TravelMode::Walking));
+    let idle = tight.idle_workers();
+    assert_eq!(idle.len(), 1, "the worker survives its query");
+    assert_eq!(idle[0].retained_bytes, held);
+    assert!(idle[0].shared[0]);
+    assert!(
+        idle[0].shared_bytes > 0,
+        "counted, the bindings would put it over"
+    );
 }
 
 /// A planner over [`timetable`] with this limit on what an idle worker keeps,

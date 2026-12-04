@@ -13,7 +13,7 @@ use core::error::Error;
 use crate::error::{Missing, PlanError, StateError};
 use crate::plan::TravelMode;
 use crate::response::{StopDeparturesResponse, StopPairError, build_stop_departures};
-use crate::state::{TransitSnapshot, TransitState};
+use crate::state::{Departing, TransitSnapshot, TransitState};
 
 /// The longest span of departures a stop's departures may ask for: two hours.
 ///
@@ -76,7 +76,12 @@ where
     A: Error + 'static,
 {
     validated(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.from, request.to)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.from,
+        request.to,
+        Departing::InFeed(&request.feed),
+    )?;
     stop_departures_pinned(&snapshot, request, interrupt)
 }
 

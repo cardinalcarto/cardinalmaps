@@ -591,13 +591,13 @@ def test_poi_on_s3(tmp_path, s3):
 
 
 from cardinal_publish import geocoder
-from cardinal_publish.image import SUPERBLOCK_MAGIC, SUPERBLOCK_MAGIC_OFFSET
 
 
-def write_btrfs(path: Path, size=200_000, fill=b"z"):
-    """Enough of a btrfs image for the steps' check: the superblock's magic at 64 KiB."""
+def write_sqfs(path: Path, size=200_000, fill=b"z"):
+    """Enough of a SquashFS image for the steps' check: its magic and major version 4."""
     data = bytearray(fill * size)
-    data[SUPERBLOCK_MAGIC_OFFSET:SUPERBLOCK_MAGIC_OFFSET + len(SUPERBLOCK_MAGIC)] = SUPERBLOCK_MAGIC
+    data[0:4] = b"hsqs"
+    data[28:30] = (4).to_bytes(2, "little")
     path.write_bytes(bytes(data))
     return bytes(data)
 
@@ -607,33 +607,59 @@ def test_routing_publishes_its_image_beside_the_loose_tiles(tmp_path):
 
     tar = tmp_path / "tiles.tar"
     write_tar(tar, SEATTLE)
-    image = tmp_path / "routing.btrfs"
-    data = write_btrfs(image)
+    image = tmp_path / "routing.sqfs"
+    data = write_sqfs(image)
     release = routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None, image, 1 << 16)
     root = tmp_path / "bucket/releases/routing/2026-11-11"
-    assert (root / "routing.btrfs").read_bytes() == data
-    assert release["image"] == {"file": "routing.btrfs", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    assert (root / "routing.sqfs").read_bytes() == data
+    assert release["image"] == {
+        "file": "routing.sqfs", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+    }
     assert (root / "tiles" / tile_name(SEATTLE[0])).exists()
 
     # A rerun checks the image too, and needs it to.
     routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None, image, 1 << 16)
     with pytest.raises(PublishError, match="pass --image"):
         routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None)
-    other = tmp_path / "other.btrfs"
-    write_btrfs(other, fill=b"y")
+    other = tmp_path / "other.sqfs"
+    write_sqfs(other, fill=b"y")
     with pytest.raises(PublishError, match="next release of the day"):
         routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None, other, 1 << 16)
-    assert (root / "routing.btrfs").read_bytes() == data
+    assert (root / "routing.sqfs").read_bytes() == data
+
+
+def test_routing_refuses_an_image_that_isnt_squashfs(tmp_path):
+    tar = tmp_path / "tiles.tar"
+    write_tar(tar, SEATTLE)
+    # Not named as an image.
+    misnamed = tmp_path / "routing.btrfs"
+    write_sqfs(misnamed)
+    with pytest.raises(PublishError, match=r"pass the build's routing.sqfs"):
+        routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None, misnamed, 1 << 16)
+    # Named as one, but without the magic.
+    other = tmp_path / "other.sqfs"
+    other.write_bytes(b"x" * 200_000)
+    with pytest.raises(PublishError, match="no superblock magic"):
+        routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None, other, 1 << 16)
+    # SquashFS 3.
+    old = tmp_path / "old.sqfs"
+    data = bytearray(write_sqfs(old))
+    data[28:30] = (3).to_bytes(2, "little")
+    old.write_bytes(bytes(data))
+    with pytest.raises(PublishError, match="SquashFS 3, not 4"):
+        routing.run(dir_publisher(tmp_path), tar, "2026-11-11", None, None, old, 1 << 16)
+    # Nothing was uploaded: the image is checked before the tiles.
+    assert not (tmp_path / "bucket/releases/routing/2026-11-11").exists()
 
 
 def test_geocoder_publishes_the_image_with_its_schema_version(tmp_path):
-    image = tmp_path / "geocoder.btrfs"
-    data = write_btrfs(image)
+    image = tmp_path / "geocoder.sqfs"
+    data = write_sqfs(image)
     metadata = tmp_path / "geocoder.json"
     metadata.write_text(json.dumps({"schema_version": 7}))
     release = geocoder.run(dir_publisher(tmp_path), image, metadata, "2026-11-14", "planet-261005", "abc", 1 << 16)
     root = tmp_path / "bucket/releases/geocoder/2026-11-14"
-    assert (root / "geocoder.btrfs").read_bytes() == data
+    assert (root / "geocoder.sqfs").read_bytes() == data
     assert release["schema_version"] == 7
     on_disk = json.loads((root / "release.json").read_text())
     assert on_disk["image"]["bytes"] == len(data)
@@ -642,19 +668,20 @@ def test_geocoder_publishes_the_image_with_its_schema_version(tmp_path):
     geocoder.run(dir_publisher(tmp_path), image, metadata, "2026-11-14", "planet-261005", "abc", 1 << 16)
     assert {p: p.stat().st_mtime_ns for p in root.rglob("*")} == before
 
-    other = tmp_path / "other.btrfs"
-    write_btrfs(other, fill=b"y")
+    other = tmp_path / "other.sqfs"
+    write_sqfs(other, fill=b"y")
     with pytest.raises(PublishError, match="next release of the day"):
         geocoder.run(dir_publisher(tmp_path), other, metadata, "2026-11-14", "planet-261005", "abc", 1 << 16)
 
 
-def test_geocoder_refuses_what_isnt_a_btrfs_image(tmp_path):
-    image = tmp_path / "geocoder.btrfs"
-    image.write_bytes(b"x" * 200_000)
+def test_geocoder_refuses_what_isnt_a_squashfs_image(tmp_path):
     metadata = tmp_path / "geocoder.json"
     metadata.write_text(json.dumps({"schema_version": 7}))
-    with pytest.raises(PublishError, match="isn't a btrfs image"):
+    image = tmp_path / "geocoder.sqfs"
+    image.write_bytes(b"x" * 200_000)
+    with pytest.raises(PublishError, match="isn't a SquashFS image"):
         geocoder.run(dir_publisher(tmp_path), image, metadata, "2026-11-14", None, None, 1 << 16)
+    write_sqfs(image)
     metadata.write_text("{}")
     with pytest.raises(PublishError, match="schema_version"):
         geocoder.run(dir_publisher(tmp_path), image, metadata, "2026-11-14", None, None, 1 << 16)
@@ -664,12 +691,12 @@ def test_geocoder_refuses_what_isnt_a_btrfs_image(tmp_path):
 def test_images_on_s3(tmp_path, s3):
     tar = tmp_path / "tiles.tar"
     write_tar(tar, SEATTLE)
-    image = tmp_path / "routing.btrfs"
-    write_btrfs(image, size=12 << 20)
+    image = tmp_path / "routing.sqfs"
+    write_sqfs(image, size=12 << 20)
     publisher = Publisher(s3, "releases", state_at(tmp_path / "state.sqlite"), 4, False)
     # moto's buckets outlive each test's server, so this uses a date no other test does.
     routing.run(publisher, tar, "2026-11-20", None, None, image, 5 << 20)
-    body = s3.client.get_object(Bucket="bucket", Key="releases/routing/2026-11-20/routing.btrfs")["Body"].read()
+    body = s3.client.get_object(Bucket="bucket", Key="releases/routing/2026-11-20/routing.sqfs")["Body"].read()
     assert body == image.read_bytes()
 
 
@@ -687,8 +714,8 @@ def write_models(root: Path, languages=("eng", "deu"), fill=b"m"):
 def test_geocoder_publishes_phone_models_loose_beside_the_image(tmp_path):
     import hashlib
 
-    image = tmp_path / "geocoder.btrfs"
-    write_btrfs(image)
+    image = tmp_path / "geocoder.sqfs"
+    write_sqfs(image)
     metadata = tmp_path / "geocoder.json"
     metadata.write_text(json.dumps({"schema_version": 8}))
     tagger, categories = write_models(tmp_path)
@@ -711,7 +738,7 @@ def test_geocoder_publishes_phone_models_loose_beside_the_image(tmp_path):
                                  "sha256": hashlib.sha256(tagger.read_bytes()).hexdigest()}
     assert sorted(release["categorical"]) == ["deu", "eng"]
     assert release["categorical"]["eng"]["file"] == "categorical/eng.amcats"
-    assert release["schema_version"] == 8 and release["image"]["file"] == "geocoder.btrfs"
+    assert release["schema_version"] == 8 and release["image"]["file"] == "geocoder.sqfs"
     assert json.loads((root / "release.json").read_text())["categorical"] == release["categorical"]
 
     # A rerun only checks, and needs the models to.
@@ -739,7 +766,7 @@ def test_geocoder_models_alone_and_their_checks(tmp_path):
     with pytest.raises(PublishError, match="--categories needs --tagger"):
         geocoder.run(publisher, None, None, "2026-11-14", None, None, 1 << 16, None, categories)
     with pytest.raises(PublishError, match="go together"):
-        geocoder.run(publisher, tmp_path / "geocoder.btrfs", None, "2026-11-14", None, None, 1 << 16, tagger)
+        geocoder.run(publisher, tmp_path / "geocoder.sqfs", None, "2026-11-14", None, None, 1 << 16, tagger)
     (categories / "README").write_text("not a model")
     with pytest.raises(PublishError, match="isn't a categorical model"):
         geocoder.run(publisher, None, None, "2026-11-14", None, None, 1 << 16, tagger, categories)
@@ -766,8 +793,8 @@ def test_latest_names_a_geocoder_release_with_models_and_keeps_the_other_keys(tm
     fake_release(publisher, "map", "2026-11-11")
     fake_release(publisher, "poi", "101")
     latest.run(publisher, {"map": "2026-11-11", "poi": "101"})
-    image = tmp_path / "geocoder.btrfs"
-    write_btrfs(image)
+    image = tmp_path / "geocoder.sqfs"
+    write_sqfs(image)
     metadata = tmp_path / "geocoder.json"
     metadata.write_text(json.dumps({"schema_version": 8}))
     geocoder.run(publisher, image, metadata, "2026-11-14", None, None, 1 << 16)
@@ -894,3 +921,55 @@ def test_wof_on_s3_records_the_sha256_of_a_multipart_upload(tmp_path, s3):
     assert s3.client.get_object(Bucket="bucket", Key=key)["Body"].read() == data
     release = json.loads(s3.get("releases/wof/2026-11-22/release.json"))
     assert release["database"]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+# The image step.
+
+from cardinal_publish import server_image
+
+
+def test_image_publishes_a_routing_image_on_its_own(tmp_path):
+    import hashlib
+
+    publisher = dir_publisher(tmp_path)
+    image = tmp_path / "routing.sqfs"
+    data = write_sqfs(image)
+    with pytest.raises(PublishError, match="isn't published"):
+        server_image.run(publisher, "routing", image, "2026-12-03", "2026-11-11", "abc", 1 << 16)
+    fake_release(publisher, "routing", "2026-11-11", valhalla_build_id=57897)
+    release = server_image.run(publisher, "routing", image, "2026-12-03", "2026-11-11", "abc", 1 << 16)
+    root = tmp_path / "bucket/releases/routing-image/2026-12-03"
+    assert sorted(p.name for p in root.iterdir()) == ["release.json", "routing.sqfs"]
+    assert (root / "routing.sqfs").read_bytes() == data
+    assert release["kind"] == "routing-image" and release["routing_release"] == "2026-11-11"
+    assert release["valhalla_build_id"] == 57897
+    assert release["image"] == {"file": "routing.sqfs", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    # The routing release it came from is untouched.
+    assert not (tmp_path / "bucket/releases/routing/2026-11-11/tiles").exists()
+
+    # A rerun checks; another image on the same date is refused.
+    before = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+    server_image.run(dir_publisher(tmp_path), "routing", image, "2026-12-03", "2026-11-11", "abc", 1 << 16)
+    assert {p: p.stat().st_mtime_ns for p in root.rglob("*")} == before
+    other = tmp_path / "other.sqfs"
+    write_sqfs(other, fill=b"y")
+    with pytest.raises(PublishError, match="next release of the day"):
+        server_image.run(dir_publisher(tmp_path), "routing", other, "2026-12-03", "2026-11-11", "abc", 1 << 16)
+
+
+def test_image_pairs_a_transit_image_with_its_routing_release(tmp_path):
+    publisher = dir_publisher(tmp_path)
+    fake_release(publisher, "transit", "2026-11-12", manifest_id="00ff", valhalla_build_id=57897,
+                 routing_release="2026-11-11")
+    image = tmp_path / "transit.sqfs"
+    write_sqfs(image)
+    release = server_image.run(publisher, "transit", image, "2026-12-03", "2026-11-12", None, 1 << 16)
+    assert release["transit_release"] == "2026-11-12" and release["routing_release"] == "2026-11-11"
+    assert release["manifest_id"] == "00ff" and release["valhalla_build_id"] == 57897
+    # The image must be named for its kind.
+    misnamed = tmp_path / "transit.img"
+    write_sqfs(misnamed)
+    with pytest.raises(PublishError, match="pass the build's transit.sqfs"):
+        server_image.run(publisher, "transit", misnamed, "2026-12-04", "2026-11-12", None, 1 << 16)
+    with pytest.raises(PublishError, match="only routing, transit"):
+        server_image.run(publisher, "geocoder", image, "2026-12-04", "2026-11-12", None, 1 << 16)

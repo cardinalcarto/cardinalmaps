@@ -565,12 +565,16 @@ fn ok_body<T: Serialize>(response: &T) -> JsonResponse {
     }
 }
 
-fn state_error(error: &StateError) -> JsonResponse {
+pub(crate) fn state_error(error: &StateError) -> JsonResponse {
     match error {
         StateError::DateNotCovered(_) | StateError::ServiceDateNotCovered(_) => {
             error_body(404, "date_not_covered", error.to_string())
         }
         StateError::UnknownFeed(_) => error_body(404, "unknown_feed", error.to_string()),
+        // The request is valid, but for a date this server doesn't plan.
+        StateError::OutOfWindow(_) => error_body(400, "out_of_window", error.to_string()),
+        // Not the request's fault, and not for long: the service window is being rebuilt.
+        StateError::NotReady => error_body(503, "not_ready", error.to_string()),
         other => error_body(500, "internal", other.to_string()),
     }
 }

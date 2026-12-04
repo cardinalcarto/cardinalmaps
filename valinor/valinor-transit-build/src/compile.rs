@@ -383,6 +383,16 @@ fn compile_archive(
 ) -> Result<FeedRecord, Failed> {
     let feed_id = FeedId::try_new(feed.id.clone())
         .map_err(|error| Failed::Feed(format!("use the feed ID: {error}")))?;
+    // The timetable stores the ID as `FeedId` keeps it, and the manifest, file names and clients
+    // use `feed.id`; they must be the same string. The fetch stage strips IDs, so this only fails
+    // for a feed list made some other way.
+    if feed_id.as_ref() != feed.id {
+        return Err(Failed::Feed(format!(
+            "use the feed ID {:?}: it has leading or trailing whitespace, which the timetable \
+             would drop",
+            feed.id
+        )));
+    }
     let source = ZipSource::from_path(archive).map_err(|e| Failed::Feed(e.to_string()))?;
     let input = vec![FeedInput {
         id: feed_id,

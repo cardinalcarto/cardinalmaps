@@ -337,7 +337,7 @@ fn run_mode(
     let started = Instant::now();
     let costing = costing_for(mode)?;
     let snaps = snap_all(options, tiles, &costing, build_id, stops, order)?;
-    let snap_count = snaps.reports().len();
+    let snap_count = snaps.report_count();
     let (mut unsnapped_list, disconnected_stops) = split_reports(&snaps, stops);
     tracing::info!(
         mode = mode.as_str(),
@@ -409,7 +409,6 @@ fn write_feed_snaps(
     })?;
     let disconnected: std::collections::HashSet<u32> = snaps
         .reports()
-        .iter()
         .filter_map(|report| match report {
             SnapReport::Disconnected(stop, _) => Some(stop.into_inner()),
             SnapReport::Unsnapped(_) => None,

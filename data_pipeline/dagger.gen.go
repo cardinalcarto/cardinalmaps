@@ -242,27 +242,6 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 				}
 			}
 			return (*DataPipeline).AppendContours(&parent, ctx, osm, contours)
-		case "BtrfsImage":
-			var parent DataPipeline
-			err = json.Unmarshal(parentJSON, &parent)
-			if err != nil {
-				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
-			}
-			var dir *dagger.Directory
-			if inputArgs["dir"] != nil {
-				err = json.Unmarshal([]byte(inputArgs["dir"]), &dir)
-				if err != nil {
-					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg dir", err))
-				}
-			}
-			var compressionLevel int
-			if inputArgs["compressionLevel"] != nil {
-				err = json.Unmarshal([]byte(inputArgs["compressionLevel"]), &compressionLevel)
-				if err != nil {
-					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg compressionLevel", err))
-				}
-			}
-			return (*DataPipeline).BtrfsImage(&parent, ctx, dir, compressionLevel)
 		case "Build":
 			var parent DataPipeline
 			err = json.Unmarshal(parentJSON, &parent)
@@ -676,6 +655,27 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
 			}
 			return (*DataPipeline).RoutingTimezones(&parent, ctx)
+		case "SquashfsImage":
+			var parent DataPipeline
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			var dir *dagger.Directory
+			if inputArgs["dir"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["dir"]), &dir)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg dir", err))
+				}
+			}
+			var compressionLevel int
+			if inputArgs["compressionLevel"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["compressionLevel"]), &compressionLevel)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg compressionLevel", err))
+				}
+			}
+			return (*DataPipeline).SquashfsImage(&parent, ctx, dir, compressionLevel)
 		case "Tiles":
 			var parent DataPipeline
 			err = json.Unmarshal(parentJSON, &parent)
@@ -844,183 +844,183 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 		return dag.Module().
 			WithDescription("Builds Cardinal's data from an OSM extract: OpenMapTiles-schema vector\ntilesets in MLT format with the local planetiler-openmaptiles fork, and the\nairmail geocoder index. POIs in the tiles and the index are tagged with\nstable identifiers from a poi_service database first. A release also holds\nairmail's per-language categorical search models and its query tagger,\nwhich are trained by hand, rarely; see CategoricalModels. Separately,\nCardinal Topo's tileset adds contour lines from DEMs; see TopoTiles.\n\nThe engine runs in rootless podman, so select it explicitly:\n\n\tDAGGER_ENGINE=image+podman://registry.dagger.io/engine:v1.0.0-beta.21 \\\n\t  dagger -m data_pipeline api call build --osm=./monaco.osm.pbf \\\n\t  --wof-db=./whosonfirst-data-admin-latest.spatial.db \\\n\t  --categories=./categories --tagger=./tagger.model \\\n\t  --database-url=env://DATABASE_URL -o out\n").
 			WithObject(
-				dag.TypeDef().WithObject("DataPipeline", dagger.TypeDefWithObjectOpts{SourceMap: dag.SourceMap("main.go", 45, 6)}).
+				dag.TypeDef().WithObject("DataPipeline", dagger.TypeDefWithObjectOpts{SourceMap: dag.SourceMap("main.go", 44, 6)}).
 					WithFunction(
 						dag.Function("AirmailIndexer",
 							dag.TypeDef().WithObject("Container")).
 							WithDescription("A container with airmail's indexer and categories_export executables.").
-							WithSourceMap(dag.SourceMap("main.go", 639, 1))).
+							WithSourceMap(dag.SourceMap("main.go", 640, 1))).
 					WithFunction(
 						dag.Function("AppendContours",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Copies an OSM extract with contours spliced in, in the order planetiler\nneeds: nodes, then ways, then relations, each ascending by ID.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 532, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf), sorted.", SourceMap: dag.SourceMap("main.go", 535, 2)}).
-							WithArg("contours", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Contours from Contours.", SourceMap: dag.SourceMap("main.go", 537, 2)})).
-					WithFunction(
-						dag.Function("BtrfsImage",
-							dag.TypeDef().WithObject("File")).
-							WithDescription("Packs a directory into a read-only btrfs filesystem image, its files\ncompressed with zstd, for servers to download as one file and mount\n(mount -o loop,ro): the kernel decompresses pages as they're read, so the\nfiles stay memory-mappable while the image, on disk and in transit, is\ncompressed. mkfs.btrfs fills the image from the directory (--rootdir)\nwithout mounting anything, so no privileges are needed, and shrinks it to\nwhat it holds. Images aren't byte-reproducible: btrfs records when it was\nmade, so compare what they hold, not their hashes.").
-							WithSourceMap(dag.SourceMap("main.go", 237, 1)).
-							WithArg("dir", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "What the image's root directory holds.", SourceMap: dag.SourceMap("main.go", 240, 2)}).
-							WithArg("compressionLevel", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "zstd level, 1 (fastest) to 15 (smallest).", SourceMap: dag.SourceMap("main.go", 243, 2), DefaultValue: dagger.JSON("3")})).
+							WithSourceMap(dag.SourceMap("main.go", 533, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf), sorted.", SourceMap: dag.SourceMap("main.go", 536, 2)}).
+							WithArg("contours", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Contours from Contours.", SourceMap: dag.SourceMap("main.go", 538, 2)})).
 					WithFunction(
 						dag.Function("Build",
 							dag.TypeDef().WithObject("Directory")).
-							WithDescription("Builds tiles, the geocoder index and routing tiles from one OSM extract,\ninto a release: a directory holding\n\n  - tiles.mbtiles;\n  - routing/ (see RoutingTiles), and routing.btrfs, an image of the same\n    tiles.tar and valhalla.json for servers (see BtrfsImage);\n  - geocoder.btrfs, an image holding everything the geocoder serves: the\n    index as index/, and the categorical models and query tagger it's\n    given, as categories/ and tagger.model; and geocoder.json, a copy of\n    the index's airmail-index.json (its schema version), so the image\n    needn't be mounted to tell which geocoder reads it.\n\nThe steps run one after another, since each can use most of a planet build\nmachine's memory.").
+							WithDescription("Builds tiles, the geocoder index and routing tiles from one OSM extract,\ninto a release: a directory holding\n\n  - tiles.mbtiles;\n  - routing/ (see RoutingTiles), and routing.sqfs, an image of the same\n    tiles.tar and valhalla.json for servers (see SquashfsImage);\n  - geocoder.sqfs, an image holding everything the geocoder serves: the\n    index as index/, and the categorical models and query tagger it's\n    given, as categories/ and tagger.model; and geocoder.json, a copy of\n    the index's airmail-index.json (its schema version), so the image\n    needn't be mounted to tell which geocoder reads it.\n\nThe steps run one after another, since each can use most of a planet build\nmachine's memory.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 92, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 95, 2)}).
-							WithArg("wofDb", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract.", SourceMap: dag.SourceMap("main.go", 97, 2)}).
-							WithArg("categories", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "Categorical search models from CategoricalModels, usually the last\nrelease's: how people describe POIs changes slowly, so they're retrained\nby hand.", SourceMap: dag.SourceMap("main.go", 101, 2)}).
-							WithArg("tagger", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "A query tagger model (airmail's `tagger train`), usually the last\nrelease's, for the same reason.", SourceMap: dag.SourceMap("main.go", 104, 2)}).
-							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database that gives POIs their\nidentifiers. Without it, POIs have none.", SourceMap: dag.SourceMap("main.go", 108, 2)}).
-							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable; see Patch.", SourceMap: dag.SourceMap("main.go", 111, 2)}).
-							WithArg("args", dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Extra planetiler arguments, e.g. --exclude-layers=poi or --mlt-advanced.", SourceMap: dag.SourceMap("main.go", 114, 2)}).
-							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 116, 2), DefaultValue: dagger.JSON("50")}).
-							WithArg("pipTree", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind), dagger.FunctionWithArgOpts{Description: "Use an in-memory tree of Who's On First polygons for point-in-polygon\nlookups; see PipTree on Index.", SourceMap: dag.SourceMap("main.go", 120, 2), DefaultValue: dagger.JSON("true")}).
-							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank (qrank.csv.gz from https://qrank.wmcloud.org), which ranks POIs\nwith Wikidata entities by their articles' page views. Without it,\nhaving an entity counts the same for every POI.", SourceMap: dag.SourceMap("main.go", 125, 2)}).
-							WithArg("sources", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A directory holding planetiler's auxiliary sources under their usual\nnames (water-polygons-split-3857.zip, natural_earth_vector.sqlite.zip,\nlake_centerline.shp.zip), to use instead of downloading them.", SourceMap: dag.SourceMap("main.go", 130, 2)}).
-							WithArg("contourConfig", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A configuration for contour lines, like topo_pipeline/topo.example.toml,\nto include them in the tiles. Only the tiles get them.", SourceMap: dag.SourceMap("main.go", 134, 2)}).
-							WithArg("dem", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "DEM rasters, for a configuration that reads them from /dem; see Contours.", SourceMap: dag.SourceMap("main.go", 137, 2)}).
-							WithArg("s3AccessKeyId", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Credentials, for a configuration that reads DEMs from a bucket.", SourceMap: dag.SourceMap("main.go", 140, 2)}).
-							WithArg("s3SecretAccessKey", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 142, 2)}).
-							WithArg("contours", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Contours already made with Contours, instead of making them from\ncontourConfig and dem. A planet's DEMs are hundreds of gigabytes, which\nneedn't stay in the engine for the rest of the build.", SourceMap: dag.SourceMap("main.go", 147, 2)}).
-							WithArg("routingSpeeds", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Default speeds for the routing tiles; see RoutingTiles.", SourceMap: dag.SourceMap("main.go", 150, 2)}).
-							WithArg("gedtm", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "GEDTM, for elevation in the routing tiles; see RoutingTiles.", SourceMap: dag.SourceMap("main.go", 153, 2)}).
-							WithArg("gedtmService", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The server GEDTM is read from, if it's served from this machine; see\nRoutingTiles.", SourceMap: dag.SourceMap("main.go", 157, 2)}).
-							WithArg("imageCompressionLevel", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "The zstd level the images are compressed at; see BtrfsImage.", SourceMap: dag.SourceMap("main.go", 160, 2), DefaultValue: dagger.JSON("3")})).
+							WithSourceMap(dag.SourceMap("main.go", 91, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 94, 2)}).
+							WithArg("wofDb", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract.", SourceMap: dag.SourceMap("main.go", 96, 2)}).
+							WithArg("categories", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "Categorical search models from CategoricalModels, usually the last\nrelease's: how people describe POIs changes slowly, so they're retrained\nby hand.", SourceMap: dag.SourceMap("main.go", 100, 2)}).
+							WithArg("tagger", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "A query tagger model (airmail's `tagger train`), usually the last\nrelease's, for the same reason.", SourceMap: dag.SourceMap("main.go", 103, 2)}).
+							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database that gives POIs their\nidentifiers. Without it, POIs have none.", SourceMap: dag.SourceMap("main.go", 107, 2)}).
+							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable; see Patch.", SourceMap: dag.SourceMap("main.go", 110, 2)}).
+							WithArg("args", dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Extra planetiler arguments, e.g. --exclude-layers=poi or --mlt-advanced.", SourceMap: dag.SourceMap("main.go", 113, 2)}).
+							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 115, 2), DefaultValue: dagger.JSON("50")}).
+							WithArg("pipTree", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind), dagger.FunctionWithArgOpts{Description: "Use an in-memory tree of Who's On First polygons for point-in-polygon\nlookups; see PipTree on Index.", SourceMap: dag.SourceMap("main.go", 119, 2), DefaultValue: dagger.JSON("true")}).
+							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank (qrank.csv.gz from https://qrank.wmcloud.org), which ranks POIs\nwith Wikidata entities by their articles' page views. Without it,\nhaving an entity counts the same for every POI.", SourceMap: dag.SourceMap("main.go", 124, 2)}).
+							WithArg("sources", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A directory holding planetiler's auxiliary sources under their usual\nnames (water-polygons-split-3857.zip, natural_earth_vector.sqlite.zip,\nlake_centerline.shp.zip), to use instead of downloading them.", SourceMap: dag.SourceMap("main.go", 129, 2)}).
+							WithArg("contourConfig", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A configuration for contour lines, like topo_pipeline/topo.example.toml,\nto include them in the tiles. Only the tiles get them.", SourceMap: dag.SourceMap("main.go", 133, 2)}).
+							WithArg("dem", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "DEM rasters, for a configuration that reads them from /dem; see Contours.", SourceMap: dag.SourceMap("main.go", 136, 2)}).
+							WithArg("s3AccessKeyId", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Credentials, for a configuration that reads DEMs from a bucket.", SourceMap: dag.SourceMap("main.go", 139, 2)}).
+							WithArg("s3SecretAccessKey", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 141, 2)}).
+							WithArg("contours", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Contours already made with Contours, instead of making them from\ncontourConfig and dem. A planet's DEMs are hundreds of gigabytes, which\nneedn't stay in the engine for the rest of the build.", SourceMap: dag.SourceMap("main.go", 146, 2)}).
+							WithArg("routingSpeeds", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Default speeds for the routing tiles; see RoutingTiles.", SourceMap: dag.SourceMap("main.go", 149, 2)}).
+							WithArg("gedtm", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "GEDTM, for elevation in the routing tiles; see RoutingTiles.", SourceMap: dag.SourceMap("main.go", 152, 2)}).
+							WithArg("gedtmService", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The server GEDTM is read from, if it's served from this machine; see\nRoutingTiles.", SourceMap: dag.SourceMap("main.go", 156, 2)}).
+							WithArg("imageCompressionLevel", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "The zstd level the images are compressed at; see SquashfsImage.", SourceMap: dag.SourceMap("main.go", 159, 2), DefaultValue: dagger.JSON("3")})).
 					WithFunction(
 						dag.Function("CategoricalModels",
 							dag.TypeDef().WithObject("Directory")).
 							WithDescription("Trains airmail's categorical search models from an OSM extract, into a\ndirectory of <language>.amcats files. See airmail/categorical/README.md.\nLanguages are trained one after another, each cached separately. This is\nrun by hand, now and then; Build takes the models it makes.").
-							WithSourceMap(dag.SourceMap("main.go", 749, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 752, 2)}).
-							WithArg("wofDb", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract, for the\nlanguages spoken where each POI is.", SourceMap: dag.SourceMap("main.go", 755, 2)}).
-							WithArg("pipTree", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind), dagger.FunctionWithArgOpts{Description: "See Index.", SourceMap: dag.SourceMap("main.go", 758, 2), DefaultValue: dagger.JSON("true")}).
-							WithArg("minPois", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "The fewest POIs a language needs for a model.", SourceMap: dag.SourceMap("main.go", 761, 2), DefaultValue: dagger.JSON("50000")}).
-							WithArg("minCuisine", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "The fewest cuisine-tagged POIs a language needs for a model.", SourceMap: dag.SourceMap("main.go", 764, 2), DefaultValue: dagger.JSON("1000")})).
+							WithSourceMap(dag.SourceMap("main.go", 750, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 753, 2)}).
+							WithArg("wofDb", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract, for the\nlanguages spoken where each POI is.", SourceMap: dag.SourceMap("main.go", 756, 2)}).
+							WithArg("pipTree", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind), dagger.FunctionWithArgOpts{Description: "See Index.", SourceMap: dag.SourceMap("main.go", 759, 2), DefaultValue: dagger.JSON("true")}).
+							WithArg("minPois", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "The fewest POIs a language needs for a model.", SourceMap: dag.SourceMap("main.go", 762, 2), DefaultValue: dagger.JSON("50000")}).
+							WithArg("minCuisine", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "The fewest cuisine-tagged POIs a language needs for a model.", SourceMap: dag.SourceMap("main.go", 765, 2), DefaultValue: dagger.JSON("1000")})).
 					WithFunction(
 						dag.Function("Contours",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Generates contour lines in both metric and imperial as a sorted .osm.pbf.\nFinished chunks are kept in a cache volume, so adding a higher resolution\nDEM to the configuration recomputes only the chunks it touches.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 485, 1)).
-							WithArg("dem", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "DEM rasters, mounted at /dem; see topo_pipeline/README.md for what they\nmust be. The configuration's source directories start with /dem. Not\nneeded for sources read from a bucket.", SourceMap: dag.SourceMap("main.go", 491, 2)}).
-							WithArg("config", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "The configuration, like topo_pipeline/topo.example.toml.", SourceMap: dag.SourceMap("main.go", 493, 2)}).
-							WithArg("bbox", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "west,south,east,north, to limit the region.", SourceMap: dag.SourceMap("main.go", 496, 2)}).
-							WithArg("s3AccessKeyId", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Credentials, for sources read from a bucket.", SourceMap: dag.SourceMap("main.go", 499, 2)}).
-							WithArg("s3SecretAccessKey", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 501, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 486, 1)).
+							WithArg("dem", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "DEM rasters, mounted at /dem; see topo_pipeline/README.md for what they\nmust be. The configuration's source directories start with /dem. Not\nneeded for sources read from a bucket.", SourceMap: dag.SourceMap("main.go", 492, 2)}).
+							WithArg("config", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "The configuration, like topo_pipeline/topo.example.toml.", SourceMap: dag.SourceMap("main.go", 494, 2)}).
+							WithArg("bbox", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "west,south,east,north, to limit the region.", SourceMap: dag.SourceMap("main.go", 497, 2)}).
+							WithArg("s3AccessKeyId", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Credentials, for sources read from a bucket.", SourceMap: dag.SourceMap("main.go", 500, 2)}).
+							WithArg("s3SecretAccessKey", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 502, 2)})).
 					WithFunction(
 						dag.Function("Index",
 							dag.TypeDef().WithObject("Directory")).
 							WithDescription("Builds an airmail geocoder index from an OSM extract.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 683, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 686, 2)}).
-							WithArg("wofDb", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract.", SourceMap: dag.SourceMap("main.go", 688, 2)}).
-							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database that gives POIs their\nidentifiers. Without it, POIs have none.", SourceMap: dag.SourceMap("main.go", 692, 2)}).
-							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable; see Patch.", SourceMap: dag.SourceMap("main.go", 695, 2)}).
-							WithArg("pipTree", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind), dagger.FunctionWithArgOpts{Description: "Use an in-memory tree of Who's On First polygons for point-in-polygon\nlookups instead of SpatiaLite. It's much faster for the planet, but\nuses around 10GB of memory and takes minutes to build the first time.", SourceMap: dag.SourceMap("main.go", 700, 2), DefaultValue: dagger.JSON("true")}).
-							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank (qrank.csv.gz from https://qrank.wmcloud.org), which ranks POIs\nwith Wikidata entities by their articles' page views. Without it,\nhaving an entity counts the same for every POI.", SourceMap: dag.SourceMap("main.go", 705, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 684, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 687, 2)}).
+							WithArg("wofDb", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract.", SourceMap: dag.SourceMap("main.go", 689, 2)}).
+							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database that gives POIs their\nidentifiers. Without it, POIs have none.", SourceMap: dag.SourceMap("main.go", 693, 2)}).
+							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable; see Patch.", SourceMap: dag.SourceMap("main.go", 696, 2)}).
+							WithArg("pipTree", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind), dagger.FunctionWithArgOpts{Description: "Use an in-memory tree of Who's On First polygons for point-in-polygon\nlookups instead of SpatiaLite. It's much faster for the planet, but\nuses around 10GB of memory and takes minutes to build the first time.", SourceMap: dag.SourceMap("main.go", 701, 2), DefaultValue: dagger.JSON("true")}).
+							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank (qrank.csv.gz from https://qrank.wmcloud.org), which ranks POIs\nwith Wikidata entities by their articles' page views. Without it,\nhaving an entity counts the same for every POI.", SourceMap: dag.SourceMap("main.go", 706, 2)})).
 					WithFunction(
 						dag.Function("Jar",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("The planetiler-openmaptiles fork's executable jar with dependencies.").
-							WithSourceMap(dag.SourceMap("main.go", 359, 1))).
+							WithSourceMap(dag.SourceMap("main.go", 360, 1))).
 					WithFunction(
 						dag.Function("LocationsOnWays",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Copies an OSM extract with each way carrying its nodes' locations (osmium\nadd-locations-to-ways), as airmail's indexer and categories_export read it.\nUntagged nodes other than relation members are dropped, so it's not for\ntiles: planetiler reads every node.").
-							WithSourceMap(dag.SourceMap("main.go", 557, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 560, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 558, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 561, 2)})).
 					WithFunction(
 						dag.Function("Patch",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Copies an OSM extract, tagging every POI version that the poi_service\ndatabase knows with its stable identifier (cardinal:poi_id) and OSM\nversion (cardinal:version), and every POI with its importance as airmail\nranks it (cardinal:importance). Importance depends on POIs' shapes, so this\nadds node locations to the extract's ways first; see LocationsOnWays.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 286, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf) with element metadata.", SourceMap: dag.SourceMap("main.go", 289, 2)}).
-							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database.", SourceMap: dag.SourceMap("main.go", 291, 2)}).
-							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable from the build, e.g.\ntcp://localhost:5432 for one on this machine. It's reachable at host\n\"database\", so use that in --database-url.", SourceMap: dag.SourceMap("main.go", 296, 2)}).
-							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank (qrank.csv.gz from https://qrank.wmcloud.org), which ranks POIs\nwith Wikidata entities by their articles' page views. Without it,\nhaving an entity counts the same for every POI.", SourceMap: dag.SourceMap("main.go", 301, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 287, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf) with element metadata.", SourceMap: dag.SourceMap("main.go", 290, 2)}).
+							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database.", SourceMap: dag.SourceMap("main.go", 292, 2)}).
+							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable from the build, e.g.\ntcp://localhost:5432 for one on this machine. It's reachable at host\n\"database\", so use that in --database-url.", SourceMap: dag.SourceMap("main.go", 297, 2)}).
+							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank (qrank.csv.gz from https://qrank.wmcloud.org), which ranks POIs\nwith Wikidata entities by their articles' page views. Without it,\nhaving an entity counts the same for every POI.", SourceMap: dag.SourceMap("main.go", 302, 2)})).
 					WithFunction(
 						dag.Function("Planetiler",
 							dag.TypeDef().WithObject("Container")).
 							WithDescription("A container ready to run the fork, with the auxiliary sources (Natural\nEarth, water polygons, lake centerlines) kept in a cache volume.").
-							WithSourceMap(dag.SourceMap("main.go", 372, 1)).
-							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "Share of the engine's memory given to the JVM heap. Rootless podman\nusually puts no cgroup limit on the engine, so this is the host's RAM.", SourceMap: dag.SourceMap("main.go", 376, 2), DefaultValue: dagger.JSON("50")})).
+							WithSourceMap(dag.SourceMap("main.go", 373, 1)).
+							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "Share of the engine's memory given to the JVM heap. Rootless podman\nusually puts no cgroup limit on the engine, so this is the host's RAM.", SourceMap: dag.SourceMap("main.go", 377, 2), DefaultValue: dagger.JSON("50")})).
 					WithFunction(
 						dag.Function("PoiService",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("The poi_service executable. It shares airmail's importance code, so that\ncrate sits beside it as in the repository.").
-							WithSourceMap(dag.SourceMap("main.go", 267, 1))).
+							WithSourceMap(dag.SourceMap("main.go", 268, 1))).
 					WithFunction(
 						dag.Function("RoutingAdmins",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Valhalla's administrative areas (valhalla_build_admins) for an extract:\ncountries and their subdivisions, which give edges their country's access\nrules and driving side, and choose default speeds by region.").
-							WithSourceMap(dag.SourceMap("main.go", 865, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 868, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 866, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 869, 2)})).
 					WithFunction(
 						dag.Function("RoutingTiles",
 							dag.TypeDef().WithObject("Directory")).
 							WithDescription("Builds Valhalla routing tiles from an OSM extract with mainline Valhalla's\nown tile builder (the pinned image; see ValhallaImage), into a directory\nholding tiles.tar (valhalla_build_extract's tarball, with its index) and\nvalhalla.json, the configuration to serve it with. In the configuration,\ntile_extract is tiles.tar, relative to the directory, and the paths that\nonly the build reads are cleared. Valinor's oracle builds tiles the same\nway: pedestrian areas, bounding circles, admins and time zones, and no\nlandmarks, since mainline's landmarks step makes tiles that route\nincorrectly (see valinor/tools/oracle/README.md).\n\nWith gedtm, edges get elevation (heights along them, and grades) from\nGEDTM: after the stages before elevation, the 1x1 degree cells under the\ngraph tiles are cut from it into .hgt tiles beside them, which the\nelevation stage samples (see routing_elevation.py). GEDTM is read in place,\nwith GDAL's range requests, so neither it nor the cut tiles enter the\nengine's store; the tiles are deleted with the rest of the build's work.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 900, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 903, 2)}).
-							WithArg("speeds", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Default speeds by region, density and road class\n(mjolnir.default_speeds_config), such as default_speeds.json from\nhttps://github.com/OpenStreetMapSpeeds/schema. Without it, edges\nwithout a maxspeed get mainline's built-in speeds by road class.", SourceMap: dag.SourceMap("main.go", 909, 2)}).
-							WithArg("gedtm", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "OpenGeoHub's GEDTM v1.2, the global 1 arcsecond DTM\n(gedtm_rf_m_30m_s_20060101_20151231_go_epsg.4326.3855_v1.2.tif), as GDAL\nopens it from the build's container: /vsicurl/ and a URL serving it\nwith range requests, such as\n/vsicurl/http://gedtm:8080/gedtm_rf_m_30m_s_20060101_20151231_go_epsg.4326.3855_v1.2.tif\nwith gedtmService. Without it, the tiles have no elevation.", SourceMap: dag.SourceMap("main.go", 917, 2)}).
-							WithArg("gedtmService", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A server for GEDTM, such as a file server on this machine passed as\ntcp://localhost:8080, which the build reaches as host gedtm.", SourceMap: dag.SourceMap("main.go", 921, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 901, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 904, 2)}).
+							WithArg("speeds", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Default speeds by region, density and road class\n(mjolnir.default_speeds_config), such as default_speeds.json from\nhttps://github.com/OpenStreetMapSpeeds/schema. Without it, edges\nwithout a maxspeed get mainline's built-in speeds by road class.", SourceMap: dag.SourceMap("main.go", 910, 2)}).
+							WithArg("gedtm", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "OpenGeoHub's GEDTM v1.2, the global 1 arcsecond DTM\n(gedtm_rf_m_30m_s_20060101_20151231_go_epsg.4326.3855_v1.2.tif), as GDAL\nopens it from the build's container: /vsicurl/ and a URL serving it\nwith range requests, such as\n/vsicurl/http://gedtm:8080/gedtm_rf_m_30m_s_20060101_20151231_go_epsg.4326.3855_v1.2.tif\nwith gedtmService. Without it, the tiles have no elevation.", SourceMap: dag.SourceMap("main.go", 918, 2)}).
+							WithArg("gedtmService", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A server for GEDTM, such as a file server on this machine passed as\ntcp://localhost:8080, which the build reaches as host gedtm.", SourceMap: dag.SourceMap("main.go", 922, 2)})).
 					WithFunction(
 						dag.Function("RoutingTimezones",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Valhalla's time zone database (valhalla_build_timezones), from the\ntimezone-boundary-builder release that the image's script names. It doesn't\ndepend on the extract, so it's built once per image.").
-							WithSourceMap(dag.SourceMap("main.go", 850, 1))).
+							WithSourceMap(dag.SourceMap("main.go", 851, 1))).
+					WithFunction(
+						dag.Function("SquashfsImage",
+							dag.TypeDef().WithObject("File")).
+							WithDescription("Packs a directory into a read-only SquashFS image, its files compressed\nwith zstd in 128 KiB blocks, for servers to download as one file and mount\n(mount -o loop,ro): the kernel decompresses a block when a page of it is\nread, so the files stay memory-mappable while the image, on disk and in\ntransit, is compressed. mksquashfs needs no privileges and compresses on\nevery core; the planet's routing tiles (107 GB) pack in minutes, where\nmkfs.btrfs --rootdir --compress took hours on one core and left about 30%\nof its image as zeroed space. Times and owners are fixed, so the same files\ngive the same image, byte for byte.").
+							WithSourceMap(dag.SourceMap("main.go", 237, 1)).
+							WithArg("dir", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "What the image's root directory holds.", SourceMap: dag.SourceMap("main.go", 240, 2)}).
+							WithArg("compressionLevel", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "zstd level, 1 (fastest) to 22 (smallest).", SourceMap: dag.SourceMap("main.go", 243, 2), DefaultValue: dagger.JSON("3")})).
 					WithFunction(
 						dag.Function("Tiles",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Builds an MLT mbtiles tileset from a local OSM extract.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 394, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 397, 2)}).
-							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database that gives POIs their\nidentifiers. Without it, POIs have no feature IDs.", SourceMap: dag.SourceMap("main.go", 401, 2)}).
-							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable; see Patch.", SourceMap: dag.SourceMap("main.go", 404, 2)}).
-							WithArg("args", dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Extra planetiler arguments, e.g. --exclude-layers=poi or --mlt-advanced.", SourceMap: dag.SourceMap("main.go", 407, 2)}).
-							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 409, 2), DefaultValue: dagger.JSON("50")}).
-							WithArg("sources", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A directory holding planetiler's auxiliary sources under their usual\nnames (water-polygons-split-3857.zip, natural_earth_vector.sqlite.zip,\nlake_centerline.shp.zip), to use instead of downloading them.", SourceMap: dag.SourceMap("main.go", 414, 2)}).
-							WithArg("wofDb", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract, to give POIs\nthe areas they're in.", SourceMap: dag.SourceMap("main.go", 418, 2)}).
-							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank, for POIs' importance; see Patch.", SourceMap: dag.SourceMap("main.go", 421, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 395, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 398, 2)}).
+							WithArg("databaseUrl", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "PostgreSQL URL of the poi_service database that gives POIs their\nidentifiers. Without it, POIs have no feature IDs.", SourceMap: dag.SourceMap("main.go", 402, 2)}).
+							WithArg("database", dag.TypeDef().WithObject("Service").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The database, if it isn't otherwise reachable; see Patch.", SourceMap: dag.SourceMap("main.go", 405, 2)}).
+							WithArg("args", dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Extra planetiler arguments, e.g. --exclude-layers=poi or --mlt-advanced.", SourceMap: dag.SourceMap("main.go", 408, 2)}).
+							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 410, 2), DefaultValue: dagger.JSON("50")}).
+							WithArg("sources", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A directory holding planetiler's auxiliary sources under their usual\nnames (water-polygons-split-3857.zip, natural_earth_vector.sqlite.zip,\nlake_centerline.shp.zip), to use instead of downloading them.", SourceMap: dag.SourceMap("main.go", 415, 2)}).
+							WithArg("wofDb", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Who's On First SpatiaLite database covering the extract, to give POIs\nthe areas they're in.", SourceMap: dag.SourceMap("main.go", 419, 2)}).
+							WithArg("qrank", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "QRank, for POIs' importance; see Patch.", SourceMap: dag.SourceMap("main.go", 422, 2)})).
 					WithFunction(
 						dag.Function("Topo",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("The topo_pipeline executable.").
-							WithSourceMap(dag.SourceMap("main.go", 469, 1))).
+							WithSourceMap(dag.SourceMap("main.go", 470, 1))).
 					WithFunction(
 						dag.Function("TopoTiles",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("Builds the Cardinal Topo tileset: the OpenMapTiles layers, plus contour_m\nand contour_ft, from an OSM extract and DEMs.").
 							WithCachePolicy(dagger.FunctionCachePolicyNever).
-							WithSourceMap(dag.SourceMap("main.go", 594, 1)).
-							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 597, 2)}).
-							WithArg("dem", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "DEM rasters; see Contours.", SourceMap: dag.SourceMap("main.go", 600, 2)}).
-							WithArg("config", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "The configuration; see Contours.", SourceMap: dag.SourceMap("main.go", 602, 2)}).
-							WithArg("bbox", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "west,south,east,north, to limit the contours' region.", SourceMap: dag.SourceMap("main.go", 605, 2)}).
-							WithArg("args", dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Extra planetiler arguments.", SourceMap: dag.SourceMap("main.go", 608, 2)}).
-							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 610, 2), DefaultValue: dagger.JSON("50")}).
-							WithArg("sources", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A directory holding planetiler's auxiliary sources under their usual\nnames (water-polygons-split-3857.zip, natural_earth_vector.sqlite.zip,\nlake_centerline.shp.zip), to use instead of downloading them.", SourceMap: dag.SourceMap("main.go", 615, 2)}).
-							WithArg("s3AccessKeyId", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Credentials, for sources read from a bucket; see Contours.", SourceMap: dag.SourceMap("main.go", 618, 2)}).
-							WithArg("s3SecretAccessKey", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 620, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 595, 1)).
+							WithArg("osm", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "OSM extract (.osm.pbf).", SourceMap: dag.SourceMap("main.go", 598, 2)}).
+							WithArg("dem", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "DEM rasters; see Contours.", SourceMap: dag.SourceMap("main.go", 601, 2)}).
+							WithArg("config", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "The configuration; see Contours.", SourceMap: dag.SourceMap("main.go", 603, 2)}).
+							WithArg("bbox", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "west,south,east,north, to limit the contours' region.", SourceMap: dag.SourceMap("main.go", 606, 2)}).
+							WithArg("args", dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Extra planetiler arguments.", SourceMap: dag.SourceMap("main.go", 609, 2)}).
+							WithArg("maxRamPercentage", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 611, 2), DefaultValue: dagger.JSON("50")}).
+							WithArg("sources", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A directory holding planetiler's auxiliary sources under their usual\nnames (water-polygons-split-3857.zip, natural_earth_vector.sqlite.zip,\nlake_centerline.shp.zip), to use instead of downloading them.", SourceMap: dag.SourceMap("main.go", 616, 2)}).
+							WithArg("s3AccessKeyId", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Credentials, for sources read from a bucket; see Contours.", SourceMap: dag.SourceMap("main.go", 619, 2)}).
+							WithArg("s3SecretAccessKey", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 621, 2)})).
 					WithFunction(
 						dag.Function("ValhallaImage",
 							dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).
 							WithDescription("The pinned mainline Valhalla image that routing tiles are built with, as\nvalinor/tools/oracle/valhalla-image names it (a tag and digest), so the\npipeline and Valinor's oracle build tiles with the same tools.").
-							WithSourceMap(dag.SourceMap("main.go", 835, 1))).
+							WithSourceMap(dag.SourceMap("main.go", 836, 1))).
 					WithConstructor(
 						dag.Function("New",
 							dag.TypeDef().WithObject("DataPipeline")).
-							WithSourceMap(dag.SourceMap("main.go", 59, 1)).
-							WithArg("ws", dag.TypeDef().WithObject("Workspace"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 59, 10)}))), nil
+							WithSourceMap(dag.SourceMap("main.go", 58, 1)).
+							WithArg("ws", dag.TypeDef().WithObject("Workspace"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 58, 10)}))), nil
 	default:
 		return nil, fmt.Errorf("unknown object %s", parentName)
 	}

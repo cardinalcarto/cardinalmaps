@@ -12,7 +12,7 @@ use core::error::Error;
 use crate::error::{Missing, PlanError, StateError};
 use crate::plan::{DepartureRange, TravelMode, validated_range, window_time};
 use crate::response::{DeparturesResponse, StopPairError, build_departures};
-use crate::state::{TransitSnapshot, TransitState};
+use crate::state::{Departing, TransitSnapshot, TransitState};
 
 /// The departures between two stops around a moment, by the identifiers a plan gave.
 #[derive(Debug, Clone)]
@@ -72,7 +72,12 @@ where
     A: Error + 'static,
 {
     validated_departures(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.around, request.around)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.around,
+        request.around,
+        Departing::InFeed(&request.feed),
+    )?;
     departures_pinned(&snapshot, request, interrupt)
 }
 

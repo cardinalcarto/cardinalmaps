@@ -7,8 +7,11 @@
 //! It serves Valhalla's paths at the root (`/route`, `/locate`, `/status`, and so on),
 //! with `GET ?json=` and POST, as mainline's httpd does; see [`app`] for the details.
 //! `GET /status` is the health check. Logging follows `RUST_LOG`.
-//! It writes no files.
+//! It writes no files, but for transit's cache directory.
 //! With `--transit-build`, it also plans public transit at `/transit/...`; see [`transit`].
+//! Transit then needs `--transit-cache`, a writable directory on local disk where it keeps its
+//! service window (yesterday, today, and tomorrow's trips), which it builds before opening its
+//! port and rebuilds in the background before each service day ends.
 //! With `--speed-profile`, auto costing takes the speeds tiles lack from a regional speed
 //! profile, and `valinor_control_delays` takes a region's own control delays where the profile
 //! has them (a Valinor extension; see `valinor_sif::speed_profile`). The profile may be a local
@@ -35,7 +38,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
 use valinor_sif::ControlScales;
 use valinor_thor::SharedSpeedProfile;
-use valinor_transit_plan::{ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
+use valinor_transit_plan::{LoadOptions, ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
 
 mod app;
 mod profile_source;
@@ -101,8 +104,18 @@ struct Cli {
 
     /// A transit build directory (`valinor-transit-build`), to serve `/transit/...`.
     /// Without one, those paths are unknown, as any others are.
+    ///
+    /// It's opened read-only and trusted (its checksums aren't checked), so it must have been
+    /// prepared for these feeds and tiles with `valinor-transit-build prepare`.
     #[arg(env, long)]
     transit_build: Option<PathBuf>,
+
+    /// A writable directory on local disk for transit's service window files (required with
+    /// `--transit-build`). A window of the planet's feeds is about 12.5 GB, and two exist while
+    /// one replaces the other. Files of other builds or feed sets are deleted at start;
+    /// one server uses a directory at a time.
+    #[arg(env, long)]
+    transit_cache: Option<PathBuf>,
 
     /// The feeds to load from the build, comma-separated by ID
     /// (default: every feed that compiled; an empty value means the same).
@@ -168,8 +181,21 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
     let Some(path) = cli.transit_build.as_deref() else {
         return Ok(None);
     };
+    let Some(cache) = cli.transit_cache.clone() else {
+        bail!(
+            "--transit-build needs --transit-cache: a writable directory on local disk for \
+             transit's service window files"
+        );
+    };
     let feeds = (!cli.transit_feeds.is_empty()).then_some(cli.transit_feeds.as_slice());
-    let build = TransitBuild::load(path, feeds)
+    // A server trusts its image, whose SHA-256 was checked when it was downloaded, and writes
+    // nothing into it: what it maps at open was made by `valinor-transit-build prepare`.
+    let options = LoadOptions {
+        write_prepared: false,
+        verify_checksums: false,
+        ..LoadOptions::default()
+    };
+    let build = TransitBuild::load_with_options(path, feeds, options)
         .with_context(|| format!("load the transit build {}", path.display()))?;
     // Absent tiles are expected for a device's partial download, not for a server.
     info!(
@@ -188,10 +214,17 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
             max_walk_seconds: cli.transit_max_walk_seconds,
             ..ServiceLimits::default()
         },
+        window_cache: Some(cache.clone()),
         ..StreetConfig::default()
     };
+    let started = std::time::Instant::now();
     let planner =
         StreetPlanner::from_build(build, tiles, config).context("open transit over the tiles")?;
+    info!(
+        "transit service window ready in {} after {:.1} s",
+        cache.display(),
+        started.elapsed().as_secs_f64()
+    );
     info!(
         "transit: {} feeds, from {}",
         planner.state().feeds().len(),

@@ -33,7 +33,7 @@ use crate::response::{
     NearbyResponse, RouteDetailResponse, RouteLookupError, build_nearby, build_route_detail,
     empty_nearby,
 };
-use crate::state::{TransitSnapshot, TransitState};
+use crate::state::{Departing, TransitSnapshot, TransitState};
 
 /// How long a walk to a stop may be by default, in seconds.
 ///
@@ -215,7 +215,12 @@ where
     A: AccessEgressSearch,
 {
     let latest = validated_nearby(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.time, latest)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.time,
+        latest,
+        Departing::Near(request.location),
+    )?;
     nearby_pinned(&snapshot, access, request, interrupt)
 }
 
@@ -247,9 +252,11 @@ where
         .map_err(PlanError::AccessEgress)?;
     if interrupt() {
         // An interrupted search returns an empty table, which isn't "nothing nearby".
+        access.recycle_table(table);
         return Err(PlanError::Interrupted);
     }
     if table.is_empty() {
+        access.recycle_table(table);
         return Ok(empty_nearby(snapshot, request));
     }
     access.enter_stage(PlanStage::Departures);
@@ -257,6 +264,7 @@ where
         .reachable()
         .map(|(stop, seconds)| (stop, seconds.into_inner()))
         .collect();
+    access.recycle_table(table);
     let response = build_nearby(snapshot, request, &reachable, interrupt);
     access.enter_stage(PlanStage::Assemble);
     response.ok_or(PlanError::Interrupted)
@@ -277,7 +285,12 @@ where
     A: Error + 'static,
 {
     let latest = validated_route(request)?;
-    let snapshot = state.pin_for_departure(request.now, request.time, latest)?;
+    let snapshot = state.pin_departing(
+        request.now,
+        request.time,
+        latest,
+        Departing::InFeed(&request.feed),
+    )?;
     route_detail_pinned(&snapshot, request, interrupt)
 }
 

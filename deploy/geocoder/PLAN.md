@@ -118,12 +118,12 @@ names, buckets and hostnames are placeholders.
 - **A search failure to check first:** a search against the local planet
   geocoder on :3000 failed with "Connection closed before full header was
   received" (2026-11-12). Not investigated.
-- **Startup time:** hashing 152 GB on every start takes about 20 minutes at
-  ~128 MiB/s of volume bandwidth, and hours at ~16 MiB/s; a refill adds the
-  download. Measure both on a real volume before choosing timeouts.
-- **Image slack:** `mkfs.btrfs --shrink` left a 141 GiB filesystem for
-  97.9 GiB of data. Shrinking it to fit would cut downloads, hashing and
-  volume size by about a third.
+- **Startup time:** resolved 2026-12-03: the entrypoint records the image's
+  SHA-256 beside it once checked, so only a refill hashes (and downloads) it.
+  Measure that on a real volume before choosing timeouts.
+- **Image slack:** resolved 2026-12-03 by switching the images to SquashFS
+  (`geocoder.sqfs`, `mksquashfs` with zstd), which has no slack and packs on
+  every core; the btrfs images above are superseded.
 - **Fly facts to verify** before relying on them: that a rolling deploy keeps
   each machine's volume (the docs imply it but don't say), that loop mounts
   work in fly machines, the volume size limit, volume bandwidth, the longest

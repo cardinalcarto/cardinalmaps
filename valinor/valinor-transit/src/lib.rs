@@ -23,7 +23,10 @@ mod snapshot;
 mod stop_table;
 mod timetable;
 mod transfer;
+pub mod zeroed;
 
+#[cfg(test)]
+mod label_memory_tests;
 #[cfg(test)]
 mod proptests;
 #[cfg(test)]
@@ -41,13 +44,17 @@ pub use ids::{
 pub use journey::{Journey, Leg, Ride};
 pub use overlay::OverlayBuilder;
 pub use profile::{DEFAULT_BOOTSTRAP_WALK_LIMIT, Profile, ProfileEntry, ProfileOptions};
-pub use raptor::{MAX_TRIPS, OnBoard, OnBoardQuery, RoundResult, Router, SearchRun, TransitQuery};
+pub use raptor::{
+    DEFAULT_MAX_LABEL_BYTES, MAX_TRIPS, OnBoard, OnBoardQuery, RoundResult, Router, SearchRun,
+    TransitQuery,
+};
 pub use snapshot::Snapshot;
 pub use stop_table::{RouteFilter, StopTable};
 pub use timetable::{
     ArenaUsage, BaseWindow, PairRule, PatternKey, ResolvedBlock, ResolvedLane, ResolvedTrip,
     RouteAttributes, StopEvent, StopKey, StopRouteIndex, StopRules, StopTime, Timetable,
-    TimetableBuilder, TimetableSource, TransferPair, TransferPairs, WindowPart, materialize_parts,
+    TimetableBuilder, TimetableSource, TransferPair, TransferPairs, WINDOW_FILE_MAGIC,
+    WindowFileError, WindowKey, WindowPart, materialize_parts, write_window_file,
 };
 pub use transfer::{
     Clock, SeedRules, TransferArrival, TransferOutcome, TransferRequest, TransferSearch,

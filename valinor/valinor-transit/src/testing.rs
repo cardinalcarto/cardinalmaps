@@ -858,6 +858,9 @@ pub(crate) struct Scenario {
     access: Vec<(u32, u32)>,
     egress: Vec<(u32, u32)>,
     days: Vec<(ServiceDate, i32)>,
+    /// Whether to leave out the walking distances the oracle needs, which take time and memory
+    /// in the cube and square of the stop count.
+    no_oracle: bool,
 }
 
 /// A scenario trip: times per position, rules per position, and the day slots it runs on.
@@ -960,6 +963,13 @@ impl Scenario {
         self
     }
 
+    /// Builds without the oracle's walking distances, for a network of many stops.
+    /// [`oracle`], [`TestNet::walk_cost`] and the journey checks can't be used on it.
+    pub(crate) fn without_oracle(mut self) -> Self {
+        self.no_oracle = true;
+        self
+    }
+
     /// Builds the scenario's network.
     ///
     /// Stops sit on their own graph nodes (the node number is the scenario's stop number),
@@ -1058,7 +1068,11 @@ impl Scenario {
             min_change[id.index()] = i32::try_from(self.min_change[scenario_stop]).expect("small");
         }
         let routes = routes_from_timetable(&timetable, &window);
-        let dist = graph.distances();
+        let dist = if self.no_oracle {
+            Vec::new()
+        } else {
+            graph.distances()
+        };
         let pair_floors = self
             .pairs
             .iter()

@@ -6,12 +6,22 @@
 //!
 //! The arrays the route scan reads per stop position (`hot`) are small and separate
 //! from the per-round cells, which are written only when a label improves.
+//!
+//! The arrays over stops and routes are [`ZeroedArray`]s: they start as zeros, which are
+//! stale stamps, and hold memory only for the pages searches write. See "Labels" under
+//! "Serving the planet" in `docs/transit.md`.
+
+use std::mem::MaybeUninit;
 
 use crate::ids::{LaneRef, StopId};
 use crate::timetable::{INFINITY, NO_CHANGE};
+use crate::zeroed::{Zeroable, ZeroedArray};
 
 /// Which kind of label a boarding used.
+///
+/// `repr(u8)` with `Trip` first, so a zeroed trip cell holds a valid kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub(crate) enum LabelKind {
     Trip,
     Foot,
@@ -43,6 +53,9 @@ pub(super) struct StopHot {
 const KIND_TRIP: u8 = 0;
 const KIND_FOOT: u8 = 1;
 
+// SAFETY: integers only.
+unsafe impl Zeroable for StopHot {}
+
 impl StopHot {
     const BLANK: Self = Self {
         stamp: 0,
@@ -71,15 +84,42 @@ pub(crate) struct TripCell {
     pub(crate) origin_kind: LabelKind,
 }
 
+// SAFETY: integers, newtypes of `u32` (`LaneRef`), and `LabelKind`, whose zero is `Trip`.
+unsafe impl Zeroable for TripCell {}
+
 /// How a stop was reached on foot in some round.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FootCell<P> {
     pub(crate) time: i32,
-    stamp: u32,
     pub(crate) source: StopId,
     /// `None` for the access entries of round zero.
     pub(crate) parent: Option<P>,
 }
+
+/// A [`FootCell`] as stored: zeros are a valid slot whatever `P` is, though maybe not a valid
+/// `Option<P>`, so the parent is read only from a slot whose stamp is current.
+struct FootSlot<P> {
+    time: i32,
+    stamp: u32,
+    source: StopId,
+    /// Written whenever `stamp` is, so initialized while `stamp` is the labels' version.
+    parent: MaybeUninit<Option<P>>,
+}
+
+#[expect(
+    clippy::expl_impl_clone_on_copy,
+    reason = "a derive would ask only `P: Clone`, but `MaybeUninit` clones only what is `Copy`"
+)]
+impl<P: Copy> Clone for FootSlot<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: Copy> Copy for FootSlot<P> {}
+
+// SAFETY: integers, a newtype of `u32` (`StopId`), and `MaybeUninit`.
+unsafe impl<P: Copy> Zeroable for FootSlot<P> {}
 
 /// The best arrival at the target with at most some number of trips.
 #[derive(Debug, Clone, Copy)]
@@ -102,9 +142,9 @@ pub(crate) struct Labels<P> {
     version: u32,
     pub(super) stop_count: usize,
     pub(super) rounds: usize,
-    hot: Vec<StopHot>,
-    trips: Vec<TripCell>,
-    foot: Vec<FootCell<P>>,
+    hot: ZeroedArray<StopHot>,
+    trips: ZeroedArray<TripCell>,
+    foot: ZeroedArray<FootSlot<P>>,
     targets: Vec<TargetCell>,
     pub(super) best_target: i32,
     /// Stops marked for the next round's route collection.
@@ -112,7 +152,7 @@ pub(crate) struct Labels<P> {
     /// Stops whose trip label improved this round.
     pub(super) improved: Vec<u32>,
     /// Per route: the epoch it was last marked in and the first position to scan.
-    pub(super) route_marks: Vec<(u32, u32)>,
+    route_marks: ZeroedArray<(u32, u32)>,
     /// Bumped once per round, so a route is queued once per round and no more.
     route_epoch: u32,
     pub(super) touched_routes: Vec<u32>,
@@ -125,30 +165,53 @@ impl<P: Copy> Labels<P> {
             version: 0,
             stop_count: 0,
             rounds: 0,
-            hot: Vec::new(),
-            trips: Vec::new(),
-            foot: Vec::new(),
+            hot: ZeroedArray::new(),
+            trips: ZeroedArray::new(),
+            foot: ZeroedArray::new(),
             targets: Vec::new(),
             best_target: INFINITY,
             marked: Vec::new(),
             improved: Vec::new(),
-            route_marks: Vec::new(),
+            route_marks: ZeroedArray::new(),
             route_epoch: 0,
             touched_routes: Vec::new(),
             seeds: Vec::new(),
         }
     }
 
-    /// Bytes of storage the labels hold, used or not.
+    /// Bytes of memory the labels hold: the pages of the arrays over stops and routes that
+    /// searches have written since they were last released, and the small lists.
     pub(crate) fn bytes(&self) -> usize {
-        self.hot.capacity() * size_of::<StopHot>()
-            + self.trips.capacity() * size_of::<TripCell>()
-            + self.foot.capacity() * size_of::<FootCell<P>>()
+        self.paged_bytes()
             + self.targets.capacity() * size_of::<TargetCell>()
             + (self.marked.capacity() + self.improved.capacity() + self.touched_routes.capacity())
                 * size_of::<u32>()
-            + self.route_marks.capacity() * size_of::<(u32, u32)>()
             + self.seeds.capacity() * size_of::<crate::transfer::TransferSeed>()
+    }
+
+    /// Bytes of the arrays over stops and routes that are held, written since last released.
+    pub(crate) fn paged_bytes(&self) -> usize {
+        self.hot.resident_bytes()
+            + self.trips.resident_bytes()
+            + self.foot.resident_bytes()
+            + self.route_marks.resident_bytes()
+    }
+
+    /// Gives the labels' memory back: the arrays' pages to the system, and the small lists.
+    ///
+    /// The arrays keep their address ranges, and read as zeros, which are stale stamps:
+    /// the next search costs only the pages it writes, as any search does.
+    /// The last search's labels are gone; the next search's are the same.
+    pub(crate) fn release(&mut self) {
+        self.hot.release();
+        self.trips.release();
+        self.foot.release();
+        self.route_marks.release();
+        self.targets = Vec::new();
+        self.marked = Vec::new();
+        self.improved = Vec::new();
+        self.touched_routes = Vec::new();
+        self.seeds = Vec::new();
     }
 
     /// Prepares for a search over `stop_count` stops and `rounds` rounds of trips.
@@ -158,40 +221,19 @@ impl<P: Copy> Labels<P> {
         self.stop_count = stop_count;
         self.rounds = rounds;
         let cells = stop_count * (rounds + 1);
-        self.hot.resize(stop_count, StopHot::BLANK);
-        self.trips.resize(
-            cells,
-            TripCell {
-                time: INFINITY,
-                stamp: 0,
-                lane: LaneRef::new(0, 0),
-                row: 0,
-                board_pos: 0,
-                alight_pos: 0,
-                origin_round: 0,
-                origin_kind: LabelKind::Foot,
-            },
-        );
-        self.foot.resize(
-            cells,
-            FootCell {
-                time: INFINITY,
-                stamp: 0,
-                source: StopId::new(0),
-                parent: None,
-            },
-        );
-        self.route_marks.resize(route_count, (0, 0));
+        // Nothing is filled: a cell is current only if its stamp is the version, which is
+        // never zero, so unwritten (zero) cells read as unreached whatever else they hold.
+        self.hot.resize(stop_count);
+        self.trips.resize(cells);
+        self.foot.resize(cells);
+        self.route_marks.resize(route_count);
         self.version = self.version.wrapping_add(1);
         if self.version == 0 {
-            // Stamps from 2^32 searches ago would look current, so clear them for real.
-            self.hot.fill(StopHot::BLANK);
-            for cell in &mut self.trips {
-                cell.stamp = 0;
-            }
-            for cell in &mut self.foot {
-                cell.stamp = 0;
-            }
+            // Stamps from 2^32 searches ago would look current: zero them all,
+            // by giving the pages back rather than writing every cell.
+            self.hot.release();
+            self.trips.release();
+            self.foot.release();
             self.version = 1;
         }
         self.targets.clear();
@@ -209,15 +251,34 @@ impl<P: Copy> Labels<P> {
         self.touched_routes.clear();
     }
 
+    /// Makes the next search's version, and its first round's route epoch, wrap to zero.
+    #[cfg(test)]
+    pub(crate) fn wind_to_wrap(&mut self) {
+        self.version = u32::MAX;
+        self.route_epoch = u32::MAX;
+    }
+
     /// Starts a new round's route collection, returning its epoch.
     pub(super) fn next_route_epoch(&mut self) -> u32 {
         self.route_epoch = self.route_epoch.wrapping_add(1);
         if self.route_epoch == 0 {
-            // A mark 2^32 rounds old would look current, so clear them for real.
-            self.route_marks.fill((0, 0));
+            // A mark 2^32 rounds old would look current, so zero them all.
+            self.route_marks.release();
             self.route_epoch = 1;
         }
         self.route_epoch
+    }
+
+    /// A route's mark: the epoch it was last marked in and the first position to scan.
+    #[inline]
+    pub(super) fn route_mark(&self, route: usize) -> (u32, u32) {
+        self.route_marks[route]
+    }
+
+    /// A route's mark, to write.
+    #[inline]
+    pub(super) fn route_mark_mut(&mut self, route: usize) -> &mut (u32, u32) {
+        self.route_marks.get_mut(route)
     }
 
     /// Reads a stop's labels. A stale stamp reads as unreached: a conditional move, not a branch.
@@ -232,6 +293,8 @@ impl<P: Copy> Labels<P> {
     }
 
     /// The label a boarding at this stop came from, as `(round, kind)`.
+    ///
+    /// Only for a stop whose label is current: [`Self::read`] gave a boarding clock.
     #[inline]
     pub(super) fn board_origin(&self, stop: usize) -> (u8, LabelKind) {
         let hot = &self.hot[stop];
@@ -246,7 +309,7 @@ impl<P: Copy> Labels<P> {
     #[inline]
     fn touch(&mut self, stop: usize) -> &mut StopHot {
         let version = self.version;
-        let hot = &mut self.hot[stop];
+        let hot = self.hot.get_mut(stop);
         if hot.stamp != version {
             *hot = StopHot {
                 stamp: version,
@@ -292,7 +355,7 @@ impl<P: Copy> Labels<P> {
         }
         let index = self.cell_index(usize::from(round), stop);
         let version = self.version;
-        self.trips[index] = TripCell {
+        *self.trips.get_mut(index) = TripCell {
             time: arrival,
             stamp: version,
             lane,
@@ -387,11 +450,11 @@ impl<P: Copy> Labels<P> {
         }
         let index = self.cell_index(usize::from(round), stop);
         let version = self.version;
-        self.foot[index] = FootCell {
+        *self.foot.get_mut(index) = FootSlot {
             time: clock,
             stamp: version,
             source,
-            parent,
+            parent: MaybeUninit::new(parent),
         };
     }
 
@@ -408,7 +471,8 @@ impl<P: Copy> Labels<P> {
             if change == NO_CHANGE {
                 continue;
             }
-            let hot = &mut self.hot[stop];
+            // Touched this round, so current.
+            let hot = self.hot.get_mut(stop);
             let boardable = hot.best_trip + change;
             if boardable < hot.board {
                 hot.board = boardable;
@@ -430,8 +494,14 @@ impl<P: Copy> Labels<P> {
 
     /// A round's foot label at a stop, if it is current.
     pub(crate) fn foot_cell(&self, round: u8, stop: usize) -> Option<FootCell<P>> {
-        let cell = self.foot.get(self.cell_index(usize::from(round), stop))?;
-        (cell.stamp == self.version).then_some(*cell)
+        let slot = self.foot.get(self.cell_index(usize::from(round), stop))?;
+        (slot.stamp == self.version).then(|| FootCell {
+            time: slot.time,
+            source: slot.source,
+            // SAFETY: `set_foot` writes the parent with the stamp, and a released or newly
+            // mapped slot's stamp is zero, never a version, so this slot's parent was written.
+            parent: unsafe { slot.parent.assume_init() },
+        })
     }
 
     /// The target label of a round.

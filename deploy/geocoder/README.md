@@ -13,12 +13,14 @@ image of the same commit with `entrypoint.sh` in front of `airmail_service`.
    if the release is missing, or if its index schema isn't the one this airmail
    reads (`/etc/airmail/schema-version`, taken from the source when the image is
    built).
-2. If the volume holds `geocoder.btrfs` with the release's size and SHA-256,
-   uses it. Hashing the planet's 152 GB image takes a while (see "Timing").
-3. Otherwise, clears the volume and downloads the image. It resumes a partial
-   download of the same release with range requests, and checks the size and
-   SHA-256 before the download becomes `geocoder.btrfs`. A mismatch deletes
-   the download and exits, so the machine fails its checks rather than serve.
+2. If the volume holds this release's image, uses it. `geocoder.sha256`,
+   written once the image is in place, holds the SHA-256 it was checked
+   against, so a start needn't hash the image again.
+3. Otherwise, clears the volume and downloads the image, `geocoder.sqfs`. It
+   resumes a partial download of the same release with range requests, and
+   checks the size and SHA-256 before the download becomes `geocoder.sqfs`. A
+   mismatch deletes the download and exits, so the machine fails its checks
+   rather than serve. Then it writes `geocoder.sha256`.
 4. Mounts the image read-only (`mount -o loop,ro`), then execs `airmail_service`
    on the `index/`, `categories/` and `tagger.model` inside it. The image stays
    compressed on the volume, and the kernel decompresses pages as airmail reads
@@ -48,7 +50,7 @@ Edit `fly.toml`:
 ## Deploying
 
 Each machine needs its own volume, large enough for one image plus the next
-release's download: about 200 GB for the planet. Create two per region, so
+release's download: about twice the image's size. Create two per region, so
 that a rollout always leaves one machine serving:
 
 ```sh
@@ -86,10 +88,10 @@ together, to a release built at that commit.
 
 ## Timing
 
-A start that finds its image hashes the whole image. A start after a release
-change also downloads it. Both are bound by the volume's bandwidth, so measure
-it before choosing `wait_timeout` and the grace period. At about 128 MiB/s,
-hashing 152 GB takes about 20 minutes.
+A start that finds its image reads only `geocoder.sha256`. A start after a
+release change downloads the image and hashes it, bound by the volume's
+bandwidth, so measure it before choosing `wait_timeout` and the grace period.
+At about 128 MiB/s, hashing a 100 GB image takes about 13 minutes.
 
 ## Unverified
 
@@ -110,7 +112,8 @@ runs the entrypoint against a local HTTP bucket, with `mount` and
 `airmail_service` faked. It needs curl and jq. The tests cover:
 
 - an empty volume;
-- a matching image;
+- a matching image, and one whose marker names another release;
+- an image published uncompressed;
 - another release's image, and clearing the volume;
 - resuming a partial download;
 - a corrupt download;

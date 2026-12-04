@@ -10,6 +10,7 @@
 //! `>=` the label, and a board clock grows with `v` in both.
 
 use crate::raptor::labels::Labels;
+use crate::stop_table::Costs;
 use crate::timetable::{Arena, INFINITY, Lane};
 
 /// The grid of one lane, read through the search's direction.
@@ -99,7 +100,7 @@ pub(super) fn scan_lane<const BACK: bool, P: Copy>(
     lane_ref: crate::ids::LaneRef,
     start: usize,
     round: u8,
-    target_costs: &[i32],
+    target_costs: Costs<'_>,
     (can_alight, can_board): (u8, u8),
 ) {
     let stop_count = lane.stop_count as usize;
@@ -130,7 +131,7 @@ pub(super) fn scan_lane<const BACK: bool, P: Copy>(
         // The sentinel row reads as unreachable, so "no trip yet" needs no branch.
         let alight = Grid::<BACK>::alight_clock(row, position);
         if (flags & can_alight) != 0 && alight < read.best_trip && alight < labels.best_target {
-            let target_cost = target_costs[stop];
+            let target_cost = target_costs.at(stop);
             labels.improve_trip(
                 round,
                 stop,

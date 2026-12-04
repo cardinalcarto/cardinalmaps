@@ -18,6 +18,7 @@
 //! [`StopId`]: valinor_transit::StopId
 //! [`Paths`]: valinor_thor::Paths
 
+mod attachments;
 mod error;
 mod graph;
 mod queue;
@@ -31,6 +32,7 @@ pub mod paths;
 pub mod transfer_tile;
 mod transfers;
 
+pub use attachments::{ATTACHMENTS_MAGIC, AttachmentsFileError, StopAttachments};
 pub use error::WalkError;
 pub use flat_table::{FLAT_TABLE_MAGIC, FlatTableError, TableKey};
 pub use graph::GraphStats;
@@ -41,8 +43,8 @@ pub use snap::{
 };
 pub use snap_file::{SavedSnap, SnapFileError, decode_snap_file, encode_snap_file};
 pub use table::{
-    AccessEdge, AccessLeg, AccessSide, CYCLING_ACCESS_COST_FACTOR, StopAttachments, StopTables,
-    TableRequest, TableSeed, TableStats,
+    AccessEdge, AccessLeg, AccessSide, CYCLING_ACCESS_COST_FACTOR, StopTables, TableRequest,
+    TableSeed, TableStats,
 };
 pub use transfers::{
     DEFAULT_TRANSFER_SECONDS, Hop, TableTransfers, TableWalk, TransferTable, sorted_walks_from,

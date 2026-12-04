@@ -24,6 +24,7 @@ import multiprocessing
 import os
 import shutil
 import sys
+import time
 import zlib
 
 import numpy
@@ -142,11 +143,38 @@ def check_layout(source):
 
 
 _source = None
+_source_name = None
+
+# A read that fails without an HTTP response (a dropped connection, which GDAL's own retries
+# don't cover: they retry error responses) is tried again this many times, reopening the source
+# first, after waiting READ_RETRY_SECONDS, then twice as long each time.
+READ_ATTEMPTS = 6
+READ_RETRY_SECONDS = 5
 
 
 def _open(source):
-    global _source
+    global _source, _source_name
+    _source_name = source
     _source = gdal.Open(source)
+
+
+def read_cell(column, row):
+    """The cell's raw values, retrying a read that fails, so one dropped connection in a
+    run of hours doesn't fail it."""
+    global _source
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
+            # Reopened here, after a failure, so that a failed reopen is retried like a read.
+            if _source is None:
+                _open(_source_name)
+            return _source.GetRasterBand(1).ReadAsArray(column, row, DIM, DIM)
+        except RuntimeError as error:
+            if attempt == READ_ATTEMPTS:
+                raise RuntimeError(f"reading pixels at column {column}, row {row} failed {attempt} times; last: {error}") from error
+            wait = READ_RETRY_SECONDS * 2 ** (attempt - 1)
+            print(f"reading pixels at column {column}, row {row} failed ({error}); trying again in {wait} s", flush=True)
+            time.sleep(wait)
+            _source = None
 
 
 def cut(job):
@@ -155,11 +183,11 @@ def cut(job):
     path = os.path.join(out, hgt_name(lon, lat) + ".gz")
     if os.path.exists(path):
         return os.path.getsize(path)
-    band = _source.GetRasterBand(1)
     column = (lon + 180) * 3600 + OFFSET
     row = (NORTH - lat - 1) * 3600 + OFFSET
     # Raw values, without the scale tag.
-    values = band.ReadAsArray(column, row, DIM, DIM)
+    values = read_cell(column, row)
+    band = _source.GetRasterBand(1)
     missing = ~numpy.isfinite(values)
     source_no_data = band.GetNoDataValue()
     if source_no_data is not None:

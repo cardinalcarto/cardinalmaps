@@ -1864,7 +1864,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "snapped {} stops in {:.2?}: {} problems",
         snaps.stop_count(),
         snap_started.elapsed(),
-        snaps.reports().len()
+        snaps.report_count()
     );
 
     let weights = trip_weights(&snapshot);

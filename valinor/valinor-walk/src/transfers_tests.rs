@@ -16,8 +16,9 @@ use valinor_transit::{
 
 use super::review_tests::snaps_of;
 use super::tile_tests::{costing_named, random_stops};
+use crate::attachments::StopAttachments;
 use crate::snap::StopSnaps;
-use crate::table::{AccessSide, StopAttachments, StopTables, TableRequest};
+use crate::table::{AccessSide, StopTables, TableRequest};
 use crate::transfers::{Hop, TableTransfers, TableWalk, TransferTable, sorted_walks_from};
 
 const TILES: [u64; 5] = [762_485, 762_486, 763_925, 763_926, 763_927];
@@ -901,4 +902,260 @@ impl TransferSink<TableWalk> for CollectingSink {
     fn reach(&mut self, arrival: TransferArrival<TableWalk>) {
         self.0.push(arrival.stop);
     }
+}
+
+/// Attachments written to a file and mapped are the attachments built in memory: the same
+/// entries on every edge, and the same walks, with nothing on the heap.
+#[test]
+fn mapped_attachments_equal_built_ones() {
+    use crate::attachments::{AttachmentsFileError, SIDE_ALONG};
+
+    let sets = andorra();
+    let provider = &sets;
+    let costing = costing_named("pedestrian");
+    let points = random_stops(&provider, &TILES, 120, 41);
+    let snaps = snaps_of(&provider, &points);
+    let built =
+        StopAttachments::new(provider, costing.clone(), Arc::clone(&snaps)).expect("attach");
+    let entries = built.all_entries();
+    assert!(built.attached_stops() > 100, "most random stops snap");
+    // Every attached stop is on its own edge, and on the opposing edge from the other end.
+    for stop in 0..snaps.stop_count() as u32 {
+        let Some(point) = snaps.point(StopId::new(stop)) else {
+            continue;
+        };
+        let (_, on_edge) = entries
+            .iter()
+            .find(|(edge, _)| *edge == point.edge)
+            .expect("the stop's edge is attached");
+        assert!(
+            on_edge.iter().any(|e| e.stop == stop
+                && e.side == SIDE_ALONG
+                && e.percent == point.percent_along)
+        );
+    }
+
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("bindings.bin");
+    let key = [7; 32];
+    let mut bytes = Vec::new();
+    built.write_flat(&mut bytes, &key).expect("write");
+    std::fs::write(&path, &bytes).expect("save");
+    // SAFETY: the test's own file, not modified while mapped.
+    let mapped =
+        unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) }.expect("maps");
+    assert_eq!(mapped.all_entries(), entries);
+    assert_eq!(mapped.attached_stops(), built.attached_stops());
+    assert_eq!(mapped.bytes(), 0, "a mapped file is page cache, not heap");
+
+    let walks = |attachments: StopAttachments| {
+        let mut tables = StopTables::new(provider, costing.clone());
+        tables.bind_shared(Arc::new(attachments));
+        let mut found = Vec::new();
+        for from in 0..snaps.stop_count() as u32 {
+            let seeds = tables.stop_seeds(StopId::new(from)).expect("seeds");
+            let request = TableRequest {
+                side: AccessSide::Access,
+                seeds: &seeds,
+                max_seconds: RADIUS,
+                interrupt: &|| false,
+            };
+            assert!(tables.search(&request).expect("search"));
+            found.extend(
+                sorted_walks_from(&tables, StopId::new(from))
+                    .into_iter()
+                    .map(|Hop { stop, seconds }| (from, stop, seconds)),
+            );
+        }
+        found
+    };
+    assert_eq!(walks(mapped), walks(built));
+
+    // SAFETY: as above, for each of these.
+    let wrong_key = unsafe { StopAttachments::map_flat(&path, &[8; 32], Arc::clone(&snaps)) };
+    assert!(matches!(wrong_key, Err(AttachmentsFileError::KeyMismatch)));
+    let fewer = Arc::new(StopSnaps::new(snaps.build_id(), snaps.stop_count() - 1));
+    let other = unsafe { StopAttachments::map_flat(&path, &key, fewer) };
+    assert!(matches!(other, Err(AttachmentsFileError::OtherSnaps(_))));
+    std::fs::write(&path, &bytes[..bytes.len() - 1]).expect("truncate");
+    let short = unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) };
+    assert!(matches!(short, Err(AttachmentsFileError::Invalid(_))));
+}
+
+/// A bindings file whose offsets or attached stop count don't fit its entries is refused,
+/// rather than read as fewer entries or waited on for stops it doesn't have.
+#[test]
+fn a_damaged_bindings_file_is_refused() {
+    use crate::attachments::AttachmentsFileError;
+
+    let sets = andorra();
+    let provider = &sets;
+    let costing = costing_named("pedestrian");
+    let points = random_stops(&provider, &TILES, 60, 43);
+    let snaps = snaps_of(&provider, &points);
+    let built = StopAttachments::new(provider, costing, Arc::clone(&snaps)).expect("attach");
+    let key = [7; 32];
+    let mut bytes = Vec::new();
+    built.write_flat(&mut bytes, &key).expect("write");
+
+    // The header: magic, key, then six `u32`s, the last three the section counts.
+    let read = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four"));
+    let attached_at = 8 + 32 + 8;
+    let (tiles, edges, entries) = (read(52) as usize, read(56) as usize, read(60) as usize);
+    assert!(
+        edges >= 3 && entries > edges,
+        "{tiles} tiles, {edges} edges, {entries} entries"
+    );
+    let tile_ends = 64 + 8 * tiles;
+    let edge_ends = tile_ends + 4 * (tiles + 1) + 4 * edges;
+    let stops = edge_ends + 4 * (edges + 1);
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("bindings.bin");
+    let open = |damage: &dyn Fn(&mut Vec<u8>)| {
+        let mut damaged = bytes.clone();
+        damage(&mut damaged);
+        std::fs::write(&path, &damaged).expect("save");
+        // SAFETY: the test's own file, not modified while mapped.
+        unsafe { StopAttachments::map_flat(&path, &key, Arc::clone(&snaps)) }
+    };
+    let set = |bytes: &mut Vec<u8>, at: usize, value: u32| {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    assert!(open(&|_| {}).is_ok(), "the undamaged file maps");
+
+    let offsets = "an offset array doesn't run from zero up to its section's length";
+    let damages: [(&str, &dyn Fn(&mut Vec<u8>), &str); 6] = [
+        (
+            "tile offsets that don't start at zero",
+            &|b| set(b, tile_ends, 1),
+            offsets,
+        ),
+        (
+            "edge offsets that don't start at zero",
+            &|b| set(b, edge_ends, 1),
+            offsets,
+        ),
+        (
+            "edge offsets that decrease",
+            &|b| set(b, edge_ends + 4, u32::try_from(entries).expect("small")),
+            offsets,
+        ),
+        (
+            "an edge offset past the entries",
+            &|b| set(b, edge_ends + 4, u32::try_from(entries + 1).expect("small")),
+            offsets,
+        ),
+        (
+            "more attached stops than the entries have",
+            &|b| set(b, attached_at, read(attached_at) + 1),
+            "the attached stops differ from the stops of the entries",
+        ),
+        (
+            "an entry past the snaps' stops",
+            &|b| set(b, stops, u32::try_from(snaps.stop_count()).expect("small")),
+            "an entry names a stop past the snaps' stops",
+        ),
+    ];
+    for (what, damage, why) in damages {
+        match open(damage) {
+            Err(AttachmentsFileError::Invalid(reason)) => assert_eq!(reason, why, "{what}"),
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+    let fewer = open(&|b| set(b, attached_at, read(attached_at) - 1));
+    assert!(
+        matches!(fewer, Err(AttachmentsFileError::Invalid(_))),
+        "fewer attached stops than the entries have: {fewer:?}"
+    );
+}
+
+/// New stops searched over the base stops' shared bindings and a side table of only the new
+/// stops find what binding every stop anew does, and copying the snaps for them leaves the base
+/// snaps shared.
+#[test]
+fn new_stops_in_a_side_table_match_binding_every_stop() {
+    use crate::snap::{SnapQuality, SnappedStop};
+
+    let sets = andorra();
+    let provider = &sets;
+    let costing = costing_named("pedestrian");
+    let points = random_stops(&provider, &TILES, 90, 23);
+    let all = snaps_of(&provider, &points);
+    let base = snaps_of(&provider, &points[..80]);
+    let new_stops: Vec<StopId> = (80..90).map(StopId::new).collect();
+    // An overlay's copy: the base snaps, shared, and the new stops inserted past them.
+    let mut overlay = (*base).clone();
+    for &stop in &new_stops {
+        let point = all.point(stop);
+        overlay
+            .insert(
+                stop,
+                SnappedStop {
+                    result: point.ok_or(crate::snap::SnapFailure::NothingNearby),
+                    quality: SnapQuality::Connected,
+                    build_id: point.map(|_| all.build_id()),
+                },
+            )
+            .expect("same build");
+    }
+    assert_eq!(overlay.stop_count(), 90);
+    assert_eq!(base.stop_count(), 80, "the base is unchanged");
+    let overlay = Arc::new(overlay);
+
+    let table = built(&provider, &costing, &base, 1);
+    let rebound = table
+        .with_new_stops(&provider, &costing, &overlay, &new_stops, &|| false)
+        .expect("grow")
+        .expect("not interrupted");
+    let bindings =
+        Arc::new(StopAttachments::new(provider, costing.clone(), Arc::clone(&base)).expect("bind"));
+    let side = Arc::new(
+        StopAttachments::for_new_stops(provider, costing.clone(), Arc::clone(&overlay), 80)
+            .expect("bind new"),
+    );
+    let attached_new = (80..90)
+        .filter(|&stop| overlay.point(StopId::new(stop)).is_some())
+        .count();
+    assert_eq!(side.attached_stops(), attached_new, "only the new stops");
+    let bound = table
+        .with_new_stops_bound(&provider, &costing, &bindings, &side, &new_stops, &|| false)
+        .expect("grow")
+        .expect("not interrupted");
+    assert_eq!(bound, rebound);
+    assert!(
+        pairs(&bound).len() > pairs(&table).len(),
+        "walks were added"
+    );
+
+    // A search bound the same way reaches what one bound to every stop does.
+    let mut shared = StopTables::new(provider, costing.clone());
+    shared.bind_shared(Arc::clone(&bindings));
+    shared.bind_new_stops(Some(Arc::clone(&side)));
+    let mut whole = StopTables::new(provider, costing.clone());
+    whole.bind(Arc::clone(&overlay)).expect("bind");
+    for from in [3_u32, 81, 85] {
+        let walks = |tables: &mut StopTables<&TileSets, AnyCosting>| {
+            let seeds = tables.stop_seeds(StopId::new(from)).expect("seeds");
+            assert!(
+                tables
+                    .search(&TableRequest {
+                        side: AccessSide::Egress,
+                        seeds: &seeds,
+                        max_seconds: RADIUS,
+                        interrupt: &|| false,
+                    })
+                    .expect("search")
+            );
+            sorted_walks_from(tables, StopId::new(from))
+        };
+        assert_eq!(walks(&mut shared), walks(&mut whole), "from {from}");
+    }
+    // Taking the new stops away again leaves the base stops.
+    shared.bind_new_stops(None);
+    assert!(
+        shared
+            .stop_seeds(StopId::new(85))
+            .expect("seeds")
+            .is_empty()
+    );
 }
