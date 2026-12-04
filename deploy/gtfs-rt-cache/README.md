@@ -7,7 +7,7 @@ listed URL, regardless of feed kind, deduplicating identical upstream URLs.
 If a manifest request fails, the previous list stays in use.
 
 Each URL has its own refresh schedule. Healthy feeds are due again
-`GTFS_RT_INTERVAL` seconds (default 120) after dispatch, without waiting for
+`GTFS_RT_INTERVAL` seconds (default 120, at least 60) after dispatch, without waiting for
 other feeds. Every upload is a billed storage write, so the interval trades
 freshness for cost; keep it well under the 300-second client expiry below,
 leaving room for a failed refresh or two. Overdue feeds get the next
@@ -29,9 +29,10 @@ preceding object in place, to expire.
 
 A feed that downloads but shouldn't be published is withdrawn: its object is
 deleted, so clients get a 404 and drop what they hold for it at once. That is a
-message with no entities, one whose agency header timestamp is past the planner's
-limits below (alerts-only messages get the alerts limit; the manifest doesn't say
-what a feed carries), or an invalid one. The updater remembers what it deleted
+message with no entities, one whose agency header timestamp is further from now,
+in either direction, than the planner's limits below (alerts-only messages get the alerts limit; the manifest doesn't say
+what a feed carries), or one that doesn't decode or isn't valid GTFS-RT. Local failures while
+validating (I/O, memory) keep the object, like any other failure. The updater remembers what it deleted
 and doesn't delete again until the feed has been published in between; after a
 restart, each withdrawn feed is deleted once more. Invalid messages also back off
 as failures; empty and stale ones are checked on the usual schedule. `GTFS_RT_WORKERS` defaults to 64; `GTFS_RT_VALIDATORS` defaults to 1

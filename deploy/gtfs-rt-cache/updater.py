@@ -19,15 +19,18 @@ import boto3
 import certifi
 import urllib3
 from botocore.config import Config
+from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
 BUCKET = os.environ.get('BUCKET_NAME', 'cardinal-carto-public')
 RELEASES = os.environ.get('RELEASES_URL', f'https://{BUCKET}.t3.tigrisfiles.io/releases').rstrip('/')
 # Each upload is a billed storage write; feeds stay well inside clients' 300 s expiry.
 INTERVAL = int(os.environ.get('GTFS_RT_INTERVAL', '120'))
+# Clients check once a minute, so refreshing faster only costs writes.
+MIN_INTERVAL = 60
 REPORT_INTERVAL = 60
-# The planner's limits on agency header age (valinor-gtfs-rt feed.rs): a message
-# past them is withdrawn rather than published.
+# The planner's limits on agency header age (valinor-gtfs-rt feed.rs), either side of
+# now: a message past them is withdrawn rather than published.
 STALE_AFTER = 10 * 60
 ALERTS_STALE_AFTER = 30 * 60
 RETRY_INTERVAL = 15
@@ -127,7 +130,8 @@ def validate(body, now):
     # Judged by content: the manifest doesn't say what a feed carries.
     alerts_only = all(entity.HasField('alert') and not entity.HasField('trip_update')
                       and not entity.HasField('vehicle') for entity in message.entity)
-    if timestamp is not None and now - timestamp > (ALERTS_STALE_AFTER if alerts_only else STALE_AFTER):
+    # Dated too far ahead is stale too: a broken clock, which would never age out.
+    if timestamp is not None and abs(now - timestamp) > (ALERTS_STALE_AFTER if alerts_only else STALE_AFTER):
         return timestamp, 'stale'
     return timestamp, None
 
@@ -168,7 +172,9 @@ def refresh(s3, http, url, validators, due_at, withdrawn=False):
                 body.seek(0)
                 try:
                     header_timestamp, reason = validate(body, fetched_at)
-                except Exception as error:
+                # Only bad upstream bytes withdraw the feed; local I/O or resource
+                # failures fall through as ordinary failures and keep the object.
+                except (DecodeError, ValueError) as error:
                     invalid, reason = error, 'invalid'
             validated = time.monotonic()
             validated_cpu = time.thread_time()
@@ -365,6 +371,8 @@ def main():
     logging.getLogger('urllib3').setLevel(logging.CRITICAL + 1)
     if WORKERS < 1 or VALIDATORS < 1:
         raise ValueError('worker and validator counts must be positive')
+    if INTERVAL < MIN_INTERVAL:
+        raise ValueError(f'GTFS_RT_INTERVAL must be at least {MIN_INTERVAL} seconds')
     s3 = boto3.client('s3', endpoint_url=os.environ.get('AWS_ENDPOINT_URL_S3',
                       os.environ.get('AWS_ENDPOINT_URL', 'https://t3.storage.dev')),
                       region_name=os.environ.get('AWS_REGION', 'auto'),

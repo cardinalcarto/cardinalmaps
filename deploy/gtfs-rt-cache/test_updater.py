@@ -113,6 +113,19 @@ class UpdaterTests(unittest.TestCase):
             updater.main()
         self.assertEqual(client.call_args.kwargs['config'].max_pool_connections, 23)
 
+    def test_interval_must_be_at_least_a_minute(self):
+        for interval, allowed in ((59, False), (0, False), (-1, False), (60, True), (120, True)):
+            with patch.object(updater, 'INTERVAL', interval), \
+                    patch.object(updater.boto3, 'client'), \
+                    patch.object(updater, 'run') as run:
+                if allowed:
+                    updater.main()
+                    run.assert_called_once()
+                else:
+                    with self.assertRaises(ValueError):
+                        updater.main()
+                    run.assert_not_called()
+
     def test_default_release_url_uses_public_hostname(self):
         with patch.dict('os.environ', {}, clear=True):
             importlib.reload(updater)
@@ -183,6 +196,9 @@ class UpdaterTests(unittest.TestCase):
                 (feed_message(entities=0, timestamp=now), 'empty'),
                 (feed_message(timestamp=now - 601), 'stale'),
                 (feed_message(timestamp=now - 1801, alerts=True), 'stale'),
+                (feed_message(timestamp=now + 601), 'stale'),
+                (feed_message(timestamp=now + 1801, alerts=True), 'stale'),
+                (feed_message(timestamp=now + 600), None),
                 (feed_message(timestamp=now - 600), None),
                 (feed_message(timestamp=now - 1800, alerts=True), None),
                 (feed_message(), None)):
@@ -195,6 +211,15 @@ class UpdaterTests(unittest.TestCase):
                 self.assertEqual(result.withdrawn, reason)
                 self.assertEqual(s3.put_object.called, reason is None)
                 self.assertEqual(s3.delete_object.called, reason is not None and not withdrawn)
+
+    def test_local_validation_failure_keeps_the_object(self):
+        s3 = Mock()
+        with patch.object(updater, 'validate', side_effect=MemoryError):
+            result = updater.refresh(s3, self.http(feed_message()), 'https://example.org/trip.pb',
+                                     BoundedSemaphore(1), 0)
+        s3.delete_object.assert_not_called()
+        s3.put_object.assert_not_called()
+        self.assertEqual((result.failed_stage, result.withdrawn), ('validation', None))
 
     def test_delete_failure_is_retried(self):
         s3 = Mock()
