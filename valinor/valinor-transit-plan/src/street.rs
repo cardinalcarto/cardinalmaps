@@ -839,7 +839,15 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 max_seconds: self.max_walk_seconds,
                 interrupt,
             },
-        )?;
+        );
+        let access_done = match access_done {
+            Ok(done) => done,
+            Err(error) => {
+                // A failed search leaves its table empty, ready for another query.
+                self.recycle_table(access);
+                return Err(error.into());
+            }
+        };
         (self.probe)(PlanStage::EgressTable);
         let mut egress = self.spare_table();
         let egress_done = self.mode_worker_egress.compute_into(
@@ -851,7 +859,15 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 max_seconds: self.max_walk_seconds,
                 interrupt,
             },
-        )?;
+        );
+        let egress_done = match egress_done {
+            Ok(done) => done,
+            Err(error) => {
+                self.recycle_table(access);
+                self.recycle_table(egress);
+                return Err(error.into());
+            }
+        };
         if !(access_done && egress_done) {
             // Interrupted: empty tables, and the profile reports the interrupt.
             access.reset(stop_count);
@@ -884,7 +900,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         (self.probe)(PlanStage::AccessTable);
         let mut access = self.spare_table();
         // Interrupted, this leaves the table empty, and the caller reports the interrupt.
-        self.mode_worker_access.compute_into(
+        let done = self.mode_worker_access.compute_into(
             &mut access,
             stop_count,
             &TableRequest {
@@ -893,7 +909,11 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 max_seconds: self.max_walk_seconds,
                 interrupt,
             },
-        )?;
+        );
+        if let Err(error) = done {
+            self.recycle_table(access);
+            return Err(error.into());
+        }
         Ok(access)
     }
 
@@ -915,7 +935,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         (self.probe)(PlanStage::EgressTable);
         let mut egress = self.spare_table();
         // Interrupted, this leaves the table empty, and the caller reports the interrupt.
-        self.mode_worker_egress.compute_into(
+        let done = self.mode_worker_egress.compute_into(
             &mut egress,
             stop_count,
             &TableRequest {
@@ -924,7 +944,11 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
                 max_seconds: self.max_walk_seconds,
                 interrupt,
             },
-        )?;
+        );
+        if let Err(error) = done {
+            self.recycle_table(egress);
+            return Err(error.into());
+        }
         Ok(egress)
     }
 

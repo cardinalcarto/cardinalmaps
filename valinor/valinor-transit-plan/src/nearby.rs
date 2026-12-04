@@ -252,6 +252,7 @@ where
         .map_err(PlanError::AccessEgress)?;
     if interrupt() {
         // An interrupted search returns an empty table, which isn't "nothing nearby".
+        access.recycle_table(table);
         return Err(PlanError::Interrupted);
     }
     if table.is_empty() {

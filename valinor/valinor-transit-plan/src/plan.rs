@@ -483,6 +483,35 @@ where
             interrupt,
         )
         .map_err(PlanError::AccessEgress)?;
+    let response = plan_over_tables(
+        snapshot,
+        router,
+        access_egress,
+        request,
+        latest_unix,
+        &tables,
+        interrupt,
+    );
+    // Recycled however the query ended, so that a cancelled or failed one keeps them too.
+    access_egress.recycle_table(tables.access);
+    access_egress.recycle_table(tables.egress);
+    response
+}
+
+/// [`plan_pinned`]'s search and response, over its access and egress tables.
+fn plan_over_tables<T, A>(
+    snapshot: &TransitSnapshot,
+    router: &mut Router<T>,
+    access_egress: &mut A,
+    request: &TransitRequest,
+    latest_unix: i64,
+    tables: &AccessEgressTables,
+    interrupt: &dyn Fn() -> bool,
+) -> Result<PlanResponse, PlanError<T::Error, A::Error>>
+where
+    T: TransferSearch,
+    A: AccessEgressSearch<Walk = T::Walk>,
+{
     if interrupt() {
         // A search over empty tables would finish before ever checking the interrupt.
         return Err(PlanError::Interrupted);
@@ -493,10 +522,7 @@ where
         } else {
             NoJourneysReason::NoEgress
         };
-        let response = empty_response(snapshot, request, reason, &tables.direct);
-        access_egress.recycle_table(tables.access);
-        access_egress.recycle_table(tables.egress);
-        return Ok(response);
+        return Ok(empty_response(snapshot, request, reason, &tables.direct));
     }
 
     access_egress.enter_stage(PlanStage::Search);
@@ -518,17 +544,14 @@ where
         })?;
 
     access_egress.enter_stage(PlanStage::Assemble);
-    let response = build_response(
+    build_response(
         snapshot,
         request,
         profile,
         &tables.direct,
-        (&mut *access_egress, JourneyStart::Origin),
+        (access_egress, JourneyStart::Origin),
     )
-    .map_err(PlanError::AccessEgress);
-    access_egress.recycle_table(tables.access);
-    access_egress.recycle_table(tables.egress);
-    response
+    .map_err(PlanError::AccessEgress)
 }
 
 pub(crate) fn window_time<T: Error + 'static, A: Error + 'static>(

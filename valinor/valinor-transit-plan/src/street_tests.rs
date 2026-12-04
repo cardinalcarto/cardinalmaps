@@ -12,6 +12,8 @@ use valinor_gtfs_rt::FeedKind;
 use valinor_gtfs_rt::proto;
 use valinor_gtfs_rt::proto::alert::Effect;
 
+use crate::error::PlanError;
+use crate::nearby::NearbyRequest;
 use crate::plan::{PlanStage, TransitRequest, TravelMode};
 use crate::response::{JourneyLeg, PlanResponse};
 use crate::state::FeedUpdate;
@@ -492,6 +494,36 @@ fn a_worker_fills_the_same_access_and_egress_tables_query_after_query() {
     assert_eq!(count, 2);
     assert!(released < bytes, "released to {released} bytes of {bytes}");
     assert_eq!(plan(&tight, &walking), want);
+}
+
+/// A cancelled query gives its access and egress tables back as a finished one does.
+#[test]
+fn an_interrupted_query_leaves_the_spare_tables_in_place() {
+    let planner = planner_keeping(usize::MAX);
+    let walking = request(TravelMode::Walking);
+    let interrupted = planner.plan(&walking, "en-US", &|| true);
+    assert!(
+        matches!(interrupted, Err(PlanError::Interrupted)),
+        "{interrupted:?}"
+    );
+    let spares = |planner: &StreetPlanner| planner.idle_workers()[0].spare_tables[0].0;
+    assert_eq!(spares(&planner), 2, "the plan's access and egress tables");
+
+    let nearby = NearbyRequest::new(walking.origin, walking.departure, walking.now);
+    let interrupted = planner.nearby(&nearby, &|| true);
+    assert!(
+        matches!(interrupted, Err(PlanError::Interrupted)),
+        "{interrupted:?}"
+    );
+    assert_eq!(
+        spares(&planner),
+        2,
+        "nearby's access table, taken and given back"
+    );
+
+    let want = plan(&planner_keeping(usize::MAX), &walking);
+    assert_eq!(plan(&planner, &walking), want, "the tables fill again");
+    assert_eq!(spares(&planner), 2);
 }
 
 #[test]

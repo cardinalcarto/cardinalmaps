@@ -154,6 +154,7 @@ where
         .map_err(PlanError::AccessEgress)?;
     if interrupt() {
         // A search over an empty table would finish before ever checking the interrupt.
+        access_egress.recycle_table(egress);
         return Err(PlanError::Interrupted);
     }
     // No direct route is searched: the rider is on a vehicle, not at a place to set off from.
@@ -176,14 +177,13 @@ where
         filter: request.mode.route_filter(),
         max_further_trips: request.options.max_trips - 1,
     };
-    let profile = router
-        .on_board(&query, interrupt)
-        .map_err(|error| match error {
-            SearchError::Interrupted => PlanError::Interrupted,
-            other => PlanError::Search(other),
-        })?;
-
+    let profile = router.on_board(&query, interrupt);
+    // Recycled however the search ended, so that a cancelled query keeps it too.
     access_egress.recycle_table(egress);
+    let profile = profile.map_err(|error| match error {
+        SearchError::Interrupted => PlanError::Interrupted,
+        other => PlanError::Search(other),
+    })?;
 
     access_egress.enter_stage(PlanStage::Assemble);
     build_response(
