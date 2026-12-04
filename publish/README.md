@@ -2,8 +2,8 @@
 
 `cardinal-publish` uploads a release of Cardinal's data to an S3-compatible
 bucket that clients read over plain HTTPS: the map as one PMTiles archive, the
-Valhalla routing tiles loose for phones and as a btrfs image for servers, the
-geocoder index as a btrfs image for servers with its models loose for phones,
+Valhalla routing tiles loose for phones and as a SquashFS image for servers, the
+geocoder index as a SquashFS image for servers with its models loose for phones,
 the Who's On First database `wof_service` serves, and a transit build with the
 indexes a phone uses to pick feeds. Each kind is released and versioned on its own, and
 `latest.json` names the releases clients should use together.
@@ -25,10 +25,10 @@ releases/
     tiles/{0,1,2}/NNN/NNN[/NNN].gph named as in the tarball
     index/L0.json                   for each 4° level 0 tile: [{path, bytes, sha256}]
                                     of every level 0 to 2 tile inside it
-    routing.btrfs                   the same tiles.tar and valhalla.json in a btrfs image, for servers
+    routing.sqfs                    the same tiles.tar and valhalla.json in a SquashFS image, for servers (optional)
     release.json                    Valhalla build ID, source, commits, counts, index cells, image
   geocoder/DATE/
-    geocoder.btrfs                  the geocoder's index/, categories/, tagger.model in a btrfs image, for servers
+    geocoder.sqfs                   the geocoder's index/, categories/, tagger.model in a SquashFS image, for servers
     tagger.model                    the query tagger, for phones
     categorical/LANG.amcats         each language's categorical model (LANG is ISO 639-3), for phones
     release.json                    image and models' sizes and SHA-256s, index schema version, source, commits
@@ -46,6 +46,9 @@ releases/
     manifest/manifest.json          the whole manifest, for servers
     realtime.json                   GTFS-RT sources
     release.json                    manifest ID, Valhalla build ID, routing release, counts
+  routing-image/DATE/, transit-image/DATE/
+    routing.sqfs, transit.sqfs      a server image of a published routing or transit release, on its own
+    release.json                    the release it was packed from, the fields images pair by, size, SHA-256
   poi/SEQ/                          a POI identity checkpoint, by OSM replication sequence
     delta.bin.zst                   that diff's changes (none for the planet's checkpoint)
     release.json                    checkpoint, checksum, origin, files, and the snapshot it restores from
@@ -91,7 +94,7 @@ the feeds the phone doesn't have. See `feed-index` in
 | `release.json` | `application/json` | none | 5 minutes |
 | `latest.json` | `application/json` | none | 1 minute |
 | `*.pmtiles` | `application/vnd.pmtiles` | none | 1 week |
-| `*.gph`, `*.timetable`, `*.bin`, `*.model`, `*.amcats`, `*.btrfs`, `*.spatial.db`, `poi/**.zst` | `application/octet-stream` | none | 1 week |
+| `*.gph`, `*.timetable`, `*.bin`, `*.model`, `*.amcats`, `*.sqfs`, `*.spatial.db`, `poi/**.zst` | `application/octet-stream` | none | 1 week |
 | `poi/snapshots/*/checkpoints.json` | `application/json` | none | 1 week |
 
 JSON that a phone fetches is stored gzipped with `Content-Encoding: gzip`, so
@@ -101,7 +104,7 @@ SHA-256s don't compress). `release.json` and `latest.json` are small and read by
 people too, so they're plain. Transfer tiles are zstd that the app unpacks
 itself, so they don't claim a `Content-Encoding`. Every object sent in a single
 `PUT` also carries `x-amz-meta-sha256`, the SHA-256 of its stored bytes; those
-sent as multipart uploads (PMTiles archives, btrfs images, the WOF database, POI
+sent as multipart uploads (PMTiles archives, SquashFS images, the WOF database, POI
 snapshot files of 256 MiB or more) don't, since they're hashed as they're sent, and their
 `release.json` records it instead. A phone reads the geocoder's models' sizes and
 SHA-256s from a `HEAD`, so those always go up in a single `PUT`.
@@ -141,14 +144,18 @@ interrupted run with other inputs.
 
 ```sh
 uv run cardinal-publish routing --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
-  --tar release/routing/tiles.tar --image release/routing.btrfs \
+  --tar release/routing/tiles.tar --image release/routing.sqfs \
   --date 2026-11-11 --source planet-261005 --build-commit COMMIT
 ```
 
-With `--image routing.btrfs` (the image `data_pipeline`'s `build` writes
-beside `routing/`), the release also holds the image, uploaded as one
+With `--image routing.sqfs` (the SquashFS image `data_pipeline`'s `build`
+writes beside `routing/`), the release also holds the image, uploaded as one
 resumable multipart upload of 128 MiB parts (`--part-size-mib`) once the
 tiles are up, and `release.json` records its `image` (file, bytes, SHA-256).
+The step refuses an image that isn't SquashFS 4, before uploading anything.
+A server mounts it read-only (`mount -o loop,ro routing.sqfs DIR`) and serves
+`DIR/tiles.tar` with `DIR/valhalla.json`. To add an image to a release that's
+already complete, use the image step below, which uploads only the image.
 A rerun of a release published with an image needs `--image` too, to check
 it.
 
@@ -213,17 +220,41 @@ archive's size, SHA-256, and tile count under `transfer_archives`.
 `--routing-date` must be a published routing release with the build ID the
 transfers were computed on.
 
+### Server images
+
+```sh
+uv run cardinal-publish image --target s3://BUCKET \
+  --kind routing --image routing.sqfs --release 2026-11-11 --date 2026-12-03 --build-commit COMMIT
+```
+
+publishes a server image of a routing or transit release that's already
+published, on its own, as `routing-image/DATE/` or `transit-image/DATE/`: one
+resumable multipart upload of the image (checked for SquashFS 4 first), and a
+`release.json`. A complete release never changes, so this is how an image is
+added to one without uploading its files again. `release.json` names the
+release (`routing_release`, or `transit_release`) and copies the fields a
+server pairs images by: the Valhalla build ID, and for transit the manifest ID
+and its routing release, whose build ID must be the routing image's.
+
+A routing image holds `tiles.tar` and `valhalla.json`: `data_pipeline`'s
+`squashfs-image` over the release's `routing/`. A transit image holds the
+build directory as `valinor-transit-build` writes it (`timetables/`,
+`transfers/`, `realtime.json`), without `prepared/`. Prepared transfer
+tables depend on which feeds a server loads, so a server writes them outside
+the image; until `valinor-server` can be given a writable directory for
+them, it can't serve a read-only transit image.
+
 ### Geocoder
 
 ```sh
 uv run cardinal-publish geocoder --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
-  --image release/geocoder.btrfs --metadata release/geocoder.json \
+  --image release/geocoder.sqfs --metadata release/geocoder.json \
   --tagger models/tagger.model --categories models/categories \
   --date 2026-11-14 --source planet-261005 --build-commit COMMIT
 ```
 
-uploads the geocoder index's btrfs image as one resumable multipart upload,
-checked first for btrfs's superblock. `release.json` records the image's size
+uploads the geocoder index's SquashFS image (`geocoder.sqfs`) as one
+resumable multipart upload, checked first for SquashFS 4. `release.json` records the image's size
 and SHA-256, and the index's schema version from `geocoder.json` (the index's
 `airmail-index.json`, which `build` writes beside the image): a geocoder only
 reads indexes of its own schema, so a server can check before it downloads.
@@ -239,7 +270,7 @@ make it. `release.json` lists them under `tagger` and `categorical` (by
 language), with their sizes and SHA-256s.
 
 A server downloads the image and mounts it read-only
-(`mount -o loop,ro geocoder.btrfs DIR`), then serves `DIR/index` with the
+(`mount -o loop,ro geocoder.sqfs DIR`), then serves `DIR/index` with the
 models beside it, `DIR/categories/` and `DIR/tagger.model`.
 
 Either part can be published alone: `--image` and `--metadata` for servers, or

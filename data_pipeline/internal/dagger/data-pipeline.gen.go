@@ -8,9 +8,6 @@ import (
 
 type DataPipeline = core.DataPipeline
 
-// DataPipelineBtrfsImageOpts contains options for DataPipeline.BtrfsImage
-type DataPipelineBtrfsImageOpts = core.DataPipelineBtrfsImageOpts
-
 // DataPipelineBuildOpts contains options for DataPipeline.Build
 type DataPipelineBuildOpts = core.DataPipelineBuildOpts
 
@@ -31,6 +28,9 @@ type DataPipelinePlanetilerOpts = core.DataPipelinePlanetilerOpts
 
 // DataPipelineRoutingTilesOpts contains options for DataPipeline.RoutingTiles
 type DataPipelineRoutingTilesOpts = core.DataPipelineRoutingTilesOpts
+
+// DataPipelineSquashfsImageOpts contains options for DataPipeline.SquashfsImage
+type DataPipelineSquashfsImageOpts = core.DataPipelineSquashfsImageOpts
 
 // DataPipelineTilesOpts contains options for DataPipeline.Tiles
 type DataPipelineTilesOpts = core.DataPipelineTilesOpts

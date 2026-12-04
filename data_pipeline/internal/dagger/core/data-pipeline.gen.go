@@ -54,39 +54,6 @@ func (r *DataPipeline) AppendContours(osm *File, contours *File) *File {
 	}
 }
 
-// DataPipelineBtrfsImageOpts contains options for DataPipeline.BtrfsImage
-type DataPipelineBtrfsImageOpts struct {
-	// zstd level, 1 (fastest) to 15 (smallest).
-	//
-	// Default: 3
-	CompressionLevel int
-}
-
-// Packs a directory into a read-only btrfs filesystem image, its files
-// compressed with zstd, for servers to download as one file and mount
-// (mount -o loop,ro): the kernel decompresses pages as they're read, so the
-// files stay memory-mappable while the image, on disk and in transit, is
-// compressed. mkfs.btrfs fills the image from the directory (--rootdir)
-// without mounting anything, so no privileges are needed, and shrinks it to
-// what it holds. Images aren't byte-reproducible: btrfs records when it was
-// made, so compare what they hold, not their hashes.
-func (r *DataPipeline) BtrfsImage(dir *Directory, opts ...DataPipelineBtrfsImageOpts) *File {
-	assertNotNil("dir", dir)
-	q := r.query.Select("btrfsImage")
-	for i := len(opts) - 1; i >= 0; i-- {
-		// `compressionLevel` optional argument
-		if !querybuilder.IsZeroValue(opts[i].CompressionLevel) {
-			q = q.Arg("compressionLevel", opts[i].CompressionLevel)
-		}
-	}
-	q = q.Arg("dir", dir)
-
-	return &File{
-		query:     q,
-		refetchID: r.refetchID,
-	}
-}
-
 // DataPipelineBuildOpts contains options for DataPipeline.Build
 type DataPipelineBuildOpts struct {
 	// PostgreSQL URL of the poi_service database that gives POIs their
@@ -132,7 +99,7 @@ type DataPipelineBuildOpts struct {
 	// The server GEDTM is read from, if it's served from this machine; see
 	// RoutingTiles.
 	GedtmService *Service
-	// The zstd level the images are compressed at; see BtrfsImage.
+	// The zstd level the images are compressed at; see SquashfsImage.
 	//
 	// Default: 3
 	ImageCompressionLevel int
@@ -142,9 +109,9 @@ type DataPipelineBuildOpts struct {
 // into a release: a directory holding
 //
 //   - tiles.mbtiles;
-//   - routing/ (see RoutingTiles), and routing.btrfs, an image of the same
-//     tiles.tar and valhalla.json for servers (see BtrfsImage);
-//   - geocoder.btrfs, an image holding everything the geocoder serves: the
+//   - routing/ (see RoutingTiles), and routing.sqfs, an image of the same
+//     tiles.tar and valhalla.json for servers (see SquashfsImage);
+//   - geocoder.sqfs, an image holding everything the geocoder serves: the
 //     index as index/, and the categorical models and query tagger it's
 //     given, as categories/ and tagger.model; and geocoder.json, a copy of
 //     the index's airmail-index.json (its schema version), so the image
@@ -615,6 +582,40 @@ func (r *DataPipeline) RoutingTiles(osm *File, opts ...DataPipelineRoutingTilesO
 // depend on the extract, so it's built once per image.
 func (r *DataPipeline) RoutingTimezones() *File {
 	q := r.query.Select("routingTimezones")
+
+	return &File{
+		query:     q,
+		refetchID: r.refetchID,
+	}
+}
+
+// DataPipelineSquashfsImageOpts contains options for DataPipeline.SquashfsImage
+type DataPipelineSquashfsImageOpts struct {
+	// zstd level, 1 (fastest) to 22 (smallest).
+	//
+	// Default: 3
+	CompressionLevel int
+}
+
+// Packs a directory into a read-only SquashFS image, its files compressed
+// with zstd in 128 KiB blocks, for servers to download as one file and mount
+// (mount -o loop,ro): the kernel decompresses a block when a page of it is
+// read, so the files stay memory-mappable while the image, on disk and in
+// transit, is compressed. mksquashfs needs no privileges and compresses on
+// every core; the planet's routing tiles (107 GB) pack in minutes, where
+// mkfs.btrfs --rootdir --compress took hours on one core and left about 30%
+// of its image as zeroed space. Times and owners are fixed, so the same files
+// give the same image, byte for byte.
+func (r *DataPipeline) SquashfsImage(dir *Directory, opts ...DataPipelineSquashfsImageOpts) *File {
+	assertNotNil("dir", dir)
+	q := r.query.Select("squashfsImage")
+	for i := len(opts) - 1; i >= 0; i-- {
+		// `compressionLevel` optional argument
+		if !querybuilder.IsZeroValue(opts[i].CompressionLevel) {
+			q = q.Arg("compressionLevel", opts[i].CompressionLevel)
+		}
+	}
+	q = q.Arg("dir", dir)
 
 	return &File{
 		query:     q,

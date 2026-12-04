@@ -1,10 +1,10 @@
-"""The geocoder step: the btrfs image of everything the geocoder serves, for servers, and
+"""The geocoder step: the SquashFS image of everything the geocoder serves, for servers, and
 the models a phone's offline search downloads.
 
 A geocoder release is `geocoder/DATE/`, holding, for one `data_pipeline` `build`:
 
-- `geocoder.btrfs`, the image `build` writes (the index as `index/`, with `categories/` and
-  `tagger.model`), for servers. `release.json` records its size and SHA-256 and the index's
+- `geocoder.sqfs`, the SquashFS image `build` writes (the index as `index/`, with `categories/`
+  and `tagger.model`), for servers. `release.json` records its size and SHA-256 and the index's
   schema version, from the `geocoder.json` written beside the image: a geocoder only reads
   indexes of the schema it was built for, so a server can tell whether it can serve a
   release without downloading it.
@@ -25,10 +25,10 @@ from pathlib import Path
 from .common import (
     CACHE_RELEASE_MARKER, OCTET_STREAM, PublishError, Upload, publisher_commit, release_prefix, sha256_file,
 )
-from .image import publish_image
+from .image import check_squashfs, publish_image
 from .release import finish_release
 
-IMAGE_FILE = "geocoder.btrfs"
+IMAGE_FILE = "geocoder.sqfs"
 TAGGER_FILE = "tagger.model"
 CATEGORICAL_DIR = "categorical"
 # A categorical model is named by its language's ISO 639-3 code, as `categorical-models` writes it.
@@ -76,6 +76,8 @@ def run(publisher, image: Path | None, metadata: Path | None, date: str, source:
         raise PublishError("--categories needs --tagger: a phone only uses categorical models with the tagger")
     if image is None and tagger is None:
         raise PublishError("a geocoder release needs --image and --metadata, or --tagger, or both")
+    if image is not None:
+        check_squashfs(image, IMAGE_FILE)
     schema = schema_version(metadata) if metadata is not None else None
     models = model_files(tagger, categories) if tagger is not None else []
 

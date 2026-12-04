@@ -1,5 +1,5 @@
 # An example geocoder on fly.io: airmail_service serving the geocoder release pinned below,
-# from a btrfs image the entrypoint downloads onto each machine's volume and mounts. See
+# from a SquashFS image the entrypoint downloads onto each machine's volume and mounts. See
 # README.md for adapting it, and PLAN.md for why it works this way.
 
 app = "cardinal-geocoder-example"

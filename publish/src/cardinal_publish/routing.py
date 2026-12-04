@@ -4,10 +4,9 @@ The tarball is read once, in order, straight from disk: `index.bin` (its first m
 each tile's ID, offset, and size, and every tile member must agree with it. Each tile is
 published at `tiles/<name in the tar>`, and `index/<level 0 tile>.json` lists, for each 4°
 level 0 tile, every level 0 to 2 tile inside it with its size and SHA-256, so a client can
-fetch an area's tiles and check them. With `--image`, the release also holds `routing.btrfs`,
-the btrfs image of the same `tiles.tar` and `valhalla.json` that `data_pipeline`'s `build`
-writes for servers, which mount it and map the tarball whole; `release.json` records its size
-and SHA-256. `release.json` is written last, once all of that is up.
+fetch an area's tiles and check them. With `--image`, the release also holds `routing.sqfs`,
+the SquashFS image of the same `tiles.tar` and `valhalla.json` that `data_pipeline`'s `build`
+writes for servers, which mount it and map the tarball whole. `release.json` records its size and SHA-256. `release.json` is written last, once all of that is up.
 """
 
 import dataclasses
@@ -24,11 +23,11 @@ from .common import (
     publisher_commit,
     release_prefix,
 )
-from .image import publish_image
+from .image import check_squashfs, publish_image
 from .release import finish_release
 
 INDEX_NAME = "index.bin"
-IMAGE_FILE = "routing.btrfs"
+IMAGE_FILE = "routing.sqfs"
 INDEX_ENTRY = struct.Struct("<QLL")  # offset, tile ID, size (valhalla_build_extract)
 
 # Valhalla's hierarchy: tile size in degrees by level. Level 3 (transit) isn't published.
@@ -137,8 +136,8 @@ def run(publisher, tar_path: Path, date: str, source: str | None, build_commit: 
     prefix = release_prefix("routing", date)
     if not tar_path.is_file():
         raise PublishError(f"no tarball at {tar_path}")
-    if image is not None and not image.is_file():
-        raise PublishError(f"no image at {image}")
+    if image is not None:
+        check_squashfs(image, IMAGE_FILE)
     existing = publisher.get_json(prefix + "release.json")
     if existing:
         print(f"routing {date} is published already; checking it matches, uploading nothing", file=sys.stderr)
