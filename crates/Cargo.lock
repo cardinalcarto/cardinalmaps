@@ -5694,6 +5694,7 @@ dependencies = [
  "libc",
  "memmap2",
  "nutype",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -5710,6 +5711,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
  "valhalla-graphtile",
  "valhalla-proto",
  "valhalla-response",
