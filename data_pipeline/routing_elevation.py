@@ -161,8 +161,12 @@ def _open(source):
 def read_cell(column, row):
     """The cell's raw values, retrying a read that fails, so one dropped connection in a
     run of hours doesn't fail it."""
+    global _source
     for attempt in range(1, READ_ATTEMPTS + 1):
         try:
+            # Reopened here, after a failure, so that a failed reopen is retried like a read.
+            if _source is None:
+                _open(_source_name)
             return _source.GetRasterBand(1).ReadAsArray(column, row, DIM, DIM)
         except RuntimeError as error:
             if attempt == READ_ATTEMPTS:
@@ -170,7 +174,7 @@ def read_cell(column, row):
             wait = READ_RETRY_SECONDS * 2 ** (attempt - 1)
             print(f"reading pixels at column {column}, row {row} failed ({error}); trying again in {wait} s", flush=True)
             time.sleep(wait)
-            _open(_source_name)
+            _source = None
 
 
 def cut(job):
