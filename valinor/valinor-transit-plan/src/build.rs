@@ -42,7 +42,10 @@ pub fn default_decode_limits() -> DecodeLimits {
 pub(crate) const MAX_TIMETABLE_BYTES: u64 = 4 << 30;
 
 /// The largest manifest that will be read, in bytes.
-const MAX_MANIFEST_BYTES: u64 = 256 << 20;
+///
+/// About twice the planet build's (499 MB with zoom 14 tiles, mostly their list); a device's
+/// manifest holds only its own feeds and is far smaller.
+const MAX_MANIFEST_BYTES: u64 = 1 << 30;
 
 /// The largest compressed transfer tile that will be read, in bytes.
 const MAX_TILE_BYTES: u64 = 256 << 20;
@@ -667,13 +670,17 @@ fn load_snaps(
     let mut snaps = StopSnaps::new(build_id, set.stop_count());
     for (&index, part) in selected.iter().zip(set.parts()) {
         let feed = &manifest.feeds[index];
-        let entry =
-            feed.stop_snaps
-                .get(mode.as_str())
-                .ok_or_else(|| BuildLoadError::MissingSnaps {
-                    feed: feed.id.clone(),
-                    mode: mode.as_str(),
-                })?;
+        let Some(entry) = feed.stop_snaps.get(mode.as_str()) else {
+            // The build saves no snaps for a feed with no stops (one whose every stop was
+            // dropped, say): there is nothing to snap.
+            if part.compiled().stop_count() == 0 {
+                continue;
+            }
+            return Err(BuildLoadError::MissingSnaps {
+                feed: feed.id.clone(),
+                mode: mode.as_str(),
+            });
+        };
         let path = inside_build(directory, &entry.file)?;
         let bytes = read_bounded(&path, MAX_SNAP_FILE_BYTES)?;
         let found = hex(&Sha256::digest(&bytes));

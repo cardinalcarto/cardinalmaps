@@ -56,6 +56,30 @@ fn feed_bytes(id: &str, stops: &[(&str, f64, f64)]) -> Vec<u8> {
     .bytes
 }
 
+/// A feed that compiles to no stops: its only trip has no stop times.
+fn stopless_feed_bytes(id: &str) -> Vec<u8> {
+    let source = InMemorySource::new()
+        .with(
+            "agency.txt",
+            "agency_name,agency_timezone,agency_url\nAG,America/Los_Angeles,https://a.test\n",
+        )
+        .with("routes.txt", "route_id,route_short_name,route_type\nR1,1,3\n")
+        .with("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\n")
+        .with(
+            "calendar.txt",
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
+             WK,1,1,1,1,1,1,1,20260601,20260630\n",
+        )
+        .with("trips.txt", "route_id,service_id,trip_id\nR1,WK,T1\n")
+        .with("stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n");
+    compile(vec![FeedInput {
+        id: FeedId::try_new(id.to_owned()).expect("id"),
+        source: Box::new(source),
+    }])
+    .expect("compiles")
+    .bytes
+}
+
 fn hex_sha(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -419,6 +443,34 @@ fn a_timetable_with_the_wrong_contents_is_refused() {
     assert!(matches!(
         TransitBuild::load(fixture.path(), Some(&Fixture::feeds(&["one"]))),
         Err(BuildLoadError::TimetableContents { .. })
+    ));
+}
+
+#[test]
+fn a_feed_without_stops_needs_no_snaps() {
+    // The planet build has a compiled feed with no stops, for which it saves no snap files.
+    let mut fixture = Fixture::new();
+    let bytes = stopless_feed_bytes("empty");
+    fs::write(fixture.path().join("timetables/empty.timetable"), &bytes).expect("write");
+    fixture.manifest["feeds"][1] = json!({
+        "id": "empty",
+        "timetable": "timetables/empty.timetable",
+        "timetable_sha256": hex_sha(&bytes),
+        "stop_count": 0,
+        "transfer_tiles": { "walking": [], "cycling": [] },
+        "stop_snaps": {},
+    });
+    fixture.write_manifest();
+    let build = TransitBuild::load(fixture.path(), None).expect("loads");
+    assert_eq!(build.set.part_count(), 3);
+    assert_eq!(build.walking.stop_count(), 4);
+
+    // A feed with stops still needs its snaps.
+    fixture.manifest["feeds"][0]["stop_snaps"] = json!({});
+    fixture.write_manifest();
+    assert!(matches!(
+        TransitBuild::load(fixture.path(), None),
+        Err(BuildLoadError::MissingSnaps { .. })
     ));
 }
 
