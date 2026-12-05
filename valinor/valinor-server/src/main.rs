@@ -38,7 +38,9 @@ use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
 use valinor_sif::ControlScales;
 use valinor_thor::SharedSpeedProfile;
-use valinor_transit_plan::{LoadOptions, ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
+use valinor_transit_plan::{
+    LoadOptions, ServiceLimits, StateConfig, StreetConfig, StreetPlanner, TransitBuild,
+};
 
 mod app;
 mod profile_source;
@@ -126,6 +128,12 @@ struct Cli {
     /// Without one, real-time data can't be ingested and transit serves the schedule.
     #[arg(env, long)]
     transit_ingest_token: Option<String>,
+
+    /// How often ingested GTFS-RT is applied, in seconds: the overlay is rebuilt at most this
+    /// often, and only when something changed. Queries serve the previous overlay for up to
+    /// six intervals (at least 30 s) and then rebuild it themselves.
+    #[arg(env, long, default_value = "5")]
+    transit_refresh_seconds: NonZeroU64,
 
     /// The longest access or egress leg a transit query may ask for, in seconds
     /// (longer ones are a 400), as Valhalla's service limits bound its other work.
@@ -215,6 +223,10 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
             ..ServiceLimits::default()
         },
         window_cache: Some(cache.clone()),
+        state: StateConfig {
+            max_feed_lag: Some(max_feed_lag(cli.transit_refresh_seconds)),
+            ..StateConfig::default()
+        },
         ..StreetConfig::default()
     };
     let started = std::time::Instant::now();
@@ -230,10 +242,20 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         planner.state().feeds().len(),
         path.display()
     );
-    Ok(Some(transit::Transit::new(
-        planner,
-        cli.transit_ingest_token.clone(),
-    )))
+    let transit = transit::Transit::new(planner, cli.transit_ingest_token.clone());
+    transit
+        .spawn_refresh_thread(Duration::from_secs(cli.transit_refresh_seconds.get()))
+        .context("start the transit refresh thread")?;
+    Ok(Some(transit))
+}
+
+/// How long queries may serve an overlay behind on ingested messages: several refresh
+/// intervals, so they rebuild it themselves only if the refresh thread has fallen far behind.
+fn max_feed_lag(refresh_seconds: NonZeroU64) -> i64 {
+    i64::try_from(refresh_seconds.get())
+        .unwrap_or(i64::MAX)
+        .saturating_mul(6)
+        .max(30)
 }
 
 /// What [`open`] opened: the router, its workers, its tile sets, and the speed profile's

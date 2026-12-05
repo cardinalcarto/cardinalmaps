@@ -236,6 +236,21 @@ fn transit_state(token: Option<&str>) -> Arc<app::AppState> {
 /// [`TRANSIT_FEED`] built into `build` by `valinor-transit-build`'s stages, and served with its
 /// service window in files in `cache`, as a server's is.
 fn transit_state_in(build: &Path, cache: &Path) -> Arc<app::AppState> {
+    transit_state_served(
+        build,
+        cache,
+        None,
+        valinor_transit_plan::StateConfig::default(),
+    )
+}
+
+/// [`transit_state_in`], with an ingest token and `state` for its timetable state.
+fn transit_state_served(
+    build: &Path,
+    cache: &Path,
+    token: Option<&str>,
+    state: valinor_transit_plan::StateConfig,
+) -> Arc<app::AppState> {
     use std::io::Write as _;
     use std::num::NonZeroUsize;
     use valinor_transit_build::{compile, feeds, transfers};
@@ -300,11 +315,12 @@ fn transit_state_in(build: &Path, cache: &Path) -> Arc<app::AppState> {
         &[fixtures().join("andorra-tiles.tar")],
         valinor_transit_plan::StreetConfig {
             window_cache: Some(cache.to_path_buf()),
+            state,
             ..valinor_transit_plan::StreetConfig::default()
         },
     )
     .unwrap();
-    transit_state_with(planner, None)
+    transit_state_with(planner, token)
 }
 
 /// A server with Andorra's streets and `planner`'s transit.
@@ -552,6 +568,112 @@ async fn looks_up_one_of_a_rides_departures_on_its_own_path() {
     assert_eq!(status, StatusCode::CONFLICT);
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["kind"], "departure_canceled");
+}
+
+/// As a server runs, with served windows: an ingest is only stored, queries serve the overlay
+/// behind it,
+/// and the refresh thread applies it.
+#[tokio::test]
+async fn the_refresh_thread_applies_an_ingest() {
+    let build = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let state = transit_state_served(
+        build.path(),
+        cache.path(),
+        Some("secret"),
+        valinor_transit_plan::StateConfig {
+            max_feed_lag: Some(3600),
+            ..valinor_transit_plan::StateConfig::default()
+        },
+    );
+    // Tomorrow's trip, which is in the served window. It leaves at 09:00 in Andorra, so plan
+    // from half an hour before that in winter (07:30 UTC) or in summer (06:30 UTC).
+    let today = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86_400;
+    let mut leg = None;
+    for hour in [6, 7] {
+        let departure = (today + 1) * 86_400 + hour * 3600 + 1800;
+        let plan = format!(
+            r#"{{"origin":{{"lat":42.5078,"lon":1.5205}},"destination":{{"lat":42.5100,"lon":1.5350}},"departure":{departure}}}"#
+        );
+        let (status, _, body) = send(&state, request("POST", "/transit/plan", &plan)).await;
+        assert_eq!(status, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        leg = body["journeys"][0]["legs"]
+            .as_array()
+            .and_then(|legs| legs.iter().find(|leg| leg["type"] == "transit").cloned());
+        if leg.is_some() {
+            break;
+        }
+    }
+    let leg = leg.expect("a ride");
+    let ride = format!(
+        r#"{{"feed":"bus","board_stop_id":"A","alight_stop_id":"B","trip_id":"T1","start_date":{},"departure":{}}}"#,
+        leg["trip"]["start_date"], leg["departures"][0]["departure"]
+    );
+    let cancel = valinor_gtfs_rt::proto::FeedMessage {
+        header: valinor_gtfs_rt::proto::FeedHeader {
+            gtfs_realtime_version: "2.0".to_owned(),
+            timestamp: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|elapsed| elapsed.as_secs()),
+            ..Default::default()
+        },
+        entity: vec![valinor_gtfs_rt::proto::FeedEntity {
+            id: "cancel".to_owned(),
+            trip_update: Some(valinor_gtfs_rt::proto::TripUpdate {
+                trip: valinor_gtfs_rt::proto::TripDescriptor {
+                    trip_id: Some("T1".to_owned()),
+                    start_date: Some(body_date(&ride)),
+                    schedule_relationship: Some(
+                        valinor_gtfs_rt::proto::trip_descriptor::ScheduleRelationship::Canceled
+                            as i32,
+                    ),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let ingest = Request::builder()
+        .method("PUT")
+        .uri("/transit/feeds/bus/trip_updates")
+        .header("authorization", "Bearer secret")
+        .body(Body::from(prost::Message::encode_to_vec(&cancel)))
+        .unwrap();
+    let (status, _, body) = send(&state, ingest).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["outcome"], "accepted");
+
+    // Stored, not yet applied: a query serves the overlay it has.
+    let (status, ..) = send(&state, request("POST", "/transit/ride", &ride)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    state
+        .transit()
+        .unwrap()
+        .spawn_refresh_thread(Duration::from_millis(100))
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let (status, _, body) = send(&state, request("POST", "/transit/ride", &ride)).await;
+        if status == StatusCode::CONFLICT {
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["kind"], "departure_canceled");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the refresh thread never applied the cancellation"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[tokio::test]

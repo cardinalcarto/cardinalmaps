@@ -22,7 +22,7 @@ use crate::state::{FeedUpdate, IngestOutcome, StateConfig, TransitSnapshot, Tran
 use crate::testing::{
     FEED, JUNE_15, JUNE_16, StraightLineAccess, StraightLineTransfers, StraightWalk, alert_entity,
     delay_update, encoded_feed, june_15, route_selector, route_stop_selector, stop_selector,
-    synthetic_state, vehicle_entity,
+    synthetic_state, synthetic_timetable, vehicle_entity,
 };
 use valinor_gtfs_rt::proto;
 
@@ -628,6 +628,166 @@ fn a_pin_waits_when_the_service_date_has_rolled_over() {
     let monday = state.pin(june_15(23, 59)).expect("pin");
     let tuesday = state.pin(june_15(24, 1)).expect("pin");
     assert_ne!(monday.window.dates, tuesday.window.dates);
+}
+
+/// A state that may serve snapshots up to `lag` seconds behind on feed bytes.
+fn lagging_state(lag: i64) -> TransitState {
+    let config = StateConfig {
+        max_feed_lag: Some(lag),
+        ..StateConfig::default()
+    };
+    TransitState::new(synthetic_timetable(), config).expect("state builds")
+}
+
+#[test]
+fn with_a_feed_lag_a_pin_serves_the_snapshot_behind_until_the_lag_passes() {
+    let state = lagging_state(30);
+    let before = state.pin(FEED_TIME).expect("pin");
+    trip_feed(
+        &state,
+        FEED_TIME,
+        vec![delay_update("T1", JUNE_15, 10, 120)],
+    );
+    let within = state.pin(FEED_TIME + 29).expect("pin");
+    assert!(std::sync::Arc::ptr_eq(&within, &before));
+    let past = state.pin(FEED_TIME + 30).expect("pin");
+    assert_eq!(past.stats().trip_updates, 1);
+}
+
+#[test]
+fn the_feed_lag_counts_from_the_oldest_message_not_yet_built() {
+    let state = lagging_state(30);
+    let before = state.pin(FEED_TIME).expect("pin");
+    trip_feed(&state, FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 60)]);
+    trip_feed(
+        &state,
+        FEED_TIME + 20,
+        vec![delay_update("T1", JUNE_15, 10, 120)],
+    );
+    assert!(std::sync::Arc::ptr_eq(
+        &state.pin(FEED_TIME + 29).expect("pin"),
+        &before
+    ));
+    assert_eq!(
+        state.pin(FEED_TIME + 30).expect("pin").stats().trip_updates,
+        1
+    );
+}
+
+#[test]
+fn catch_up_applies_every_message_since_the_last_rebuild_at_once() {
+    let state = lagging_state(30);
+    state.pin(FEED_TIME).expect("pin");
+    assert!(state.catch_up(FEED_TIME).expect("catch up").is_none());
+    trip_feed(&state, FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 60)]);
+    trip_feed(
+        &state,
+        FEED_TIME + 1,
+        vec![delay_update("T1", JUNE_15, 10, 120)],
+    );
+    let caught_up = state
+        .catch_up(FEED_TIME + 2)
+        .expect("catch up")
+        .expect("rebuilt");
+    assert_eq!(caught_up.stats().trip_updates, 1);
+    assert!(state.catch_up(FEED_TIME + 3).expect("catch up").is_none());
+    // Caught up, so the next message's lag counts from its own arrival.
+    trip_feed(
+        &state,
+        FEED_TIME + 100,
+        vec![delay_update("T1", JUNE_15, 10, 180)],
+    );
+    assert!(std::sync::Arc::ptr_eq(
+        &state.pin(FEED_TIME + 101).expect("pin"),
+        &caught_up
+    ));
+}
+
+#[test]
+fn a_message_ingested_during_a_rebuild_starts_the_lag_afresh() {
+    let state = lagging_state(30);
+    state.pin(FEED_TIME).expect("pin");
+    trip_feed(&state, FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 60)]);
+    // A message arrives while the rebuild that applies the first is running.
+    let fired = std::sync::atomic::AtomicBool::new(false);
+    state.after_feed_copy.lock().expect("lock").0 = Some(Box::new(move |state: &TransitState| {
+        if !fired.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            trip_feed(
+                state,
+                FEED_TIME + 10,
+                vec![delay_update("T1", JUNE_15, 10, 120)],
+            );
+        }
+    }));
+    let caught_up = state
+        .catch_up(FEED_TIME + 1)
+        .expect("catch up")
+        .expect("rebuilt");
+    // The lag runs from the mid-build message, not from the one the rebuild applied.
+    assert!(std::sync::Arc::ptr_eq(
+        &state.pin(FEED_TIME + 39).expect("pin"),
+        &caught_up
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &state.pin(FEED_TIME + 40).expect("pin"),
+        &caught_up
+    ));
+}
+
+#[test]
+fn with_a_feed_lag_an_on_demand_snapshot_is_reused_until_the_lag_passes() {
+    let state = lagging_state(30);
+    let next_monday = june_15(24 * 7 + 7, 55);
+    let first = state
+        .pin_for_departure(FEED_TIME, next_monday, next_monday + 3600)
+        .expect("on-demand");
+    trip_feed(&state, FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 60)]);
+    let within = state
+        .pin_for_departure(FEED_TIME + 29, next_monday, next_monday + 3600)
+        .expect("on-demand");
+    assert!(std::sync::Arc::ptr_eq(&within, &first));
+    let past = state
+        .pin_for_departure(FEED_TIME + 30, next_monday, next_monday + 3600)
+        .expect("on-demand");
+    assert!(!std::sync::Arc::ptr_eq(&past, &first));
+}
+
+#[test]
+fn with_a_feed_lag_a_pin_still_catches_up_with_a_rolled_over_date() {
+    let state = lagging_state(30);
+    let monday = state.pin(june_15(23, 59)).expect("pin");
+    trip_feed(
+        &state,
+        june_15(23, 59),
+        vec![delay_update("T1", JUNE_15, 10, 60)],
+    );
+    let tuesday = state.pin(june_15(24, 1)).expect("pin");
+    assert_ne!(monday.window.dates, tuesday.window.dates);
+}
+
+#[test]
+fn an_ingest_doesnt_wait_for_a_rebuild_in_flight() {
+    let state = std::sync::Arc::new(synthetic_state());
+    state.pin(FEED_TIME).expect("pin");
+    // A rebuild in flight holds the writer.
+    let writer = state.writer.lock().expect("lock");
+    let (done, finished) = std::sync::mpsc::channel();
+    let shared = std::sync::Arc::clone(&state);
+    let ingest = std::thread::spawn(move || {
+        let outcome = trip_feed(
+            &shared,
+            FEED_TIME,
+            vec![delay_update("T1", JUNE_15, 10, 120)],
+        );
+        done.send(()).expect("receiver");
+        outcome
+    });
+    finished
+        .recv_timeout(core::time::Duration::from_secs(5))
+        .expect("the ingest waited for the rebuild");
+    assert_eq!(ingest.join().expect("join"), IngestOutcome::Accepted);
+    drop(writer);
+    assert_eq!(state.pin(FEED_TIME).expect("pin").stats().trip_updates, 1);
 }
 
 #[test]
