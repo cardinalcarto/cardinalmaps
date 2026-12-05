@@ -75,6 +75,14 @@ struct Link {
     to: usize,
 }
 
+/// Trips that might chain together, and the type 4 rows between them.
+#[derive(Default)]
+struct Component {
+    members: Vec<usize>,
+    /// In file order, which decides between rows that conflict.
+    links: Vec<Link>,
+}
+
 /// Merges `feed`'s trips along their blocks and type 4 rows, per `options`.
 #[allow(
     clippy::too_many_lines,
@@ -142,11 +150,23 @@ pub(super) fn merge_seated_trips(
         groups.join(link.from, link.to);
     }
 
-    // Group involved trips by component and work out each component's dates.
-    let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // Group involved trips, and the rows between them, by component.
+    let mut components: BTreeMap<usize, Component> = BTreeMap::new();
     let block_member: HashSet<usize> = block_trips.values().flatten().copied().collect();
     for &trip in block_member.iter().chain(seated_trips.iter()) {
-        components.entry(groups.find(trip)).or_default().push(trip);
+        components
+            .entry(groups.find(trip))
+            .or_default()
+            .members
+            .push(trip);
+    }
+    // A row's two trips are in one component, so each date checks only that component's rows.
+    for &link in &seated_links {
+        components
+            .entry(groups.find(link.from))
+            .or_default()
+            .links
+            .push(link);
     }
     let services: &[ServiceModel] = services_in;
     let trips: &[TripModel] = trips_in;
@@ -157,7 +177,7 @@ pub(super) fn merge_seated_trips(
     let mut links_ok = 0_usize;
     let mut conflicting: HashSet<(usize, usize)> = HashSet::new();
     let mut cut_chains: HashSet<Vec<usize>> = HashSet::new();
-    for (_, mut members) in components {
+    for Component { mut members, links } in components.into_values() {
         members.sort_unstable();
         members.dedup();
         let mut dates: Vec<u32> = members
@@ -190,7 +210,7 @@ pub(super) fn merge_seated_trips(
                 }
             };
             // Type 4 rows first, then each block's trips in departure order.
-            for link_row in &seated_links {
+            for link_row in &links {
                 if running_set.contains(&link_row.from)
                     && running_set.contains(&link_row.to)
                     && !forbidden.contains(&(link_row.from, link_row.to))
