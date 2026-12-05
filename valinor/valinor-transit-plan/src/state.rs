@@ -50,10 +50,17 @@
 //!
 //! The published pointer sits behind a read-write lock that only guards cloning an `Arc`,
 //! and rebuilds are serialized by a separate mutex.
+//! The feeds have a lock of their own, held only to store a message or to copy them for a
+//! rebuild, so an ingest never waits for a rebuild.
 //! A pin that finds its snapshot behind only on feed bytes serves it while a rebuild is in
 //! flight, so queries don't wait for newer real-time data.
 //! It waits only when the service date has rolled over or a feed's freshness has flipped,
 //! because then the current snapshot would be wrong, not merely not the newest.
+//!
+//! With [`StateConfig::max_feed_lag`], a pin also serves a snapshot that is behind only on
+//! feed bytes when no rebuild is in flight, until the oldest message it lacks is that old.
+//! The caller then rebuilds in the background with [`TransitState::catch_up`], so a stream
+//! of ingests costs one rebuild per interval rather than one per message, and none on a query.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
@@ -118,6 +125,13 @@ pub enum Departing<'a> {
 pub struct StateConfig {
     /// Passed through to the overlay builder.
     pub overlay: OverlayOptions,
+    /// How long, in seconds, a pin may serve a snapshot that lacks newer ingested messages
+    /// rather than rebuild for them, counted from the oldest message it lacks.
+    ///
+    /// For a caller that rebuilds in the background with [`TransitState::catch_up`]; past the
+    /// limit, as when that has stopped, a pin catches up itself. `None` (the default): a pin
+    /// always catches up itself. A rolled-over date or a feed gone stale is never served late.
+    pub max_feed_lag: Option<i64>,
 }
 
 /// Bytes for one feed, for [`TransitState::ingest`].
@@ -496,7 +510,10 @@ pub struct TransitState {
     snapper: Option<Box<dyn StopSnapper>>,
     /// The static stops' snaps, made once.
     base_snaps: Option<ModeSnaps>,
-    /// Bumped by every ingest, so a pin can see a snapshot is behind without taking the mutex.
+    /// The latest message of each feed, apart from the writer so ingests don't wait on rebuilds.
+    feeds: Mutex<Feeds>,
+    /// Bumped by every ingest under the feeds' lock, so a pin can see a snapshot is behind
+    /// without taking a mutex.
     feed_generation: AtomicU64,
     /// The served window, once [`Self::serve_windows`] has been called.
     served: Option<Served>,
@@ -551,8 +568,14 @@ impl Served {
 }
 
 #[derive(Debug, Default)]
+struct Feeds {
+    inputs: HashMap<(FeedId, FeedKind), FeedInput>,
+    /// When the oldest message no published snapshot has applied was received.
+    unbuilt_since: Option<i64>,
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct Writer {
-    feeds: HashMap<(FeedId, FeedKind), FeedInput>,
     /// Most recently used first.
     windows: Vec<Arc<WindowData>>,
     /// Most recently used first.
@@ -657,6 +680,7 @@ impl TransitState {
             writer: Mutex::new(Writer::default()),
             snapper,
             base_snaps,
+            feeds: Mutex::new(Feeds::default()),
             feed_generation: AtomicU64::new(0),
             served: None,
         })
@@ -842,7 +866,8 @@ impl TransitState {
     ///
     /// Undecodable bytes replace the feed's previous message: the feed then falls back to the
     /// schedule and reports why, so a rider is never shown an old update as if it were current.
-    /// Neither happens until the next rebuild, which [`Self::pin`] does itself if needed.
+    /// Neither happens until the next rebuild, which [`Self::pin`] does itself if needed
+    /// (see [`StateConfig::max_feed_lag`]). It doesn't wait for a rebuild in flight.
     ///
     /// # Errors
     ///
@@ -861,8 +886,7 @@ impl TransitState {
         update: FeedUpdate<'_>,
         expires_at: Option<i64>,
     ) -> Result<IngestOutcome, StateError> {
-        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        self.store_update(&mut writer, update, expires_at)
+        self.store_update(update, expires_at)
     }
 
     /// [`Self::ingest`] and [`Self::refresh`] as one step.
@@ -880,14 +904,13 @@ impl TransitState {
         now: i64,
     ) -> Result<IngestAndRefresh, StateError> {
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let outcome = self.store_update(&mut writer, update, None)?;
+        let outcome = self.store_update(update, None)?;
         let snapshot = self.rebuild(&mut writer, now);
         Ok(IngestAndRefresh { outcome, snapshot })
     }
 
     fn store_update(
         &self,
-        writer: &mut Writer,
         update: FeedUpdate<'_>,
         expires_at: Option<i64>,
     ) -> Result<IngestOutcome, StateError> {
@@ -899,26 +922,33 @@ impl TransitState {
             .cloned()
             .ok_or_else(|| StateError::UnknownFeed(update.feed.to_owned()))?;
         let key = (feed.clone(), update.kind);
-        let outcome = match update.bytes {
-            None => {
-                writer.feeds.remove(&key);
-                IngestOutcome::Cleared
+        // Decoded before taking the lock, which only guards the map.
+        let input = update.bytes.map(|bytes| {
+            let mut input = FeedInput::from_bytes(feed, update.kind, bytes);
+            input.received_at = Some(update.received_at);
+            input.expires_at = expires_at;
+            if let Some(stale_after) = update.stale_after {
+                input.stale_after = stale_after;
             }
-            Some(bytes) => {
-                let mut input = FeedInput::from_bytes(feed, update.kind, bytes);
-                input.received_at = Some(update.received_at);
-                input.expires_at = expires_at;
-                if let Some(stale_after) = update.stale_after {
-                    input.stale_after = stale_after;
-                }
-                let outcome = match &input.decoded {
-                    Ok(_) => IngestOutcome::Accepted,
-                    Err(error) => IngestOutcome::Undecodable(error.clone()),
-                };
-                writer.feeds.insert(key, input);
-                outcome
-            }
+            input
+        });
+        let outcome = match &input {
+            None => IngestOutcome::Cleared,
+            Some(input) => match &input.decoded {
+                Ok(_) => IngestOutcome::Accepted,
+                Err(error) => IngestOutcome::Undecodable(error.clone()),
+            },
         };
+        let mut feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
+        match input {
+            None => {
+                feeds.inputs.remove(&key);
+            }
+            Some(input) => {
+                feeds.inputs.insert(key, input);
+            }
+        }
+        feeds.unbuilt_since.get_or_insert(update.received_at);
         // Inside the lock, so a rebuild reads feeds no older than the generation it records.
         self.feed_generation.fetch_add(1, Ordering::Release);
         Ok(outcome)
@@ -937,6 +967,30 @@ impl TransitState {
         self.rebuild(&mut writer, now)
     }
 
+    /// Rebuilds and publishes a snapshot for `now` if the current one is out of date, as a
+    /// pin would, and returns it; `None` if the current one is up to date.
+    ///
+    /// For a background thread to call every few seconds with [`StateConfig::max_feed_lag`]:
+    /// it applies every message ingested since the last rebuild at once, and also catches up
+    /// with a rolled-over date or a feed gone stale before a query would have to.
+    /// Does nothing while windows are served but none is ready.
+    ///
+    /// # Errors
+    ///
+    /// If `now` is outside the timetable's coverage, or building fails.
+    pub fn catch_up(&self, now: i64) -> Result<Option<Arc<TransitSnapshot>>, StateError> {
+        if !self.is_ready() {
+            return Ok(None);
+        }
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = self.read_current()
+            && !self.is_out_of_date(&current, now)
+        {
+            return Ok(None);
+        }
+        self.rebuild(&mut writer, now).map(Some)
+    }
+
     /// The snapshot for `now`, rebuilt first if it is out of date.
     ///
     /// A snapshot is out of date if a feed changed, a feed's freshness flipped,
@@ -952,6 +1006,13 @@ impl TransitState {
         let current = self.read_current();
         if let Some(snapshot) = &current
             && !self.is_out_of_date(snapshot, now)
+        {
+            return Ok(Arc::clone(snapshot));
+        }
+        // Behind only on feed bytes, and not by long: a background rebuild will catch it up.
+        if let Some(snapshot) = &current
+            && self.feed_lag_allowed(now)
+            && !self.is_wrong_at(snapshot, now)
         {
             return Ok(Arc::clone(snapshot));
         }
@@ -1103,7 +1164,7 @@ impl TransitState {
         needed: Vec<ServiceDate>,
     ) -> Result<Arc<TransitSnapshot>, StateError> {
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        // Under the lock, so this can't be newer than the feeds the build reads.
+        // A cached snapshot is reused only if no message has arrived since it was built.
         let generation = self.feed_generation.load(Ordering::Acquire);
         if let Some(position) = writer.on_demand.iter().position(|snapshot| {
             snapshot.window.dates == needed
@@ -1115,7 +1176,7 @@ impl TransitState {
             return Ok(found);
         }
         let window = self.window(&mut writer, needed)?;
-        let built = Arc::new(self.build_snapshot(&writer, window, None, generation, now)?);
+        let built = Arc::new(self.build_snapshot(window, None, now)?);
         writer.on_demand.insert(0, Arc::clone(&built));
         writer.on_demand.truncate(ON_DEMAND_CACHE_SIZE);
         Ok(built)
@@ -1136,6 +1197,18 @@ impl TransitState {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Whether a pin may serve a snapshot behind on feed bytes at `now`; see
+    /// [`StateConfig::max_feed_lag`].
+    fn feed_lag_allowed(&self, now: i64) -> bool {
+        let Some(max) = self.config.max_feed_lag else {
+            return false;
+        };
+        let feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
+        feeds
+            .unbuilt_since
+            .is_none_or(|since| now.saturating_sub(since) < max)
     }
 
     fn is_out_of_date(&self, snapshot: &TransitSnapshot, now: i64) -> bool {
@@ -1176,9 +1249,13 @@ impl TransitState {
             }
             (self.window(writer, center.clone())?, Some(center))
         };
-        let generation = self.feed_generation.load(Ordering::Acquire);
-        let built = Arc::new(self.build_snapshot(writer, window, center, generation, now)?);
+        let built = Arc::new(self.build_snapshot(window, center, now)?);
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&built));
+        let mut feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
+        // Under the feeds' lock, so an ingest since the build keeps its mark.
+        if self.feed_generation.load(Ordering::Acquire) == built.feed_generation {
+            feeds.unbuilt_since = None;
+        }
         Ok(built)
     }
 
@@ -1198,16 +1275,22 @@ impl TransitState {
         Ok(window)
     }
 
+    /// Builds a snapshot of the feeds as they are now. The caller holds the writer.
     fn build_snapshot(
         &self,
-        writer: &Writer,
         window: Arc<WindowData>,
         center: Option<Vec<valinor_transit::ServiceDate>>,
-        feed_generation: u64,
         now: i64,
     ) -> Result<TransitSnapshot, StateError> {
         let lookup = CompiledLookup::new(&self.data, &window);
-        let inputs = feeds_in_order(&writer.feeds);
+        let (inputs, feed_generation) = {
+            let feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
+            // Together, so the generation recorded is that of these very feeds.
+            (
+                feeds_in_order(&feeds.inputs),
+                self.feed_generation.load(Ordering::Acquire),
+            )
+        };
         let overlay = build_overlay(
             &lookup,
             Arc::clone(&window.base),

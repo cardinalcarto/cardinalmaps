@@ -13,14 +13,16 @@
 //! | `PUT /transit/feeds/{feed}/{kind}` | Operator ingest of GTFS-RT bytes, authenticated by a shared secret. |
 //!
 //! The server fetches nothing itself. An operator's own job pushes each feed to the ingest
-//! path as it is fetched (see the overnight decisions log for why this isn't a poller here),
-//! and the server rebuilds its overlay on each push.
+//! path as it is fetched (see the overnight decisions log for why this isn't a poller here).
+//! A push only stores the message; a background thread ([`Transit::spawn_refresh_thread`])
+//! rebuilds the overlay every few seconds when anything has changed, so a planet's worth of
+//! pushes costs one rebuild per interval rather than one per message.
 //! `kind` is one of `trip_updates`, `vehicle_positions`, `alerts`, or `combined`;
 //! an empty body clears the feed.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::{FromRef, FromRequestParts, Path, State};
@@ -30,7 +32,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use serde::Serialize;
-use tracing::{error, warn};
+use tracing::{debug, error, warn};
 use valinor_gtfs_rt::FeedKind;
 use valinor_transit_plan::{FeedUpdate, IngestOutcome, JsonResponse, StateError, StreetPlanner};
 
@@ -52,6 +54,39 @@ impl Transit {
             planner,
             ingest_token: ingest_token.filter(|token| !token.is_empty()),
         }
+    }
+
+    /// Starts a thread that applies ingested messages every `interval`, for as long as the
+    /// planner exists: each pass rebuilds the overlay if anything changed since the last one.
+    ///
+    /// The planner's [`valinor_transit_plan::StateConfig::max_feed_lag`] should be a few
+    /// intervals, so queries serve the overlay meanwhile rather than rebuild it themselves.
+    ///
+    /// # Errors
+    ///
+    /// If the thread can't be started.
+    pub fn spawn_refresh_thread(&self, interval: Duration) -> std::io::Result<()> {
+        let state = Arc::downgrade(self.planner.state());
+        std::thread::Builder::new()
+            .name("transit-refresh".to_owned())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(interval);
+                    let Some(state) = state.upgrade() else {
+                        return;
+                    };
+                    let started = Instant::now();
+                    match state.catch_up(unix_now()) {
+                        Ok(Some(_)) => debug!(
+                            "rebuilt the transit overlay in {:.1} s",
+                            started.elapsed().as_secs_f64()
+                        ),
+                        Ok(None) => {}
+                        Err(error) => warn!("couldn't rebuild the transit overlay: {error}"),
+                    }
+                }
+            })?;
+        Ok(())
     }
 }
 
@@ -285,7 +320,6 @@ struct IngestBody {
     outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    built_at: Option<i64>,
 }
 
 /// Checks the shared secret from the headers alone, so a body is never read for a stranger.
@@ -346,35 +380,22 @@ async fn ingest(
             received_at: now,
             stale_after: None,
         };
-        // In one step, so that queries keep serving the old snapshot until this one is ready.
-        let state = transit.planner.state();
-        let result = match state.ingest_and_refresh(update, now) {
-            Ok(result) => result,
+        // Stored only: the refresh thread applies it with whatever else arrives meanwhile.
+        let outcome = match transit.planner.state().ingest(update) {
+            Ok(outcome) => outcome,
             Err(StateError::UnknownFeed(feed)) => {
                 return error_response(404, "unknown_feed", &format!("unknown feed {feed}"));
             }
             Err(error) => return error_response(500, "internal", &error.to_string()),
         };
-        let built_at = match &result.snapshot {
-            Ok(snapshot) => Some(snapshot.built_at()),
-            Err(error) => {
-                warn!("couldn't rebuild the transit overlay: {error}");
-                None
-            }
-        };
-        let (outcome, error) = match result.outcome {
+        let (outcome, error) = match outcome {
             IngestOutcome::Accepted => ("accepted", None),
             IngestOutcome::Cleared => ("cleared", None),
             IngestOutcome::Undecodable(error) => ("undecodable", Some(error.to_string())),
         };
         json_response(JsonResponse {
             status: 200,
-            body: serde_json::to_vec(&IngestBody {
-                outcome,
-                error,
-                built_at,
-            })
-            .unwrap_or_default(),
+            body: serde_json::to_vec(&IngestBody { outcome, error }).unwrap_or_default(),
         })
     });
     match work.await {
