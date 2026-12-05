@@ -62,7 +62,7 @@
 //! The caller then rebuilds in the background with [`TransitState::catch_up`], so a stream
 //! of ingests costs one rebuild per interval rather than one per message, and none on a query.
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, TryLockError};
 
@@ -515,6 +515,12 @@ pub struct TransitState {
     /// Bumped by every ingest under the feeds' lock, so a pin can see a snapshot is behind
     /// without taking a mutex.
     feed_generation: AtomicU64,
+    /// When the oldest message that no snapshot built or being built has was received;
+    /// [`NOTHING_UNBUILT`] if none. Changed under the feeds' lock, read without it.
+    unbuilt_since: AtomicI64,
+    /// Called by a rebuild just after it copies the feeds, so a test can ingest mid-build.
+    #[cfg(test)]
+    pub(crate) after_feed_copy: Mutex<FeedCopyHook>,
     /// The served window, once [`Self::serve_windows`] has been called.
     served: Option<Served>,
 }
@@ -567,11 +573,29 @@ impl Served {
     }
 }
 
+/// A test's call into a rebuild just after it copies the feeds.
+#[cfg(test)]
+pub(crate) struct FeedCopyHook(pub(crate) Option<FeedCopyFn>);
+
+/// What a [`FeedCopyHook`] calls.
+#[cfg(test)]
+pub(crate) type FeedCopyFn = Box<dyn Fn(&TransitState) + Send + Sync>;
+
+#[cfg(test)]
+impl core::fmt::Debug for FeedCopyHook {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("FeedCopyHook")
+    }
+}
+
+/// [`TransitState::unbuilt_since`] when every message is in a snapshot built or being built:
+/// the largest time, so the oldest message is always the `fetch_min`.
+const NOTHING_UNBUILT: i64 = i64::MAX;
+
 #[derive(Debug, Default)]
 struct Feeds {
-    inputs: HashMap<(FeedId, FeedKind), FeedInput>,
-    /// When the oldest message no published snapshot has applied was received.
-    unbuilt_since: Option<i64>,
+    /// Shared, so a rebuild's copy under the lock is only reference counts.
+    inputs: HashMap<(FeedId, FeedKind), Arc<FeedInput>>,
 }
 
 #[derive(Debug, Default)]
@@ -682,6 +706,9 @@ impl TransitState {
             base_snaps,
             feeds: Mutex::new(Feeds::default()),
             feed_generation: AtomicU64::new(0),
+            unbuilt_since: AtomicI64::new(NOTHING_UNBUILT),
+            #[cfg(test)]
+            after_feed_copy: Mutex::new(FeedCopyHook(None)),
             served: None,
         })
     }
@@ -945,10 +972,11 @@ impl TransitState {
                 feeds.inputs.remove(&key);
             }
             Some(input) => {
-                feeds.inputs.insert(key, input);
+                feeds.inputs.insert(key, Arc::new(input));
             }
         }
-        feeds.unbuilt_since.get_or_insert(update.received_at);
+        self.unbuilt_since
+            .fetch_min(update.received_at, Ordering::AcqRel);
         // Inside the lock, so a rebuild reads feeds no older than the generation it records.
         self.feed_generation.fetch_add(1, Ordering::Release);
         Ok(outcome)
@@ -1164,11 +1192,14 @@ impl TransitState {
         needed: Vec<ServiceDate>,
     ) -> Result<Arc<TransitSnapshot>, StateError> {
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        // A cached snapshot is reused only if no message has arrived since it was built.
+        // A cached snapshot is reused if no message has arrived since it was built, or, with a
+        // feed lag, if it was built so recently that any it lacks are younger than the lag.
         let generation = self.feed_generation.load(Ordering::Acquire);
+        let max_lag = self.config.max_feed_lag;
         if let Some(position) = writer.on_demand.iter().position(|snapshot| {
             snapshot.window.dates == needed
-                && snapshot.feed_generation == generation
+                && (snapshot.feed_generation == generation
+                    || max_lag.is_some_and(|max| now.saturating_sub(snapshot.built_at) < max))
                 && !Self::stale_flipped(snapshot, now)
         }) {
             let found = writer.on_demand.remove(position);
@@ -1176,7 +1207,7 @@ impl TransitState {
             return Ok(found);
         }
         let window = self.window(&mut writer, needed)?;
-        let built = Arc::new(self.build_snapshot(window, None, now)?);
+        let built = Arc::new(self.build_snapshot(window, None, now, false)?);
         writer.on_demand.insert(0, Arc::clone(&built));
         writer.on_demand.truncate(ON_DEMAND_CACHE_SIZE);
         Ok(built)
@@ -1205,10 +1236,8 @@ impl TransitState {
         let Some(max) = self.config.max_feed_lag else {
             return false;
         };
-        let feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
-        feeds
-            .unbuilt_since
-            .is_none_or(|since| now.saturating_sub(since) < max)
+        let since = self.unbuilt_since.load(Ordering::Acquire);
+        since == NOTHING_UNBUILT || now.saturating_sub(since) < max
     }
 
     fn is_out_of_date(&self, snapshot: &TransitSnapshot, now: i64) -> bool {
@@ -1249,13 +1278,8 @@ impl TransitState {
             }
             (self.window(writer, center.clone())?, Some(center))
         };
-        let built = Arc::new(self.build_snapshot(window, center, now)?);
+        let built = Arc::new(self.build_snapshot(window, center, now, true)?);
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&built));
-        let mut feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
-        // Under the feeds' lock, so an ingest since the build keeps its mark.
-        if self.feed_generation.load(Ordering::Acquire) == built.feed_generation {
-            feeds.unbuilt_since = None;
-        }
         Ok(built)
     }
 
@@ -1276,21 +1300,59 @@ impl TransitState {
     }
 
     /// Builds a snapshot of the feeds as they are now. The caller holds the writer.
+    ///
+    /// For the snapshot to be published (`publishes`), the feeds' unbuilt mark moves to the
+    /// first message after the copy, and back if the build fails.
     fn build_snapshot(
         &self,
         window: Arc<WindowData>,
         center: Option<Vec<valinor_transit::ServiceDate>>,
         now: i64,
+        publishes: bool,
     ) -> Result<TransitSnapshot, StateError> {
-        let lookup = CompiledLookup::new(&self.data, &window);
-        let (inputs, feed_generation) = {
+        let (shared, feed_generation, taken) = {
             let feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
-            // Together, so the generation recorded is that of these very feeds.
+            // Together, so the generation and mark are those of these very feeds.
+            let taken = if publishes {
+                self.unbuilt_since.swap(NOTHING_UNBUILT, Ordering::AcqRel)
+            } else {
+                NOTHING_UNBUILT
+            };
             (
                 feeds_in_order(&feeds.inputs),
                 self.feed_generation.load(Ordering::Acquire),
+                taken,
             )
         };
+        #[cfg(test)]
+        if let Some(hook) = self
+            .after_feed_copy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .as_ref()
+        {
+            hook(self);
+        }
+        let built = self.build_from(&shared, window, center, now, feed_generation);
+        if built.is_err() {
+            // Not built after all: those messages are still waiting.
+            self.unbuilt_since.fetch_min(taken, Ordering::AcqRel);
+        }
+        built
+    }
+
+    fn build_from(
+        &self,
+        shared: &[Arc<FeedInput>],
+        window: Arc<WindowData>,
+        center: Option<Vec<valinor_transit::ServiceDate>>,
+        now: i64,
+        feed_generation: u64,
+    ) -> Result<TransitSnapshot, StateError> {
+        let lookup = CompiledLookup::new(&self.data, &window);
+        // The deep copy the overlay builder takes, outside the lock.
+        let inputs = shared.iter().map(|input| (**input).clone()).collect();
         let overlay = build_overlay(
             &lookup,
             Arc::clone(&window.base),
@@ -1391,15 +1453,15 @@ pub(crate) fn stop_points(set: &TimetableSet) -> Vec<(f64, f64)> {
 }
 
 /// The feeds in a stable order, so overlays and statuses are deterministic.
-fn feeds_in_order(feeds: &HashMap<(FeedId, FeedKind), FeedInput>) -> Vec<FeedInput> {
-    let mut inputs: Vec<(&FeedId, u8, &FeedInput)> = feeds
+fn feeds_in_order(feeds: &HashMap<(FeedId, FeedKind), Arc<FeedInput>>) -> Vec<Arc<FeedInput>> {
+    let mut inputs: Vec<(&FeedId, u8, &Arc<FeedInput>)> = feeds
         .iter()
         .map(|((feed, kind), input)| (feed, kind_rank(*kind), input))
         .collect();
     inputs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     inputs
         .into_iter()
-        .map(|(_, _, input)| input.clone())
+        .map(|(_, _, input)| Arc::clone(input))
         .collect()
 }
 

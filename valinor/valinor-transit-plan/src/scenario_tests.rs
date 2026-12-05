@@ -704,6 +704,55 @@ fn catch_up_applies_every_message_since_the_last_rebuild_at_once() {
 }
 
 #[test]
+fn a_message_ingested_during_a_rebuild_starts_the_lag_afresh() {
+    let state = lagging_state(30);
+    state.pin(FEED_TIME).expect("pin");
+    trip_feed(&state, FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 60)]);
+    // A message arrives while the rebuild that applies the first is running.
+    let fired = std::sync::atomic::AtomicBool::new(false);
+    state.after_feed_copy.lock().expect("lock").0 = Some(Box::new(move |state: &TransitState| {
+        if !fired.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            trip_feed(
+                state,
+                FEED_TIME + 10,
+                vec![delay_update("T1", JUNE_15, 10, 120)],
+            );
+        }
+    }));
+    let caught_up = state
+        .catch_up(FEED_TIME + 1)
+        .expect("catch up")
+        .expect("rebuilt");
+    // The lag runs from the mid-build message, not from the one the rebuild applied.
+    assert!(std::sync::Arc::ptr_eq(
+        &state.pin(FEED_TIME + 39).expect("pin"),
+        &caught_up
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &state.pin(FEED_TIME + 40).expect("pin"),
+        &caught_up
+    ));
+}
+
+#[test]
+fn with_a_feed_lag_an_on_demand_snapshot_is_reused_until_the_lag_passes() {
+    let state = lagging_state(30);
+    let next_monday = june_15(24 * 7 + 7, 55);
+    let first = state
+        .pin_for_departure(FEED_TIME, next_monday, next_monday + 3600)
+        .expect("on-demand");
+    trip_feed(&state, FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 60)]);
+    let within = state
+        .pin_for_departure(FEED_TIME + 29, next_monday, next_monday + 3600)
+        .expect("on-demand");
+    assert!(std::sync::Arc::ptr_eq(&within, &first));
+    let past = state
+        .pin_for_departure(FEED_TIME + 30, next_monday, next_monday + 3600)
+        .expect("on-demand");
+    assert!(!std::sync::Arc::ptr_eq(&past, &first));
+}
+
+#[test]
 fn with_a_feed_lag_a_pin_still_catches_up_with_a_rolled_over_date() {
     let state = lagging_state(30);
     let monday = state.pin(june_15(23, 59)).expect("pin");

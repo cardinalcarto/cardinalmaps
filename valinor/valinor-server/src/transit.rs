@@ -32,7 +32,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use serde::Serialize;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 use valinor_gtfs_rt::FeedKind;
 use valinor_transit_plan::{FeedUpdate, IngestOutcome, JsonResponse, StateError, StreetPlanner};
 
@@ -70,6 +70,8 @@ impl Transit {
         std::thread::Builder::new()
             .name("transit-refresh".to_owned())
             .spawn(move || {
+                // Logged when it starts or changes, not on every pass while it lasts.
+                let mut failing: Option<String> = None;
                 loop {
                     std::thread::sleep(interval);
                     let Some(state) = state.upgrade() else {
@@ -77,12 +79,27 @@ impl Transit {
                     };
                     let started = Instant::now();
                     match state.catch_up(unix_now()) {
-                        Ok(Some(_)) => debug!(
-                            "rebuilt the transit overlay in {:.1} s",
-                            started.elapsed().as_secs_f64()
-                        ),
-                        Ok(None) => {}
-                        Err(error) => warn!("couldn't rebuild the transit overlay: {error}"),
+                        Ok(rebuilt) => {
+                            if failing.take().is_some() {
+                                info!("the transit overlay rebuilds again");
+                            }
+                            if rebuilt.is_some() {
+                                debug!(
+                                    "rebuilt the transit overlay in {:.1} s",
+                                    started.elapsed().as_secs_f64()
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            let error = error.to_string();
+                            if failing.as_ref() != Some(&error) {
+                                warn!(
+                                    "couldn't rebuild the transit overlay, so ingested \
+                                     messages aren't applied: {error}"
+                                );
+                                failing = Some(error);
+                            }
+                        }
                     }
                 }
             })?;
