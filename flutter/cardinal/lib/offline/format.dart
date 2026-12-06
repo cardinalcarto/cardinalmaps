@@ -28,6 +28,30 @@ String formatBytes(int bytes) {
   return '$number ${units[unit]}';
 }
 
+/// How much more than its download an area may take on the device, at most: offline
+/// search's index is built on the phone from the area's map tiles.
+const indexOverhead = 1.7;
+
+/// An area's size on the device, from its download of [bytes] to [indexOverhead] times
+/// that, for people: "136–231 MB", or "800 MB–1.4 GB" across units, with the no-break
+/// space [formatBytes] writes. Nothing (0 bytes) is "0 KB".
+String formatAreaBytes(int bytes) {
+  final low = formatBytes(bytes);
+  final high = formatBytes((bytes * indexOverhead).round());
+  if (low == high) return low;
+  final (lowNumber, lowUnit) = _split(low);
+  final (highNumber, highUnit) = _split(high);
+  return lowUnit == highUnit
+      ? '$lowNumber–$highNumber $highUnit'
+      : '$low–$high';
+}
+
+/// [formatted]'s number and unit.
+(String, String) _split(String formatted) {
+  final space = formatted.indexOf(' ');
+  return (formatted.substring(0, space), formatted.substring(space + 1));
+}
+
 /// The name an area gets unless it's given another: when it was drawn, as "Nov 12,
 /// 9:41 PM" in the device's language and clock.
 String defaultAreaName(BuildContext context, DateTime when) {

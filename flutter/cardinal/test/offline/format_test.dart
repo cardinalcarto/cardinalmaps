@@ -18,6 +18,16 @@ void main() {
     expect(formatBytes(136 * 1000 * 1000), '136 MB');
   });
 
+  test('an area is sized from its download to 1.7 times it', () {
+    String size(int bytes) => formatAreaBytes(bytes).replaceAll(' ', ' ');
+    expect(size(136 * 1000 * 1000), '136–231 MB');
+    // Across units, each says its own.
+    expect(size(800 * 1000 * 1000), '800 MB–1.4 GB');
+    expect(size(0), '0 KB');
+    // Never split across lines.
+    expect(formatAreaBytes(136 * 1000 * 1000), '136–231 MB');
+  });
+
   testWidgets('an area is named for when it was drawn, and dated', (
     tester,
   ) async {

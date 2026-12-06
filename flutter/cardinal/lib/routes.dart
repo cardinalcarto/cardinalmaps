@@ -20,7 +20,6 @@ import 'map/map_drawing.dart';
 import 'map/overlays.dart';
 import 'navigation/navigation_page.dart';
 import 'offline/download_page.dart';
-import 'offline/geocoder_models.dart';
 import 'offline/offline_page.dart';
 import 'place/all_tags_page.dart';
 import 'place/facts_page.dart';
@@ -35,6 +34,7 @@ import 'transit/nearby_transit.dart' show NearbyRoute;
 import 'transit/route_detail_page.dart';
 import 'ui/adaptive.dart';
 import 'ui/glass.dart';
+import 'ui/startup_offers.dart';
 
 /// Tells the sheet's pages when a page covers them and when it closes again, so the
 /// page under it can be as it was: see `SearchSheet`.
@@ -155,8 +155,9 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
     ShellRoute(
       restorationScopeId: 'sheet',
       observers: [sheetPages],
-      // Offline search's models are offered over the map once it's up.
-      builder: (context, state, child) => GeocoderModelsPrompt(
+      // The welcome and your location are offered over the map once it's up, one
+      // after the other.
+      builder: (context, state, child) => StartupOffersHost(
         child: WelcomePrompt(
           // Go mode's bubble, over the sheet and its pages.
           child: GoBubbleLayer(

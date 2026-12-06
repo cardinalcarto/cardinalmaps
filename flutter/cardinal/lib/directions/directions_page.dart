@@ -1626,10 +1626,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   String _messageFor(Directions directions) => switch (directions) {
     Directions(problem: RouteProblem.outsideArea) =>
       "This trip is outside the offline area. Download an offline area covering "
-          "your trip while online directions are being set up.",
+          "your trip, or turn off offline mode.",
     Directions(problem: RouteProblem.noOfflineArea) =>
-      'Download an offline area to get directions. Online directions are still '
-          'being set up.',
+      'Download an offline area to get directions offline, or turn off offline '
+          'mode.',
     Directions(problem: RouteProblem.noRoute) => 'No route found',
     Directions(problem: RouteProblem.failed) =>
       "Couldn't get directions. Try again.",

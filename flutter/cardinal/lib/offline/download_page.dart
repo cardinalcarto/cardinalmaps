@@ -245,12 +245,14 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
   /// What the plan downloads with the feeds chosen.
   int get _total => _plan!.totals(_picked).downloadBytes;
 
-  /// Whether [bytes] fit in the free space, with [spareBytes] to spare; true if the
-  /// free space isn't known.
+  /// Whether [bytes] fit in the free space at the most they may take on the device
+  /// ([indexOverhead] times them), with [spareBytes] to spare; true if the free space
+  /// isn't known.
   bool _fits(int bytes) {
     final free = _free;
     if (free == null) return true;
-    return free >= bytes + math.max(bytes ~/ 10, spareBytes);
+    final most = (bytes * indexOverhead).round();
+    return free >= most + math.max(most ~/ 10, spareBytes);
   }
 
   void _toggle(String feed) => setState(() {

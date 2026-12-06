@@ -224,7 +224,7 @@ class SizeStep extends StatelessWidget {
       color: colors.onSurface,
       fontWeight: FontWeight.w600,
     );
-    final size = formatBytes(bytes);
+    final size = formatAreaBytes(bytes);
     final free = this.free;
     return Padding(
       padding: _padding,
@@ -244,7 +244,7 @@ class SizeStep extends StatelessWidget {
               TextSpan(
                 children: [
                   const TextSpan(
-                    text: 'Maps and directions for this area need about ',
+                    text: 'Maps and directions for this area need ',
                   ),
                   TextSpan(text: size, style: strong),
                   const TextSpan(text: '.'),
@@ -655,7 +655,7 @@ class _Total extends StatelessWidget {
         duration: _duration,
         curve: Curves.easeOutCubic,
         builder: (context, value, _) {
-          final size = formatBytes(value.round());
+          final size = formatAreaBytes(value.round());
           if (fits) {
             return Text.rich(
               TextSpan(
