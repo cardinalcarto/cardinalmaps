@@ -1,5 +1,5 @@
-/// Where nearby departures come from: the [NearbyTransitSource] seam, and the device's
-/// own over the offline area's timetables.
+/// Where nearby departures come from: the [NearbyTransitSource] seam, the device's own
+/// over the offline area's timetables, and the hosted router's.
 library;
 
 import 'dart:async';
@@ -9,9 +9,11 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart';
 
+import '../directions/online_routing.dart';
 import '../directions/route_source.dart';
 import '../directions/transit_plan.dart';
 import '../offline/offline_area.dart';
+import '../offline/offline_mode.dart';
 import '../offline/realtime.dart';
 import '../store/store.dart';
 import 'nearby_transit.dart';
@@ -130,7 +132,7 @@ Map<String, Object?> routeRequest(
 }
 
 /// Where nearby departures come from, behind what the app needs of it: the device's
-/// timetables today, and perhaps a server later. Tests fake it.
+/// timetables or the hosted router. Tests fake it.
 abstract class NearbyTransitSource {
   /// Gets ready to answer, if that takes a while, so the first answer doesn't wait as
   /// long. It returns at once, doing the work in the background, and fetches nothing
@@ -285,4 +287,102 @@ class OfflineNearbySource implements NearbyTransitSource {
     );
     return transitAnswer(response);
   }
+}
+
+/// [NearbyTransitSource] over the hosted router's transit API at [router] (`/nearby`,
+/// `/route`). The server applies real-time data itself, so every answer has the latest
+/// it has, and there's never more to wait for.
+class OnlineNearbySource implements NearbyTransitSource {
+  OnlineNearbySource(this.router);
+
+  final OnlineRouter router;
+
+  @override
+  void prepare() {}
+
+  @override
+  Future<bool> realtimeArrived() async => false;
+
+  @override
+  Future<NearbyTransit> nearby({
+    required LngLat location,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) async {
+    final response = await router.postJson(
+      '/nearby',
+      nearbyRequest(location, access),
+      abort: abort,
+      what: 'transit nearby ${access.mode}',
+    );
+    return NearbyTransit.decode(transitBody(response.status, response.body));
+  }
+
+  @override
+  Future<RouteDetail> route({
+    required RouteDetailQuery query,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) async {
+    final response = await router.postJson(
+      '/route',
+      routeRequest(query, access),
+      abort: abort,
+      what: 'transit route ${access.mode}',
+    );
+    return RouteDetail.decode(transitBody(response.status, response.body));
+  }
+}
+
+/// [online]'s nearby departures while offline mode is off, [offline]'s while it's on,
+/// asked as each question starts (as `ModeRouteSource` chooses).
+class ModeNearbySource implements NearbyTransitSource {
+  ModeNearbySource({
+    required this.offline,
+    required this.online,
+    required this.offlineMode,
+  });
+
+  final NearbyTransitSource offline;
+  final NearbyTransitSource? online;
+  final OfflineMode offlineMode;
+
+  /// The source the last answer came from, which says whether more real-time data has
+  /// arrived since.
+  NearbyTransitSource? _last;
+
+  Future<NearbyTransitSource> _source() async {
+    final online = this.online;
+    final source = online == null || await offlineMode.current()
+        ? offline
+        : online;
+    return _last = source;
+  }
+
+  /// Opens the device's timetables only when they're what will be asked.
+  @override
+  void prepare() => unawaited(_source().then((source) => source.prepare()));
+
+  @override
+  Future<bool> realtimeArrived() =>
+      _last?.realtimeArrived() ?? Future.value(false);
+
+  @override
+  Future<NearbyTransit> nearby({
+    required LngLat location,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) async => (await _source()).nearby(
+    location: location,
+    access: access,
+    abort: abort,
+  );
+
+  @override
+  Future<RouteDetail> route({
+    required RouteDetailQuery query,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) async =>
+      (await _source()).route(query: query, access: access, abort: abort);
 }

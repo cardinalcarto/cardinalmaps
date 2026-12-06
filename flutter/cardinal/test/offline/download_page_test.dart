@@ -193,7 +193,7 @@ void main() {
     expect(find.text('Download this area?'), findsOneWidget);
     expect(
       find.text(
-        'Maps and directions for this area need about 136 MB. You have '
+        'Maps and directions for this area need 136–231 MB. You have '
         '64 GB free.',
         findRichText: true,
       ),
@@ -333,13 +333,14 @@ void main() {
   testWidgets('without the space for it, page 1 says so and Download waits', (
     tester,
   ) async {
-    // 136 MB needs 100 MB to spare.
-    await startDrawing(tester, free: 200 * 1000 * 1000);
+    // 136 MB with 100 MB to spare would fit; at most 231 MB with 100 MB to spare
+    // doesn't.
+    await startDrawing(tester, free: 300 * 1000 * 1000);
     await _lasso(tester);
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Not enough space: this area needs 136 MB, and 200 MB is '
+        'Not enough space: this area needs 136–231 MB, and 300 MB is '
         'free.',
         findRichText: true,
       ),
@@ -349,7 +350,8 @@ void main() {
   });
 
   testWidgets('with room to spare, page 1 lets it download', (tester) async {
-    await startDrawing(tester, free: 237 * 1000 * 1000);
+    // At most 231.2 MB, with 100 MB to spare.
+    await startDrawing(tester, free: 332 * 1000 * 1000);
     await _lasso(tester);
     await tester.pumpAndSettle();
     expect(
@@ -497,7 +499,7 @@ void main() {
     for (final title in _rowTitles(tester)) {
       expect(_checked(tester, title), isFalse);
     }
-    expect(_totalLine(tester), 'Total ${_mbText('136')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('136–231')} · 64\u00a0GB free');
     expect(_enabled(tester, 'Download'), isTrue);
     expect(find.text('Redraw'), findsNothing);
   });
@@ -517,27 +519,28 @@ void main() {
     expect(between, isNot(contains(_mbText('163'))));
     await tester.pumpAndSettle();
     // 136 MB, Metro's 15.1 MB, the shared 2 MB and its 10 MB transfer tile.
-    expect(_totalLine(tester), 'Total ${_mbText('163')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('163–277')} · 64\u00a0GB free');
 
     // Sound Transit shares that tile: only its own 3.8 MB and its other 5 MB.
     await tester.tap(find.text('Sound Transit'));
     await tester.pumpAndSettle();
-    expect(_totalLine(tester), 'Total ${_mbText('172')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('172–292')} · 64\u00a0GB free');
 
     await tester.tap(find.text('Metro-Transit'));
     await tester.pumpAndSettle();
     expect(_checked(tester, 'Metro-Transit'), isFalse);
     // 136 MB, 3.8 MB, 2 MB, and both its tiles.
-    expect(_totalLine(tester), 'Total ${_mbText('157')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('157–267')} · 64\u00a0GB free');
   });
 
   testWidgets('without the space for the feeds chosen, page 2 says so as page '
       '1 does, and Download waits', (tester) async {
-    // 136 MB fits in 250 MB with 100 MB to spare; 163 MB doesn't.
-    await openTransit(tester, free: 250 * _mb);
+    // 136 MB, at most 231 MB, fits in 350 MB with 100 MB to spare; 163 MB, at most
+    // 277 MB, doesn't.
+    await openTransit(tester, free: 350 * _mb);
     expect(
       _totalLine(tester),
-      'Total ${_mbText('136')} · ${_mbText('250')} free',
+      'Total ${_mbText('136–231')} · ${_mbText('350')} free',
     );
     await tester.tap(find.text('Metro-Transit'));
     await tester.pump();
@@ -545,7 +548,7 @@ void main() {
     // The warning fades in at the new total, rather than running to it.
     expect(
       find.textContaining(
-        'Not enough space: this area needs ${_mbText('163')}',
+        'Not enough space: this area needs ${_mbText('163–277')}',
         findRichText: true,
       ),
       findsOneWidget,
@@ -553,8 +556,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       _totalLine(tester),
-      'Not enough space: this area needs ${_mbText('163')}, and '
-      '${_mbText('250')} is free.',
+      'Not enough space: this area needs ${_mbText('163–277')}, and '
+      '${_mbText('350')} is free.',
     );
     expect(_enabled(tester, 'Download'), isFalse);
     expect(_enabled(tester, 'Back'), isTrue);
@@ -601,7 +604,7 @@ void main() {
 
   testWidgets('Back keeps page 1 as it was, and the feeds chosen for when it '
       'comes back', (tester) async {
-    await startDrawing(tester, free: 250 * _mb);
+    await startDrawing(tester, free: 350 * _mb);
     downloads.onPlan = (p) async => _seattlePlan(p);
     await _lasso(tester);
     await tester.pumpAndSettle();
@@ -620,7 +623,7 @@ void main() {
     );
     // Page 1 is about maps and directions alone, whatever page 2 had chosen.
     expect(
-      find.textContaining('need about ${_mbText('136')}', findRichText: true),
+      find.textContaining('need ${_mbText('136–231')}', findRichText: true),
       findsOneWidget,
     );
     expect(_enabled(tester, 'Next'), isTrue);
@@ -630,7 +633,7 @@ void main() {
     expect(_checked(tester, 'Kitsap Transit'), isTrue);
     expect(
       _totalLine(tester),
-      'Total ${_mbText('139')} · ${_mbText('250')} free',
+      'Total ${_mbText('139–237')} · ${_mbText('350')} free',
     );
   });
 
@@ -671,7 +674,7 @@ void main() {
     await tester.tap(find.text('Sound Transit'));
     await tester.pumpAndSettle();
     expect(find.byIcon(CupertinoIcons.checkmark_circle_fill), findsOneWidget);
-    expect(_totalLine(tester), 'Total ${_mbText('157')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('157–267')} · 64\u00a0GB free');
   });
 
   group('the agencies line', () {

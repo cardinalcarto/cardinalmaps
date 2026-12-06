@@ -23,7 +23,6 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
 import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
-import 'package:cardinal/offline/geocoder_models.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/place/wikimedia.dart';
@@ -37,6 +36,7 @@ import 'package:cardinal/transit/nearby_page.dart';
 import 'package:cardinal/transit/nearby_source.dart';
 import 'package:cardinal/transit/vehicle_markers.dart';
 import 'package:cardinal/ui/glass.dart';
+import 'package:cardinal/ui/startup_offers.dart';
 import 'package:cardinal/ui/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -129,7 +129,6 @@ Future<GoRouter> pumpFakeApp(
   NavigationController? navigation,
   Geocoder? online,
   Geocoder? offline,
-  bool offerModels = false,
   bool offerWelcome = false,
   bool locationButton = false,
   bool settingsButton = false,
@@ -190,7 +189,8 @@ Future<GoRouter> pumpFakeApp(
           final welcome = offerWelcome
               ? WelcomePrompt(child: scaffold)
               : scaffold;
-          return offerModels ? GeocoderModelsPrompt(child: welcome) : welcome;
+          // The app's startup offers, each waiting for the ones before it.
+          return StartupOffersHost(child: welcome);
         },
         routes: sheetRoutes(),
       ),

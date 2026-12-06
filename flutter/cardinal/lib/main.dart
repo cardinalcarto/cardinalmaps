@@ -15,6 +15,7 @@ import 'car/car_link.dart';
 import 'car/car_screen.dart';
 import 'config.dart';
 import 'directions/map_requests.dart';
+import 'directions/online_routing.dart';
 import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
@@ -90,15 +91,29 @@ void main() {
   unawaited(entitlements.start());
   // Migrated from search's old Offline/Online choice first, then followed.
   final offlineMode = OfflineMode(store.settings);
-  final routes = OfflineRouteSource(
-    offline.area,
-    settings: store.settings,
-    used: (shape) => unawaited(
-      offline.downloads.then(
-        (d) => d?.touchRoute([for (final p in shape) GeoPoint(p.lat, p.lng)]),
+  // Online while offline mode is off, from the hosted router; on the device while it's
+  // on.
+  final routes = ModeRouteSource(
+    offline: OfflineRouteSource(
+      offline.area,
+      settings: store.settings,
+      used: (shape) => unawaited(
+        offline.downloads.then(
+          (d) => d?.touchRoute([for (final p in shape) GeoPoint(p.lat, p.lng)]),
+        ),
       ),
     ),
+    online: routingUrl.isEmpty
+        ? null
+        : OnlineRouteSource(
+            OnlineRouter(Uri.parse(routingUrl)),
+            settings: store.settings,
+          ),
+    offlineMode: offlineMode,
   );
+  final transitRouter = transitUrl.isEmpty
+      ? null
+      : OnlineRouter(Uri.parse(transitUrl));
   // Driving measured for traffic priors, with no switch: only offline mode stops it.
   Future<String> supportFolder(String name) async =>
       '${(await getApplicationSupportDirectory()).path}/$name';
@@ -171,7 +186,11 @@ void main() {
   }
   // Directions, go mode and nearby transit share each area's real-time messages.
   final realtime = AreaRealtimeFeeds(offline: offlineMode.current);
-  final transit = OfflineTransitSource(offline.area, realtime);
+  final transit = ModeTransitSource(
+    offline: OfflineTransitSource(offline.area, realtime),
+    online: transitRouter == null ? null : OnlineTransitSource(transitRouter),
+    offlineMode: offlineMode,
+  );
   // Go mode follows a transit trip on the same fixes as turn-by-turn, planning on the
   // device as directions do.
   final go = GoController(
@@ -206,7 +225,11 @@ void main() {
       settings: store.settings,
     )..start();
   }
-  final nearby = OfflineNearbySource(offline.area, realtime);
+  final nearby = ModeNearbySource(
+    offline: OfflineNearbySource(offline.area, realtime),
+    online: transitRouter == null ? null : OnlineNearbySource(transitRouter),
+    offlineMode: offlineMode,
+  );
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
     models: () async =>

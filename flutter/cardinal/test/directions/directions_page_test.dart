@@ -213,10 +213,7 @@ void main() {
           find.textContaining('Download an offline area to get directions'),
           findsOneWidget,
         );
-        expect(
-          find.textContaining('Online directions are still being set up'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('or turn off offline mode'), findsOneWidget);
         expect(find.text('Offline maps'), findsOneWidget);
         expect(find.text('Start'), findsNothing);
         expect(find.text('Trip details'), findsNothing);

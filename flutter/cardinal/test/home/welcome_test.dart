@@ -62,27 +62,25 @@ void main() {
     expect(find.text(_title), findsNothing);
   });
 
-  testWidgets('precedes location and offline search offers', (tester) async {
+  testWidgets('precedes the location offer', (tester) async {
     await pumpFakeApp(
       tester,
       offerWelcome: true,
-      offerModels: true,
       locationButton: true,
       locationSource: FakeLocation(permission: LocationPermission.denied),
       downloads: Future.value(FakeOfflineDownloads()),
     );
     expect(find.text(_title), findsOneWidget);
     expect(find.text('Enable location?'), findsNothing);
-    expect(find.text('Search offline'), findsNothing);
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
     expect(find.text('Enable location?'), findsNothing);
     await tester.tap(find.text('I agree'));
     await tester.pumpAndSettle();
     expect(find.text('Enable location?'), findsOneWidget);
-    expect(find.text('Search offline'), findsNothing);
     await tester.tap(find.text('No'));
     await tester.pumpAndSettle();
-    expect(find.text('Search offline'), findsOneWidget);
+    // Offline search's models aren't offered at startup.
+    expect(find.text('Search offline'), findsNothing);
   });
 }

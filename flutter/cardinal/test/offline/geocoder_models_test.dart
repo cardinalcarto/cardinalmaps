@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:cardinal/map/location.dart';
 import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/geocoder_models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,98 +10,64 @@ import '../fakes/fake_location.dart';
 const _title = 'Search offline';
 
 void main() {
-  group('the startup sheet', () {
-    testWidgets('says what offline search needs, with sizes, and Not now puts '
-        'it off for good', (tester) async {
+  group('the first Download an area', () {
+    testWidgets('nothing is offered or planned at startup', (tester) async {
+      final downloads = FakeOfflineDownloads();
+      await pumpFakeApp(
+        tester,
+        downloads: Future.value(downloads),
+        locationButton: true,
+        locationSource: FakeLocation(permission: LocationPermission.denied),
+      );
+      await tester.tap(find.text('No'));
+      await tester.pumpAndSettle();
+      expect(find.text(_title), findsNothing);
+      expect(downloads.plannedModels, isEmpty);
+    });
+
+    testWidgets('starts the models in the background, without asking, once', (
+      tester,
+    ) async {
       final store = fakeStore();
       final downloads = FakeOfflineDownloads();
       await pumpFakeApp(
         tester,
         store: store,
+        location: '/offline',
         downloads: Future.value(downloads),
-        offerModels: true,
       );
-      expect(find.text(_title), findsOneWidget);
-      expect(find.textContaining('one-time download'), findsOneWidget);
-      expect(find.text('Addresses and places'), findsOneWidget);
-      expect(find.text('106 MB'), findsOneWidget);
-      expect(find.text('Categories, like “coffee”'), findsOneWidget);
-      expect(find.text('55.2 MB'), findsOneWidget);
-      expect(find.text('Download · 161 MB'), findsOneWidget);
+      await tester.tap(find.text('Download an area'));
+      await tester.pumpAndSettle();
+      expect(find.text(_title), findsNothing);
       // The device's language, as the release names the file.
       expect(downloads.plannedModels, ['eng']);
-
-      await tester.tap(find.text('Not now'));
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsNothing);
-      expect(downloads.startedModels, isEmpty);
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-    });
-
-    testWidgets('Download starts the download and closes', (tester) async {
-      final store = fakeStore();
-      final downloads = FakeOfflineDownloads();
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      await tester.tap(find.text('Download · 161 MB'));
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsNothing);
       expect(downloads.startedModels, hasLength(1));
       expect(await store.settings.get(geocoderModelsOffered), isTrue);
+
+      // Drawing goes on as without them.
+      expect(find.text('Draw around the area you want'), findsOneWidget);
     });
 
-    testWidgets('dismissing it lets the map be used, and puts it off', (
-      tester,
-    ) async {
-      final store = fakeStore();
-      final downloads = FakeOfflineDownloads();
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      // Tapping above it, on the map.
-      await tester.tapAt(const Offset(200, 40));
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsNothing);
-      expect(downloads.startedModels, isEmpty);
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-    });
-
-    testWidgets('without categories for the language, offers the tagger', (
-      tester,
-    ) async {
-      final downloads = FakeOfflineDownloads()
-        ..onPlanModels = (_) async => fakeModelsPlan(categories: false);
-      await pumpFakeApp(
-        tester,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      expect(find.text('Categories, like “coffee”'), findsNothing);
-      expect(find.text('Download · 106 MB'), findsOneWidget);
-    });
-
-    testWidgets('is shown once', (tester) async {
+    testWidgets('a later one asks for nothing', (tester) async {
       final store = fakeStore();
       await store.settings.set(geocoderModelsOffered, true);
       final downloads = FakeOfflineDownloads();
       await pumpFakeApp(
         tester,
         store: store,
+        location: '/offline',
         downloads: Future.value(downloads),
-        offerModels: true,
       );
-      expect(find.text(_title), findsNothing);
+      await tester.tap(find.text('Download an area'));
+      await tester.pumpAndSettle();
       expect(downloads.plannedModels, isEmpty);
+      expect(downloads.startedModels, isEmpty);
     });
 
-    testWidgets("isn't shown once they're downloading", (tester) async {
+    testWidgets("starts nothing when they're on their way already", (
+      tester,
+    ) async {
+      final store = fakeStore();
       final downloads = FakeOfflineDownloads()
         ..emit([
           fakeRegion(
@@ -115,72 +78,32 @@ void main() {
         ]);
       await pumpFakeApp(
         tester,
+        store: store,
+        location: '/offline',
         downloads: Future.value(downloads),
-        offerModels: true,
       );
-      expect(find.text(_title), findsNothing);
+      await tester.tap(find.text('Download an area'));
+      await tester.pumpAndSettle();
+      expect(downloads.startedModels, isEmpty);
+      expect(await store.settings.get(geocoderModelsOffered), isTrue);
     });
 
-    testWidgets("isn't shown, and comes back next time, if the release can't "
-        'be read', (tester) async {
+    testWidgets("tries again next time if the release can't be read", (
+      tester,
+    ) async {
       final store = fakeStore();
       final downloads = FakeOfflineDownloads()
         ..onPlanModels = (_) async => throw Exception('offline');
       await pumpFakeApp(
         tester,
         store: store,
+        location: '/offline',
         downloads: Future.value(downloads),
-        offerModels: true,
       );
-      expect(find.text(_title), findsNothing);
+      await tester.tap(find.text('Download an area'));
+      await tester.pumpAndSettle();
+      expect(downloads.startedModels, isEmpty);
       expect(await store.settings.get(geocoderModelsOffered), isFalse);
-    });
-
-    testWidgets('waits for your location to be offered and the permission '
-        'answered', (tester) async {
-      final permission = Completer<LocationPermission>();
-      final location = _AskingLocation(permission.future);
-      await pumpFakeApp(
-        tester,
-        downloads: Future.value(FakeOfflineDownloads()),
-        offerModels: true,
-        locationButton: true,
-        locationSource: location,
-      );
-      expect(find.text('Enable location?'), findsOneWidget);
-      expect(find.text(_title), findsNothing);
-
-      // The system asks next.
-      await tester.tap(find.text('Yes'));
-      await tester.pumpAndSettle();
-      expect(location.asked, 1);
-      expect(find.text(_title), findsNothing);
-
-      permission.complete(LocationPermission.whileInUse);
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsOneWidget);
-    });
-
-    testWidgets('comes at once when your location was offered before', (
-      tester,
-    ) async {
-      final store = fakeStore();
-      await store.settings.set(locationOffered, true);
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(FakeOfflineDownloads()),
-        offerModels: true,
-        locationButton: true,
-        locationSource: FakeLocation(permission: LocationPermission.denied),
-      );
-      expect(find.text('Enable location?'), findsNothing);
-      expect(find.text(_title), findsOneWidget);
-    });
-
-    testWidgets("isn't shown in a build without downloads", (tester) async {
-      await pumpFakeApp(tester, offerModels: true);
-      expect(find.text(_title), findsNothing);
     });
   });
 
@@ -263,18 +186,4 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
-}
-
-/// Location not yet allowed, whose permission request the system answers with
-/// [answer].
-class _AskingLocation extends FakeLocation {
-  _AskingLocation(this.answer) : super(permission: LocationPermission.denied);
-
-  final Future<LocationPermission> answer;
-
-  @override
-  Future<LocationPermission> requestPermission() async {
-    asked++;
-    return permission = await answer;
-  }
 }

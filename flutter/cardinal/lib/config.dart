@@ -7,8 +7,28 @@ library;
 /// TileJSON URL, used as is (a development tile server).
 const tilesUrl = String.fromEnvironment('CARDINAL_TILES_URL');
 
-/// Where the geocoder's API is: requests go to `<url>/v1/...`.
-const geocoderUrl = String.fromEnvironment('CARDINAL_GEOCODER_URL');
+/// Where the geocoder's API is: requests go to `<url>/v1/...`. Cardinal's own by
+/// default.
+const geocoderUrl = String.fromEnvironment(
+  'CARDINAL_GEOCODER_URL',
+  defaultValue: 'https://api.cardinalmaps.co/geocoder',
+);
+
+/// Where the hosted street router is (`valinor-server`): Valhalla's API, routes asked at
+/// `<url>/route`, used while offline mode is off. Cardinal's own by default; empty means
+/// every route is the device's, over the offline areas.
+const routingUrl = String.fromEnvironment(
+  'CARDINAL_ROUTING_URL',
+  defaultValue: 'https://api.cardinalmaps.co/routing',
+);
+
+/// Where the hosted router's transit API is: plans asked at `<url>/plan`, nearby
+/// departures at `<url>/nearby`, and so on, used while offline mode is off. Cardinal's
+/// own by default; empty means transit is always the device's.
+const transitUrl = String.fromEnvironment(
+  'CARDINAL_TRANSIT_URL',
+  defaultValue: 'https://api.cardinalmaps.co/routing/transit',
+);
 
 /// Where the Who's On First service is (`wof_service/`): requests go to `<url>/v1/places`.
 /// Offline search fetches the areas of each downloaded region from it, once, when the

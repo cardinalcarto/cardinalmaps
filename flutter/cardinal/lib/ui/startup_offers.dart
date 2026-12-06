@@ -48,3 +48,22 @@ class StartupOffersScope extends InheritedWidget {
   bool updateShouldNotify(StartupOffersScope oldWidget) =>
       offers != oldWidget.offers;
 }
+
+/// Holds the startup offers of its subtree ([StartupOffersScope]) for as long as it's
+/// there, so each waits for the ones before it.
+class StartupOffersHost extends StatefulWidget {
+  const StartupOffersHost({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<StartupOffersHost> createState() => _StartupOffersHostState();
+}
+
+class _StartupOffersHostState extends State<StartupOffersHost> {
+  final _offers = StartupOffers();
+
+  @override
+  Widget build(BuildContext context) =>
+      StartupOffersScope(offers: _offers, child: widget.child);
+}
