@@ -433,6 +433,11 @@ class _DirectionsPageState extends State<DirectionsPage>
   NavigationScreen? _navigation;
   bool get _navigating => _navigation?.shown ?? false;
 
+  /// Offline mode, followed so a problem is asked again once it changes.
+  OfflineMode? _offlineMode;
+
+  void _offlineModeChanged() => _directions?.askAgainForProblems();
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -468,10 +473,11 @@ class _DirectionsPageState extends State<DirectionsPage>
     final store = StoreScope.of(context);
     _settings = store.settings;
     final geocoders = GeocoderScope.of(context);
+    final offlineMode = _offlineMode = OfflineModeScope.maybeRead(context);
     _search = PlaceSearch(
       offline: geocoders.offline,
       online: geocoders.online,
-      offlineMode: OfflineModeScope.maybeRead(context),
+      offlineMode: offlineMode,
       lang: PlatformDispatcher.instance.locale.toLanguageTag(),
     );
     final directions = _directions = Directions(
@@ -479,6 +485,9 @@ class _DirectionsPageState extends State<DirectionsPage>
       transit: scope.transit,
       location: scope.location,
     )..addListener(_changed);
+    // Questions go to the server or the device as offline mode says: a problem from
+    // one may not be the other's, as the messages saying to turn it off promise.
+    offlineMode?.addListener(_offlineModeChanged);
     // The map draws one that's arrived along its own line.
     _legs = DepartureLegs(scope.transit)..addListener(_drawRoutes);
     // The place's card under this page has it, or is fetching it.
@@ -619,6 +628,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     _map.cameraMoved.removeListener(_viewChanged);
     _sheet?.removeListener(_viewChanged);
     _navigation?.removeListener(_navigationChanged);
+    _offlineMode?.removeListener(_offlineModeChanged);
     _map
       ..setGeoJson(routeSource, empty)
       ..setGeoJson(routeCalloutSource, empty)
@@ -1626,10 +1636,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   String _messageFor(Directions directions) => switch (directions) {
     Directions(problem: RouteProblem.outsideArea) =>
       "This trip is outside the offline area. Download an offline area covering "
-          "your trip while online directions are being set up.",
+          "your trip, or turn off offline mode.",
     Directions(problem: RouteProblem.noOfflineArea) =>
-      'Download an offline area to get directions. Online directions are still '
-          'being set up.',
+      'Download an offline area to get directions offline, or turn off offline '
+          'mode.',
     Directions(problem: RouteProblem.noRoute) => 'No route found',
     Directions(problem: RouteProblem.failed) =>
       "Couldn't get directions. Try again.",

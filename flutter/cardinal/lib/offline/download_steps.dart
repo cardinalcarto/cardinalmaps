@@ -182,7 +182,8 @@ class MeasureFailed extends StatelessWidget {
 class SizeStep extends StatelessWidget {
   const SizeStep({
     super.key,
-    required this.bytes,
+    required this.size,
+    this.search = false,
     required this.free,
     required this.fits,
     required this.hasTransit,
@@ -193,8 +194,12 @@ class SizeStep extends StatelessWidget {
     required this.onDownload,
   });
 
-  /// The map and routing bytes to download.
-  final int bytes;
+  /// What the map and routing tiles take on the device, with the search models if
+  /// they come too.
+  final DeviceBytes size;
+
+  /// Whether offline search's models come with the area, as with the first.
+  final bool search;
 
   /// The bytes free, if known.
   final int? free;
@@ -224,7 +229,7 @@ class SizeStep extends StatelessWidget {
       color: colors.onSurface,
       fontWeight: FontWeight.w600,
     );
-    final size = formatBytes(bytes);
+    final size = formatAreaBytes(this.size);
     final free = this.free;
     return Padding(
       padding: _padding,
@@ -234,7 +239,7 @@ class SizeStep extends StatelessWidget {
           Text('Download this area?', style: theme.textTheme.headlineSmall),
           const SizedBox(height: 8),
           // Inside areas already downloaded: nothing new to fetch.
-          if (fits && bytes == 0)
+          if (fits && this.size.least == 0)
             Text(
               'Maps and directions for this area are already downloaded.',
               style: body,
@@ -243,8 +248,11 @@ class SizeStep extends StatelessWidget {
             Text.rich(
               TextSpan(
                 children: [
-                  const TextSpan(
-                    text: 'Maps and directions for this area need about ',
+                  TextSpan(
+                    text: search
+                        ? 'Maps, directions and offline search for this area '
+                              'need '
+                        : 'Maps and directions for this area need ',
                   ),
                   TextSpan(text: size, style: strong),
                   const TextSpan(text: '.'),
@@ -309,8 +317,8 @@ class TransitStep extends StatelessWidget {
   /// The IDs of those chosen.
   final Set<String> picked;
 
-  /// The bytes to download with [picked].
-  final int total;
+  /// What the area takes on the device with [picked].
+  final DeviceBytes total;
 
   /// The bytes free, if known.
   final int? free;
@@ -623,7 +631,7 @@ class AgencyLine extends StatelessWidget {
 class _Total extends StatelessWidget {
   const _Total({required this.total, required this.free, required this.fits});
 
-  final int total;
+  final DeviceBytes total;
   final int? free;
   final bool fits;
 
@@ -649,13 +657,19 @@ class _Total extends StatelessWidget {
         children: [...previous, ?current],
       ),
       // Each line starts at the total it's shown with, and runs on from there.
-      child: TweenAnimationBuilder<double>(
+      // Both ends run together: an offset is a pair that tweens.
+      child: TweenAnimationBuilder<Offset>(
         key: ValueKey(fits),
-        tween: Tween(end: total.toDouble()),
+        tween: Tween(
+          end: Offset(total.least.toDouble(), total.most.toDouble()),
+        ),
         duration: _duration,
         curve: Curves.easeOutCubic,
         builder: (context, value, _) {
-          final size = formatBytes(value.round());
+          final size = formatAreaBytes((
+            least: value.dx.round(),
+            most: value.dy.round(),
+          ));
           if (fits) {
             return Text.rich(
               TextSpan(

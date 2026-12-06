@@ -1,8 +1,7 @@
-import 'dart:async';
-
-import 'package:cardinal/map/location.dart';
 import 'package:cardinal/offline/downloads/database.dart';
+import 'package:cardinal/offline/downloads/engine.dart' show RegionProgress;
 import 'package:cardinal/offline/geocoder_models.dart';
+import 'package:cardinal/store/store.dart' show SettingsStore;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' show LocationPermission;
 
@@ -13,175 +12,98 @@ import '../fakes/fake_location.dart';
 const _title = 'Search offline';
 
 void main() {
-  group('the startup sheet', () {
-    testWidgets('says what offline search needs, with sizes, and Not now puts '
-        'it off for good', (tester) async {
-      final store = fakeStore();
+  group('the first Download an area', () {
+    testWidgets('nothing is offered or planned at startup', (tester) async {
       final downloads = FakeOfflineDownloads();
       await pumpFakeApp(
         tester,
-        store: store,
         downloads: Future.value(downloads),
-        offerModels: true,
+        locationButton: true,
+        locationSource: FakeLocation(permission: LocationPermission.denied),
       );
-      expect(find.text(_title), findsOneWidget);
-      expect(find.textContaining('one-time download'), findsOneWidget);
-      expect(find.text('Addresses and places'), findsOneWidget);
-      expect(find.text('106 MB'), findsOneWidget);
-      expect(find.text('Categories, like “coffee”'), findsOneWidget);
-      expect(find.text('55.2 MB'), findsOneWidget);
-      expect(find.text('Download · 161 MB'), findsOneWidget);
-      // The device's language, as the release names the file.
-      expect(downloads.plannedModels, ['eng']);
-
-      await tester.tap(find.text('Not now'));
+      await tester.tap(find.text('No'));
       await tester.pumpAndSettle();
-      expect(find.text(_title), findsNothing);
-      expect(downloads.startedModels, isEmpty);
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-    });
-
-    testWidgets('Download starts the download and closes', (tester) async {
-      final store = fakeStore();
-      final downloads = FakeOfflineDownloads();
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      await tester.tap(find.text('Download · 161 MB'));
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsNothing);
-      expect(downloads.startedModels, hasLength(1));
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-    });
-
-    testWidgets('dismissing it lets the map be used, and puts it off', (
-      tester,
-    ) async {
-      final store = fakeStore();
-      final downloads = FakeOfflineDownloads();
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      // Tapping above it, on the map.
-      await tester.tapAt(const Offset(200, 40));
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsNothing);
-      expect(downloads.startedModels, isEmpty);
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-    });
-
-    testWidgets('without categories for the language, offers the tagger', (
-      tester,
-    ) async {
-      final downloads = FakeOfflineDownloads()
-        ..onPlanModels = (_) async => fakeModelsPlan(categories: false);
-      await pumpFakeApp(
-        tester,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      expect(find.text('Categories, like “coffee”'), findsNothing);
-      expect(find.text('Download · 106 MB'), findsOneWidget);
-    });
-
-    testWidgets('is shown once', (tester) async {
-      final store = fakeStore();
-      await store.settings.set(geocoderModelsOffered, true);
-      final downloads = FakeOfflineDownloads();
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
       expect(find.text(_title), findsNothing);
       expect(downloads.plannedModels, isEmpty);
     });
 
-    testWidgets("isn't shown once they're downloading", (tester) async {
-      final downloads = FakeOfflineDownloads()
-        ..emit([
-          fakeRegion(
-            7,
-            kind: RegionKind.geocoderModels,
-            state: RegionState.downloading,
-          ),
-        ]);
-      await pumpFakeApp(
-        tester,
-        downloads: Future.value(downloads),
-        offerModels: true,
-      );
-      expect(find.text(_title), findsNothing);
-    });
-
-    testWidgets("isn't shown, and comes back next time, if the release can't "
-        'be read', (tester) async {
+    testWidgets('tapping Download an area starts nothing: the area does, once '
+        "it's downloading (see download_page_test)", (tester) async {
       final store = fakeStore();
-      final downloads = FakeOfflineDownloads()
-        ..onPlanModels = (_) async => throw Exception('offline');
+      final downloads = FakeOfflineDownloads();
       await pumpFakeApp(
         tester,
         store: store,
+        location: '/offline',
         downloads: Future.value(downloads),
-        offerModels: true,
       );
+      await tester.tap(find.text('Download an area'));
+      await tester.pumpAndSettle();
       expect(find.text(_title), findsNothing);
+      expect(downloads.startedModels, isEmpty);
       expect(await store.settings.get(geocoderModelsOffered), isFalse);
+      expect(find.text('Draw around the area you want'), findsOneWidget);
     });
 
-    testWidgets('waits for your location to be offered and the permission '
-        'answered', (tester) async {
-      final permission = Completer<LocationPermission>();
-      final location = _AskingLocation(permission.future);
-      await pumpFakeApp(
-        tester,
-        downloads: Future.value(FakeOfflineDownloads()),
-        offerModels: true,
-        locationButton: true,
-        locationSource: location,
+    test('requested with a plan, it starts that one, once', () async {
+      final settings = SettingsStore.inMemory();
+      final downloads = FakeOfflineDownloads();
+      final plan = fakeModelsPlan(categories: false);
+      await requestGeocoderModels(settings, downloads, plan: plan);
+      expect(downloads.plannedModels, isEmpty);
+      expect(downloads.startedModels, [plan]);
+      expect(await settings.get(geocoderModelsOffered), isTrue);
+      await requestGeocoderModels(settings, downloads, plan: plan);
+      expect(downloads.startedModels, hasLength(1));
+    });
+  });
+
+  group('an install with areas from before', () {
+    test('requests them as the app starts', () async {
+      final settings = SettingsStore.inMemory();
+      final downloads = FakeOfflineDownloads()..emit([fakeRegion(3)]);
+      await requestGeocoderModelsForAreas(
+        settings,
+        downloads,
+        offline: () async => false,
       );
-      expect(find.text('Enable location?'), findsOneWidget);
-      expect(find.text(_title), findsNothing);
-
-      // The system asks next.
-      await tester.tap(find.text('Yes'));
-      await tester.pumpAndSettle();
-      expect(location.asked, 1);
-      expect(find.text(_title), findsNothing);
-
-      permission.complete(LocationPermission.whileInUse);
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsOneWidget);
+      expect(downloads.plannedModels, ['eng']);
+      expect(downloads.startedModels, hasLength(1));
+      expect(await settings.get(geocoderModelsOffered), isTrue);
     });
 
-    testWidgets('comes at once when your location was offered before', (
-      tester,
-    ) async {
-      final store = fakeStore();
-      await store.settings.set(locationOffered, true);
-      await pumpFakeApp(
-        tester,
-        store: store,
-        downloads: Future.value(FakeOfflineDownloads()),
-        offerModels: true,
-        locationButton: true,
-        locationSource: FakeLocation(permission: LocationPermission.denied),
-      );
-      expect(find.text('Enable location?'), findsNothing);
-      expect(find.text(_title), findsOneWidget);
-    });
+    test(
+      'asks nothing without an area, once asked, or in offline mode',
+      () async {
+        Future<FakeOfflineDownloads> start({
+          List<RegionProgress> regions = const [],
+          bool offered = false,
+          bool offline = false,
+        }) async {
+          final settings = SettingsStore.inMemory();
+          await settings.set(geocoderModelsOffered, offered);
+          final downloads = FakeOfflineDownloads()..emit(regions);
+          await requestGeocoderModelsForAreas(
+            settings,
+            downloads,
+            offline: () async => offline,
+          );
+          expect(await settings.get(geocoderModelsOffered), offered);
+          return downloads;
+        }
 
-    testWidgets("isn't shown in a build without downloads", (tester) async {
-      await pumpFakeApp(tester, offerModels: true);
-      expect(find.text(_title), findsNothing);
-    });
+        // The routing tiles fetched for routes aren't an area.
+        final none = await start(
+          regions: [fakeRegion(1, kind: RegionKind.onDemand)],
+        );
+        final offered = await start(regions: [fakeRegion(3)], offered: true);
+        final offline = await start(regions: [fakeRegion(3)], offline: true);
+        for (final downloads in [none, offered, offline]) {
+          expect(downloads.plannedModels, isEmpty);
+          expect(downloads.startedModels, isEmpty);
+        }
+      },
+    );
   });
 
   group("the Offline tab's row", () {
@@ -263,18 +185,4 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
-}
-
-/// Location not yet allowed, whose permission request the system answers with
-/// [answer].
-class _AskingLocation extends FakeLocation {
-  _AskingLocation(this.answer) : super(permission: LocationPermission.denied);
-
-  final Future<LocationPermission> answer;
-
-  @override
-  Future<LocationPermission> requestPermission() async {
-    asked++;
-    return permission = await answer;
-  }
 }

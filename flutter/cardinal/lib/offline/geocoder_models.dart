@@ -1,6 +1,6 @@
-/// The geocoder's models, which offline search needs: offered once at startup in a sheet
-/// that can be put off, and again from the Offline tab, then downloaded in the background
-/// as a region of their own (see `OfflineDownloads.startGeocoderModels`).
+/// The geocoder's models, which offline search needs: requested without asking on the
+/// first Download an area, and offered from the Offline tab, then downloaded in the
+/// background as a region of their own (see `OfflineDownloads.startGeocoderModels`).
 library;
 
 import 'dart:async';
@@ -8,21 +8,19 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoActivityIndicator, CupertinoIcons;
-import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../map/iso_639.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
-import '../ui/startup_offers.dart';
 import '../ui/toast.dart';
 import 'downloads/database.dart';
 import 'downloads/engine.dart';
 import 'format.dart';
 import 'offline_scope.dart';
 
-/// Whether the startup sheet has been shown and answered (or put off): it's offered at
-/// startup only once, and from the Offline tab after that.
+/// Whether the models have been asked for once: by the first Download an area
+/// ([requestGeocoderModels]), or from the Offline tab's sheet (answered or put off).
 final geocoderModelsOffered = Setting.flag(
   'offline.geocoderModelsOffered',
   false,
@@ -34,7 +32,7 @@ String? geocoderModelLanguage() =>
     iso639_3[PlatformDispatcher.instance.locale.languageCode];
 
 /// Shows the sheet offering [plan], and starts downloading it if that's chosen. Either
-/// way, the startup sheet won't come back.
+/// way, the first Download an area won't request them.
 Future<void> offerGeocoderModels(
   BuildContext context,
   OfflineDownloads downloads,
@@ -112,59 +110,66 @@ class GeocoderModelsSheet extends StatelessWidget {
   }
 }
 
-/// Offers the geocoder's models once the first frame is out and the startup offers held
-/// in its [StartupOffersScope] (your location's) are answered, if downloads are in this
-/// build, the sheet hasn't been answered before, the models aren't downloaded or on
-/// their way, and the release can be read. Otherwise, and once it's answered, it's just
-/// [child].
-class GeocoderModelsPrompt extends StatefulWidget {
-  const GeocoderModelsPrompt({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<GeocoderModelsPrompt> createState() => _GeocoderModelsPromptState();
+/// The models the first area brings, for its page to count in what it needs: null once
+/// they've been asked for ([geocoderModelsOffered]), if they're already there or under
+/// way, if the release has none, or if it can't be read (offline, say).
+Future<GeocoderModelsPlan?> geocoderModelsToRequest(
+  SettingsStore settings,
+  OfflineDownloads downloads,
+) async {
+  try {
+    if (await settings.get(geocoderModelsOffered)) return null;
+    if (await downloads.watchGeocoderModels().first != null) return null;
+    return await downloads.planGeocoderModels(geocoderModelLanguage());
+  } on Object catch (e) {
+    debugPrint('offline: planning the geocoder models: $e');
+    return null;
+  }
 }
 
-class _GeocoderModelsPromptState extends State<GeocoderModelsPrompt> {
-  bool _checked = false;
-
-  /// What's offered at startup before the sheet, such as your location: the sheet
-  /// waits for them to be answered, so it never opens under them.
-  final _offers = StartupOffers();
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_checked) return;
-    _checked = true;
-    SchedulerBinding.instance.addPostFrameCallback((_) => unawaited(_check()));
-  }
-
-  Future<void> _check() async {
-    final settings = StoreScope.of(context).settings;
-    final opening = OfflineScope.of(context).downloads;
-    if (await settings.get(geocoderModelsOffered)) return;
-    final downloads = await opening;
-    if (downloads == null) return;
-    final GeocoderModelsPlan? plan;
-    try {
-      if (await downloads.watchGeocoderModels().first != null) return;
-      plan = await downloads.planGeocoderModels(geocoderModelLanguage());
-    } on Object catch (e) {
-      // Offline, say: offered on a later launch.
-      debugPrint('offline: planning the geocoder models: $e');
-      return;
+/// Starts downloading the geocoder's models in the background, without asking, once the
+/// first area has started downloading: an area is for offline use, and offline search
+/// needs them. [plan] is what [geocoderModelsToRequest] found as the area was measured,
+/// if anything; without it they're planned now. Done once: [geocoderModelsOffered] is
+/// set once the download has started, is already there or under way, or the release
+/// has no models. If the release can't be read (offline, say), the next area tries
+/// again. After that, the Offline tab's row offers them.
+Future<void> requestGeocoderModels(
+  SettingsStore settings,
+  OfflineDownloads downloads, {
+  GeocoderModelsPlan? plan,
+}) async {
+  if (await settings.get(geocoderModelsOffered)) return;
+  try {
+    if (await downloads.watchGeocoderModels().first == null) {
+      plan ??= await downloads.planGeocoderModels(geocoderModelLanguage());
+      if (plan != null) await downloads.startGeocoderModels(plan);
     }
-    if (plan == null) return;
-    await _offers.answered();
-    if (!mounted) return;
-    await offerGeocoderModels(context, downloads, plan);
+    await settings.set(geocoderModelsOffered, true);
+  } on Object catch (e) {
+    debugPrint('offline: requesting the geocoder models: $e');
   }
+}
 
-  @override
-  Widget build(BuildContext context) =>
-      StartupOffersScope(offers: _offers, child: widget.child);
+/// As the app starts, requests the models ([requestGeocoderModels]) for an install that
+/// already has an area downloaded but never had them asked for: one from before they
+/// came with the first area. Asks nothing of the network otherwise, nor while
+/// [offline] (offline mode is on); the next start tries again.
+Future<void> requestGeocoderModelsForAreas(
+  SettingsStore settings,
+  OfflineDownloads downloads, {
+  required Future<bool> Function() offline,
+}) async {
+  try {
+    if (await settings.get(geocoderModelsOffered)) return;
+    final regions = await downloads.regions();
+    if (!regions.any((r) => r.kind == RegionKind.explicit)) return;
+    if (await offline()) return;
+  } on Object catch (e) {
+    debugPrint('offline: reading the areas for the geocoder models: $e');
+    return;
+  }
+  await requestGeocoderModels(settings, downloads);
 }
 
 /// The Offline tab's row for the models, under the search toggle: Download until

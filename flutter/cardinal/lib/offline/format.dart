@@ -28,6 +28,47 @@ String formatBytes(int bytes) {
   return '$number ${units[unit]}';
 }
 
+/// How much more than their download an area's map tiles may take on the device, at
+/// most: offline search's index is built on the phone from them. Routing tiles,
+/// timetables and the search models take their download's size.
+const indexOverhead = 1.7;
+
+/// What an area takes on the device: its download at [least], and at [most] with
+/// offline search's index of its map tiles ([indexOverhead]).
+typedef DeviceBytes = ({int least, int most});
+
+/// What a download of [bytes] takes on the device, [mapBytes] of them map tiles that
+/// offline search indexes, and [extraBytes] more that take their own size (the search
+/// models, coming with the first area).
+DeviceBytes deviceBytes(
+  int bytes, {
+  required int mapBytes,
+  int extraBytes = 0,
+}) => (
+  least: bytes + extraBytes,
+  most: bytes + extraBytes + (mapBytes * (indexOverhead - 1)).round(),
+);
+
+/// An area's [size] on the device, for people: "136–168 MB", or "800 MB–1.1 GB" across
+/// units, with the no-break space [formatBytes] writes; one size if both ends round to
+/// it. Nothing (0 bytes) is "0 KB".
+String formatAreaBytes(DeviceBytes size) {
+  final low = formatBytes(size.least);
+  final high = formatBytes(size.most);
+  if (low == high) return low;
+  final (lowNumber, lowUnit) = _split(low);
+  final (highNumber, highUnit) = _split(high);
+  return lowUnit == highUnit
+      ? '$lowNumber–$highNumber\u00a0$highUnit'
+      : '$low–$high';
+}
+
+/// [formatted]'s number and unit.
+(String, String) _split(String formatted) {
+  final space = formatted.indexOf(' ');
+  return (formatted.substring(0, space), formatted.substring(space + 1));
+}
+
 /// The name an area gets unless it's given another: when it was drawn, as "Nov 12,
 /// 9:41 PM" in the device's language and clock.
 String defaultAreaName(BuildContext context, DateTime when) {

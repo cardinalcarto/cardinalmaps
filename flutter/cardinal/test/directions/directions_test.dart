@@ -369,6 +369,23 @@ void main() {
       expect(directions.plan, isNull);
     });
 
+    test('a change of offline mode asks again where there was a problem, and '
+        'nowhere else', () async {
+      bothEnds();
+      asked(TravelMode.driving).single.answer
+          .completeError(const OutsideOfflineArea());
+      transit.asked.single.answer.completeError(const NoOfflineArea());
+      await pumpEventQueue();
+      final walking = asked(TravelMode.walking).length;
+      directions.askAgainForProblems();
+      expect(asked(TravelMode.driving), hasLength(2));
+      expect(transit.asked, hasLength(2));
+      // Still waiting, it wasn't a problem.
+      expect(asked(TravelMode.walking), hasLength(walking));
+      expect(directions.problem, isNull);
+      expect(directions.loading, isTrue);
+    });
+
     test('an offline area without transit finds no journeys', () async {
       bothEnds();
       directions.setMode(TravelMode.transit);

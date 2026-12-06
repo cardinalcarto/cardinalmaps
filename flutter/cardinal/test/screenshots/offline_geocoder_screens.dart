@@ -87,16 +87,6 @@ void main() {
     await screenshot(tester, '3c-search-never');
   });
 
-  testWidgets('4 startup sheet', (tester) async {
-    await pumpFakeApp(
-      tester,
-      platform: TargetPlatform.android,
-      downloads: Future.value(FakeOfflineDownloads()),
-      offerModels: true,
-    );
-    await screenshot(tester, '4a-startup-sheet');
-  });
-
   testWidgets('4 offline tab, models', (tester) async {
     final store = fakeStore();
     await store.settings.set(geocoderModelsOffered, true);
