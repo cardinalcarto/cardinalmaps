@@ -18,14 +18,31 @@ void main() {
     expect(formatBytes(136 * 1000 * 1000), '136 MB');
   });
 
-  test('an area is sized from its download to 1.7 times it', () {
-    String size(int bytes) => formatAreaBytes(bytes).replaceAll(' ', ' ');
-    expect(size(136 * 1000 * 1000), '136–231 MB');
+  test('an area is sized from its download to its map tiles at 1.7 times', () {
+    const mb = 1000 * 1000;
+    String size(DeviceBytes bytes) =>
+        formatAreaBytes(bytes).replaceAll('\u00a0', ' ');
+    // 90 MB of routing tiles take their size; 46 MB of map tiles up to 78 MB.
+    expect(deviceBytes(136 * mb, mapBytes: 46 * mb), (
+      least: 136 * mb,
+      most: 136 * mb + (46 * mb * 0.7).round(),
+    ));
+    expect(size(deviceBytes(136 * mb, mapBytes: 46 * mb)), '136–168 MB');
+    // The search models take their own size, at both ends.
+    expect(
+      size(deviceBytes(136 * mb, mapBytes: 46 * mb, extraBytes: 161 * mb)),
+      '297–329 MB',
+    );
     // Across units, each says its own.
-    expect(size(800 * 1000 * 1000), '800 MB–1.4 GB');
-    expect(size(0), '0 KB');
+    expect(size(deviceBytes(800 * mb, mapBytes: 800 * mb)), '800 MB–1.4 GB');
+    // Nothing indexed: one size.
+    expect(size(deviceBytes(136 * mb, mapBytes: 0)), '136 MB');
+    expect(size(deviceBytes(0, mapBytes: 0)), '0 KB');
     // Never split across lines.
-    expect(formatAreaBytes(136 * 1000 * 1000), '136–231 MB');
+    expect(
+      formatAreaBytes(deviceBytes(136 * mb, mapBytes: 46 * mb)),
+      '136–168\u00a0MB',
+    );
   });
 
   testWidgets('an area is named for when it was drawn, and dated', (

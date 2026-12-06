@@ -5,8 +5,9 @@ import 'package:cardinal/directions/online_routing.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/offline/offline_mode.dart';
-import 'package:cardinal/store/store.dart' show LngLat;
+import 'package:cardinal/store/store.dart' show LngLat, SettingsStore;
 import 'package:cardinal/transit/nearby_source.dart';
+import 'package:cardinal/transit/nearby_transit.dart';
 import 'package:cardinal/user_agent.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -118,6 +119,18 @@ void main() {
       );
     });
 
+    test("a 499 is a failure, not a question the app gave up on", () async {
+      final source = OnlineTransitSource(
+        _router([], (_) => http.Response('', 499)),
+      );
+      await expectLater(
+        source.plan(access: TransitAccess.walking, from: _from, to: _to),
+        throwsA(
+          isA<TransitPlanError>().having((e) => e.kind, 'kind', 'failed'),
+        ),
+      );
+    });
+
     test('departures from an older router are unsupported', () async {
       final source = OnlineTransitSource(
         _router([], (_) => http.Response('not found', 404)),
@@ -175,6 +188,40 @@ void main() {
     );
     expect(await source.realtimeArrived(), isFalse);
   });
+
+  test(
+    "ModeNearbySource's real-time arrivals are the last question's source's: "
+    "never prepare's, and never the device's for a question online",
+    () async {
+      final mode = OfflineMode(SettingsStore.inMemory());
+      await mode.set(true);
+      final device = FakeNearbySource(
+        immediately: NearbyTransit.decode(
+          utf8.encode(jsonEncode(snapshotNearbyJson())),
+        ),
+      )..realtimeLanding = Completer<bool>();
+      final landing = device.realtimeLanding!;
+      final source = ModeNearbySource(
+        offline: device,
+        online: OnlineNearbySource(
+          _router([], (_) => _json(snapshotNearbyJson())),
+        ),
+        offlineMode: mode,
+      );
+      await source.nearby(location: _from, access: TransitAccess.walking);
+      landing.complete(true);
+      expect(await source.realtimeArrived(), isTrue);
+
+      await mode.set(false);
+      source.prepare();
+      await pumpEventQueue();
+      // Opening asks nothing: the last question was still the device's.
+      expect(await source.realtimeArrived(), isTrue);
+
+      await source.nearby(location: _from, access: TransitAccess.walking);
+      expect(await source.realtimeArrived(), isFalse);
+    },
+  );
 
   group('ModeTransitSource', () {
     test('goes online while offline mode is off', () async {

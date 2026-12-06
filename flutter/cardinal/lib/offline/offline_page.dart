@@ -9,7 +9,6 @@ import 'package:sparkle/sparkle.dart';
 import '../routes.dart';
 import '../map/map.dart';
 import '../sheet/sheet.dart';
-import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
 import 'downloads/database.dart';
@@ -143,12 +142,6 @@ class _OfflinePageState extends State<OfflinePage> {
   }
 
   void _download() {
-    // Offline search's models come with the first area, in the background.
-    if (_downloads case final downloads?) {
-      unawaited(
-        requestGeocoderModels(StoreScope.of(context).settings, downloads),
-      );
-    }
     // Drawing uses the same layer.
     _hide();
     unawaited(context.push<void>(downloadAreaLocation));

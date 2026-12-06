@@ -43,6 +43,7 @@ import 'navigation/trip_notification.dart';
 import 'navigation/speech.dart';
 import 'navigation/trace_report.dart';
 import 'offline/downloads/geometry.dart';
+import 'offline/geocoder_models.dart';
 import 'offline/offline_area.dart';
 import 'offline/offline_mode.dart';
 import 'offline/offline_scope.dart';
@@ -238,6 +239,18 @@ void main() {
   );
   // It opens again with the models once they're downloaded.
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
+  // Search models for an install whose areas came before they came with the first.
+  unawaited(
+    offline.downloads.then(
+      (d) => d == null
+          ? null
+          : requestGeocoderModelsForAreas(
+              store.settings,
+              d,
+              offline: offlineMode.current,
+            ),
+    ),
+  );
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
   // What Wikipedia and Wikidata say of places, kept for the session.

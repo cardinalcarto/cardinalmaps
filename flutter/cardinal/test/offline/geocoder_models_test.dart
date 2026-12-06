@@ -1,5 +1,7 @@
 import 'package:cardinal/offline/downloads/database.dart';
+import 'package:cardinal/offline/downloads/engine.dart' show RegionProgress;
 import 'package:cardinal/offline/geocoder_models.dart';
+import 'package:cardinal/store/store.dart' show SettingsStore;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' show LocationPermission;
 
@@ -25,9 +27,8 @@ void main() {
       expect(downloads.plannedModels, isEmpty);
     });
 
-    testWidgets('starts the models in the background, without asking, once', (
-      tester,
-    ) async {
+    testWidgets('tapping Download an area starts nothing: the area does, once '
+        "it's downloading (see download_page_test)", (tester) async {
       final store = fakeStore();
       final downloads = FakeOfflineDownloads();
       await pumpFakeApp(
@@ -39,72 +40,70 @@ void main() {
       await tester.tap(find.text('Download an area'));
       await tester.pumpAndSettle();
       expect(find.text(_title), findsNothing);
-      // The device's language, as the release names the file.
-      expect(downloads.plannedModels, ['eng']);
-      expect(downloads.startedModels, hasLength(1));
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-
-      // Drawing goes on as without them.
+      expect(downloads.startedModels, isEmpty);
+      expect(await store.settings.get(geocoderModelsOffered), isFalse);
       expect(find.text('Draw around the area you want'), findsOneWidget);
     });
 
-    testWidgets('a later one asks for nothing', (tester) async {
-      final store = fakeStore();
-      await store.settings.set(geocoderModelsOffered, true);
+    test('requested with a plan, it starts that one, once', () async {
+      final settings = SettingsStore.inMemory();
       final downloads = FakeOfflineDownloads();
-      await pumpFakeApp(
-        tester,
-        store: store,
-        location: '/offline',
-        downloads: Future.value(downloads),
-      );
-      await tester.tap(find.text('Download an area'));
-      await tester.pumpAndSettle();
+      final plan = fakeModelsPlan(categories: false);
+      await requestGeocoderModels(settings, downloads, plan: plan);
       expect(downloads.plannedModels, isEmpty);
-      expect(downloads.startedModels, isEmpty);
+      expect(downloads.startedModels, [plan]);
+      expect(await settings.get(geocoderModelsOffered), isTrue);
+      await requestGeocoderModels(settings, downloads, plan: plan);
+      expect(downloads.startedModels, hasLength(1));
+    });
+  });
+
+  group('an install with areas from before', () {
+    test('requests them as the app starts', () async {
+      final settings = SettingsStore.inMemory();
+      final downloads = FakeOfflineDownloads()..emit([fakeRegion(3)]);
+      await requestGeocoderModelsForAreas(
+        settings,
+        downloads,
+        offline: () async => false,
+      );
+      expect(downloads.plannedModels, ['eng']);
+      expect(downloads.startedModels, hasLength(1));
+      expect(await settings.get(geocoderModelsOffered), isTrue);
     });
 
-    testWidgets("starts nothing when they're on their way already", (
-      tester,
-    ) async {
-      final store = fakeStore();
-      final downloads = FakeOfflineDownloads()
-        ..emit([
-          fakeRegion(
-            7,
-            kind: RegionKind.geocoderModels,
-            state: RegionState.downloading,
-          ),
-        ]);
-      await pumpFakeApp(
-        tester,
-        store: store,
-        location: '/offline',
-        downloads: Future.value(downloads),
-      );
-      await tester.tap(find.text('Download an area'));
-      await tester.pumpAndSettle();
-      expect(downloads.startedModels, isEmpty);
-      expect(await store.settings.get(geocoderModelsOffered), isTrue);
-    });
+    test(
+      'asks nothing without an area, once asked, or in offline mode',
+      () async {
+        Future<FakeOfflineDownloads> start({
+          List<RegionProgress> regions = const [],
+          bool offered = false,
+          bool offline = false,
+        }) async {
+          final settings = SettingsStore.inMemory();
+          await settings.set(geocoderModelsOffered, offered);
+          final downloads = FakeOfflineDownloads()..emit(regions);
+          await requestGeocoderModelsForAreas(
+            settings,
+            downloads,
+            offline: () async => offline,
+          );
+          expect(await settings.get(geocoderModelsOffered), offered);
+          return downloads;
+        }
 
-    testWidgets("tries again next time if the release can't be read", (
-      tester,
-    ) async {
-      final store = fakeStore();
-      final downloads = FakeOfflineDownloads()
-        ..onPlanModels = (_) async => throw Exception('offline');
-      await pumpFakeApp(
-        tester,
-        store: store,
-        location: '/offline',
-        downloads: Future.value(downloads),
-      );
-      await tester.tap(find.text('Download an area'));
-      await tester.pumpAndSettle();
-      expect(downloads.startedModels, isEmpty);
-      expect(await store.settings.get(geocoderModelsOffered), isFalse);
-    });
+        // The routing tiles fetched for routes aren't an area.
+        final none = await start(
+          regions: [fakeRegion(1, kind: RegionKind.onDemand)],
+        );
+        final offered = await start(regions: [fakeRegion(3)], offered: true);
+        final offline = await start(regions: [fakeRegion(3)], offline: true);
+        for (final downloads in [none, offered, offline]) {
+          expect(downloads.plannedModels, isEmpty);
+          expect(downloads.startedModels, isEmpty);
+        }
+      },
+    );
   });
 
   group("the Offline tab's row", () {

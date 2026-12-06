@@ -179,7 +179,7 @@ void main() {
   group('the router\'s status', () {
     test('200 is the answer', () {
       final body = _bytes(_answer());
-      expect(departuresAnswer(200, body), same(body));
+      expect(departuresAnswer(200, body, device: true), same(body));
     });
 
     test('a 404 that says why is the router\'s: something isn\'t there', () {
@@ -188,6 +188,7 @@ void main() {
           () => departuresAnswer(
             404,
             _bytes({'error': 'find the stop the request names', 'kind': kind}),
+            device: true,
           ),
           throwsA(
             isA<TransitPlanError>()
@@ -209,7 +210,7 @@ void main() {
         _bytes({'kind': 404}),
       ]) {
         expect(
-          () => departuresAnswer(404, body),
+          () => departuresAnswer(404, body, device: true),
           throwsA(isA<TransitDeparturesUnsupported>()),
           reason: utf8.decode(body),
         );
@@ -221,6 +222,7 @@ void main() {
         () => departuresAnswer(
           400,
           _bytes({'error': 'unknown mode "flying"', 'kind': 'invalid_request'}),
+          device: true,
         ),
         throwsA(
           isA<TransitPlanError>().having(
@@ -234,6 +236,7 @@ void main() {
         () => departuresAnswer(
           504,
           _bytes({'error': 'ran past its deadline', 'kind': 'timed_out'}),
+          device: true,
         ),
         throwsA(
           isA<TransitPlanError>().having((e) => e.kind, 'kind', 'timed_out'),
@@ -241,7 +244,11 @@ void main() {
       );
       // Not the router's words at all.
       expect(
-        () => departuresAnswer(502, utf8.encode('<html>Bad Gateway</html>')),
+        () => departuresAnswer(
+          502,
+          utf8.encode('<html>Bad Gateway</html>'),
+          device: true,
+        ),
         throwsA(
           isA<TransitPlanError>()
               .having((e) => e.kind, 'kind', 'failed')
@@ -249,17 +256,30 @@ void main() {
         ),
       );
       expect(
-        () => departuresAnswer(500, const []),
+        () => departuresAnswer(500, const [], device: true),
         throwsA(
           isA<TransitPlanError>().having((e) => e.kind, 'kind', 'failed'),
         ),
       );
     });
 
-    test('499 is the asker having given up', () {
+    test("499 is the asker having given up, from the device's router", () {
       expect(
-        () => departuresAnswer(499, _bytes({'kind': 'interrupted'})),
+        () => departuresAnswer(
+          499,
+          _bytes({'kind': 'interrupted'}),
+          device: true,
+        ),
         throwsA(isA<http.RequestAbortedException>()),
+      );
+    });
+
+    test("499 from a server is a failure: the app didn't give up", () {
+      expect(
+        () => departuresAnswer(499, const [], device: false),
+        throwsA(
+          isA<TransitPlanError>().having((e) => e.kind, 'kind', 'failed'),
+        ),
       );
     });
   });

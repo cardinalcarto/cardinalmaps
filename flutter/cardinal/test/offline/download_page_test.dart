@@ -5,10 +5,13 @@ import 'package:cardinal/map/map_drawing.dart';
 import 'package:cardinal/offline/download_page.dart';
 import 'package:cardinal/offline/download_steps.dart';
 import 'package:cardinal/offline/downloads/bucket.dart';
+import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/downloads/geometry.dart';
 import 'package:cardinal/offline/downloads/plan.dart';
 import 'package:cardinal/offline/drawing/area_layer.dart';
+import 'package:cardinal/offline/geocoder_models.dart';
 import 'package:cardinal/offline/offline_page.dart';
+import 'package:cardinal/store/store.dart' show Store;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -151,8 +154,12 @@ void main() {
     WidgetTester tester, {
     int free = 64 * _gb,
     TargetPlatform? platform,
+    bool models = false,
+    Store? store,
   }) async {
-    downloads = FakeOfflineDownloads();
+    // The search models came with an earlier area, unless a test brings them.
+    downloads = FakeOfflineDownloads()
+      ..onPlanModels = models ? null : (_) async => null;
     map = FakeMap()..hasGround = true;
     drawing = MapDrawing();
     router = await pumpFakeApp(
@@ -163,6 +170,7 @@ void main() {
       downloads: Future.value(downloads),
       freeBytes: () async => free,
       platform: platform,
+      store: store,
     );
     await tester.tap(find.text('Download an area'));
     await tester.pumpAndSettle();
@@ -193,7 +201,7 @@ void main() {
     expect(find.text('Download this area?'), findsOneWidget);
     expect(
       find.text(
-        'Maps and directions for this area need 136–231 MB. You have '
+        'Maps and directions for this area need 136–168 MB. You have '
         '64 GB free.',
         findRichText: true,
       ),
@@ -333,14 +341,14 @@ void main() {
   testWidgets('without the space for it, page 1 says so and Download waits', (
     tester,
   ) async {
-    // 136 MB with 100 MB to spare would fit; at most 231 MB with 100 MB to spare
-    // doesn't.
-    await startDrawing(tester, free: 300 * 1000 * 1000);
+    // 136 MB with 100 MB to spare would fit; at most 168 MB (its 46 MB of map tiles
+    // indexed at 1.7 times) with 100 MB to spare doesn't.
+    await startDrawing(tester, free: 250 * 1000 * 1000);
     await _lasso(tester);
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Not enough space: this area needs 136–231 MB, and 300 MB is '
+        'Not enough space: this area needs 136–168 MB, and 250 MB is '
         'free.',
         findRichText: true,
       ),
@@ -350,8 +358,9 @@ void main() {
   });
 
   testWidgets('with room to spare, page 1 lets it download', (tester) async {
-    // At most 231.2 MB, with 100 MB to spare.
-    await startDrawing(tester, free: 332 * 1000 * 1000);
+    // At most 168.2 MB: 90 MB of routing tiles, and 46 MB of map tiles at 1.7 times;
+    // with 100 MB to spare.
+    await startDrawing(tester, free: 269 * 1000 * 1000);
     await _lasso(tester);
     await tester.pumpAndSettle();
     expect(
@@ -359,6 +368,126 @@ void main() {
       findsNothing,
     );
     expect(_enabled(tester, 'Download'), isTrue);
+  });
+
+  group('the first area', () {
+    testWidgets('page 1 counts the search models, which start only once the '
+        'area has', (tester) async {
+      final store = fakeStore();
+      // 136–168 MB with the models' 161 MB fits in 400 MB with 100 MB to spare.
+      await startDrawing(tester, models: true, store: store, free: 440 * _mb);
+      await _lasso(tester);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Maps, directions and offline search for this area need '
+          '297–329\u00a0MB. You have 440\u00a0MB free.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      // Measured, not started: the area may yet be redrawn or left.
+      expect(downloads.plannedModels, ['eng']);
+      expect(downloads.startedModels, isEmpty);
+      expect(await store.settings.get(geocoderModelsOffered), isFalse);
+
+      await tester.tap(_button('Download'));
+      await tester.pumpAndSettle();
+      expect(downloads.started, hasLength(1));
+      expect(downloads.startedModels, hasLength(1));
+      // Not planned again.
+      expect(downloads.plannedModels, hasLength(1));
+      expect(await store.settings.get(geocoderModelsOffered), isTrue);
+    });
+
+    testWidgets('without the space for the models too, page 1 says so', (
+      tester,
+    ) async {
+      // 168 MB alone would fit in 300 MB with 100 MB to spare; 329 MB doesn't.
+      await startDrawing(tester, models: true, free: 300 * _mb);
+      await _lasso(tester);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Not enough space: this area needs 297–329\u00a0MB, and 300\u00a0MB is '
+          'free.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(_enabled(tester, 'Download'), isFalse);
+    });
+
+    testWidgets('leaving it, drawn or not, starts nothing and keeps them for '
+        'the next', (tester) async {
+      final store = fakeStore();
+      await startDrawing(tester, models: true, store: store);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OfflinePage), findsOneWidget);
+
+      await tester.tap(find.text('Download an area'));
+      await tester.pumpAndSettle();
+      await _lasso(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Download this area?'), findsOneWidget);
+      await tester.tap(find.text('Redraw'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(downloads.startedModels, isEmpty);
+      expect(await store.settings.get(geocoderModelsOffered), isFalse);
+    });
+
+    testWidgets("on their way already, they're neither counted nor started", (
+      tester,
+    ) async {
+      final store = fakeStore();
+      await startDrawing(tester, models: true, store: store);
+      downloads.emit([
+        fakeRegion(
+          7,
+          kind: RegionKind.geocoderModels,
+          state: RegionState.downloading,
+        ),
+      ]);
+      await _lasso(tester);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          'Maps and directions for this area need 136–168\u00a0MB',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(_button('Download'));
+      await tester.pumpAndSettle();
+      expect(downloads.startedModels, isEmpty);
+      expect(await store.settings.get(geocoderModelsOffered), isTrue);
+    });
+
+    testWidgets("if the release can't be read, the next area tries again", (
+      tester,
+    ) async {
+      final store = fakeStore();
+      await startDrawing(tester, models: true, store: store);
+      downloads.onPlanModels = (_) async => throw Exception('offline');
+      await _lasso(tester);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          'Maps and directions for this area need',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(_button('Download'));
+      await tester.pumpAndSettle();
+      // Asked as it was measured, and again as it started.
+      expect(downloads.plannedModels, hasLength(2));
+      expect(downloads.startedModels, isEmpty);
+      expect(await store.settings.get(geocoderModelsOffered), isFalse);
+    });
   });
 
   testWidgets('inside areas already downloaded, page 1 says so and lets it '
@@ -499,7 +628,7 @@ void main() {
     for (final title in _rowTitles(tester)) {
       expect(_checked(tester, title), isFalse);
     }
-    expect(_totalLine(tester), 'Total ${_mbText('136–231')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('136–168')} · 64\u00a0GB free');
     expect(_enabled(tester, 'Download'), isTrue);
     expect(find.text('Redraw'), findsNothing);
   });
@@ -519,28 +648,29 @@ void main() {
     expect(between, isNot(contains(_mbText('163'))));
     await tester.pumpAndSettle();
     // 136 MB, Metro's 15.1 MB, the shared 2 MB and its 10 MB transfer tile.
-    expect(_totalLine(tester), 'Total ${_mbText('163–277')} · 64\u00a0GB free');
+    // Only the map tiles are indexed: the feeds and transfer tiles take their size.
+    expect(_totalLine(tester), 'Total ${_mbText('163–195')} · 64\u00a0GB free');
 
     // Sound Transit shares that tile: only its own 3.8 MB and its other 5 MB.
     await tester.tap(find.text('Sound Transit'));
     await tester.pumpAndSettle();
-    expect(_totalLine(tester), 'Total ${_mbText('172–292')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('172–204')} · 64\u00a0GB free');
 
     await tester.tap(find.text('Metro-Transit'));
     await tester.pumpAndSettle();
     expect(_checked(tester, 'Metro-Transit'), isFalse);
     // 136 MB, 3.8 MB, 2 MB, and both its tiles.
-    expect(_totalLine(tester), 'Total ${_mbText('157–267')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('157–189')} · 64\u00a0GB free');
   });
 
   testWidgets('without the space for the feeds chosen, page 2 says so as page '
       '1 does, and Download waits', (tester) async {
-    // 136 MB, at most 231 MB, fits in 350 MB with 100 MB to spare; 163 MB, at most
-    // 277 MB, doesn't.
-    await openTransit(tester, free: 350 * _mb);
+    // 136 MB, at most 168 MB, fits in 280 MB with 100 MB to spare; 163 MB, at most
+    // 195 MB, doesn't.
+    await openTransit(tester, free: 280 * _mb);
     expect(
       _totalLine(tester),
-      'Total ${_mbText('136–231')} · ${_mbText('350')} free',
+      'Total ${_mbText('136–168')} · ${_mbText('280')} free',
     );
     await tester.tap(find.text('Metro-Transit'));
     await tester.pump();
@@ -548,7 +678,7 @@ void main() {
     // The warning fades in at the new total, rather than running to it.
     expect(
       find.textContaining(
-        'Not enough space: this area needs ${_mbText('163–277')}',
+        'Not enough space: this area needs ${_mbText('163–195')}',
         findRichText: true,
       ),
       findsOneWidget,
@@ -556,8 +686,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       _totalLine(tester),
-      'Not enough space: this area needs ${_mbText('163–277')}, and '
-      '${_mbText('350')} is free.',
+      'Not enough space: this area needs ${_mbText('163–195')}, and '
+      '${_mbText('280')} is free.',
     );
     expect(_enabled(tester, 'Download'), isFalse);
     expect(_enabled(tester, 'Back'), isTrue);
@@ -623,7 +753,7 @@ void main() {
     );
     // Page 1 is about maps and directions alone, whatever page 2 had chosen.
     expect(
-      find.textContaining('need ${_mbText('136–231')}', findRichText: true),
+      find.textContaining('need ${_mbText('136–168')}', findRichText: true),
       findsOneWidget,
     );
     expect(_enabled(tester, 'Next'), isTrue);
@@ -633,7 +763,7 @@ void main() {
     expect(_checked(tester, 'Kitsap Transit'), isTrue);
     expect(
       _totalLine(tester),
-      'Total ${_mbText('139–237')} · ${_mbText('350')} free',
+      'Total ${_mbText('139–171')} · ${_mbText('350')} free',
     );
   });
 
@@ -674,7 +804,7 @@ void main() {
     await tester.tap(find.text('Sound Transit'));
     await tester.pumpAndSettle();
     expect(find.byIcon(CupertinoIcons.checkmark_circle_fill), findsOneWidget);
-    expect(_totalLine(tester), 'Total ${_mbText('157–267')} · 64\u00a0GB free');
+    expect(_totalLine(tester), 'Total ${_mbText('157–189')} · 64\u00a0GB free');
   });
 
   group('the agencies line', () {

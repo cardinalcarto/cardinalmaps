@@ -252,7 +252,7 @@ class OnlineTransitSource implements TransitSource {
       what: 'transit departures ${access.mode}',
     );
     return RideDeparture.decodeLookup(
-      departuresAnswer(response.status, response.body),
+      departuresAnswer(response.status, response.body, device: false),
     );
   }
 

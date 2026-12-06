@@ -347,42 +347,42 @@ class ModeNearbySource implements NearbyTransitSource {
   final NearbyTransitSource? online;
   final OfflineMode offlineMode;
 
-  /// The source the last answer came from, which says whether more real-time data has
-  /// arrived since.
-  NearbyTransitSource? _last;
+  /// The source the last question ([nearby] or [route]) went to, which says whether
+  /// real-time data has arrived that its answer was asked without. Only a question
+  /// sets it: [prepare] asks nothing.
+  NearbyTransitSource? _asked;
 
   Future<NearbyTransitSource> _source() async {
     final online = this.online;
-    final source = online == null || await offlineMode.current()
-        ? offline
-        : online;
-    return _last = source;
+    return online == null || await offlineMode.current() ? offline : online;
   }
+
+  /// [_source], as the one the last question went to.
+  Future<NearbyTransitSource> _ask() async => _asked = await _source();
 
   /// Opens the device's timetables only when they're what will be asked.
   @override
   void prepare() => unawaited(_source().then((source) => source.prepare()));
 
+  /// As the source the last question went to says: the device's while that was the
+  /// device, and never online, where the server applies real-time data itself. An
+  /// online asker never waits on the device's fetch.
   @override
   Future<bool> realtimeArrived() =>
-      _last?.realtimeArrived() ?? Future.value(false);
+      _asked?.realtimeArrived() ?? Future.value(false);
 
   @override
   Future<NearbyTransit> nearby({
     required LngLat location,
     required TransitAccess access,
     Future<void>? abort,
-  }) async => (await _source()).nearby(
-    location: location,
-    access: access,
-    abort: abort,
-  );
+  }) async =>
+      (await _ask()).nearby(location: location, access: access, abort: abort);
 
   @override
   Future<RouteDetail> route({
     required RouteDetailQuery query,
     required TransitAccess access,
     Future<void>? abort,
-  }) async =>
-      (await _source()).route(query: query, access: access, abort: abort);
+  }) async => (await _ask()).route(query: query, access: access, abort: abort);
 }

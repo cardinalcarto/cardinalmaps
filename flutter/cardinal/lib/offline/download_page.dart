@@ -9,6 +9,7 @@ import '../map/map.dart';
 import '../map/map_drawing.dart';
 import '../saved/saved_feedback.dart';
 import '../sheet/sheet.dart';
+import '../store/store.dart';
 import '../ui/haptics.dart';
 import 'download_steps.dart';
 import 'downloads/bucket.dart';
@@ -18,6 +19,7 @@ import 'downloads/plan.dart';
 import 'drawing/area_layer.dart';
 import 'drawing/lasso.dart';
 import 'format.dart';
+import 'geocoder_models.dart';
 import 'offline_scope.dart';
 
 /// The steps of downloading an area.
@@ -54,6 +56,7 @@ enum DownloadStep {
 /// | failed | Try again | measuring |
 /// | page 1 | Next (there are transit feeds) | page 2 |
 /// | page 1 | Download (there are none) | the area downloads; the Offline tab |
+/// | page 1, 2 | Download, the first area | the search models download too, after it |
 /// | page 2 | a feed's row | it's chosen, or not; the total changes |
 /// | page 2 | Download | the area downloads with the feeds chosen; the Offline tab |
 /// | page 2 | Back, or back | page 1, as it was |
@@ -90,6 +93,9 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
   List<CandidateFeed> _feeds = const [];
   Set<String> _picked = const {};
   int? _free;
+
+  /// Offline search's models, if they come with this area: the first.
+  GeocoderModelsPlan? _models;
   bool _offline = false;
   TextEditingController? _name;
   bool _starting = false;
@@ -170,11 +176,16 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
         return null;
       },
     );
+    final settings = StoreScope.of(context).settings;
     final OfflinePlan plan;
+    final GeocoderModelsPlan? models;
     try {
       final downloads = await scope.downloads;
       if (downloads == null) throw StateError('no downloads in this build');
+      // Never fails: without them, they're planned again as the area starts.
+      final planningModels = geocoderModelsToRequest(settings, downloads);
       plan = await downloads.plan(area);
+      models = await planningModels;
     } on Object catch (e) {
       debugPrint('offline: measuring the area failed: $e');
       if (attempt != _measuring || !mounted) return;
@@ -185,6 +196,7 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
     final bytes = await free;
     if (attempt != _measuring || !mounted) return;
     _plan = plan;
+    _models = models;
     _feeds = [...plan.feeds]
       ..sort(
         (a, b) => a.cellsInside != b.cellsInside
@@ -239,20 +251,29 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
     context.pop();
   }
 
-  /// The map and routing bytes the plan downloads: its total, before transit.
-  int get _bytes => _plan!.totals(const {}).downloadBytes;
+  /// What the plan takes on the device with [feeds] (by ID), and the search models
+  /// if they come too.
+  DeviceBytes _size(Set<String> feeds) {
+    final totals = _plan!.totals(feeds);
+    return deviceBytes(
+      totals.downloadBytes,
+      mapBytes: totals.mapBytes,
+      extraBytes: _models?.bytes ?? 0,
+    );
+  }
 
-  /// What the plan downloads with the feeds chosen.
-  int get _total => _plan!.totals(_picked).downloadBytes;
+  /// The map and routing tiles: page 1's size, before transit.
+  DeviceBytes get _bytes => _size(const {});
 
-  /// Whether [bytes] fit in the free space at the most they may take on the device
-  /// ([indexOverhead] times them), with [spareBytes] to spare; true if the free space
-  /// isn't known.
-  bool _fits(int bytes) {
+  /// With the feeds chosen.
+  DeviceBytes get _total => _size(_picked);
+
+  /// Whether [size] fits in the free space at the most it may take, with [spareBytes]
+  /// to spare; true if the free space isn't known.
+  bool _fits(DeviceBytes size) {
     final free = _free;
     if (free == null) return true;
-    final most = (bytes * indexOverhead).round();
-    return free >= most + math.max(most ~/ 10, spareBytes);
+    return free >= size.most + math.max(size.most ~/ 10, spareBytes);
   }
 
   void _toggle(String feed) => setState(() {
@@ -268,6 +289,7 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
 
   /// Downloads the area with [feeds] (by ID).
   Future<void> _download({Set<String> feeds = const {}}) async {
+    final settings = StoreScope.of(context).settings;
     final downloads = await OfflineScope.of(context).downloads;
     if (downloads == null || !mounted) return;
     setState(() => _starting = true);
@@ -287,6 +309,8 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
       showSheetMessage(context, "The download couldn't start. Try again.");
       return;
     }
+    // Offline search's models come after the first area, in the background.
+    unawaited(requestGeocoderModels(settings, downloads, plan: _models));
     if (!mounted) return;
     Haptics.success();
     _cancel();
@@ -318,7 +342,8 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
       onRetry: _measure,
     ),
     DownloadStep.size => SizeStep(
-      bytes: _bytes,
+      size: _bytes,
+      search: _models != null,
       free: _free,
       fits: _fits(_bytes),
       hasTransit: _plan!.feeds.isNotEmpty,

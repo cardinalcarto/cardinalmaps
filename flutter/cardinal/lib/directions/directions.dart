@@ -268,6 +268,21 @@ class Directions extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Asks again for every way of traveling whose answer was a problem, as when offline
+  /// mode changes and the question goes somewhere else: a trip outside the offline area
+  /// may be routed online. Answers already here stay, so nothing shown moves.
+  void askAgainForProblems() {
+    final failed = [
+      for (final mode in TravelMode.values)
+        if (_options[mode]?.problem != null) mode,
+    ];
+    if (failed.isEmpty) return;
+    for (final mode in failed) {
+      _ask(mode);
+    }
+    notifyListeners();
+  }
+
   /// Selects one of [plan]'s journeys.
   void selectJourney(int index) {
     if (_showing.plan != null) _select(index);

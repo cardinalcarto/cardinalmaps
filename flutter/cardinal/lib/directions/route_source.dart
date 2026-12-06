@@ -683,7 +683,7 @@ class OfflineTransitSource implements TransitSource {
       '${feeds.length} new real-time messages)',
     );
     return RideDeparture.decodeLookup(
-      departuresAnswer(response.status, response.body),
+      departuresAnswer(response.status, response.body, device: true),
     );
   }
 
@@ -728,15 +728,19 @@ class OfflineTransitSource implements TransitSource {
   }
 }
 
-/// The body of the transit router's [response]: throws [http.RequestAbortedException]
-/// if it was cancelled, and [TransitPlanError] if it failed.
-List<int> transitAnswer(TransitResponse response) =>
-    transitBody(response.status, response.body);
+/// The body of the device's transit router's [response]: throws
+/// [http.RequestAbortedException] if it was cancelled (the router's 499), and
+/// [TransitPlanError] if it failed.
+List<int> transitAnswer(TransitResponse response) {
+  if (response.status == 499) throw http.RequestAbortedException();
+  return transitBody(response.status, response.body);
+}
 
-/// The [body] of the transit router's answer, which came with [status], from the device
-/// or a server: throws as [transitAnswer] does.
+/// The [body] of a transit router's answer, which came with [status], from the device
+/// or a server: throws [TransitPlanError] if it failed. A server's 499 is a failure
+/// like any other: only the device's router says a question was cancelled that way,
+/// and [transitAnswer] reads it.
 List<int> transitBody(int status, List<int> body) {
-  if (status == 499) throw http.RequestAbortedException();
   if (status != 200) {
     Object? json;
     try {
@@ -754,14 +758,16 @@ List<int> transitBody(int status, List<int> body) {
 }
 
 /// The [body] of the transit router's answer to a departures lookup, which came with
-/// [status], from the device or a server: throws as [transitAnswer] does, and
-/// [TransitDeparturesUnsupported] if the router doesn't know the question.
+/// [status], from the device or a server: throws as [transitBody] does, and
+/// [TransitDeparturesUnsupported] if the router doesn't know the question. With
+/// [device], a 499 is the device's router saying it was cancelled, as for
+/// [transitAnswer].
 ///
 /// A router that knows it says why it can't answer (`{"error": …, "kind": …}`), also
 /// when what's missing is a feed, a stop or a date, which are 404s too. A 404 that
 /// doesn't is the path's own: nothing answers there.
-List<int> departuresAnswer(int status, List<int> body) {
-  if (status == 499) throw http.RequestAbortedException();
+List<int> departuresAnswer(int status, List<int> body, {required bool device}) {
+  if (device && status == 499) throw http.RequestAbortedException();
   if (status == 200) return body;
   Object? error;
   try {

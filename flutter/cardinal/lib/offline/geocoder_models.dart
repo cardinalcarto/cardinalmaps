@@ -110,26 +110,66 @@ class GeocoderModelsSheet extends StatelessWidget {
   }
 }
 
-/// Starts downloading the geocoder's models in the background, without asking, the first
-/// time an area is downloaded (Download an area): an area is for offline use, and offline
-/// search needs them. Done once: [geocoderModelsOffered] is set once the download has
-/// started, is already there or under way, or the release has no models. If the
-/// release can't be read (offline, say), the next Download an area tries again. After
-/// that, the Offline tab's row offers them.
-Future<void> requestGeocoderModels(
+/// The models the first area brings, for its page to count in what it needs: null once
+/// they've been asked for ([geocoderModelsOffered]), if they're already there or under
+/// way, if the release has none, or if it can't be read (offline, say).
+Future<GeocoderModelsPlan?> geocoderModelsToRequest(
   SettingsStore settings,
   OfflineDownloads downloads,
 ) async {
+  try {
+    if (await settings.get(geocoderModelsOffered)) return null;
+    if (await downloads.watchGeocoderModels().first != null) return null;
+    return await downloads.planGeocoderModels(geocoderModelLanguage());
+  } on Object catch (e) {
+    debugPrint('offline: planning the geocoder models: $e');
+    return null;
+  }
+}
+
+/// Starts downloading the geocoder's models in the background, without asking, once the
+/// first area has started downloading: an area is for offline use, and offline search
+/// needs them. [plan] is what [geocoderModelsToRequest] found as the area was measured,
+/// if anything; without it they're planned now. Done once: [geocoderModelsOffered] is
+/// set once the download has started, is already there or under way, or the release
+/// has no models. If the release can't be read (offline, say), the next area tries
+/// again. After that, the Offline tab's row offers them.
+Future<void> requestGeocoderModels(
+  SettingsStore settings,
+  OfflineDownloads downloads, {
+  GeocoderModelsPlan? plan,
+}) async {
   if (await settings.get(geocoderModelsOffered)) return;
   try {
     if (await downloads.watchGeocoderModels().first == null) {
-      final plan = await downloads.planGeocoderModels(geocoderModelLanguage());
+      plan ??= await downloads.planGeocoderModels(geocoderModelLanguage());
       if (plan != null) await downloads.startGeocoderModels(plan);
     }
     await settings.set(geocoderModelsOffered, true);
   } on Object catch (e) {
     debugPrint('offline: requesting the geocoder models: $e');
   }
+}
+
+/// As the app starts, requests the models ([requestGeocoderModels]) for an install that
+/// already has an area downloaded but never had them asked for: one from before they
+/// came with the first area. Asks nothing of the network otherwise, nor while
+/// [offline] (offline mode is on); the next start tries again.
+Future<void> requestGeocoderModelsForAreas(
+  SettingsStore settings,
+  OfflineDownloads downloads, {
+  required Future<bool> Function() offline,
+}) async {
+  try {
+    if (await settings.get(geocoderModelsOffered)) return;
+    final regions = await downloads.regions();
+    if (!regions.any((r) => r.kind == RegionKind.explicit)) return;
+    if (await offline()) return;
+  } on Object catch (e) {
+    debugPrint('offline: reading the areas for the geocoder models: $e');
+    return;
+  }
+  await requestGeocoderModels(settings, downloads);
 }
 
 /// The Offline tab's row for the models, under the search toggle: Download until
