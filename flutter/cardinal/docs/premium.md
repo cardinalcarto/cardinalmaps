@@ -12,7 +12,7 @@ RevenueCat's `CustomerInfo`, cached or fresh. Anonymous app user IDs, no login.
 | Build | App ID | Key define | Purchase path |
 | --- | --- | --- | --- |
 | Android, `--flavor play` | `com.cardinalcarto.cardinal` | `CARDINAL_REVENUECAT_ANDROID_KEY` | Google Play Billing via RevenueCat |
-| Android, `--flavor sideload` | `com.cardinalcarto.cardinal.direct` | `CARDINAL_REVENUECAT_SIDELOAD_KEY` | Web Billing (Stripe) redemption link: **stub**, see below |
+| Android, `--flavor sideload` | `com.cardinalcarto.cardinal.direct` | `CARDINAL_REVENUECAT_SIDELOAD_KEY` (`strp_…`) | Web Billing (Stripe) in the browser, through RevenueCat's REST API: see [The sideload flavor](#the-sideload-flavor-web-billing) |
 | iOS | `com.cardinalcarto.cardinal` | `CARDINAL_REVENUECAT_IOS_KEY` | App Store via RevenueCat |
 | Any build without its key; Linux, macOS, Windows | | none | none: unavailable |
 
@@ -22,9 +22,8 @@ its own key. `cardinalAppIdSuffix` composes with it: `com.cardinalcarto.cardinal
 A RevenueCat Test Store key goes in the same define for profile builds against the Test
 Store. There is no debug unlock in any build.
 
-The sideload flavor reads the entitlement like the Play flavor does, so a web purchase,
-once redeemed, unlocks it. Buying from it is not built: its paywall says subscriptions
-aren't available in this build. What redemption needs is listed at the end.
+The sideload flavor is for de-Googled phones, so it doesn't use the RevenueCat SDK at all:
+the SDK runs on Play Billing and doesn't accept a `strp_` key. Its own section is below.
 
 ## Entitlement status (`EntitlementStatus`, `lib/premium/entitlements.dart`)
 
@@ -141,6 +140,76 @@ the status line. Subscribe opens the paywall (`showPaywall`); Restore goes throu
 `Entitlements.restore`, as the paywall's does, with a spinner in a slot the row always
 keeps and a toast for "No subscription found." or a failure.
 
+## The sideload flavor (Web Billing)
+
+Status: **proposed** (2026-12-05), not built. 0.4.0's sideload build configured the SDK
+with the `strp_` key, which the SDK refused ("The specified API Key is not recognized"),
+and its paywall said subscriptions weren't available, as designed then.
+
+The sideload flavor talks to RevenueCat itself: `SideloadPurchases`, a `PurchasesService`
+over RevenueCat's REST API with the Web Billing app's `strp_` key. `purchases_flutter` is
+still compiled into the APK (plugins can't be left out per flavor), but nothing calls it,
+so Play Billing never starts.
+
+| What | How |
+| --- | --- |
+| Customer | A random UUID made on first launch and kept in SharedPreferences: anonymous, but RevenueCat sees it as an ordinary app user ID (not `$RCAnonymousID:…`), so Web Purchase Links take it and redemption follows the project's restore behaviour (below). Android's backup (Seedvault on de-Googled phones) keeps it with the app's data; `allowBackup` stays at its default. |
+| Entitlement | `GET /v1/subscribers/{id}`: `premium` is active if its `expires_date` is null or after the response's `request_date`. Management URL from `management_url`. |
+| Cache | The last answer (active, management URL, when) in SharedPreferences, read at start before asking: the cache answers `info()` as RevenueCat's disk cache does for the other stores, and it's trusted offline, as theirs is. |
+| Asking again | At start; when the app comes back to the front, if the last answer is over 5 minutes old; always on return from checkout and after a link. |
+| Price | The current offering's metadata (`GET /v1/subscribers/{id}/offerings`), `price` and `trial` keys set in the dashboard: Offerings carry no Stripe prices. |
+| Buying | The Web Purchase Link, `CARDINAL_REVENUECAT_SIDELOAD_PURCHASE_LINK` + `/` + the customer, in the browser. The purchase lands on this install's customer: no redemption needed. The link's success redirect is the app's link (below), so finishing checkout comes back to the app. |
+| Restoring | RevenueCat's redemption links, from the receipt email: `rc-…://redeem_web_purchase?redemption_link=…`, the scheme from `CARDINAL_REVENUECAT_SIDELOAD_SCHEME`, declared in the sideload flavor's manifest only. Redeemed with `POST /v1/subscribers/redeem_purchase`, the endpoint the SDK uses: undocumented. |
+
+### Paywall, sideload flavor
+
+The states above stay; the sideload flavor changes what `ready` says and adds `checkout`.
+`purchasing` isn't used: the browser is the purchase sheet.
+
+| State | Shown | Next |
+| --- | --- | --- |
+| `ready` | Price from the offering's metadata, as the others say theirs; the buy button reads Continue in browser (Start free trial / Subscribe as the sub-label); Restore purchases; Manage subscription if there's a management URL | `checkout` / `restoreHelp` |
+| `checkout` | "Finish subscribing in your browser." in the message slot; the buy button reads Open checkout again; a Check again button where Restore was | `checking` on return to the app or Check again; `done` if the entitlement turns active |
+| `checking` | Check again holds a spinner; every button is disabled | `done` / `checkout` + "No subscription yet." / `checkout` + "Couldn't reach the store." |
+| `restoreHelp` | In the message slot: "Open the link in your Cardinal receipt email on this phone. If it's expired, you'll be emailed a new one."; Restore purchases reads Done | `ready` |
+| `done` | The sheet closes, answering true | — |
+
+`checkout` lasts until the sheet closes: leaving the browser to read a 3-D Secure code
+and coming back shouldn't reset it. Closing the sheet mid-checkout is fine; a purchase
+finished later arrives as an update the next time the app asks.
+
+### Redemption links, sideload flavor
+
+A link arrives whether or not a sheet is open, and is handled before go_router. Results
+are toasts; the entitlement's own transitions do the rest (an open paywall closes on
+`active`).
+
+| From | Event | To |
+| --- | --- | --- |
+| any | link arrives | redeeming: toast "Restoring your subscription…" |
+| redeeming | redeemed, `premium` active | entitlement `active`; toast "Cardinal Premium restored." |
+| redeeming | redeemed, `premium` not active (lapsed) | entitlement `inactive`; toast "That subscription has ended." |
+| redeeming | expired | toast "That link has expired. A new one is on its way to your email." |
+| redeeming | invalid or already used | toast "That link has already been used. Tap the newest one in your email." |
+| redeeming | belongs to another customer | toast "That subscription belongs to another install." (only if the project's restore behaviour isn't Transfer) |
+| redeeming | network | toast "Couldn't reach the store. Tap the link again when you're online." |
+| any | the app's own return link (checkout's success redirect) | ask again; an open paywall in `checkout` goes to `checking` |
+
+Settings' rows are as for the other stores; Restore purchases there shows the
+`restoreHelp` text as a toast.
+
+### To find out in the sandbox before building
+
+1. That a Web Purchase Link takes a plain UUID path segment, and whether the success
+   redirect may be a custom scheme (if not: ask again on return to the front only).
+2. Whether the receipt for a purchase made with an app user ID still carries a
+   redemption link (if not, restoring needs another way, such as support transferring
+   by order number).
+3. The `redeem_purchase` request and each result's response, and whether an expired
+   one says which email (the SDK's `obfuscatedEmail`).
+4. That the project's restore behaviour is Transfer, so a reinstall's new UUID takes
+   the subscription over.
+
 ## Seams left for later
 
 - Traffic: removed for now. Every route comes from the device's router; traffic will
@@ -150,9 +219,3 @@ keeps and a toast for "No subscription found." or a failure.
   it; none does yet, so every route looks as it did before.
 - Nearby from elsewhere: `NearbyOrigin` in `lib/transit/nearby_page.dart`; the origin
   picker gates on `unlockPremium(context, NearbyOrigin.elsewhere.feature!)`.
-- Sideload purchases: `PremiumStore.webBilling` has `canPurchase == false`. Redemption
-  needs: the project's `rc-…://redeem_web_purchase` scheme in the sideload flavor's
-  manifest; the link routed past go_router to `Purchases.parseAsWebPurchaseRedemption` and
-  `Purchases.redeemWebPurchase`; a price to show (Offerings carry store prices, not Stripe
-  ones); results for expired or already-redeemed links; and what restoring means for an
-  anonymous ID after a reinstall.
