@@ -443,6 +443,7 @@ class _GoPageState extends State<GoPage> {
           riding: riding,
           stopsLeft: riding ? go.stopsLeft : null,
           delay: riding ? go.measuredDelay : null,
+          lateness: riding ? go.measuredLateness : null,
           summary: _summary(go, current),
           streetAction: (leg) => GoButton(
             label: 'Directions',

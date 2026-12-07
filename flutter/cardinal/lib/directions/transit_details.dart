@@ -767,6 +767,7 @@ class ItineraryProgress {
     this.riding = false,
     this.stopsLeft,
     this.delay,
+    this.lateness,
     this.summary = '',
     this.streetAction,
     this.action,
@@ -791,9 +792,14 @@ class ItineraryProgress {
 
   /// While [riding], how much later than its timetable the vehicle runs, as go mode
   /// measures it from where the rider or their vehicle is: the stops ahead show their
-  /// timetable's times that much later, and the ride's status says it, as the
-  /// alighting time does. Null where it isn't measured, and they show as listed.
+  /// timetable's times that much later, as the alighting time does. Null where it
+  /// isn't measured, and they show as listed.
   final Duration? delay;
+
+  /// [delay], where it can say how late the run taken runs, not another of the line
+  /// the rider may be on: the ride's status says it. Null where it can't, and the
+  /// status is as listed.
+  final Duration? lateness;
 
   /// What the row of the legs folded says of them.
   final String summary;
@@ -1414,7 +1420,7 @@ extension on _JourneyItineraryState {
             ride: ride,
             departure: choice.departure,
             access: widget.access,
-            delay: progress.delay,
+            delay: progress.lateness,
           ),
         ),
       ),
@@ -3217,8 +3223,9 @@ class VehicleStatus extends StatelessWidget {
   final TransitAccess access;
 
   /// How late the vehicle runs as go mode measures it, in place of what real-time data
-  /// says: see [ItineraryProgress.delay]. A departure canceled, or not stopping here
-  /// any more, still says so.
+  /// says: see [ItineraryProgress.lateness]. Live where real-time data has the
+  /// departure, as it's told with it; "Running" late or early where it doesn't. A
+  /// departure canceled, or not stopping here any more, still says so.
   final Duration? delay;
 
   @override
@@ -3230,8 +3237,13 @@ class VehicleStatus extends StatelessWidget {
     final gone =
         d?.status == DepartureStatus.canceled ||
         d?.status == DepartureStatus.skipped;
+    final realtime = own ? ride.realtime : d.realtime;
     final status = switch (delay) {
-      final delay? when !gone => _delayStatus(theme, delay.inSeconds),
+      final delay? when !gone && realtime => _delayStatus(
+        theme,
+        delay.inSeconds,
+      ),
+      final delay? when !gone => _measuredStatus(theme, delay.inSeconds),
       _ => listed,
     };
     final accessibility = d?.accessibility ?? ride.accessibility;
@@ -3251,11 +3263,11 @@ class VehicleStatus extends StatelessWidget {
             _Chip(
               icon: status.live ? Icons.sensors : Icons.schedule,
               text: status.text,
-              tone: !status.live
-                  ? _Tone.neutral
-                  : status.color == theme.colorScheme.error
+              tone: status.color == theme.colorScheme.error
                   ? _Tone.error
-                  : _Tone.live,
+                  : status.live
+                  ? _Tone.live
+                  : _Tone.neutral,
             ),
             switch (accessibility) {
               Accessibility.accessible => const _Chip(
@@ -3312,6 +3324,26 @@ class VehicleStatus extends StatelessWidget {
       case DepartureStatus.live:
         return _delayStatus(theme, d.delaySeconds ?? 0);
     }
+  }
+
+  /// A departure's status, [delay] seconds late (early, below zero), as go mode
+  /// measures it without real-time data: not live, and late in the error color.
+  static ({String text, Color color, bool live}) _measuredStatus(
+    ThemeData theme,
+    int delay,
+  ) {
+    final minutes = (delay.abs() / 60).round();
+    final muted = theme.colorScheme.onSurfaceVariant;
+    if (minutes == 0) {
+      return (text: 'Running on time', color: muted, live: false);
+    }
+    return delay > 0
+        ? (
+            text: 'Running $minutes min late',
+            color: theme.colorScheme.error,
+            live: false,
+          )
+        : (text: 'Running $minutes min early', color: muted, live: false);
   }
 
   /// A live departure's status, [delay] seconds late (early, below zero).

@@ -199,7 +199,8 @@ void main() {
       expect(find.text('9:13 AM'), findsOneWidget);
       expect(find.text('9:11'), findsOneWidget);
       expect(find.text('9:16 AM'), findsWidgets);
-      expect(find.text('Live · 2 min late'), findsOneWidget);
+      // No real-time data has it: measured, not live.
+      expect(find.text('Running 2 min late'), findsOneWidget);
       await screen.finish(tester);
     });
 

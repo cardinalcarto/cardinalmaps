@@ -1191,7 +1191,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// Only the timetable's time between places counts, never its clock times, so the
   /// estimate holds whichever run of the line go mode takes the rider to be on. Running
   /// early, it's early too: a vehicle that waits at a timepoint makes it a little too
-  /// soon, the safe side for getting off.
+  /// soon, the safe side for getting off. At the boarding stop ([atStopRadius]) it's
+  /// never early, as a vehicle waits there for its time: boarded ahead of it, at a
+  /// terminus say, the ride is on time until it leaves.
   Duration? _measuredDelay(int ride, DateTime now) {
     final leg = _legRidden(ride);
     if (leg == null) return null;
@@ -1204,22 +1206,57 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final reaches = (leg.alighting.scheduledArrival ?? leg.alighting.arrival)
         .add(shift);
     final here = leaves.add(reaches.difference(leaves) * timeline.you);
-    return now.difference(here);
+    final delay = now.difference(here);
+    final boarding = stopsAlong(leg)?.first;
+    if (boarding != null &&
+        along <= boarding + atStopRadius &&
+        delay.isNegative) {
+      return Duration.zero;
+    }
+    return delay;
   }
 
   /// While riding, how much later than the timetable of the departure taken its
-  /// vehicle runs, as go mode measures it from where the rider or their vehicle is
-  /// ([_measuredDelay]): the stops ahead and the ride's status show it, as the
-  /// alighting time does. Null when not riding, or where it isn't measured.
+  /// vehicle runs, as go mode measured it from where the rider or their vehicle is
+  /// ([_measuredDelay]) when it last estimated the trip, as the alighting time it
+  /// gives ([RideChoice.estimate]) has it: the stops ahead show it, so they and the
+  /// alighting time never disagree. Null when not riding, or where it isn't measured.
   Duration? get measuredDelay {
+    final chain = _chain;
     final ride = _ride;
-    if (_state != GoState.riding ||
-        _chain == null ||
-        ride == null ||
-        _gotOffAt.containsKey(ride)) {
-      return null;
+    if (_state != GoState.riding || chain == null || ride == null) return null;
+    final estimate = chain.rides[ride].estimate;
+    if (estimate == null || estimate.source != TimeSource.measured) return null;
+    final leg = _legRidden(ride);
+    if (leg == null) return null;
+    final reaches = (leg.alighting.scheduledArrival ?? leg.alighting.arrival)
+        .add(_shift(ride));
+    return estimate.at.difference(reaches);
+  }
+
+  /// [measuredDelay], where it can say how late the run taken runs: the ride's status
+  /// shows it. Null where it's half the time to the nearest other run of the line that
+  /// the ride lists, or more: the rider may be on that one, and the stops ahead are
+  /// timed right either way, but how late is told of the wrong run.
+  Duration? get measuredLateness {
+    final delay = measuredDelay;
+    if (delay == null) return null;
+    final choice = _chain!.rides[_ride!];
+    final taken = choice.departure;
+    if (taken == null) return delay;
+    final line = choice.route?.id;
+    final at = taken.scheduledDeparture ?? taken.departure;
+    Duration? gap;
+    for (final (i, d) in choice.departures.indexed) {
+      if (i == choice.index ||
+          !d.status.runs ||
+          (d.route ?? choice.ride.route)?.id != line) {
+        continue;
+      }
+      final g = (d.scheduledDeparture ?? d.departure).difference(at).abs();
+      if (g > Duration.zero && (gap == null || g < gap)) gap = g;
     }
-    return _measuredDelay(ride, _clock());
+    return gap == null || delay.abs() * 2 < gap ? delay : null;
   }
 
   /// Whether [ride]'s own vehicle is reported, within [vehicleFresh] of [now], before
