@@ -16,6 +16,10 @@ import '../user_agent.dart';
 import 'offline_area.dart';
 
 const realtimeExpiry = Duration(minutes: 5);
+
+/// How long the first plan waits for the first fetch in offline mode, where there's
+/// likely no network: the fetch goes on, for the next plan.
+const offlineFirstFetchWait = Duration(milliseconds: 1500);
 const realtimeClockSkew = Duration(seconds: 30);
 
 Uri cachedRealtimeUrl(RealtimeSource source, String cacheUrl) {
@@ -32,14 +36,17 @@ Uri cachedRealtimeUrl(RealtimeSource source, String cacheUrl) {
 /// The planner keeps what it's given whichever question it came with, so a message one
 /// asker took serves the others too. A new area gets new feeds.
 class AreaRealtimeFeeds {
-  AreaRealtimeFeeds({this.client, this.offline});
+  AreaRealtimeFeeds({this.client, this.offline, this.offlineMode});
 
   /// What real-time messages are fetched with.
   final http.Client? client;
 
-  /// Whether offline mode is on, asked before each fetch: while it is, nothing is
-  /// fetched. Never, without it.
+  /// Whether fetching is off (offline mode on, live transit off), asked before each
+  /// fetch: while it is, nothing is fetched. Never, without it.
   final Future<bool> Function()? offline;
+
+  /// Whether offline mode is on, for [RealtimeFeeds.offlineMode].
+  final Future<bool> Function()? offlineMode;
 
   /// The real-time feeds of the area they were made for.
   (OfflineArea, RealtimeFeeds)? _feeds;
@@ -51,6 +58,7 @@ class AreaRealtimeFeeds {
       () => area.realtimeSources,
       client: client,
       offline: offline,
+      offlineMode: offlineMode,
     );
     _feeds = (area, feeds);
     return feeds;
@@ -71,6 +79,7 @@ class RealtimeFeeds {
     this._sources, {
     http.Client? client,
     this.offline,
+    this.offlineMode,
     this.cacheUrl = realtimeCacheUrl,
     this.maxAge = const Duration(seconds: 60),
     this.retryAfter = const Duration(seconds: 15),
@@ -83,9 +92,14 @@ class RealtimeFeeds {
   final Future<List<RealtimeSource>> Function() _sources;
   final http.Client _client;
 
-  /// Whether offline mode is on, asked before each fetch: while it is, nothing is
-  /// fetched, and plans take what already arrived until it's stale. Never, without it.
+  /// Whether fetching is off (offline mode on, live transit off), asked before each
+  /// fetch: while it is, nothing is fetched, and plans take what already arrived until
+  /// it's stale. Never, without it.
   final Future<bool> Function()? offline;
+
+  /// Whether offline mode is on, asked by [fresh] before it waits for the first fetch:
+  /// while it is, it waits only [offlineFirstFetchWait]. Never, without it.
+  final Future<bool> Function()? offlineMode;
 
   /// The configured public cache root; empty disables real-time downloads.
   final String cacheUrl;
@@ -121,11 +135,18 @@ class RealtimeFeeds {
   /// fetch of those older than [maxAge].
   ///
   /// Until a first fetch has finished, this waits for it, so the first plan has live
-  /// data if it's to be had. After that it never waits: a plan takes what has arrived,
-  /// and what's being fetched goes to the next one.
+  /// data if it's to be had; in offline mode, only [offlineFirstFetchWait]. After that
+  /// it never waits: a plan takes what has arrived, and what's being fetched goes to
+  /// the next one.
   Future<List<TransitFeed>> fresh() async {
     final fetch = prefetch();
-    if (!_firstDone) await fetch;
+    if (!_firstDone) {
+      if (await offlineMode?.call() ?? false) {
+        await fetch.timeout(offlineFirstFetchWait, onTimeout: () => 0);
+      } else {
+        await fetch;
+      }
+    }
     return _take();
   }
 

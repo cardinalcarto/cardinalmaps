@@ -69,4 +69,83 @@ void main() {
     final mode = OfflineMode(SettingsStore.inMemory());
     expect(mode.value, isNull);
   });
+
+  group('live transit', () {
+    test('is off by default, and set stores it', () async {
+      final settings = SettingsStore.inMemory();
+      final mode = OfflineMode(settings);
+      await mode.current();
+      await pumpEventQueue();
+      expect(mode.liveTransit.value, isFalse);
+      await mode.setLiveTransit(true);
+      expect(mode.liveTransit.value, isTrue);
+      expect(await settings.get(liveTransitOfflineSetting), isTrue);
+      mode.dispose();
+    });
+
+    test('real-time is off only in offline mode without it', () async {
+      expect(await OfflineMode.fixed(false).realtimeOff(), isFalse);
+      expect(
+        await OfflineMode.fixed(false, liveTransit: true).realtimeOff(),
+        isFalse,
+      );
+      expect(await OfflineMode.fixed(true).realtimeOff(), isTrue);
+      expect(
+        await OfflineMode.fixed(true, liveTransit: true).realtimeOff(),
+        isFalse,
+      );
+    });
+
+    test('its changes are heard by its own listeners only', () async {
+      final mode = OfflineMode(SettingsStore.inMemory());
+      await mode.current();
+      await pumpEventQueue();
+      var modeHeard = 0;
+      final liveHeard = <bool?>[];
+      mode.addListener(() => modeHeard++);
+      mode.liveTransit.addListener(() => liveHeard.add(mode.liveTransit.value));
+      await mode.setLiveTransit(true);
+      await mode.setLiveTransit(false);
+      expect(liveHeard, [true, false]);
+      expect(modeHeard, 0);
+      mode.dispose();
+    });
+
+    test('a setting that cannot be read reads as off', () async {
+      final mode = OfflineMode(_FailingLiveTransit());
+      await mode.set(true);
+      expect(await mode.realtimeOff(), isTrue);
+      expect(mode.liveTransit.value, isFalse);
+      mode.dispose();
+    });
+
+    test('a change takes effect for the next fetch', () async {
+      final settings = SettingsStore.inMemory();
+      await settings.set(offlineModeSetting, true);
+      final mode = OfflineMode(settings);
+      expect(await mode.realtimeOff(), isTrue);
+      await settings.set(liveTransitOfflineSetting, true);
+      await pumpEventQueue();
+      expect(await mode.realtimeOff(), isFalse);
+      mode.dispose();
+    });
+  });
+}
+
+/// Settings whose live transit setting fails to read.
+class _FailingLiveTransit implements SettingsStore {
+  final _inner = SettingsStore.inMemory();
+
+  @override
+  Future<T> get<T>(Setting<T> setting) => _inner.get(setting);
+
+  @override
+  Stream<T> watch<T>(Setting<T> setting) =>
+      setting.key == liveTransitOfflineSetting.key
+      ? Stream<T>.error(StateError('unreadable'))
+      : _inner.watch(setting);
+
+  @override
+  Future<void> set<T>(Setting<T> setting, T value) =>
+      _inner.set(setting, value);
 }

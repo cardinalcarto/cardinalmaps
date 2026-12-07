@@ -365,12 +365,16 @@ class _Unavailable extends StatelessWidget {
   }
 }
 
-/// Offline mode's switch, where search's Offline/Online choice was.
+/// Offline mode's switch, where search's Offline/Online choice was, and live transit's
+/// under it.
 class OfflineModeSection extends StatelessWidget {
   const OfflineModeSection({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final color = isCupertinoOf(context)
+        ? Theme.of(context).colorScheme.primary
+        : Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: AppListSection(
@@ -378,9 +382,13 @@ class OfflineModeSection extends StatelessWidget {
           OfflineModeTile(
             leading: Icon(
               _icon(context, Icons.cloud_off_outlined, CupertinoIcons.cloud),
-              color: isCupertinoOf(context)
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
+              color: color,
+            ),
+          ),
+          LiveTransitTile(
+            leading: Icon(
+              _icon(context, Icons.directions_bus_outlined, CupertinoIcons.bus),
+              color: color,
             ),
           ),
         ],

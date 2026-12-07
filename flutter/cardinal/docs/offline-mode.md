@@ -6,8 +6,8 @@ choice (`search.online`). It's on the Offline tab, where that choice was, and mi
 as a row on the Settings page, in a General section of its own above Subscription.
 
 While it's on, the app makes no network request the user didn't start: no online
-search, no satellite, no GTFS-RT, and no map tiles beyond the downloaded regions and
-what the tile cache already holds. Downloads the user starts
+search, no satellite, no GTFS-RT (unless live transit is on, below), and no map tiles
+beyond the downloaded regions and what the tile cache already holds. Downloads the user starts
 still run (planning and fetching a region, its Who's On First areas), and so do
 RevenueCat's checks.
 
@@ -16,6 +16,7 @@ RevenueCat's checks.
 | Key | Stored | Reads as |
 | --- | --- | --- |
 | `offlineMode` | `true` / `false` once set (by the switch, or by the migration) | `false` until then |
+| `offlineMode.liveTransit` | `true` / `false` once its switch is used | `false` until then |
 | `search.online` (old) | never written again | read once, by the migration |
 | `search.onlineFallback` (old) | never written again | not read: the remembered Always/Never is dropped |
 
@@ -40,6 +41,29 @@ Toggling takes effect for the next request: each one asks the mode when it start
 request already under way finishes. The map stops (or resumes) fetching tiles at once;
 tiles already being fetched finish.
 
+## Live transit in offline mode
+
+A second switch, "Live transit in offline mode", sits right under offline mode's, on the
+Offline tab and on the Settings page. It's off by default. While it and offline mode are
+both on, the device's planner still plans every trip, but the area's GTFS-RT messages
+are fetched as they are without offline mode: from the public real-time cache, at most
+once a minute per feed, only when a transit question asks. That keeps the privacy of
+planning on the device (the cache sees the IP address and which feeds, so roughly
+which region, but never an origin, a destination or a time) with the convenience of
+live arrivals, delays and cancellations.
+
+Its row is disabled while offline mode is off, when the hosted router applies real-time
+itself, and keeps its value. Everything else in offline mode stays offline.
+`AreaRealtimeFeeds` asks `OfflineMode.realtimeOff` before each fetch: true only with
+offline mode on and live transit off. A change takes effect for the next fetch.
+
+Out of offline mode, the first plan waits for the first fetch, so it has live data if
+there's any. In offline mode, where there's likely no network, it waits at most 1.5 s
+(`offlineFirstFetchWait`) and plans on the timetable; the fetch goes on, for the next
+plan. Live transit has its own listenable (`OfflineMode.liveTransit`), so flipping it
+doesn't notify what follows offline mode, and a setting that can't be read reads as
+off.
+
 ## States
 
 Axes: offline mode on/off; `premium` active, inactive (or still loading), or
@@ -63,7 +87,7 @@ Every combination of premium and network is the same:
 | Place details | From the device. |
 | Map tiles | Downloaded MBTiles, then tiles the HTTP tile cache already holds, never revalidated. Nothing is fetched, so a place in neither is blank exactly as an unreachable tile server leaves it today (the coarser tile stretched over it, or the background), with no error logged per tile. The TileJSON is read from the cache. |
 | Directions | The device's router, over the downloaded areas; outside them, "This trip is outside the offline area", and with none, "Download an offline area to get directions offline". |
-| Transit | On the device, timetables only. No GTFS-RT fetch; messages already received are used until they expire, as when a fetch fails. |
+| Transit | On the device. With live transit off, timetables only: no GTFS-RT fetch, and messages already received are used until they expire, as when a fetch fails. With live transit on, the area's GTFS-RT is fetched from the public cache as it is without offline mode; with the network down, plans fall back to timetables as when a fetch fails. |
 | Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
 
 ### Offline mode off

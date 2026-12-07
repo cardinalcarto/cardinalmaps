@@ -56,13 +56,15 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-/// What the app does: offline mode, which the Offline tab has too.
+/// What the app does: offline mode and live transit, which the Offline tab has too.
 class _GeneralSection extends StatelessWidget {
   const _GeneralSection();
 
   @override
-  Widget build(BuildContext context) =>
-      const AppListSection(header: 'General', children: [OfflineModeTile()]);
+  Widget build(BuildContext context) => const AppListSection(
+    header: 'General',
+    children: [OfflineModeTile(), LiveTransitTile()],
+  );
 }
 
 /// Where a customer without a management URL from the store manages subscriptions, for

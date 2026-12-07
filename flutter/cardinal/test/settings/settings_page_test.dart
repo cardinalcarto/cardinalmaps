@@ -73,12 +73,25 @@ void main() {
         tester.getTopLeft(find.text('Offline mode')).dy,
         lessThan(tester.getTopLeft(find.text('Cardinal Premium')).dy),
       );
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
-      await tester.tap(find.byType(Switch));
+      expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
+      await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(mode.value, isTrue);
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
       expect(await mode.current(), isTrue);
+    });
+
+    testWidgets('has live transit under offline mode', (tester) async {
+      await pumpSettings(
+        tester,
+        Entitlements(const NoPurchases()),
+        offlineMode: OfflineMode.fixed(true),
+      );
+      expect(
+        tester.getTopLeft(find.text('Live transit in offline mode')).dy,
+        greaterThan(tester.getTopLeft(find.text('Offline mode')).dy),
+      );
+      expect(find.byType(Switch), findsNWidgets(2));
     });
   });
 
