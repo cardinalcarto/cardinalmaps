@@ -12,6 +12,7 @@ import '../directions/callouts.dart';
 import '../directions/format.dart';
 import '../directions/route_tones.dart';
 import '../directions/transit_plan.dart';
+import '../go/go_signals.dart' show metersBetween, progressAlong;
 import '../store/store.dart';
 
 /// The style's GeoJSON source for the routes' lines, the start, and the destination.
@@ -107,13 +108,13 @@ Map<String, Object?> _trafficLine(
   'source': source,
   'filter': _roleFilter(role),
   'layout': {'line-cap': 'butt', 'line-join': 'round'},
-  'paint': {'line-color': _trafficColor(tones), 'line-width': 6},
+  'paint': {'line-color': _trafficColor(tones), 'line-width': _lineWidth},
 };
 
 /// Adds the sources for routes and the layers that draw them to [style], a MapLibre
-/// style: the lines under the first symbol layer, so labels stay on top, with the selected
-/// route over the others and its slowdowns over it; and the pin and callouts above
-/// everything. [dark] is whether the style is dark, for the slowdowns' tones.
+/// style: the lines over every layer of the base style, buildings and labels included,
+/// with the selected route over the others and its slowdowns over it; and the pin and
+/// callouts above them. [dark] is whether the style is dark, for the slowdowns' tones.
 void addRouteLayers(Map<String, Object?> style, {bool dark = false}) {
   final traffic = dark ? TrafficTones.dark : TrafficTones.light;
   final sources = style['sources'] as Map<String, Object?>;
@@ -124,12 +125,16 @@ void addRouteLayers(Map<String, Object?> style, {bool dark = false}) {
   sources[nearbyRouteSource] = {'type': 'geojson', 'data': empty};
   sources[scrubSource] = {'type': 'geojson', 'data': empty};
   final layers = style['layers'] as List<Object?>;
-  final firstSymbol = layers.indexWhere((l) => (l as Map)['type'] == 'symbol');
-  layers.insertAll(firstSymbol < 0 ? layers.length : firstSymbol, [
+  layers.addAll([
     _line('route-alternate-casing', _alternateCasing, 11, selected: false),
     _line('route-alternate', _alternateColor, 8, selected: false),
-    _line('route-selected-casing', _selectedCasing, 9, selected: true),
-    _line('route-selected', _selectedColor, 6, selected: true),
+    _line(
+      'route-selected-casing',
+      _selectedCasing,
+      _lineWidth + 2 * _lineCasing,
+      selected: true,
+    ),
+    _line('route-selected', _selectedColor, _lineWidth, selected: true),
     _trafficLine('route-selected-traffic', routeSource, 'traffic', traffic),
     ..._transitLayers,
     ..._nearbyRouteLines,
@@ -373,7 +378,10 @@ List<Map<String, Object?>> _navigationLayers(TrafficTones traffic) => [
       'source': navigationSource,
       'filter': _roleFilter(role),
       'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {'line-color': casing, 'line-width': 9},
+      'paint': {
+        'line-color': casing,
+        'line-width': _lineWidth + 2 * _lineCasing,
+      },
     },
     {
       'id': 'navigation-$role',
@@ -381,7 +389,7 @@ List<Map<String, Object?>> _navigationLayers(TrafficTones traffic) => [
       'source': navigationSource,
       'filter': _roleFilter(role),
       'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {'line-color': color, 'line-width': 6},
+      'paint': {'line-color': color, 'line-width': _lineWidth},
     },
     if (role == 'ahead')
       _trafficLine(
@@ -458,6 +466,9 @@ final _transitLayers = <Map<String, Object?>>[
       'line-dasharray': [1.2, 1],
     },
   },
+  // A ride's line and the beads of the stops it stops at between its ends, from zoom
+  // 11, below which they'd run together: every casing under every fill, so a bead's
+  // casing runs into the line's, then each bead's dot, in the route's text color.
   {
     'id': 'transit-ride-casing',
     'type': 'line',
@@ -469,9 +480,14 @@ final _transitLayers = <Map<String, Object?>>[
         'to-color',
         ['get', 'casing'],
       ],
-      'line-width': _rideWidth + 2 * _rideCasing,
+      'line-width': _lineWidth + 2 * _lineCasing,
     },
   },
+  _stopCasings(
+    'transit-ride-stop-casings',
+    transitSource,
+    _roleFilter('ride-stop'),
+  ),
   {
     'id': 'transit-ride',
     'type': 'line',
@@ -483,63 +499,109 @@ final _transitLayers = <Map<String, Object?>>[
         'to-color',
         ['get', 'color'],
       ],
-      'line-width': _rideWidth,
+      'line-width': _lineWidth,
     },
   },
-  // The stops a ride stops at between its two ends: beads on its line, twice as wide as
-  // it ([_rideWidth]), in its color with its casing, and a dot in its text color 0.7
-  // times as wide at the center; from zoom 13, below which they'd run together.
+  ..._stopFills(
+    'transit-ride-stops',
+    'transit-ride-stop-dots',
+    transitSource,
+    _roleFilter('ride-stop'),
+  ),
+  // Where the rider gets on and off, larger, over the beads.
+  _endStop('transit-stops', transitSource, _roleFilter('stop')),
+];
+
+/// How wide a route's line is drawn, and its casing on either side, in logical pixels:
+/// the selected route, the one navigated, and every ride, and their stops sized by it.
+const _lineWidth = 6.0;
+const _lineCasing = 1.5;
+
+/// How large the stops a rider gets on and off at are, and the ring around them.
+const _endStopRadius = _lineWidth * 7 / 6;
+const _endStopRing = _lineWidth * 2 / 3;
+
+/// The stops a rider gets on and off at that [filter] picks out of [source]: white,
+/// ringed in their 'casing', at every zoom.
+Map<String, Object?> _endStop(String id, String source, List<Object?> filter) =>
+    {
+      'id': id,
+      'type': 'circle',
+      'source': source,
+      'filter': filter,
+      'paint': {
+        'circle-radius': _endStopRadius,
+        'circle-color': '#ffffff',
+        'circle-stroke-color': [
+          'to-color',
+          ['get', 'casing'],
+        ],
+        'circle-stroke-width': _endStopRing,
+      },
+    };
+
+/// The zoom a ride's stops are drawn from.
+const _stopMinZoom = 4.0;
+
+/// The casing of the stops [filter] picks out of [source], in their 'casing', the
+/// width of a line's casing around them: drawn with the lines' casings, so the two run
+/// together.
+Map<String, Object?> _stopCasings(
+  String id,
+  String source,
+  List<Object?> filter,
+) => {
+  'id': id,
+  'type': 'circle',
+  'source': source,
+  'minzoom': _stopMinZoom,
+  'filter': filter,
+  'paint': {
+    'circle-radius': _lineWidth * 1.2 + _lineCasing,
+    'circle-color': [
+      'to-color',
+      ['get', 'casing'],
+    ],
+  },
+};
+
+/// The stops [filter] picks out of [source], over their line: each in its 'color',
+/// with a dot in its 'dot' at the center.
+List<Map<String, Object?>> _stopFills(
+  String id,
+  String dotId,
+  String source,
+  List<Object?> filter,
+) => [
   {
-    'id': 'transit-ride-stops',
+    'id': id,
     'type': 'circle',
-    'source': transitSource,
-    'minzoom': 13,
-    'filter': _roleFilter('ride-stop'),
+    'source': source,
+    'minzoom': _stopMinZoom,
+    'filter': filter,
     'paint': {
-      'circle-radius': _rideWidth,
+      'circle-radius': _lineWidth * 1.2,
       'circle-color': [
         'to-color',
         ['get', 'color'],
       ],
-      'circle-stroke-color': [
-        'to-color',
-        ['get', 'casing'],
-      ],
-      'circle-stroke-width': _rideCasing,
     },
   },
   {
-    'id': 'transit-ride-stop-dots',
+    'id': dotId,
     'type': 'circle',
-    'source': transitSource,
-    'minzoom': 13,
-    'filter': _roleFilter('ride-stop'),
+    'source': source,
+    'minzoom': _stopMinZoom,
+    'filter': filter,
     'paint': {
-      'circle-radius': _rideWidth * 0.7 / 2,
+      'circle-radius': _lineWidth * 0.5,
       'circle-color': [
         'to-color',
         ['get', 'dot'],
       ],
     },
   },
-  // Where the rider gets on and off, larger, over the beads.
-  {
-    'id': 'transit-stops',
-    'type': 'circle',
-    'source': transitSource,
-    'filter': _roleFilter('stop'),
-    'paint': {
-      'circle-radius': 4,
-      'circle-color': '#ffffff',
-      'circle-stroke-color': '#333333',
-      'circle-stroke-width': 2,
-    },
-  },
 ];
-
-/// How wide a ride's line is drawn, and its casing on either side, in logical pixels.
-const _rideWidth = 6.0;
-const _rideCasing = 1.5;
 
 /// The color a ride is drawn in when its route has none.
 const _defaultRideColor = '#3b81de';
@@ -574,17 +636,12 @@ Map<String, Object?> journeyGeoJson(
   'features': [
     if (journey != null)
       for (final (i, leg) in journey.legs.indexed)
-        if (_drawn(leg, rides[i]) case (:final shape, :final route, stops: _)
-            when shape.length >= 2)
+        if (_drawn(leg, rides[i]) case final drawn when drawn.shape.length >= 2)
           {
             'type': 'Feature',
             'properties': switch (leg) {
               TransitLeg() => () {
-                final color = _dim(
-                  _hex(route?.color) ?? _defaultRideColor,
-                  current,
-                  i,
-                );
+                final color = _rideColor(drawn, current, i);
                 return {
                   'role': 'ride',
                   'color': color,
@@ -599,7 +656,7 @@ Map<String, Object?> journeyGeoJson(
             'geometry': {
               'type': 'LineString',
               'coordinates': [
-                for (final p in shape) [p.lng, p.lat],
+                for (final p in drawn.shape) [p.lng, p.lat],
               ],
             },
           },
@@ -607,11 +664,12 @@ Map<String, Object?> journeyGeoJson(
       for (final (i, leg) in journey.legs.indexed)
         if (leg is TransitLeg)
           if (_drawn(leg, rides[i]) case (
-            shape: _,
+            :final shape,
             :final route,
             stops: final stops?,
           ))
             ..._beads(
+              shape,
               stops,
               route ?? leg.route,
               current: current,
@@ -619,19 +677,23 @@ Map<String, Object?> journeyGeoJson(
               passed: i == current ? passed : 0,
             ),
     if (journey != null)
-      for (final ride in journey.rides)
-        for (final visit in [ride.boarding, ride.alighting])
-          if (visit.stop.point case final p?)
-            {
-              'type': 'Feature',
-              'properties': {'role': 'stop'},
-              'geometry': {
-                'type': 'Point',
-                'coordinates': [p.lng, p.lat],
-              },
-            },
+      for (final (i, leg) in journey.legs.indexed)
+        if (leg is TransitLeg)
+          for (final visit in [leg.boarding, leg.alighting])
+            if (visit.stop.point case final p?)
+              _stopFeature(p, {
+                'role': 'stop',
+                'casing': _darker(
+                  _rideColor(_drawn(leg, rides[i]), current, i),
+                ),
+              }),
   ],
 };
+
+/// The color [ride], the [leg]th of its journey, is drawn in while [current] is the
+/// leg the rider is on.
+String _rideColor(DrawnRide ride, int? current, int leg) =>
+    _dim(_hex(ride.route?.color) ?? _defaultRideColor, current, leg);
 
 /// The grey of a leg done.
 const _doneColor = '#9aa0a6';
@@ -658,9 +720,11 @@ DrawnRide _drawn(JourneyLeg leg, DrawnRide? ride) =>
       StreetLeg() => (shape: leg.shape, route: null, stops: null),
     };
 
-/// The beads of a ride along [stops] on [route], the [leg]th of its journey: one for
-/// each stop it stops at between its ends, the first [passed] of them grey.
+/// The beads of a ride along [stops] on [route], the [leg]th of its journey, drawn
+/// along [shape]: one for each stop it stops at between its ends, the first [passed]
+/// of them grey.
 Iterable<Map<String, Object?>> _beads(
+  List<DirectionsPoint> shape,
   List<StopVisit> stops,
   TransitRoute? route, {
   required int? current,
@@ -670,26 +734,77 @@ Iterable<Map<String, Object?>> _beads(
   final own = _hex(route?.color) ?? _defaultRideColor;
   final text = _hex(route?.textColor);
   var n = 0;
-  for (final visit in stops.skip(1).take(math.max(0, stops.length - 2))) {
-    if (visit.skipped) continue;
+  for (final (k, visit, p) in _onLine(shape, stops)) {
+    if (k == 0 || k == stops.length - 1 || visit.skipped) continue;
     final behind = n++ < passed;
-    final p = visit.stop.point;
-    if (p == null) continue;
     final color = behind ? _doneColor : _dim(own, current, leg);
-    yield {
-      'type': 'Feature',
-      'properties': {
-        'role': 'ride-stop',
-        'color': color,
-        'casing': _darker(color),
-        'dot': color == own && text != null ? text : _contrast(color),
-      },
-      'geometry': {
-        'type': 'Point',
-        'coordinates': [p.lng, p.lat],
-      },
-    };
+    yield _stopFeature(p, {
+      'role': 'ride-stop',
+      ..._stopColors(color, color == own ? text : null),
+    });
   }
+}
+
+/// Each of [stops] with its index and where it's drawn on [line]: where on it the
+/// stop is nearest, the stops taken in order along it, so one on a line that comes
+/// back on itself is on the pass the ride is on there; or where it is, if the line
+/// has no length. Stops with no point are left out.
+Iterable<(int, StopVisit, DirectionsPoint)> _onLine(
+  List<DirectionsPoint> line,
+  List<StopVisit> stops,
+) sync* {
+  var from = 0.0;
+  for (final (k, visit) in stops.indexed) {
+    final stop = visit.stop.point;
+    if (stop == null) continue;
+    final at = progressAlong(line, stop.lat, stop.lng, from: from);
+    if (at != null) from = at.along;
+    yield (
+      k,
+      visit,
+      at == null
+          ? DirectionsPoint(lat: stop.lat, lng: stop.lng)
+          : _pointAlong(line, at.along),
+    );
+  }
+}
+
+/// A stop's colors in [color]: its casing, darker, and its dot, [text] or else black
+/// or white, whichever stands out more.
+Map<String, Object?> _stopColors(String color, String? text) => {
+  'color': color,
+  'casing': _darker(color),
+  'dot': text ?? _contrast(color),
+};
+
+Map<String, Object?> _stopFeature(
+  DirectionsPoint p,
+  Map<String, Object?> properties,
+) => {
+  'type': 'Feature',
+  'properties': properties,
+  'geometry': {
+    'type': 'Point',
+    'coordinates': [p.lng, p.lat],
+  },
+};
+
+/// The point [along] meters along [line], a line of two points or more.
+DirectionsPoint _pointAlong(List<DirectionsPoint> line, double along) {
+  var start = 0.0;
+  for (var i = 0; i + 1 < line.length; i++) {
+    final a = line[i], b = line[i + 1];
+    final length = metersBetween(a.lat, a.lng, b.lat, b.lng);
+    if (start + length >= along) {
+      final t = length == 0 ? 0.0 : ((along - start) / length).clamp(0.0, 1.0);
+      return DirectionsPoint(
+        lat: a.lat + (b.lat - a.lat) * t,
+        lng: a.lng + (b.lng - a.lng) * t,
+      );
+    }
+    start += length;
+  }
+  return line.last;
 }
 
 /// Black or white, whichever stands out more on [hex].
@@ -733,8 +848,8 @@ List<Object?> _nearbyRole(String role) => [
   role,
 ];
 
-/// A nearby route's trip in its color over a darker casing, with its stops as small
-/// dots, under the map's labels; and under it, the trip before the rider's stop, at half
+/// A nearby route's trip in its color over a darker casing, as wide as a ride's, with
+/// its stops as a ride's are, their casings run into the line's; and under it, the trip before the rider's stop, at half
 /// the width, with a casing scaled down alike and no stops.
 final _nearbyRouteLines = <Map<String, Object?>>[
   {
@@ -748,7 +863,7 @@ final _nearbyRouteLines = <Map<String, Object?>>[
         'to-color',
         ['get', 'casing'],
       ],
-      'line-width': 4.5,
+      'line-width': (_lineWidth + 2 * _lineCasing) / 2,
     },
   },
   {
@@ -762,7 +877,7 @@ final _nearbyRouteLines = <Map<String, Object?>>[
         'to-color',
         ['get', 'color'],
       ],
-      'line-width': 3,
+      'line-width': _lineWidth / 2,
     },
   },
   {
@@ -776,9 +891,14 @@ final _nearbyRouteLines = <Map<String, Object?>>[
         'to-color',
         ['get', 'casing'],
       ],
-      'line-width': 9,
+      'line-width': _lineWidth + 2 * _lineCasing,
     },
   },
+  _stopCasings(
+    'nearby-route-stop-casings',
+    nearbyRouteSource,
+    _nearbyRole('stop'),
+  ),
   {
     'id': 'nearby-route-line',
     'type': 'line',
@@ -790,44 +910,21 @@ final _nearbyRouteLines = <Map<String, Object?>>[
         'to-color',
         ['get', 'color'],
       ],
-      'line-width': 6,
+      'line-width': _lineWidth,
     },
   },
-  {
-    'id': 'nearby-route-stops',
-    'type': 'circle',
-    'source': nearbyRouteSource,
-    'filter': _nearbyRole('stop'),
-    'paint': {
-      'circle-radius': 3.5,
-      'circle-color': '#ffffff',
-      'circle-stroke-color': [
-        'to-color',
-        ['get', 'casing'],
-      ],
-      'circle-stroke-width': 2,
-    },
-  },
+  ..._stopFills(
+    'nearby-route-stops',
+    'nearby-route-stop-dots',
+    nearbyRouteSource,
+    _nearbyRole('stop'),
+  ),
 ];
 
 /// The stop the rider gets on at, larger, and the route's vehicles, each with a pointer
 /// the way it's heading when that's known, above everything.
 final _nearbyRouteMarkers = <Map<String, Object?>>[
-  {
-    'id': 'nearby-route-boarding',
-    'type': 'circle',
-    'source': nearbyRouteSource,
-    'filter': _nearbyRole('boarding'),
-    'paint': {
-      'circle-radius': 7,
-      'circle-color': '#ffffff',
-      'circle-stroke-color': [
-        'to-color',
-        ['get', 'casing'],
-      ],
-      'circle-stroke-width': 4,
-    },
-  },
+  _endStop('nearby-route-boarding', nearbyRouteSource, _nearbyRole('boarding')),
   {
     'id': 'nearby-route-headings',
     'type': 'symbol',
@@ -897,6 +994,11 @@ Map<String, Object?> nearbyRouteGeoJson({
   final lines = ride == null ? const <NearbyRideLine>[] : nearbyRideLines(ride);
   String colorOf(NearbyRideLine piece) =>
       piece.segment == 0 ? color : _hex(piece.route?.color) ?? color;
+  // The text color of the route whose color it's drawn in.
+  String? textOf(NearbyRideLine piece) =>
+      piece.segment == 0 || _hex(piece.route?.color) == null
+      ? _hex(route?.textColor)
+      : _hex(piece.route?.textColor);
   return {
     'type': 'FeatureCollection',
     'features': [
@@ -906,9 +1008,11 @@ Map<String, Object?> nearbyRouteGeoJson({
         if (piece.points.length >= 2)
           line('line', piece.points, colorOf(piece)),
       for (final piece in lines)
-        for (final visit in piece.stops)
-          if (visit.stop.point case final p?)
-            point(p, {'role': 'stop', 'casing': _darker(colorOf(piece))}),
+        for (final (_, _, p) in _onLine(piece.points, piece.stops))
+          point(p, {
+            'role': 'stop',
+            ..._stopColors(colorOf(piece), textOf(piece)),
+          }),
       if (boarding?.point case final p?)
         point(p, {'role': 'boarding', 'casing': casing}),
       for (final v in vehicles)
