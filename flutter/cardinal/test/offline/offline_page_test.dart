@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:cardinal/geocoder/search_index.dart';
 import 'package:cardinal/map/map.dart';
 import 'package:cardinal/offline/download_page.dart';
 import 'package:cardinal/offline/downloads/database.dart';
@@ -94,6 +97,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('136 MB · Mar 4'), findsNWidgets(2));
     expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets(
+    'a ready area shows search being indexed for it until it is done',
+    (tester) async {
+      final downloads = FakeOfflineDownloads()
+        ..emit([fakeRegion(1, name: 'Home', createdAt: _march)]);
+      final search = SearchIndex(
+        root: '${Directory.systemTemp.path}/offline_page_test_unused',
+        wofUrl: '',
+      );
+      addTearDown(search.close);
+      await pumpFakeApp(
+        tester,
+        location: '/offline',
+        downloads: Future.value(downloads),
+        search: Future.value(search),
+      );
+      expect(find.text('136 MB · Mar 4'), findsOneWidget);
+
+      // Pumped by hand: its indeterminate bar never settles.
+      search.pending.value = {1};
+      await tester.pump();
+      expect(find.text('Indexing for search…'), findsOneWidget);
+      expect(find.text('136 MB · Mar 4'), findsNothing);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, isNull);
+
+      search.pending.value = const {};
+      await tester.pumpAndSettle();
+      expect(find.text('Indexing for search…'), findsNothing);
+      expect(find.text('136 MB · Mar 4'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    },
+  );
+
+  testWidgets('a ready area whose indexing failed says so, with Retry', (
+    tester,
+  ) async {
+    final downloads = FakeOfflineDownloads()
+      ..emit([fakeRegion(1, name: 'Home', createdAt: _march)]);
+    final search = _RetryCounting();
+    addTearDown(search.close);
+    search.failed.value = {1};
+    await pumpFakeApp(
+      tester,
+      location: '/offline',
+      downloads: Future.value(downloads),
+      search: Future.value(search),
+    );
+    expect(find.text('Indexing failed'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+
+    await tester.tap(find.text('Retry'));
+    expect(search.retries, 1);
+    // Downloads aren't asked to fetch it again: it downloaded.
+    expect(downloads.retried, isEmpty);
+
+    search.failed.value = const {};
+    await tester.pumpAndSettle();
+    expect(find.text('Indexing failed'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
   });
 
   testWidgets('an area that brought nothing new shows only its date', (
@@ -299,4 +366,18 @@ void main() {
       );
     });
   });
+}
+
+/// An index that counts Retry instead of building.
+class _RetryCounting extends SearchIndex {
+  _RetryCounting()
+    : super(
+        root: '${Directory.systemTemp.path}/offline_page_test_unused',
+        wofUrl: '',
+      );
+
+  var retries = 0;
+
+  @override
+  void retry() => retries++;
 }

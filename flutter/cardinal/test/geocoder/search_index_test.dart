@@ -184,6 +184,80 @@ void main() {
     expect(manifest['dir'], slow.current.value!.dir);
   });
 
+  test(
+    'pending names the regions the index in use lacks, until it is made',
+    () async {
+      final index = newIndex();
+      await index.load();
+      index.regionsChanged(sources([seattle]));
+      await index.settled;
+      final during = <Set<int>>[];
+      final slow = SearchIndex(
+        root: '${tmp.path}/search',
+        wofUrl: '',
+        build: (job) async {
+          await Directory(job.dir).create(recursive: true);
+          return 'built';
+        },
+      );
+      await slow.load();
+      slow.pending.addListener(() => during.add(slow.pending.value));
+      slow.regionsChanged(sources([seattle, tacoma]));
+      await slow.settled;
+      // Seattle is searchable meanwhile; only Tacoma waits.
+      expect(during, [
+        {2},
+        <int>{},
+      ]);
+
+      // Another map release: none of the index in use is of it.
+      during.clear();
+      slow.regionsChanged(
+        IndexSources(
+          mapRelease: '2026-12-01',
+          basemap: '${tmp.path}/map/2026-12-01/basemap.mbtiles',
+          regions: const [seattle, tacoma],
+        ),
+      );
+      await slow.settled;
+      expect(during, [
+        {1, 2},
+        <int>{},
+      ]);
+    },
+  );
+
+  test('a failed build names the regions it left out, until retried', () async {
+    final index = newIndex();
+    await index.load();
+    index.regionsChanged(sources([seattle]));
+    await index.settled;
+    var fail = true;
+    final flaky = SearchIndex(
+      root: '${tmp.path}/search',
+      wofUrl: '',
+      build: (job) async {
+        await Directory(job.dir).create(recursive: true);
+        if (fail) throw StateError('no space');
+        return 'built';
+      },
+    );
+    await flaky.load();
+    flaky.regionsChanged(sources([seattle, tacoma]));
+    await flaky.settled;
+    // Seattle is still in the index there was.
+    expect(flaky.failed.value, {2});
+    expect(flaky.pending.value, isEmpty);
+
+    fail = false;
+    final during = <Set<int>>[];
+    flaky.failed.addListener(() => during.add(flaky.failed.value));
+    flaky.retry();
+    await flaky.settled;
+    expect(during, [<int>{}]);
+    expect(flaky.failed.value, isEmpty);
+  });
+
   test('a failed build keeps the index there was', () async {
     final index = newIndex();
     await index.load();

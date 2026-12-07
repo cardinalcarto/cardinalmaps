@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sparkle/sparkle.dart';
 
+import '../geocoder/search_index.dart';
 import '../routes.dart';
 import '../map/map.dart';
 import '../sheet/sheet.dart';
@@ -31,8 +32,9 @@ const downloadAreaLocation = '/offline/download';
 /// | no areas | what downloading is for, and Download an area |
 /// | areas | each with its state, and Download an area in the header |
 ///
-/// Each area is downloading (with its progress), finishing, ready, failed (with Retry),
-/// or being deleted. Deleting one asks first: from its menu on Android, by swiping it
+/// Each area is downloading (with its progress), finishing, indexing for offline search
+/// (ready, but search can't find places in it yet), ready, failed to download or to index
+/// (each with Retry), or being deleted. Deleting one asks first: from its menu on Android, by swiping it
 /// on iOS. Tapping one shows its bounds on the map, framed above the sheet, until it's
 /// tapped again, Download an area is tapped, it's deleted, or the tab is left.
 ///
@@ -55,6 +57,13 @@ class _OfflinePageState extends State<OfflinePage> {
   StreamSubscription<List<RegionProgress>>? _watch;
   List<RegionProgress>? _areas;
 
+  /// Offline search's index, once open, for which ready areas it's still being made.
+  SearchIndex? _search;
+
+  /// Stands in for [_search]'s pending and failed areas until it's open, or in a build
+  /// without it.
+  final _noAreas = ValueNotifier<Set<int>>(const {});
+
   /// Areas swiped away on iOS, gone from the list before downloads say so.
   final _dismissed = <int>{};
 
@@ -75,7 +84,15 @@ class _OfflinePageState extends State<OfflinePage> {
     _map = MapScope.of(context);
     if (_opening) return;
     _opening = true;
-    unawaited(_open(OfflineScope.of(context).downloads));
+    final scope = OfflineScope.of(context);
+    unawaited(_open(scope.downloads));
+    if (scope.search case final search?) unawaited(_openSearch(search));
+  }
+
+  Future<void> _openSearch(Future<SearchIndex?> opening) async {
+    final search = await opening;
+    if (search == null || !mounted) return;
+    setState(() => _search = search);
   }
 
   Future<void> _open(Future<OfflineDownloads?> opening) async {
@@ -103,6 +120,7 @@ class _OfflinePageState extends State<OfflinePage> {
   @override
   void dispose() {
     _watch?.cancel();
+    _noAreas.dispose();
     _clearMap();
     super.dispose();
   }
@@ -203,22 +221,38 @@ class _OfflinePageState extends State<OfflinePage> {
                   else if (areas != null && areas.isEmpty)
                     _Empty(onDownload: _download)
                   else if (areas != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: AppListSection(
-                        children: [
-                          for (final area in areas)
-                            _AreaRow(
-                              key: ValueKey(area.id),
-                              area: area,
-                              name: _name(area),
-                              shown: _shown == area.id,
-                              onTap: () => _toggle(area),
-                              onRetry: () =>
-                                  unawaited(_downloads!.retry(area.id)),
-                              onDelete: () => _delete(area),
-                            ),
-                        ],
+                    ListenableBuilder(
+                      listenable: Listenable.merge([
+                        _search?.pending ?? _noAreas,
+                        _search?.failed ?? _noAreas,
+                      ]),
+                      builder: (context, _) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: AppListSection(
+                          children: [
+                            for (final area in areas)
+                              _AreaRow(
+                                key: ValueKey(area.id),
+                                area: area,
+                                index: switch (_search) {
+                                  final s?
+                                      when s.failed.value.contains(area.id) =>
+                                    _Index.failed,
+                                  final s?
+                                      when s.pending.value.contains(area.id) =>
+                                    _Index.pending,
+                                  _ => _Index.done,
+                                },
+                                name: _name(area),
+                                shown: _shown == area.id,
+                                onTap: () => _toggle(area),
+                                onRetry: () =>
+                                    unawaited(_downloads!.retry(area.id)),
+                                onRetryIndex: () => _search?.retry(),
+                                onDelete: () => _delete(area),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   const GeocoderModelsRow(),
@@ -360,14 +394,19 @@ class _AreaRow extends StatelessWidget {
   const _AreaRow({
     super.key,
     required this.area,
+    required this.index,
     required this.name,
     required this.shown,
     required this.onTap,
     required this.onRetry,
+    required this.onRetryIndex,
     required this.onDelete,
   });
 
   final RegionProgress area;
+
+  /// Where offline search's index is with it, once it's ready.
+  final _Index index;
   final String name;
 
   /// Whether the map shows its bounds.
@@ -376,6 +415,9 @@ class _AreaRow extends StatelessWidget {
   /// Shows its bounds, or stops.
   final VoidCallback onTap;
   final VoidCallback onRetry;
+
+  /// Tries again to make offline search's index, after it failed.
+  final VoidCallback onRetryIndex;
 
   /// Asks, then deletes; true if it's going.
   final Future<bool> Function() onDelete;
@@ -386,7 +428,9 @@ class _AreaRow extends StatelessWidget {
     final cupertino = isCupertinoOf(context);
     final colors = theme.colorScheme;
     final area = this.area;
-    final failed = area.state == RegionState.failed;
+    final ready = area.state == RegionState.ready;
+    final indexFailed = ready && index == _Index.failed;
+    final failed = area.state == RegionState.failed || indexFailed;
     final deleting = area.state == RegionState.deleting;
     final small = theme.textTheme.bodySmall?.copyWith(
       color: failed ? colors.error : colors.onSurfaceVariant,
@@ -402,6 +446,14 @@ class _AreaRow extends StatelessWidget {
         true,
       ),
       RegionState.installing => ('Finishing…', null, true),
+      // Its maps and directions work; search finds nothing in it yet.
+      RegionState.ready when index == _Index.pending => (
+        'Indexing for search…',
+        null,
+        true,
+      ),
+      // Short, beside Retry. Its maps and directions still work.
+      RegionState.ready when indexFailed => ('Indexing failed', null, false),
       // An area inside others brought nothing of its own: no size to show.
       RegionState.ready => (
         area.bytesTotal > 0 ? '${formatBytes(area.bytesTotal)} · $date' : date,
@@ -450,7 +502,7 @@ class _AreaRow extends StatelessWidget {
                 AppButton(
                   kind: AppButtonKind.plain,
                   label: 'Retry',
-                  onPressed: onRetry,
+                  onPressed: indexFailed ? onRetryIndex : onRetry,
                 ),
               // On iOS an area is deleted by swiping it.
               if (!cupertino)
@@ -512,6 +564,9 @@ class _AreaRow extends StatelessWidget {
     );
   }
 }
+
+/// Where offline search's index is with a ready area.
+enum _Index { done, pending, failed }
 
 /// What an area's menu does.
 enum _Action { delete }

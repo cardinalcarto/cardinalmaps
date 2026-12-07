@@ -285,6 +285,7 @@ void main() {
                 tiles: offline.tiles,
                 child: OfflineScope(
                   downloads: offline.downloads,
+                  search: offline.search,
                   freeBytes: () async {
                     await initRouting();
                     return freeBytes(path: await offlineFolder());
