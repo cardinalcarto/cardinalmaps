@@ -169,7 +169,7 @@ void main() {
       // The stops left, the next marked.
       expect(find.text('Next'), findsOneWidget);
       expect(find.text('A2'), findsWidgets);
-      expect(find.textContaining('boarded'), findsOneWidget);
+      expect(find.textContaining(RegExp('[Bb]oarded at A')), findsOneWidget);
       expect(find.text("I'm on board"), findsNothing);
 
       await _tap(tester, find.text('I got off'));
@@ -177,6 +177,29 @@ void main() {
       expect(screen.controller.ride, 1);
       expect(inHero('Walk to C'), findsOneWidget);
       expect(find.textContaining('Rode the 40'), findsOneWidget);
+      await screen.finish(tester);
+    });
+
+    testWidgets('riding behind the timetable: the stops ahead and the status '
+        'as late as the alighting time, from where the rider is', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(5));
+      await screen.board(tester, stopA);
+      expect(screen.state, GoState.riding);
+      // At A1 at 10, timetabled at 8:20: 1:40 behind.
+      await screen.until(tester, at(10));
+      await screen.send(tester, stopA1);
+      await tester.pumpAndSettle();
+      expect(screen.controller.measuredDelay?.inSeconds, 100);
+      // A2, timetabled at 11:40, at 13:20; B, at 15, at 16:40.
+      expect(find.text('9:13 AM'), findsOneWidget);
+      expect(find.text('9:11'), findsOneWidget);
+      expect(find.text('9:16 AM'), findsWidgets);
+      expect(find.text('Live · 2 min late'), findsOneWidget);
       await screen.finish(tester);
     });
 
@@ -476,7 +499,9 @@ void main() {
       expect(screen.state, GoState.riding);
       expect(inHero('On the 40?'), findsOneWidget);
       final heroHeight = tester.getSize(hero).height;
-      final fold = tester.getRect(find.textContaining('boarded'));
+      final fold = tester.getRect(
+        find.textContaining(RegExp('[Bb]oarded at A')),
+      );
       await tester.tap(find.text('Change'));
       await tester.pumpAndSettle();
       expect(find.byType(ChangeLineSheet), findsOneWidget);
@@ -490,7 +515,10 @@ void main() {
       expect(inHero('Trip re-timed · arrive'), findsOneWidget);
       // The line under the bar changed in place: nothing under the top moved.
       expect(tester.getSize(hero).height, heroHeight);
-      expect(tester.getRect(find.textContaining('boarded')).top, fold.top);
+      expect(
+        tester.getRect(find.textContaining(RegExp('[Bb]oarded at A'))).top,
+        fold.top,
+      );
 
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();

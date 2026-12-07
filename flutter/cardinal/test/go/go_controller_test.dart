@@ -1917,6 +1917,10 @@ void main() {
         expect(ride.arrival, at(16, 40));
         expect(ride.arrivalSource, TimeSource.measured);
         expect(ride.listedArrival, at(15));
+        expect(
+          h.controller.measuredDelay,
+          const Duration(minutes: 1, seconds: 40),
+        );
       });
     });
 
@@ -1929,6 +1933,10 @@ void main() {
         // At A1 at 7, 6:40 from B as timetabled.
         expect(h.chain.rides[0].arrival, at(13, 40));
         expect(h.chain.rides[0].arrivalSource, TimeSource.measured);
+        expect(
+          h.controller.measuredDelay,
+          const Duration(minutes: -1, seconds: -20),
+        );
       });
     });
 

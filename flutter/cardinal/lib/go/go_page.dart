@@ -309,8 +309,8 @@ class _GoPageState extends State<GoPage> {
     await go.correctLine(picked);
   }
 
-  /// What the row of the legs done says of them, with the state: "Walked 6 min ·
-  /// boarded 8:44 AM · 2 stops passed".
+  /// What the row of the legs done says of them, with the state: "Walked 6 min,
+  /// then boarded at 3rd Ave & Pine St · 8:44 AM".
   String _summary(GoController go, int current) {
     final chain = go.chain!;
     final legs = chain.journey.legs;
@@ -335,23 +335,23 @@ class _GoPageState extends State<GoPage> {
         break;
     }
     if (riding) {
-      final before = current > 0 ? legs[current - 1] : null;
-      if (before case StreetLeg(:final mode, :final duration)
-          when duration >= 30) {
-        parts.add('${_did(mode)} ${formatDuration(duration.toDouble())}');
-      }
+      // Where the rider got on, the ride's top, folded with what came before it.
       final choice = chain.rides[go.ride!];
-      // When the rider boarded, as go mode saw it; else when the departure left.
-      if (go.boardedAt(go.ride!) ?? choice.departureTime case final leaves?) {
-        parts.add('boarded ${at(leaves)}');
-      }
       final leg =
           choice.legTaken(go.fetched.elementAtOrNull(go.ride!)) ?? choice.ride;
-      final served = leg.stops.skip(1).where((s) => !s.skipped).length;
-      final left = go.stopsLeft;
-      if (left != null) {
-        final passed = math.max(0, served - left);
-        parts.add(passed == 1 ? '1 stop passed' : '$passed stops passed');
+      final before = current > 0 ? legs[current - 1] : null;
+      final walked = before is StreetLeg && before.duration >= 30
+          ? before
+          : null;
+      final boarded = walked == null
+          ? 'Boarded at ${leg.boarding.stop.name}'
+          : '${_did(walked.mode)} '
+                '${formatDuration(walked.duration.toDouble())}, then boarded '
+                'at ${leg.boarding.stop.name}';
+      parts.add(boarded);
+      // When the rider boarded, as go mode saw it; else when the departure left.
+      if (go.boardedAt(go.ride!) ?? choice.departureTime case final leaves?) {
+        parts.add(at(leaves));
       }
     } else if (go.state == GoState.waiting) {
       parts.add('at the stop');
@@ -442,6 +442,7 @@ class _GoPageState extends State<GoPage> {
           waiting: go.state == GoState.waiting,
           riding: riding,
           stopsLeft: riding ? go.stopsLeft : null,
+          delay: riding ? go.measuredDelay : null,
           summary: _summary(go, current),
           streetAction: (leg) => GoButton(
             label: 'Directions',

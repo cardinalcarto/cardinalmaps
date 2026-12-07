@@ -1172,16 +1172,27 @@ class GoController extends ChangeNotifier implements GoQuestions {
   }
 
   /// When [ride], being ridden, reaches its alighting stop, from where the rider, or
-  /// else their vehicle, is along it ([_alongRidden]) and its timetable: the ride bar
-  /// puts them that share of the ride's scheduled time along ([rideTimelineOf]), and
-  /// the timetable's time from there to the alighting stop is left. Null where
-  /// neither is known.
+  /// else their vehicle, is along it: its timetable's arrival, as late as
+  /// [_measuredDelay] has it. Null where neither is known.
+  ({DateTime at, TimeSource source})? _measuredArrival(int ride, DateTime now) {
+    final leg = _legRidden(ride);
+    final delay = _measuredDelay(ride, now);
+    if (leg == null || delay == null) return null;
+    final reaches = (leg.alighting.scheduledArrival ?? leg.alighting.arrival)
+        .add(_shift(ride) + delay);
+    return (at: reaches, source: TimeSource.measured);
+  }
+
+  /// How much later than its timetable [ride], being ridden, runs, from where the
+  /// rider, or else their vehicle, is along it ([_alongRidden]): the ride bar puts
+  /// them that share of the ride's scheduled time along ([rideTimelineOf]), and it's
+  /// [now] less the timetable's time there. Null where neither is known.
   ///
   /// Only the timetable's time between places counts, never its clock times, so the
   /// estimate holds whichever run of the line go mode takes the rider to be on. Running
   /// early, it's early too: a vehicle that waits at a timepoint makes it a little too
   /// soon, the safe side for getting off.
-  ({DateTime at, TimeSource source})? _measuredArrival(int ride, DateTime now) {
+  Duration? _measuredDelay(int ride, DateTime now) {
     final leg = _legRidden(ride);
     if (leg == null) return null;
     final along = _alongRidden(ride, leg, now);
@@ -1192,9 +1203,23 @@ class GoController extends ChangeNotifier implements GoQuestions {
         .add(shift);
     final reaches = (leg.alighting.scheduledArrival ?? leg.alighting.arrival)
         .add(shift);
-    final span = reaches.difference(leaves);
-    final here = leaves.add(span * timeline.you);
-    return (at: now.add(reaches.difference(here)), source: TimeSource.measured);
+    final here = leaves.add(reaches.difference(leaves) * timeline.you);
+    return now.difference(here);
+  }
+
+  /// While riding, how much later than the timetable of the departure taken its
+  /// vehicle runs, as go mode measures it from where the rider or their vehicle is
+  /// ([_measuredDelay]): the stops ahead and the ride's status show it, as the
+  /// alighting time does. Null when not riding, or where it isn't measured.
+  Duration? get measuredDelay {
+    final ride = _ride;
+    if (_state != GoState.riding ||
+        _chain == null ||
+        ride == null ||
+        _gotOffAt.containsKey(ride)) {
+      return null;
+    }
+    return _measuredDelay(ride, _clock());
   }
 
   /// Whether [ride]'s own vehicle is reported, within [vehicleFresh] of [now], before
