@@ -201,8 +201,8 @@ class _GoPageState extends State<GoPage> {
     };
   }
 
-  /// Draws the journey on the map, the rider's leg as ever and the rest dimmed, and
-  /// puts the camera on that leg as the state or the leg changes.
+  /// Draws the journey on the map, and puts the camera on the rider's leg as the state
+  /// or the leg changes.
   void _draw() {
     final go = _controller!;
     final chain = go.chain;
@@ -224,9 +224,6 @@ class _GoPageState extends State<GoPage> {
                 stops: taken.stops,
               ),
         },
-        current: current,
-        // The stops behind the rider on the ride, as the ride bar has them.
-        passed: go.rideTimeline?.passed ?? 0,
       ),
     );
     final framed = (go.state, current);

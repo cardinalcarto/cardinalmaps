@@ -225,13 +225,12 @@ void main() {
       expect(ends, hasLength(2 * journey.rides.length));
     });
 
-    test("ring the stops a rider gets on and off at in their ride's casing, "
-        'dimmed with it', () {
-      final journey = fakePlan().journeys.single;
-      final first = journey.legs.indexWhere((l) => l is TransitLeg);
-      for (final current in [null, first + 1]) {
-        final drawn = journeyGeoJson(journey, current: current);
-        final features = (drawn['features']! as List).cast<Map>();
+    test(
+      "ring the stops a rider gets on and off at in their ride's casing",
+      () {
+        final journey = fakePlan().journeys.single;
+        final features = (journeyGeoJson(journey)['features']! as List)
+            .cast<Map>();
         final casings = [
           for (final f in features)
             if ((f['properties'] as Map)['role'] == 'ride')
@@ -245,8 +244,8 @@ void main() {
         expect(rings, [
           for (final casing in casings) ...[casing, casing],
         ]);
-      }
-    });
+      },
+    );
 
     test('leave out the stops a ride skips', () {
       final json = fakePlanJson();
@@ -255,20 +254,6 @@ void main() {
       ((ride['stops'] as List)[1] as Map)['skipped'] = true;
       final journey = TransitPlan.fromJson(json).journeys.single;
       expect(where(journeyGeoJson(journey)), isNot(contains([0.8, 3])));
-    });
-
-    test('in go mode, are grey behind the rider on the ride, and dimmed with '
-        'their leg elsewhere', () {
-      final journey = fakePlan().journeys.single;
-      final ride = journey.legs.indexWhere((l) => l is TransitLeg);
-      final ahead = beads(journeyGeoJson(journey, current: ride)).first;
-      expect(ahead['color'], '#FDB71A');
-      final behind = beads(journeyGeoJson(journey, current: ride, passed: 1))
-          .first;
-      expect(behind['color'], '#9aa0a6');
-      expect(behind['dot'], anyOf('#000000', '#ffffff'));
-      final later = beads(journeyGeoJson(journey, current: 0)).first;
-      expect(later['color'], isNot('#FDB71A'));
     });
 
     test('are drawn from the departure taken, when another is', () {

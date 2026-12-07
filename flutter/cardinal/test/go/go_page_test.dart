@@ -180,34 +180,6 @@ void main() {
       await screen.finish(tester);
     });
 
-    testWidgets("riding: the map's beads for the stops behind the rider grey, "
-        'those ahead in the line\'s color', (tester) async {
-      final screen = GoScreen();
-      await screen.open(tester, goTrip(), from: startPoint);
-      await screen.waitAtA(tester);
-      await screen.until(tester, at(5));
-      await screen.board(tester, stopA);
-      List<Object?> beadColors() => [
-        for (final f
-            in ((screen.map.geoJson[transitSource]! as Map)['features'] as List)
-                .cast<Map>())
-          if ((f['properties'] as Map)['role'] == 'ride-stop')
-            (f['properties'] as Map)['color'],
-      ];
-      // A1 and A2, on the 40, between A and B.
-      final ahead = beadColors().take(2).toList();
-      expect(ahead[0], ahead[1]);
-      expect(ahead[0], isNot('#9aa0a6'));
-      // Past A1.
-      await screen.until(tester, at(9));
-      await screen.send(tester, (stopA1.$1 + 0.0006, stopA1.$2), speed: 8);
-      await tester.pump();
-      final now = beadColors().take(2).toList();
-      expect(now[0], '#9aa0a6');
-      expect(now[1], ahead[1]);
-      await screen.finish(tester);
-    });
-
     testWidgets('riding behind the timetable: the stops ahead and the status '
         'as late as the alighting time, from where the rider is', (
       tester,
@@ -329,30 +301,39 @@ void main() {
       await screen.finish(tester);
     });
 
-    testWidgets('the map draws the leg the rider is on, the rest dimmed', (
-      tester,
-    ) async {
+    testWidgets('the map draws every ride in its own color at every step, '
+        'as directions does', (tester) async {
       final screen = GoScreen();
       await screen.open(tester, goTrip(), from: startPoint);
-      List<Map<Object?, Object?>> features() => [
+      List<Object?> colors(String role) => [
         for (final f
-            in (screen.map.geoJson[transitSource]! as Map)['features'] as List)
-          f as Map<Object?, Object?>,
+            in ((screen.map.geoJson[transitSource]! as Map)['features'] as List)
+                .cast<Map>())
+          if ((f['properties'] as Map)['role'] == role)
+            (f['properties'] as Map)['color'],
       ];
-      // The rides, which are all the test journey draws: its walks have no line.
-      List<String> colors() => [
-        for (final f in features())
-          if ((f['properties']! as Map)['role'] == 'ride')
-            (f['properties']! as Map)['color']! as String,
+      final journey = journeyGeoJson(goTrip().journey);
+      List<Object?> planned(String role) => [
+        for (final f in (journey['features']! as List).cast<Map>())
+          if ((f['properties'] as Map)['role'] == role)
+            (f['properties'] as Map)['color'],
       ];
-      // On the way to A, both rides toward grey.
-      expect(colors(), hasLength(2));
-      expect(colors()[0], isNot('#3b81de'));
+      void expectAsPlanned() {
+        expect(colors('ride'), planned('ride'));
+        expect(colors('ride-stop'), planned('ride-stop'));
+      }
+
+      // On the way to A, waiting for the 40, and riding it past A1.
+      expectAsPlanned();
       expect(screen.map.hasSubject, isTrue);
       await screen.waitAtA(tester);
-      // Waiting for the 40: it as ever, the 8 after it toward grey.
-      expect(colors()[0], '#3b81de');
-      expect(colors()[1], isNot('#3b81de'));
+      expectAsPlanned();
+      await screen.until(tester, at(5));
+      await screen.board(tester, stopA);
+      await screen.until(tester, at(9));
+      await screen.send(tester, (stopA1.$1 + 0.0006, stopA1.$2), speed: 8);
+      await tester.pump();
+      expectAsPlanned();
       await screen.finish(tester);
     });
   });

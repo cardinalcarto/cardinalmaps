@@ -619,18 +619,11 @@ typedef DrawnRide = ({
 /// as the plan has it: another departure between the same two stops.
 ///
 /// Each ride's stops between its ends, those it stops at, are beads on its line
-/// ('ride-stop'), in its colors, dimmed as it is, with a dot in a color that stands out
-/// on them: the route's text color, or else black or white.
-///
-/// With [current], as go mode draws the journey it follows, that leg is drawn as ever
-/// and every other is dimmed: grey for the legs done, toward grey for those to come.
-/// While it's a ride, the first [passed] of its beads, those behind the rider, are
-/// grey as a leg done is.
+/// ('ride-stop'), in its colors, with a dot in a color that stands out on them: the
+/// route's text color, or else black or white.
 Map<String, Object?> journeyGeoJson(
   Journey? journey, {
   Map<int, DrawnRide> rides = const {},
-  int? current,
-  int passed = 0,
 }) => {
   'type': 'FeatureCollection',
   'features': [
@@ -641,17 +634,14 @@ Map<String, Object?> journeyGeoJson(
             'type': 'Feature',
             'properties': switch (leg) {
               TransitLeg() => () {
-                final color = _rideColor(drawn, current, i);
+                final color = _rideColor(drawn);
                 return {
                   'role': 'ride',
                   'color': color,
                   'casing': _darker(color),
                 };
               }(),
-              StreetLeg() => {
-                'role': 'street',
-                'color': _dim(_selectedColor, current, i),
-              },
+              StreetLeg() => {'role': 'street', 'color': _selectedColor},
             },
             'geometry': {
               'type': 'LineString',
@@ -668,14 +658,7 @@ Map<String, Object?> journeyGeoJson(
             :final route,
             stops: final stops?,
           ))
-            ..._beads(
-              shape,
-              stops,
-              route ?? leg.route,
-              current: current,
-              leg: i,
-              passed: i == current ? passed : 0,
-            ),
+            ..._beads(shape, stops, route ?? leg.route),
     if (journey != null)
       for (final (i, leg) in journey.legs.indexed)
         if (leg is TransitLeg)
@@ -683,34 +666,14 @@ Map<String, Object?> journeyGeoJson(
             if (visit.stop.point case final p?)
               _stopFeature(p, {
                 'role': 'stop',
-                'casing': _darker(
-                  _rideColor(_drawn(leg, rides[i]), current, i),
-                ),
+                'casing': _darker(_rideColor(_drawn(leg, rides[i]))),
               }),
   ],
 };
 
-/// The color [ride], the [leg]th of its journey, is drawn in while [current] is the
-/// leg the rider is on.
-String _rideColor(DrawnRide ride, int? current, int leg) =>
-    _dim(_hex(ride.route?.color) ?? _defaultRideColor, current, leg);
-
-/// The grey of a leg done.
-const _doneColor = '#9aa0a6';
-
-/// [hex] for leg [leg] while [current] is the leg the rider is on: as it is for that
-/// one, or with no [current]; grey for one before it; toward grey for one after.
-String _dim(String hex, int? current, int leg) {
-  if (current == null || leg == current) return hex;
-  if (leg < current) return _doneColor;
-  final value = int.parse(hex.substring(1), radix: 16);
-  const grey = 0xc4;
-  int mix(int c) => (c * 0.45 + grey * 0.55).round();
-  final r = mix(value >> 16 & 0xff);
-  final g = mix(value >> 8 & 0xff);
-  final b = mix(value & 0xff);
-  return '#${[r, g, b].map((c) => c.toRadixString(16).padLeft(2, '0')).join()}';
-}
+/// The color [ride] is drawn in.
+String _rideColor(DrawnRide ride) =>
+    _hex(ride.route?.color) ?? _defaultRideColor;
 
 /// How [leg] is drawn: as [ride] says, or as the plan has it.
 DrawnRide _drawn(JourneyLeg leg, DrawnRide? ride) =>
@@ -720,28 +683,18 @@ DrawnRide _drawn(JourneyLeg leg, DrawnRide? ride) =>
       StreetLeg() => (shape: leg.shape, route: null, stops: null),
     };
 
-/// The beads of a ride along [stops] on [route], the [leg]th of its journey, drawn
-/// along [shape]: one for each stop it stops at between its ends, the first [passed]
-/// of them grey.
+/// The beads of a ride along [stops] on [route], drawn along [shape]: one for each stop
+/// it stops at between its ends.
 Iterable<Map<String, Object?>> _beads(
   List<DirectionsPoint> shape,
   List<StopVisit> stops,
-  TransitRoute? route, {
-  required int? current,
-  required int leg,
-  required int passed,
-}) sync* {
-  final own = _hex(route?.color) ?? _defaultRideColor;
+  TransitRoute? route,
+) sync* {
+  final color = _hex(route?.color) ?? _defaultRideColor;
   final text = _hex(route?.textColor);
-  var n = 0;
   for (final (k, visit, p) in _onLine(shape, stops)) {
     if (k == 0 || k == stops.length - 1 || visit.skipped) continue;
-    final behind = n++ < passed;
-    final color = behind ? _doneColor : _dim(own, current, leg);
-    yield _stopFeature(p, {
-      'role': 'ride-stop',
-      ..._stopColors(color, color == own ? text : null),
-    });
+    yield _stopFeature(p, {'role': 'ride-stop', ..._stopColors(color, text)});
   }
 }
 
