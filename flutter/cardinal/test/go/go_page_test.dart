@@ -180,6 +180,34 @@ void main() {
       await screen.finish(tester);
     });
 
+    testWidgets("riding: the map's beads for the stops behind the rider grey, "
+        'those ahead in the line\'s color', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(5));
+      await screen.board(tester, stopA);
+      List<Object?> beadColors() => [
+        for (final f
+            in ((screen.map.geoJson[transitSource]! as Map)['features'] as List)
+                .cast<Map>())
+          if ((f['properties'] as Map)['role'] == 'ride-stop')
+            (f['properties'] as Map)['color'],
+      ];
+      // A1 and A2, on the 40, between A and B.
+      final ahead = beadColors().take(2).toList();
+      expect(ahead[0], ahead[1]);
+      expect(ahead[0], isNot('#9aa0a6'));
+      // Past A1.
+      await screen.until(tester, at(9));
+      await screen.send(tester, (stopA1.$1 + 0.0006, stopA1.$2), speed: 8);
+      await tester.pump();
+      final now = beadColors().take(2).toList();
+      expect(now[0], '#9aa0a6');
+      expect(now[1], ahead[1]);
+      await screen.finish(tester);
+    });
+
     testWidgets('riding behind the timetable: the stops ahead and the status '
         'as late as the alighting time, from where the rider is', (
       tester,

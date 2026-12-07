@@ -986,8 +986,13 @@ class _DirectionsPageState extends State<DirectionsPage>
         if (chain.forLeg(i) case final choice?
             when choice.made && !choice.suggested)
           i: switch (_legs.legOf(choice, access)) {
-            final fetched? => (shape: fetched.shape, route: fetched.route),
-            null => (shape: leg.shape, route: choice.route),
+            final fetched? => (
+              shape: fetched.shape,
+              route: fetched.route,
+              stops: fetched.stops,
+            ),
+            // Another departure's stops aren't known until it's fetched.
+            null => (shape: leg.shape, route: choice.route, stops: null),
           },
     };
   }

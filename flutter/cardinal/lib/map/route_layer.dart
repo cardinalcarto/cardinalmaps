@@ -486,6 +486,59 @@ final _transitLayers = <Map<String, Object?>>[
       'line-width': 6,
     },
   },
+  // The stops a ride stops at between its two ends: beads on its line, in its color
+  // and casing with a dot in its text color, growing with the zoom from 13, below which
+  // they'd run together.
+  {
+    'id': 'transit-ride-stops',
+    'type': 'circle',
+    'source': transitSource,
+    'minzoom': 13,
+    'filter': _roleFilter('ride-stop'),
+    'paint': {
+      'circle-radius': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        13,
+        2,
+        16,
+        3.5,
+      ],
+      'circle-color': [
+        'to-color',
+        ['get', 'color'],
+      ],
+      'circle-stroke-color': [
+        'to-color',
+        ['get', 'casing'],
+      ],
+      'circle-stroke-width': 1.5,
+    },
+  },
+  {
+    'id': 'transit-ride-stop-dots',
+    'type': 'circle',
+    'source': transitSource,
+    'minzoom': 13,
+    'filter': _roleFilter('ride-stop'),
+    'paint': {
+      'circle-radius': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        13,
+        0.8,
+        16,
+        1.5,
+      ],
+      'circle-color': [
+        'to-color',
+        ['get', 'dot'],
+      ],
+    },
+  },
+  // Where the rider gets on and off, larger, over the beads.
   {
     'id': 'transit-stops',
     'type': 'circle',
@@ -503,25 +556,37 @@ final _transitLayers = <Map<String, Object?>>[
 /// The color a ride is drawn in when its route has none.
 const _defaultRideColor = '#3b81de';
 
-/// How the map draws a ride: along [shape], in [route]'s colors.
-typedef DrawnRide = ({List<DirectionsPoint> shape, TransitRoute? route});
+/// How the map draws a ride: along [shape], in [route]'s colors, with its [stops]
+/// (its ends included) where they're known.
+typedef DrawnRide = ({
+  List<DirectionsPoint> shape,
+  TransitRoute? route,
+  List<StopVisit>? stops,
+});
 
 /// [journey]'s legs and the stops it boards and leaves vehicles at, as GeoJSON, with
 /// each ride in [rides], by its index in [Journey.legs], drawn as it says rather than
 /// as the plan has it: another departure between the same two stops.
 ///
+/// Each ride's stops between its ends, those it stops at, are beads on its line
+/// ('ride-stop'), in its colors, dimmed as it is, with a dot in a color that stands out
+/// on them: the route's text color, or else black or white.
+///
 /// With [current], as go mode draws the journey it follows, that leg is drawn as ever
 /// and every other is dimmed: grey for the legs done, toward grey for those to come.
+/// While it's a ride, the first [passed] of its beads, those behind the rider, are
+/// grey as a leg done is.
 Map<String, Object?> journeyGeoJson(
   Journey? journey, {
   Map<int, DrawnRide> rides = const {},
   int? current,
+  int passed = 0,
 }) => {
   'type': 'FeatureCollection',
   'features': [
     if (journey != null)
       for (final (i, leg) in journey.legs.indexed)
-        if (_drawn(leg, rides[i]) case (:final shape, :final route)
+        if (_drawn(leg, rides[i]) case (:final shape, :final route, stops: _)
             when shape.length >= 2)
           {
             'type': 'Feature',
@@ -550,6 +615,21 @@ Map<String, Object?> journeyGeoJson(
               ],
             },
           },
+    if (journey != null)
+      for (final (i, leg) in journey.legs.indexed)
+        if (leg is TransitLeg)
+          if (_drawn(leg, rides[i]) case (
+            shape: _,
+            :final route,
+            stops: final stops?,
+          ))
+            ..._beads(
+              stops,
+              route ?? leg.route,
+              current: current,
+              leg: i,
+              passed: i == current ? passed : 0,
+            ),
     if (journey != null)
       for (final ride in journey.rides)
         for (final visit in [ride.boarding, ride.alighting])
@@ -584,7 +664,65 @@ String _dim(String hex, int? current, int leg) {
 
 /// How [leg] is drawn: as [ride] says, or as the plan has it.
 DrawnRide _drawn(JourneyLeg leg, DrawnRide? ride) =>
-    ride ?? (shape: leg.shape, route: leg is TransitLeg ? leg.route : null);
+    ride ??
+    switch (leg) {
+      TransitLeg() => (shape: leg.shape, route: leg.route, stops: leg.stops),
+      StreetLeg() => (shape: leg.shape, route: null, stops: null),
+    };
+
+/// The beads of a ride along [stops] on [route], the [leg]th of its journey: one for
+/// each stop it stops at between its ends, the first [passed] of them grey.
+Iterable<Map<String, Object?>> _beads(
+  List<StopVisit> stops,
+  TransitRoute? route, {
+  required int? current,
+  required int leg,
+  required int passed,
+}) sync* {
+  final own = _hex(route?.color) ?? _defaultRideColor;
+  final text = _hex(route?.textColor);
+  var n = 0;
+  for (final visit in stops.skip(1).take(math.max(0, stops.length - 2))) {
+    if (visit.skipped) continue;
+    final behind = n++ < passed;
+    final p = visit.stop.point;
+    if (p == null) continue;
+    final color = behind ? _doneColor : _dim(own, current, leg);
+    yield {
+      'type': 'Feature',
+      'properties': {
+        'role': 'ride-stop',
+        'color': color,
+        'casing': _darker(color),
+        'dot': color == own && text != null ? text : _contrast(color),
+      },
+      'geometry': {
+        'type': 'Point',
+        'coordinates': [p.lng, p.lat],
+      },
+    };
+  }
+}
+
+/// Black or white, whichever stands out more on [hex].
+String _contrast(String hex) {
+  final value = int.parse(hex.substring(1), radix: 16);
+  double channel(int c) {
+    final v = c / 255;
+    return v <= 0.03928
+        ? v / 12.92
+        : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+  }
+
+  final luminance =
+      0.2126 * channel(value >> 16 & 0xff) +
+      0.7152 * channel(value >> 8 & 0xff) +
+      0.0722 * channel(value & 0xff);
+  // Where black's contrast ratio on it beats white's.
+  return (luminance + 0.05) / 0.05 > 1.05 / (luminance + 0.05)
+      ? '#000000'
+      : '#ffffff';
+}
 
 /// `#RRGGBB` for a GTFS color, or null if it isn't one.
 String? _hex(String? color) =>

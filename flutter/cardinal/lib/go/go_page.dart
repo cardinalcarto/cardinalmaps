@@ -221,9 +221,12 @@ class _GoPageState extends State<GoPage> {
               legs.indexOf(choice.ride): (
                 shape: taken.shape,
                 route: taken.route,
+                stops: taken.stops,
               ),
         },
         current: current,
+        // The stops behind the rider on the ride, as the ride bar has them.
+        passed: go.rideTimeline?.passed ?? 0,
       ),
     );
     final framed = (go.state, current);

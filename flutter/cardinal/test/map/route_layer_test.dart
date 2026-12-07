@@ -1,9 +1,11 @@
 import 'package:cardinal/directions/route_tones.dart';
+import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
 import '../fakes/fake_routes.dart';
+import '../fakes/fake_transit.dart';
 
 const _low = DirectionsCongestion.low;
 const _unknown = DirectionsCongestion.unknown;
@@ -172,6 +174,97 @@ void main() {
       expect(color[3], css(TrafficTones.dark.moderate.toARGB32()));
       expect(color[5], css(TrafficTones.dark.heavy.toARGB32()));
       expect(color[6], css(TrafficTones.dark.severe.toARGB32()));
+    });
+  });
+
+  group("a ride's stops between its ends", () {
+    // The fake journey: a walk, the 40 (yellow, black text) from Fremont to Westlake
+    // by 3rd Ave & Pike St, a walk, then the 7 (no colors).
+    List<Map> beads(Map<String, Object?> geojson) => [
+      for (final f in (geojson['features']! as List).cast<Map>())
+        if ((f['properties'] as Map)['role'] == 'ride-stop')
+          f['properties'] as Map,
+    ];
+    List<Object?> where(Map<String, Object?> geojson) => [
+      for (final f in (geojson['features']! as List).cast<Map>())
+        if ((f['properties'] as Map)['role'] == 'ride-stop')
+          (f['geometry'] as Map)['coordinates'],
+    ];
+
+    test("are beads in the route's colors, with a dot in its text color, or "
+        'black or white where it has none', () {
+      final journey = fakePlan().journeys.single;
+      final drawn = journeyGeoJson(journey);
+      final forty = beads(drawn).first;
+      expect(where(drawn).first, [0.8, 3]);
+      expect(forty['color'], '#FDB71A');
+      expect(forty['dot'], '#000000');
+      expect(forty['casing'], isNot(forty['color']));
+      for (final bead in beads(drawn).skip(1)) {
+        expect(bead['dot'], anyOf('#000000', '#ffffff'));
+      }
+      // The ends stay the larger white stops, not beads.
+      final ends = (drawn['features']! as List).cast<Map>().where(
+        (f) => (f['properties'] as Map)['role'] == 'stop',
+      );
+      expect(ends, hasLength(2 * journey.rides.length));
+    });
+
+    test('leave out the stops a ride skips', () {
+      final json = fakePlanJson();
+      final legs = ((json['journeys']! as List).single as Map)['legs'] as List;
+      final ride = legs.cast<Map>().firstWhere((l) => l['type'] == 'transit');
+      ((ride['stops'] as List)[1] as Map)['skipped'] = true;
+      final journey = TransitPlan.fromJson(json).journeys.single;
+      expect(where(journeyGeoJson(journey)), isNot(contains([0.8, 3])));
+    });
+
+    test('in go mode, are grey behind the rider on the ride, and dimmed with '
+        'their leg elsewhere', () {
+      final journey = fakePlan().journeys.single;
+      final ride = journey.legs.indexWhere((l) => l is TransitLeg);
+      final ahead = beads(journeyGeoJson(journey, current: ride)).first;
+      expect(ahead['color'], '#FDB71A');
+      final behind = beads(journeyGeoJson(journey, current: ride, passed: 1))
+          .first;
+      expect(behind['color'], '#9aa0a6');
+      expect(behind['dot'], anyOf('#000000', '#ffffff'));
+      final later = beads(journeyGeoJson(journey, current: 0)).first;
+      expect(later['color'], isNot('#FDB71A'));
+    });
+
+    test('are drawn from the departure taken, when another is', () {
+      final journey = fakePlan().journeys.single;
+      final ride = journey.legs.indexWhere((l) => l is TransitLeg);
+      final leg = journey.legs[ride];
+      final unknown = journeyGeoJson(
+        journey,
+        rides: {ride: (shape: leg.shape, route: null, stops: null)},
+      );
+      expect(where(unknown), isNot(contains([0.8, 3])));
+    });
+
+    test('show from zoom 13, under the ends', () {
+      final style = <String, Object?>{
+        'sources': <String, Object?>{},
+        'layers': <Object?>[
+          {'id': 'label', 'type': 'symbol'},
+        ],
+      };
+      addRouteLayers(style);
+      final layers = (style['layers']! as List).cast<Map>();
+      final order = [for (final l in layers) l['id']];
+      expect(
+        order.indexOf('transit-ride-stops'),
+        lessThan(order.indexOf('transit-stops')),
+      );
+      expect(
+        order.indexOf('transit-ride-stop-dots'),
+        order.indexOf('transit-ride-stops') + 1,
+      );
+      for (final id in ['transit-ride-stops', 'transit-ride-stop-dots']) {
+        expect(layers.firstWhere((l) => l['id'] == id)['minzoom'], 13);
+      }
     });
   });
 }
