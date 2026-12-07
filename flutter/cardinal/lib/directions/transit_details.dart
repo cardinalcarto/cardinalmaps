@@ -766,6 +766,8 @@ class ItineraryProgress {
     this.waiting = false,
     this.riding = false,
     this.stopsLeft,
+    this.delay,
+    this.lateness,
     this.summary = '',
     this.streetAction,
     this.action,
@@ -787,6 +789,17 @@ class ItineraryProgress {
   /// While [riding], the stops left on the ride, the alighting stop included, if
   /// they're known.
   final int? stopsLeft;
+
+  /// While [riding], how much later than its timetable the vehicle runs, as go mode
+  /// measures it from where the rider or their vehicle is: the stops ahead show their
+  /// timetable's times that much later, as the alighting time does. Null where it
+  /// isn't measured, and they show as listed.
+  final Duration? delay;
+
+  /// [delay], where it can say how late the run taken runs, not another of the line
+  /// the rider may be on: the ride's status says it. Null where it can't, and the
+  /// status is as listed.
+  final Duration? lateness;
 
   /// What the row of the legs folded says of them.
   final String summary;
@@ -1407,6 +1420,7 @@ extension on _JourneyItineraryState {
             ride: ride,
             departure: choice.departure,
             access: widget.access,
+            delay: progress.lateness,
           ),
         ),
       ),
@@ -1421,8 +1435,10 @@ extension on _JourneyItineraryState {
           if (!stops[k].skipped) k,
       ];
       final ahead = served.skip(math.max(0, served.length - (left - 1)));
+      final delay = progress.delay;
       for (final (n, k) in ahead.indexed) {
         final visit = stops[k];
+        final scheduled = visit.scheduledDeparture ?? visit.departure;
         rows.add(
           _RailRow(
             key: ValueKey(('ahead', index, k, visit.stop.id)),
@@ -1436,10 +1452,10 @@ extension on _JourneyItineraryState {
             ),
             child: _StopText(
               visit: visit,
-              time: visit.departure,
-              live: visit.predicted,
-              scheduled: visit.scheduledDeparture,
-              keepsScheduled: visit.predicted,
+              time: delay == null ? visit.departure : scheduled.add(delay),
+              live: delay != null || visit.predicted,
+              scheduled: delay == null ? visit.scheduledDeparture : scheduled,
+              keepsScheduled: delay != null || visit.predicted,
               skipped: false,
               tag: n == 0 ? 'Next' : null,
             ),
@@ -1517,8 +1533,6 @@ class _PastText extends StatelessWidget {
                 child: Text(
                   summary,
                   style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 6),
@@ -3201,18 +3215,37 @@ class VehicleStatus extends StatelessWidget {
     required this.ride,
     required this.departure,
     required this.access,
+    this.delay,
   });
 
   final TransitLeg ride;
   final RideDeparture? departure;
   final TransitAccess access;
 
+  /// How late the vehicle runs as go mode measures it, in place of what real-time data
+  /// says: see [ItineraryProgress.lateness]. Live where real-time data has the
+  /// departure, as it's told with it; "Running" late or early where it doesn't. A
+  /// departure canceled, or not stopping here any more, still says so.
+  final Duration? delay;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final d = departure;
     final own = d == null || d.suggested;
-    final status = d == null ? rideStatus(theme, ride) : _status(theme, d);
+    final listed = d == null ? rideStatus(theme, ride) : _status(theme, d);
+    final gone =
+        d?.status == DepartureStatus.canceled ||
+        d?.status == DepartureStatus.skipped;
+    final realtime = own ? ride.realtime : d.realtime;
+    final status = switch (delay) {
+      final delay? when !gone && realtime => _delayStatus(
+        theme,
+        delay.inSeconds,
+      ),
+      final delay? when !gone => _measuredStatus(theme, delay.inSeconds),
+      _ => listed,
+    };
     final accessibility = d?.accessibility ?? ride.accessibility;
     final bikes = d?.bikesAllowed ?? ride.bikesAllowed;
     final occupancy = own ? ride.vehicle?.occupancy : null;
@@ -3230,11 +3263,11 @@ class VehicleStatus extends StatelessWidget {
             _Chip(
               icon: status.live ? Icons.sensors : Icons.schedule,
               text: status.text,
-              tone: !status.live
-                  ? _Tone.neutral
-                  : status.color == theme.colorScheme.error
+              tone: status.color == theme.colorScheme.error
                   ? _Tone.error
-                  : _Tone.live,
+                  : status.live
+                  ? _Tone.live
+                  : _Tone.neutral,
             ),
             switch (accessibility) {
               Accessibility.accessible => const _Chip(
@@ -3289,23 +3322,50 @@ class VehicleStatus extends StatelessWidget {
       case DepartureStatus.scheduled:
         return (text: 'Scheduled', color: muted, live: false);
       case DepartureStatus.live:
-        final delay = d.delaySeconds ?? 0;
-        final minutes = (delay.abs() / 60).round();
-        if (minutes == 0) {
-          return (text: 'Live · on time', color: liveColor(theme), live: true);
-        }
-        return delay > 0
-            ? (
-                text: 'Live · $minutes min late',
-                color: theme.colorScheme.error,
-                live: true,
-              )
-            : (
-                text: 'Live · $minutes min early',
-                color: liveColor(theme),
-                live: true,
-              );
+        return _delayStatus(theme, d.delaySeconds ?? 0);
     }
+  }
+
+  /// A departure's status, [delay] seconds late (early, below zero), as go mode
+  /// measures it without real-time data: not live, and late in the error color.
+  static ({String text, Color color, bool live}) _measuredStatus(
+    ThemeData theme,
+    int delay,
+  ) {
+    final minutes = (delay.abs() / 60).round();
+    final muted = theme.colorScheme.onSurfaceVariant;
+    if (minutes == 0) {
+      return (text: 'Running on time', color: muted, live: false);
+    }
+    return delay > 0
+        ? (
+            text: 'Running $minutes min late',
+            color: theme.colorScheme.error,
+            live: false,
+          )
+        : (text: 'Running $minutes min early', color: muted, live: false);
+  }
+
+  /// A live departure's status, [delay] seconds late (early, below zero).
+  static ({String text, Color color, bool live}) _delayStatus(
+    ThemeData theme,
+    int delay,
+  ) {
+    final minutes = (delay.abs() / 60).round();
+    if (minutes == 0) {
+      return (text: 'Live · on time', color: liveColor(theme), live: true);
+    }
+    return delay > 0
+        ? (
+            text: 'Live · $minutes min late',
+            color: theme.colorScheme.error,
+            live: true,
+          )
+        : (
+            text: 'Live · $minutes min early',
+            color: liveColor(theme),
+            live: true,
+          );
   }
 }
 

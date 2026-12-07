@@ -1917,6 +1917,10 @@ void main() {
         expect(ride.arrival, at(16, 40));
         expect(ride.arrivalSource, TimeSource.measured);
         expect(ride.listedArrival, at(15));
+        expect(
+          h.controller.measuredDelay,
+          const Duration(minutes: 1, seconds: 40),
+        );
       });
     });
 
@@ -1929,6 +1933,57 @@ void main() {
         // At A1 at 7, 6:40 from B as timetabled.
         expect(h.chain.rides[0].arrival, at(13, 40));
         expect(h.chain.rides[0].arrivalSource, TimeSource.measured);
+        expect(
+          h.controller.measuredDelay,
+          const Duration(minutes: -1, seconds: -20),
+        );
+      });
+    });
+
+    test('on board at the boarding stop ahead of its time: on time, not early, '
+        'until it leaves', () {
+      fakeAsync((async, h) {
+        h.waitAtA();
+        h.until(at(4, 30));
+        h.controller.onBoard();
+        expect(h.state, GoState.riding);
+        h.send(stopA);
+        expect(h.controller.measuredDelay, Duration.zero);
+        expect(h.chain.rides[0].arrival, at(15));
+      });
+    });
+
+    test('so late it may be the next run of the line: the stops ahead timed by it, '
+        'how late not told', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        // At A1 at 14, timetabled at 8:20: 5:40 behind, more than half the 8 min to
+        // the next 40, at 13.
+        h.until(at(14));
+        h.send(stopA1);
+        expect(
+          h.controller.measuredDelay,
+          const Duration(minutes: 5, seconds: 40),
+        );
+        expect(h.controller.measuredLateness, isNull);
+      });
+    });
+
+    test('the delay is the alighting estimate\'s, as go mode last made it', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.until(at(10));
+        h.send(stopA1);
+        // The fix stays fresh 10 s, and the estimate moves with the clock.
+        for (var i = 0; i < 4; i++) {
+          async.elapse(const Duration(seconds: 2));
+          expect(h.chain.rides[0].arrivalSource, TimeSource.measured);
+          expect(
+            h.controller.measuredDelay,
+            h.chain.rides[0].arrival!.difference(at(15)),
+          );
+          expect(h.controller.measuredLateness, h.controller.measuredDelay);
+        }
       });
     });
 
