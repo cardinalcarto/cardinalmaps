@@ -629,11 +629,14 @@ class _DirectionsPageState extends State<DirectionsPage>
     _sheet?.removeListener(_viewChanged);
     _navigation?.removeListener(_navigationChanged);
     _offlineMode?.removeListener(_offlineModeChanged);
-    _map
-      ..setGeoJson(routeSource, empty)
-      ..setGeoJson(routeCalloutSource, empty)
-      ..setGeoJson(transitSource, empty)
-      ..setGeoJson(scrubSource, empty);
+    // Only what's still this page's: go mode's screen, in its place, draws there.
+    clearOwnLayers(_map, const [
+      routeSource,
+      routeCalloutSource,
+      transitSource,
+    ], owner: this);
+    // The scrub marker's alone.
+    _map.setGeoJson(scrubSource, empty);
     _directions?.dispose();
     // Trip details over this page may outlast it, as when the sheet's pages are taken
     // away without their back: its journey is closed before the legs it follows are
@@ -658,13 +661,14 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// back flat and north up, as they were first shown, in the same flight that fits
   /// them.
   void _navigationChanged() {
-    if (!mounted) return;
+    // Turn-by-turn under another page's, go mode's say, is that page's.
+    if (!mounted || _covered) return;
     if (_navigating) {
       _calloutTimer?.cancel();
       _marker.hide();
       _callouts = const [];
       _drawRoutes();
-      _map.setGeoJson(routeCalloutSource, empty);
+      drawLayer(_map, routeCalloutSource, empty, owner: this);
     } else {
       _drawRoutes();
       _showAll(flat: true);
@@ -674,6 +678,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Opens the selected route's steps over this page.
   void _openSteps() {
+    _openingOwn = true;
     unawaited(context.push(stepsLocation(widget.to), extra: _directions!));
   }
 
@@ -781,6 +786,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     final directions = _directions!;
     return _ready &&
         _appShown &&
+        !_covered &&
         _editing == null &&
         directions.mode == TravelMode.transit &&
         directions.from != null &&
@@ -936,9 +942,11 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// while navigating, only the pin, the trip's own drawing taking the place of the
   /// rest.
   void _drawRoutes() {
+    if (_covered) return;
     final directions = _directions!;
     final navigating = _navigating;
-    _map.setGeoJson(
+    drawLayer(
+      _map,
       routeSource,
       routesGeoJson(
         navigating ? const [] : directions.routes,
@@ -949,13 +957,16 @@ class _DirectionsPageState extends State<DirectionsPage>
             : directions.from!.point,
         dark: _dark,
       ),
+      owner: this,
     );
-    _map.setGeoJson(
+    drawLayer(
+      _map,
       transitSource,
       journeyGeoJson(
         navigating ? null : _drawnJourney,
         rides: navigating ? const {} : _chosenRides(),
       ),
+      owner: this,
     );
   }
 
@@ -1010,6 +1021,12 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Makes [points] the map's subject: see [_showAll] for [flat].
   void _fit(Iterable<DirectionsPoint> points, {bool flat = false}) {
+    if (_covered) {
+      // The subject changed under another page: the map shows it once it's back.
+      final kept = points.toList();
+      _coveredFit = () => _fit(kept, flat: flat);
+      return;
+    }
     if (points.isEmpty) return;
     var west = double.infinity, south = double.infinity;
     var east = -double.infinity, north = -double.infinity;
@@ -1059,7 +1076,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Places each route's callout somewhere in what the sheet leaves uncovered.
   void _placeCallouts() {
-    if (!mounted) return;
+    if (!mounted || _covered) return;
     final placer = _placer;
     final List<Callout> callouts;
     if (placer == null) {
@@ -1071,9 +1088,11 @@ class _DirectionsPageState extends State<DirectionsPage>
     }
     if (_sameCallouts(callouts)) return;
     _callouts = callouts;
-    _map.setGeoJson(
+    drawLayer(
+      _map,
       routeCalloutSource,
       calloutsGeoJson(callouts, _shownRoutes),
+      owner: this,
     );
   }
 
@@ -1140,7 +1159,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// be [_scrubMargin] inside what shows of it, if it isn't; not while the map is
   /// moved by hand. The zoom stays as it is.
   void _keepInView(DirectionsPoint point) {
-    if (!mounted || _navigating || _mapTouched) return;
+    if (!mounted || _covered || _navigating || _mapTouched) return;
     final outline = _visibleOutline(_scrubMargin);
     if (outline == null) return;
     final shift = panInto(outline, point.lng, point.lat);
@@ -1172,10 +1191,39 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// This page's route, as [sheetPages] is told of it.
   ModalRoute<Object?>? _route;
 
-  /// A page over this one went back to it, go mode's screen say, which draws its own
-  /// journey: the map draws this page's again.
+  /// Whether a page over this one shows that isn't one of its own (Trip details, the
+  /// steps or turn-by-turn, which it draws the map for): go mode's screen, say, as the
+  /// bubble opens it. While it is, the map is that page's: this page draws nothing on
+  /// it, nor moves it, and transit isn't planned again; it catches up once it's back.
+  bool _covered = false;
+
+  /// Whether the page being pushed over this one is one of its own ([_covered]).
+  bool _openingOwn = false;
+
+  /// The map's subject, as it changed while [_covered], shown once it's back.
+  VoidCallback? _coveredFit;
+
   @override
-  void didPopNext() => _drawRoutes();
+  void didPushNext() {
+    _covered = !_openingOwn;
+    _openingOwn = false;
+    if (!_covered) return;
+    _calloutTimer?.cancel();
+    _scheduleRefresh();
+  }
+
+  /// A page over this one went back to it: the map draws this page's trip again, and
+  /// shows what became its subject meanwhile; transit is planned again if it's due.
+  @override
+  void didPopNext() {
+    _covered = false;
+    _drawRoutes();
+    _placeCallouts();
+    final fit = _coveredFit;
+    _coveredFit = null;
+    fit?.call();
+    _scheduleRefresh();
+  }
 
   /// Go on the selected journey: go mode follows it, its screen over this page
   /// ([startGo]).
@@ -1198,17 +1246,12 @@ class _DirectionsPageState extends State<DirectionsPage>
   }
 
   /// Opens the selected journey's Trip details over this page, which bring the sheet
-  /// low enough for the map to show it; or for the journey go mode follows, go mode's
-  /// screen, as no journey has two screens that could disagree.
+  /// low enough for the map to show it.
   void _openDetails() {
     final directions = _directions!;
     final plan = directions.plan;
     final journey = directions.journey;
     if (plan == null || journey == null) return;
-    if (GoScope.maybeOf(context)?.controller.follows(journey) ?? false) {
-      openGo(context);
-      return;
-    }
     _open?.close();
     _openQuestion = directions.transitQuestion;
     final scope = DirectionsScope.of(context);
@@ -1226,6 +1269,7 @@ class _DirectionsPageState extends State<DirectionsPage>
       ..addListener(_chainChanged)
       ..lookedUp.addListener(_relist);
     _chainChanged();
+    _openingOwn = true;
     unawaited(
       context.push(
         tripDetailsLocation(widget.to),
@@ -1412,11 +1456,14 @@ class _DirectionsPageState extends State<DirectionsPage>
                                 : _openSteps,
                             onStart: directions.selectedRoute == null
                                 ? null
-                                : () => startNavigation(
-                                    context,
-                                    directions,
-                                    to: widget.to,
-                                  ),
+                                : () {
+                                    _openingOwn = true;
+                                    startNavigation(
+                                      context,
+                                      directions,
+                                      to: widget.to,
+                                    );
+                                  },
                           ),
                   ),
                 ),

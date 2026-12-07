@@ -16,8 +16,9 @@ import 'go_prompts.dart';
 import 'go_scope.dart';
 
 /// Go on [chain]'s journey, to [destination], getting to and from stops by [access]:
-/// starts go mode for it and opens go mode's screen, in place of the page of
-/// [context] with [replace] (Trip details), or over it. From the boarding dialog,
+/// starts go mode for it and opens go mode's screen in place of directions
+/// ([openGo]): go mode's trip has nothing more to do with the directions it was
+/// chosen in. From the boarding dialog,
 /// [boarded] is the ride the rider is on, on the departure [chain] takes, boarded at
 /// [boardedAt], and [at] where they are ([GoController.start]).
 ///
@@ -35,7 +36,6 @@ Future<bool> startGo(
   required TransitAccess access,
   required String startName,
   required String destinationName,
-  bool replace = false,
   int? boarded,
   DateTime? boardedAt,
   NavLocation? at,
@@ -60,7 +60,7 @@ Future<bool> startGo(
       destinationName: destinationName,
     );
   }
-  openGo(context, replace: replace);
+  openGo(context);
   return true;
 }
 
@@ -93,15 +93,26 @@ List<String> _pages(List<RouteMatchBase> matches) => [
       match.matchedLocation,
 ];
 
-/// Opens go mode's screen over the page of [context], or in its place with
-/// [replace].
-void openGo(BuildContext context, {bool replace = false}) {
-  if (replace) {
-    context.pushReplacement(goLocation);
-  } else {
-    unawaited(context.push(goLocation));
+/// Opens go mode's screen in place of the directions page in the stack of pages and
+/// every page over it (Trip details, say), so Back from it goes to what was under
+/// directions, the destination's place; over the page showing where there's no
+/// directions page.
+void openGo(BuildContext context) {
+  final router = GoRouter.of(context);
+  final pages = _pages(router.routerDelegate.currentConfiguration.matches);
+  final at = pages.lastIndexWhere(_isDirections.hasMatch);
+  if (at < 0) {
+    unawaited(router.push(goLocation));
+    return;
   }
+  for (var i = pages.length - 1; i > at; i--) {
+    router.pop();
+  }
+  router.pushReplacement(goLocation);
 }
+
+/// A directions page's location, `/place/<id>/directions`.
+final _isDirections = RegExp(r'^/place/[^/]+/directions$');
 
 /// Takes [goLink] when the platform opens the app with it, as a tap on go mode's iOS
 /// Live Activity does: go mode's screen shown as [showGoScreen] shows it, back to the

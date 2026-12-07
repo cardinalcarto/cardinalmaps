@@ -59,7 +59,11 @@ class FakeMap extends SparkleMapController {
   void setGeoJson(String source, Object geojson) {
     calls.add(source);
     geoJson[source] = geojson;
+    written.add((source: source, geojson: geojson));
   }
+
+  /// Each [setGeoJson], in order: what's drawn between, not only what's drawn last.
+  final written = <({String source, Object geojson})>[];
 
   /// The images [addImages] was given, in order.
   final images = <SpriteImageInput>[];

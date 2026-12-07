@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show DirectionsPoint;
+import 'package:sparkle/sparkle.dart' show SparkleMapController;
 
 import '../directions/connections.dart';
 import '../directions/format.dart';
@@ -144,8 +145,14 @@ class _GoPageState extends State<GoPage> {
     });
   }
 
+  /// The map drawn on, for the layers to be cleared as the screen closes.
+  SparkleMapController? _map;
+
   @override
   void dispose() {
+    if (_map case final map?) {
+      clearOwnLayers(map, const [routeSource, transitSource], owner: this);
+    }
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
     _release?.call();
     _clock?.cancel();
@@ -201,16 +208,30 @@ class _GoPageState extends State<GoPage> {
     };
   }
 
-  /// Draws the journey on the map, the rider's leg as ever and the rest dimmed, and
-  /// puts the camera on that leg as the state or the leg changes.
+  /// Draws the journey on the map, the rider's leg as ever and the rest dimmed, with
+  /// the destination's pin, and puts the camera on that leg as the state or the leg
+  /// changes. The layers are this screen's alone while it's open, turn-by-turn over it
+  /// included, which draws its route over the journey; it clears them as it closes.
   void _draw() {
     final go = _controller!;
     final chain = go.chain;
     if (chain == null) return;
-    final map = MapScope.of(context);
+    final map = _map = MapScope.of(context);
     final legs = chain.journey.legs;
     final current = _currentLeg(go);
-    map.setGeoJson(
+    drawLayer(
+      map,
+      routeSource,
+      routesGeoJson(
+        const [],
+        selected: 0,
+        destination: go.destination,
+        dark: Theme.of(context).brightness == Brightness.dark,
+      ),
+      owner: this,
+    );
+    drawLayer(
+      map,
       transitSource,
       journeyGeoJson(
         chain.journey,
@@ -225,6 +246,7 @@ class _GoPageState extends State<GoPage> {
         },
         current: current,
       ),
+      owner: this,
     );
     final framed = (go.state, current);
     if (_framed == framed) return;
