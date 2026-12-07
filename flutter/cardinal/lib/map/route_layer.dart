@@ -469,7 +469,7 @@ final _transitLayers = <Map<String, Object?>>[
         'to-color',
         ['get', 'casing'],
       ],
-      'line-width': 9,
+      'line-width': _rideWidth + 2 * _rideCasing,
     },
   },
   {
@@ -483,12 +483,12 @@ final _transitLayers = <Map<String, Object?>>[
         'to-color',
         ['get', 'color'],
       ],
-      'line-width': 6,
+      'line-width': _rideWidth,
     },
   },
-  // The stops a ride stops at between its two ends: beads on its line, in its color
-  // and casing with a dot in its text color, growing with the zoom from 13, below which
-  // they'd run together.
+  // The stops a ride stops at between its two ends: beads on its line, twice as wide as
+  // it ([_rideWidth]), in its color with its casing, and a dot in its text color 0.7
+  // times as wide at the center; from zoom 13, below which they'd run together.
   {
     'id': 'transit-ride-stops',
     'type': 'circle',
@@ -496,15 +496,7 @@ final _transitLayers = <Map<String, Object?>>[
     'minzoom': 13,
     'filter': _roleFilter('ride-stop'),
     'paint': {
-      'circle-radius': [
-        'interpolate',
-        ['linear'],
-        ['zoom'],
-        13,
-        2,
-        16,
-        3.5,
-      ],
+      'circle-radius': _rideWidth,
       'circle-color': [
         'to-color',
         ['get', 'color'],
@@ -513,7 +505,7 @@ final _transitLayers = <Map<String, Object?>>[
         'to-color',
         ['get', 'casing'],
       ],
-      'circle-stroke-width': 1.5,
+      'circle-stroke-width': _rideCasing,
     },
   },
   {
@@ -523,15 +515,7 @@ final _transitLayers = <Map<String, Object?>>[
     'minzoom': 13,
     'filter': _roleFilter('ride-stop'),
     'paint': {
-      'circle-radius': [
-        'interpolate',
-        ['linear'],
-        ['zoom'],
-        13,
-        0.8,
-        16,
-        1.5,
-      ],
+      'circle-radius': _rideWidth * 0.7 / 2,
       'circle-color': [
         'to-color',
         ['get', 'dot'],
@@ -552,6 +536,10 @@ final _transitLayers = <Map<String, Object?>>[
     },
   },
 ];
+
+/// How wide a ride's line is drawn, and its casing on either side, in logical pixels.
+const _rideWidth = 6.0;
+const _rideCasing = 1.5;
 
 /// The color a ride is drawn in when its route has none.
 const _defaultRideColor = '#3b81de';

@@ -244,7 +244,7 @@ void main() {
       expect(where(unknown), isNot(contains([0.8, 3])));
     });
 
-    test('show from zoom 13, under the ends', () {
+    test('show from zoom 13, under the ends, sized by the line', () {
       final style = <String, Object?>{
         'sources': <String, Object?>{},
         'layers': <Object?>[
@@ -265,6 +265,19 @@ void main() {
       for (final id in ['transit-ride-stops', 'transit-ride-stop-dots']) {
         expect(layers.firstWhere((l) => l['id'] == id)['minzoom'], 13);
       }
+      // Twice as wide as the ride's line, cased as it is, with a dot 0.7 times as
+      // wide as the line at the center.
+      Map paint(String id) =>
+          layers.firstWhere((l) => l['id'] == id)['paint'] as Map;
+      final line = paint('transit-ride')['line-width'] as num;
+      final casing =
+          ((paint('transit-ride-casing')['line-width'] as num) - line) / 2;
+      expect(paint('transit-ride-stops')['circle-radius'], line);
+      expect(paint('transit-ride-stops')['circle-stroke-width'], casing);
+      expect(
+        paint('transit-ride-stop-dots')['circle-radius'],
+        closeTo(line * 0.7 / 2, 1e-9),
+      );
     });
   });
 }
