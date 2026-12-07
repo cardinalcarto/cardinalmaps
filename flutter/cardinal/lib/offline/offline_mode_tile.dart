@@ -1,4 +1,5 @@
-/// The offline mode switch, as a row: on the Offline tab and on the Settings page.
+/// The offline mode switch, and live transit's under it, as rows: on the Offline tab
+/// and on the Settings page.
 library;
 
 import 'dart:async';
@@ -28,6 +29,36 @@ class OfflineModeTile extends StatelessWidget {
       title: const Text('Offline mode'),
       subtitle: const Text(
         "Use only what's downloaded",
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: AppSwitch(value: value ?? false, onChanged: change),
+      onTap: change == null ? null : () => change(!value!),
+    );
+  }
+}
+
+/// Live transit's row, under offline mode's: whether real-time transit is still fetched
+/// in offline mode, while trips are planned on the device. Disabled while offline mode
+/// is off, when the hosted router applies real-time itself, and until both settings
+/// have been read; it keeps its value either way.
+class LiveTransitTile extends StatelessWidget {
+  const LiveTransitTile({super.key, this.leading});
+
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = OfflineModeScope.maybeOf(context);
+    final value = mode?.liveTransit;
+    final change = mode == null || value == null || mode.value != true
+        ? null
+        : (bool on) => unawaited(mode.setLiveTransit(on));
+    return AppListTile(
+      leading: leading,
+      title: const Text('Live transit in offline mode'),
+      subtitle: const Text(
+        'Fetch real-time arrivals; trips stay on the device',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),

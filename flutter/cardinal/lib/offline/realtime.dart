@@ -37,8 +37,8 @@ class AreaRealtimeFeeds {
   /// What real-time messages are fetched with.
   final http.Client? client;
 
-  /// Whether offline mode is on, asked before each fetch: while it is, nothing is
-  /// fetched. Never, without it.
+  /// Whether fetching is off (offline mode on, live transit off), asked before each
+  /// fetch: while it is, nothing is fetched. Never, without it.
   final Future<bool> Function()? offline;
 
   /// The real-time feeds of the area they were made for.
@@ -83,8 +83,9 @@ class RealtimeFeeds {
   final Future<List<RealtimeSource>> Function() _sources;
   final http.Client _client;
 
-  /// Whether offline mode is on, asked before each fetch: while it is, nothing is
-  /// fetched, and plans take what already arrived until it's stale. Never, without it.
+  /// Whether fetching is off (offline mode on, live transit off), asked before each
+  /// fetch: while it is, nothing is fetched, and plans take what already arrived until
+  /// it's stale. Never, without it.
   final Future<bool> Function()? offline;
 
   /// The configured public cache root; empty disables real-time downloads.

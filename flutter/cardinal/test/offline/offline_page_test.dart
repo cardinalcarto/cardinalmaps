@@ -266,14 +266,14 @@ void main() {
         location: '/offline',
         offlineMode: mode,
       );
-      Switch control() => tester.widget<Switch>(find.byType(Switch));
+      Switch control() => tester.widget<Switch>(find.byType(Switch).first);
       expect(find.text('Offline mode'), findsOneWidget);
       expect(control().value, isFalse);
       expect(await store.settings.get(offlineModeSetting), isFalse);
       // Search's old choice is gone.
       expect(find.byType(SegmentedButton<bool>), findsNothing);
 
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(control().value, isTrue);
       expect(mode.value, isTrue);
@@ -294,9 +294,48 @@ void main() {
         platform: TargetPlatform.iOS,
       );
       expect(
-        tester.widget<CupertinoSwitch>(find.byType(CupertinoSwitch)).value,
+        tester
+            .widget<CupertinoSwitch>(find.byType(CupertinoSwitch).first)
+            .value,
         isTrue,
       );
+    });
+  });
+
+  group('live transit in offline mode', () {
+    Switch control(WidgetTester tester) =>
+        tester.widget<Switch>(find.byType(Switch).last);
+
+    testWidgets('is off, and disabled until offline mode is on', (
+      tester,
+    ) async {
+      final store = fakeStore();
+      final mode = OfflineMode(store.settings);
+      await pumpFakeApp(
+        tester,
+        store: store,
+        location: '/offline',
+        offlineMode: mode,
+      );
+      expect(find.text('Live transit in offline mode'), findsOneWidget);
+      expect(control(tester).value, isFalse);
+      expect(control(tester).onChanged, isNull);
+
+      await tester.tap(find.text('Offline mode'));
+      await tester.pumpAndSettle();
+      expect(control(tester).onChanged, isNotNull);
+
+      await tester.tap(find.text('Live transit in offline mode'));
+      await tester.pumpAndSettle();
+      expect(control(tester).value, isTrue);
+      expect(mode.liveTransit, isTrue);
+      expect(await store.settings.get(liveTransitOfflineSetting), isTrue);
+
+      // Offline mode off again: disabled, but it keeps its value.
+      await tester.tap(find.text('Offline mode'));
+      await tester.pumpAndSettle();
+      expect(control(tester).value, isTrue);
+      expect(control(tester).onChanged, isNull);
     });
   });
 }

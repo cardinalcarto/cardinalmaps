@@ -62,11 +62,50 @@ void main() {
     await settings.set(offlineModeSetting, false);
     await pumpEventQueue();
     expect(await mode.current(), isFalse);
-    expect(heard, [false, true, false]);
+    // The first is live transit's setting being read, before offline mode's.
+    expect(heard, [null, false, true, false]);
   });
 
   test('is unknown until the setting has been read', () {
     final mode = OfflineMode(SettingsStore.inMemory());
     expect(mode.value, isNull);
+  });
+
+  group('live transit', () {
+    test('is off by default, and set stores it', () async {
+      final settings = SettingsStore.inMemory();
+      final mode = OfflineMode(settings);
+      await mode.current();
+      await pumpEventQueue();
+      expect(mode.liveTransit, isFalse);
+      await mode.setLiveTransit(true);
+      expect(mode.liveTransit, isTrue);
+      expect(await settings.get(liveTransitOfflineSetting), isTrue);
+      mode.dispose();
+    });
+
+    test('real-time is off only in offline mode without it', () async {
+      expect(await OfflineMode.fixed(false).realtimeOff(), isFalse);
+      expect(
+        await OfflineMode.fixed(false, liveTransit: true).realtimeOff(),
+        isFalse,
+      );
+      expect(await OfflineMode.fixed(true).realtimeOff(), isTrue);
+      expect(
+        await OfflineMode.fixed(true, liveTransit: true).realtimeOff(),
+        isFalse,
+      );
+    });
+
+    test('a change takes effect for the next fetch', () async {
+      final settings = SettingsStore.inMemory();
+      await settings.set(offlineModeSetting, true);
+      final mode = OfflineMode(settings);
+      expect(await mode.realtimeOff(), isTrue);
+      await settings.set(liveTransitOfflineSetting, true);
+      await pumpEventQueue();
+      expect(await mode.realtimeOff(), isFalse);
+      mode.dispose();
+    });
   });
 }

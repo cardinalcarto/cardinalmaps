@@ -12,6 +12,14 @@ import '../store/store.dart';
 /// Settings page's row, or by [migrateOfflineMode].
 final offlineModeSetting = Setting.flag('offlineMode', false);
 
+/// Whether real-time transit (GTFS-RT) is still fetched while offline mode is on: off
+/// until it's set, by its switch under offline mode's. Trips are still planned on the
+/// device; only the area's feeds' messages are fetched, from the public cache.
+final liveTransitOfflineSetting = Setting.flag(
+  'offlineMode.liveTransit',
+  false,
+);
+
 /// [offlineModeSetting] as stored, or null if it never was.
 final _storedOfflineMode = Setting<bool?>(
   offlineModeSetting.key,
@@ -43,7 +51,9 @@ Future<void> migrateOfflineMode(SettingsStore settings) async {
 /// changes. Tells its listeners when it does.
 ///
 /// What goes online asks [current] when it starts, so a change takes effect for the
-/// next request, and one under way finishes.
+/// next request, and one under way finishes. Real-time transit asks [realtimeOff].
+///
+/// It follows [liveTransitOfflineSetting] too, as [liveTransit].
 class OfflineMode extends ChangeNotifier {
   OfflineMode(this._settings) {
     _ready = () async {
@@ -54,19 +64,28 @@ class OfflineMode extends ChangeNotifier {
       }
       _watch = _settings.watch(offlineModeSetting).listen(_set);
     }();
+    _liveWatch = _settings
+        .watch(liveTransitOfflineSetting)
+        .listen(_setLiveTransit);
   }
 
-  /// Offline mode fixed at [on], for tests and for builds without settings.
-  OfflineMode.fixed(bool on) : _settings = SettingsStore.inMemory() {
+  /// Offline mode fixed at [on], and live transit at [liveTransit], for tests and for
+  /// builds without settings.
+  OfflineMode.fixed(bool on, {bool liveTransit = false})
+    : _settings = SettingsStore.inMemory() {
     _value = on;
     _first.complete();
+    _liveTransit = liveTransit;
+    _firstLive.complete();
     _ready = Future.value();
   }
 
   final SettingsStore _settings;
   late final Future<void> _ready;
   StreamSubscription<bool>? _watch;
+  StreamSubscription<bool>? _liveWatch;
   final _first = Completer<void>();
+  final _firstLive = Completer<void>();
 
   /// Whether it's on, or null until the setting has been read (milliseconds after
   /// launch).
@@ -95,9 +114,37 @@ class OfflineMode extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether real-time transit is fetched while offline mode is on, or null until the
+  /// setting has been read.
+  bool? get liveTransit => _liveTransit;
+  bool? _liveTransit;
+
+  /// Turns live transit in offline mode on or off, and stores that.
+  Future<void> setLiveTransit(bool on) async {
+    await _firstLive.future;
+    _setLiveTransit(on);
+    await _settings.set(liveTransitOfflineSetting, on);
+  }
+
+  void _setLiveTransit(bool on) {
+    if (!_firstLive.isCompleted) _firstLive.complete();
+    if (on == _liveTransit) return;
+    _liveTransit = on;
+    notifyListeners();
+  }
+
+  /// Whether real-time transit mustn't be fetched now: offline mode is on and live
+  /// transit isn't. Asked before each fetch.
+  Future<bool> realtimeOff() async {
+    if (!await current()) return false;
+    await _firstLive.future;
+    return !_liveTransit!;
+  }
+
   @override
   void dispose() {
     _watch?.cancel();
+    _liveWatch?.cancel();
     super.dispose();
   }
 }
