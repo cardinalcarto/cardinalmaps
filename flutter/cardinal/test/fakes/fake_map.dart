@@ -35,12 +35,16 @@ class FakeMap extends SparkleMapController {
     subjectMaxZoom = maxZoom;
     subjectBearing = bearing;
     subjectPitch = pitch;
+    subjectAngles.add((bearing: bearing, pitch: pitch));
     subjectBounds = (west: west, south: south, east: east, north: north);
   }
 
   /// The bearing and pitch the last subject was set to show at, null for the camera's.
   double? subjectBearing;
   double? subjectPitch;
+
+  /// The bearing and pitch of each subject set, in order.
+  final subjectAngles = <({double? bearing, double? pitch})>[];
 
   /// The margin, and what was to be kept clear, of the last subject set.
   double? subjectMargin;

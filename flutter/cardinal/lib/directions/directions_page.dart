@@ -22,6 +22,7 @@ import '../geocoder/address.dart';
 import '../geocoder/geocoder.dart' hide Viewport;
 import '../map/location.dart';
 import '../map/map.dart';
+import '../map/map_cover.dart';
 import '../map/route_layer.dart';
 import '../map/selection.dart';
 import '../navigation/navigation_scope.dart';
@@ -210,7 +211,7 @@ class DirectionsPage extends StatefulWidget {
 }
 
 class _DirectionsPageState extends State<DirectionsPage>
-    with TickerProviderStateMixin, RouteAware {
+    with TickerProviderStateMixin {
   /// Ends under the last row the sheet first opens to show.
   static const _opening = #directionsOpening;
 
@@ -442,11 +443,16 @@ class _DirectionsPageState extends State<DirectionsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _map = MapScope.of(context);
-    final route = ModalRoute.of(context);
-    if (route != _route) {
-      sheetPages.unsubscribe(this);
-      if (route is PageRoute<Object?>) sheetPages.subscribe(this, route);
-      _route = route;
+    if (_cover == null) {
+      if (pageKeyOf(context) case final page?) {
+        _cover = MapCover(
+          router: GoRouter.of(context),
+          page: page,
+          // Trip details, the steps and turn-by-turn: its own, which it draws for.
+          own: (location, {required at}) => location.startsWith('$at/'),
+          onChanged: _coverChanged,
+        );
+      }
     }
     final navigation = NavigationScope.of(context).screen;
     if (navigation != _navigation) {
@@ -606,7 +612,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   @override
   void dispose() {
-    sheetPages.unsubscribe(this);
+    _cover?.dispose();
     _watchTo?.cancel();
     _watchFrom?.cancel();
     _watchSaved?.cancel();
@@ -662,7 +668,13 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// them.
   void _navigationChanged() {
     // Turn-by-turn under another page's, go mode's say, is that page's.
-    if (!mounted || _covered) return;
+    if (!mounted) return;
+    if (_covered) {
+      // Turn-by-turn under another page's, go mode's say, is that page's; it may leave
+      // the map turned and tilted, so it comes back flat.
+      if (!_navigating) _flattenUncovered = true;
+      return;
+    }
     if (_navigating) {
       _calloutTimer?.cancel();
       _marker.hide();
@@ -678,7 +690,6 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Opens the selected route's steps over this page.
   void _openSteps() {
-    _openingOwn = true;
     unawaited(context.push(stepsLocation(widget.to), extra: _directions!));
   }
 
@@ -1007,10 +1018,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// one a newer plan hasn't; otherwise the one selected.
   Journey? get _drawnJourney => _open?.chain.journey ?? _shownJourney;
 
-  /// Makes the transit journey the map's subject.
-  void _showJourney() {
+  /// Makes the transit journey the map's subject: see [_showAll] for [flat].
+  void _showJourney({bool flat = false}) {
     final points = _drawnJourney?.legs.expand((leg) => leg.shape) ?? const [];
-    _fit(points);
+    _fit(points, flat: flat);
   }
 
   /// Makes all of the routes the map's subject, kept in view as the sheet moves. With
@@ -1021,13 +1032,8 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Makes [points] the map's subject: see [_showAll] for [flat].
   void _fit(Iterable<DirectionsPoint> points, {bool flat = false}) {
-    if (_covered) {
-      // The subject changed under another page: the map shows it once it's back.
-      final kept = points.toList();
-      _coveredFit = () => _fit(kept, flat: flat);
-      return;
-    }
-    if (points.isEmpty) return;
+    // The camera is the page on top's; this page's subject shows once it's back.
+    if (_covered || points.isEmpty) return;
     var west = double.infinity, south = double.infinity;
     var east = -double.infinity, north = -double.infinity;
     for (final p in points) {
@@ -1188,40 +1194,47 @@ class _DirectionsPageState extends State<DirectionsPage>
     unawaited(_settings!.set(lastTransitAccess, access));
   }
 
-  /// This page's route, as [sheetPages] is told of it.
-  ModalRoute<Object?>? _route;
+  /// Whether this page is covered by one that isn't its own ([MapCover]); its own are
+  /// Trip details, the steps and turn-by-turn, which it draws the map for. Null until
+  /// its page is known.
+  MapCover? _cover;
 
-  /// Whether a page over this one shows that isn't one of its own (Trip details, the
-  /// steps or turn-by-turn, which it draws the map for): go mode's screen, say, as the
-  /// bubble opens it. While it is, the map is that page's: this page draws nothing on
-  /// it, nor moves it, and transit isn't planned again; it catches up once it's back.
-  bool _covered = false;
+  /// Whether a page that isn't this one's own shows over it, or it has left the stack:
+  /// go mode's screen, say, in its place or as the bubble opens it over it. While it
+  /// is, the map is that page's: this page has cleared what it drew, and draws
+  /// nothing, moves nothing and plans nothing; it catches up once it's back.
+  bool get _covered => _cover?.covered ?? false;
 
-  /// Whether the page being pushed over this one is one of its own ([_covered]).
-  bool _openingOwn = false;
+  /// Whether turn-by-turn closed while [_covered], so the map comes back flat.
+  bool _flattenUncovered = false;
 
-  /// The map's subject, as it changed while [_covered], shown once it's back.
-  VoidCallback? _coveredFit;
-
-  @override
-  void didPushNext() {
-    _covered = !_openingOwn;
-    _openingOwn = false;
-    if (!_covered) return;
-    _calloutTimer?.cancel();
-    _scheduleRefresh();
-  }
-
-  /// A page over this one went back to it: the map draws this page's trip again, and
-  /// shows what became its subject meanwhile; transit is planned again if it's due.
-  @override
-  void didPopNext() {
-    _covered = false;
-    _drawRoutes();
-    _placeCallouts();
-    final fit = _coveredFit;
-    _coveredFit = null;
-    fit?.call();
+  /// Covered: what this page drew is cleared, the map the page on top's. Uncovered:
+  /// the map draws this page's trip again, with its subject, and transit is planned
+  /// again if it's due.
+  void _coverChanged() {
+    if (!mounted) return;
+    if (_covered) {
+      _calloutTimer?.cancel();
+      _callouts = const [];
+      _marker.hide();
+      clearOwnLayers(_map, const [
+        routeSource,
+        routeCalloutSource,
+        transitSource,
+      ], owner: this);
+    } else {
+      _drawRoutes();
+      _placeCallouts();
+      final flat = _flattenUncovered;
+      _flattenUncovered = false;
+      if (_navigating) {
+        // Its own turn-by-turn has the camera.
+      } else if (_directions!.mode == TravelMode.transit) {
+        _showJourney(flat: flat);
+      } else {
+        _showAll(flat: flat);
+      }
+    }
     _scheduleRefresh();
   }
 
@@ -1269,7 +1282,6 @@ class _DirectionsPageState extends State<DirectionsPage>
       ..addListener(_chainChanged)
       ..lookedUp.addListener(_relist);
     _chainChanged();
-    _openingOwn = true;
     unawaited(
       context.push(
         tripDetailsLocation(widget.to),
@@ -1456,14 +1468,11 @@ class _DirectionsPageState extends State<DirectionsPage>
                                 : _openSteps,
                             onStart: directions.selectedRoute == null
                                 ? null
-                                : () {
-                                    _openingOwn = true;
-                                    startNavigation(
-                                      context,
-                                      directions,
-                                      to: widget.to,
-                                    );
-                                  },
+                                : () => startNavigation(
+                                    context,
+                                    directions,
+                                    to: widget.to,
+                                  ),
                           ),
                   ),
                 ),

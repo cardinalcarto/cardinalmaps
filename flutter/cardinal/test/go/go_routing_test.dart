@@ -145,6 +145,9 @@ void main() {
       expect(find.byType(DirectionsPage), findsNothing);
       expect(go.chain!.rides.first.departure?.tripId, chosen?.tripId);
       expect(go.chain!.now, isNull);
+      // Directions and Trip details leaving after go mode drew leave its drawing be.
+      expect(_rideColors(picker.map.geoJson[transitSource]!), isNotEmpty);
+      expect(_hasPin(picker.map.geoJson[routeSource]!), isTrue);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(PlacePage), findsOneWidget);
@@ -207,15 +210,102 @@ void main() {
       );
       expect(picker.transit.asked, hasLength(asked));
       hide();
+      final angles = picker.map.subjectAngles.length;
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(DirectionsPage), findsOneWidget);
+      // Turn-by-turn left the map to come back flat, on directions' journey.
+      expect(
+        picker.map.subjectAngles.skip(angles),
+        contains((bearing: 0.0, pitch: 0.0)),
+      );
       // Its plan two minutes old: planned again at once.
       await tester.pump();
       expect(picker.transit.asked.length, greaterThan(asked));
       await _end(tester, picker);
     },
   );
+
+  testWidgets("go mode's screen over Trip details, as the bubble opens it, "
+      'covers directions all the same', (tester) async {
+    final picker = _picker();
+    final router = await _openTransit(tester, picker);
+    await _goOnList(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _directionsAgain(tester, picker, router);
+    await tester.tap(_inFooter('Trip details'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TripDetailsPage), findsOneWidget);
+    showGoScreen(router);
+    await tester.pumpAndSettle();
+    expect(find.byType(GoPage), findsOneWidget);
+    final going = _rideColors(picker.map.geoJson[transitSource]!);
+    final from = picker.map.written.length;
+    final subjects = picker.map.subjectsSet;
+    picker.transit.immediately = TransitPlan.fromJson(connectionsPlanJson());
+    final asked = picker.transit.asked.length;
+    for (var i = 0; i < 4; i++) {
+      picker.now = picker.now.add(transitRefresh);
+      await tester.pump(transitRefresh);
+    }
+    final drawn = [
+      for (final w in picker.map.written.skip(from))
+        if (w.source == transitSource) _rideColors(w.geojson),
+    ];
+    expect(
+      drawn.every((colors) => colors.isNotEmpty && going.containsAll(colors)),
+      isTrue,
+      reason: "go mode's journey, and only it: $going, drawn $drawn",
+    );
+    expect(picker.transit.asked, hasLength(asked));
+    expect(picker.map.subjectsSet, subjects);
+    await _end(tester, picker);
+  });
+
+  testWidgets("covered by go mode's screen, directions' callouts go with its "
+      'routes, and come back with them', (tester) async {
+    final picker = _picker();
+    final router = await _openTransit(tester, picker);
+    await _goOnList(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _directionsAgain(tester, picker, router);
+    await showMode(tester, TravelMode.driving);
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    List<Object?> callouts() =>
+        ((picker.map.geoJson[routeCalloutSource]! as Map)['features'] as List);
+    expect(callouts(), isNotEmpty);
+    showGoScreen(router);
+    await tester.pumpAndSettle();
+    expect(find.byType(GoPage), findsOneWidget);
+    expect(callouts(), isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    expect(find.byType(DirectionsPage), findsOneWidget);
+    expect(callouts(), isNotEmpty);
+    await _end(tester, picker);
+  });
+
+  testWidgets("a place over go mode's screen has the map; Go on the journey "
+      "followed from its directions goes back to the one go screen", (
+    tester,
+  ) async {
+    final picker = _picker();
+    final router = await _openTransit(tester, picker);
+    await _goOnList(tester);
+    unawaited(router.push(placeLocation(destination.id)));
+    await tester.pumpAndSettle();
+    expect(_rideColors(picker.map.geoJson[transitSource]!), isEmpty);
+    await _directionsAgain(tester, picker, router);
+    await tester.tap(_inFooter('Go'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GoPage, skipOffstage: false), findsOneWidget);
+    expect(find.byType(DirectionsPage, skipOffstage: false), findsNothing);
+    expect(_rideColors(picker.map.geoJson[transitSource]!), isNotEmpty);
+    expect(_hasPin(picker.map.geoJson[routeSource]!), isTrue);
+    await _end(tester, picker);
+  });
 
   testWidgets('Trip details of the journey go mode follows opens as any '
       "other's", (tester) async {

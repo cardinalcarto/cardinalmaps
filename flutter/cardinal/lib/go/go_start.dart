@@ -9,6 +9,7 @@ import 'package:routing/routing.dart' show NavLocation;
 
 import '../directions/connections.dart';
 import '../directions/transit_plan.dart';
+import '../map/map_cover.dart';
 import '../routes.dart';
 import '../store/store.dart' show LngLat;
 import 'go_controller.dart';
@@ -72,7 +73,7 @@ Future<bool> startGo(
 /// Turn-by-turn over go mode's screen (`/go/navigate`) goes on as it's closed: it's
 /// popped, not ended.
 void showGoScreen(GoRouter router) {
-  final pages = _pages(router.routerDelegate.currentConfiguration.matches);
+  final pages = [for (final p in stackedPages(router)) p.location];
   final at = pages.lastIndexOf(goLocation);
   if (at < 0) {
     unawaited(router.push(goLocation));
@@ -83,23 +84,18 @@ void showGoScreen(GoRouter router) {
   }
 }
 
-/// The location of each page [matches] build, bottom to top: a shell's pages are its
-/// matches', and a page pushed is the one location it was pushed with.
-List<String> _pages(List<RouteMatchBase> matches) => [
-  for (final match in matches)
-    if (match is ShellRouteMatch)
-      ..._pages(match.matches)
-    else
-      match.matchedLocation,
-];
-
 /// Opens go mode's screen in place of the directions page in the stack of pages and
 /// every page over it (Trip details, say), so Back from it goes to what was under
 /// directions, the destination's place; over the page showing where there's no
-/// directions page.
+/// directions page. With go mode's screen in the stack already, under directions, it's
+/// shown as [showGoScreen] shows it, the pages over it closed: never a second one.
 void openGo(BuildContext context) {
   final router = GoRouter.of(context);
-  final pages = _pages(router.routerDelegate.currentConfiguration.matches);
+  final pages = [for (final p in stackedPages(router)) p.location];
+  if (pages.contains(goLocation)) {
+    showGoScreen(router);
+    return;
+  }
   final at = pages.lastIndexWhere(_isDirections.hasMatch);
   if (at < 0) {
     unawaited(router.push(goLocation));
