@@ -12,6 +12,7 @@ import 'package:cardinal/navigation/shared_fixes.dart';
 
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/geocoder/geocoder.dart';
+import 'package:cardinal/geocoder/search_index.dart';
 import 'package:cardinal/home/navigation_bar.dart';
 import 'package:cardinal/home/welcome.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
@@ -124,6 +125,7 @@ Future<GoRouter> pumpFakeApp(
   MapOverlays? overlays,
   MapDrawing? drawing,
   Future<OfflineDownloads?>? downloads,
+  Future<SearchIndex?>? search,
   Future<int> Function()? freeBytes,
   TargetPlatform? platform,
   NavigationController? navigation,
@@ -234,6 +236,7 @@ Future<GoRouter> pumpFakeApp(
                 child: OfflineScope(
                   // A build without downloads, unless the test gives some.
                   downloads: downloads ?? Future.value(),
+                  search: search,
                   freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
                   child: NavigationScope(
                     controller: navigationController,

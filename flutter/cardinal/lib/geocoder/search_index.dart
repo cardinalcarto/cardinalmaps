@@ -83,6 +83,17 @@ class SearchIndex implements RegionIndexer {
   /// Whether an index is being built (search uses the old one meanwhile).
   final building = ValueNotifier<bool>(false);
 
+  /// The ready regions offline search can't find places in yet: those the index being
+  /// made will have and the one in use doesn't (all of them, if it's of another map
+  /// release). Empty when nothing is being made, or when only regions' Who's On First
+  /// areas are being added.
+  final pending = ValueNotifier<Set<int>>(const {});
+
+  /// The ready regions offline search can't find places in because making the index
+  /// failed: those [pending] named when it did. Empty again once another is begun, by
+  /// [retry], a change of regions, or the app starting.
+  final failed = ValueNotifier<Set<int>>(const {});
+
   File get _currentFile => File('$root/current.json');
 
   /// Reads [current] from disk; call once before searching.
@@ -92,14 +103,20 @@ class SearchIndex implements RegionIndexer {
   }
 
   IndexSources? _wanted;
+  IndexSources? _last;
   Future<void>? _running;
 
   /// Builds the index again if [sources] (or their areas) changed since the last one.
   /// Returns at once; [settled] completes when it's done.
   @override
   void regionsChanged(IndexSources sources) {
-    _wanted = sources;
+    _wanted = _last = sources;
     _running ??= _loop().whenComplete(() => _running = null);
+  }
+
+  /// Tries again to make the index of the regions last given, after it [failed].
+  void retry() {
+    if (_last case final sources?) regionsChanged(sources);
   }
 
   /// Completes once nothing is left to build.
@@ -116,13 +133,17 @@ class SearchIndex implements RegionIndexer {
         await _sync(sources);
       } on Object catch (e, stack) {
         debugPrint('search index: $e\n$stack');
+        failed.value = pending.value;
       }
     }
+    pending.value = const {};
   }
 
   String _wofDir(int region) => '$root/wof/$region';
 
   Future<void> _sync(IndexSources sources) async {
+    failed.value = const {};
+    pending.value = await _notIndexed(sources);
     await Directory(root).create(recursive: true);
     // Areas for regions that have none yet; a failure leaves it for the next time.
     for (final region in sources.regions) {
@@ -186,6 +207,22 @@ class SearchIndex implements RegionIndexer {
     await part.rename(_currentFile.path);
     current.value = _files(next);
     await _cleanUp(sources, keep: dir);
+  }
+
+  /// The regions of [sources] the index in use doesn't have.
+  Future<Set<int>> _notIndexed(IndexSources sources) async {
+    final indexed = await _readManifest();
+    final from = indexed?['sources'] as Map<String, Object?>?;
+    final have = from?['map'] == sources.mapRelease
+        ? {
+            for (final r in from?['regions'] as List<Object?>? ?? const [])
+              (r as Map<String, Object?>)['id'],
+          }
+        : const <Object?>{};
+    return {
+      for (final r in sources.regions)
+        if (!have.contains(r.id)) r.id,
+    };
   }
 
   /// Fetches the WOF places of [region]'s bounding box, in boxes, into its folder.
