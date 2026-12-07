@@ -57,9 +57,10 @@ class LiveTransitTile extends StatelessWidget {
     return AppListTile(
       leading: leading,
       title: const Text('Live transit in offline mode'),
+      // Wraps: its own maxLines overrides iOS rows' one-line subtitle.
       subtitle: const Text(
         'Fetch real-time arrivals; trips stay on the device',
-        maxLines: 1,
+        maxLines: 3,
         overflow: TextOverflow.ellipsis,
       ),
       trailing: AppSwitch(value: value ?? false, onChanged: change),
