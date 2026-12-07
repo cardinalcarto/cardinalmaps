@@ -328,7 +328,7 @@ void main() {
       await tester.tap(find.text('Live transit in offline mode'));
       await tester.pumpAndSettle();
       expect(control(tester).value, isTrue);
-      expect(mode.liveTransit, isTrue);
+      expect(mode.liveTransit.value, isTrue);
       expect(await store.settings.get(liveTransitOfflineSetting), isTrue);
 
       // Offline mode off again: disabled, but it keeps its value.

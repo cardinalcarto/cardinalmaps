@@ -57,6 +57,13 @@ itself, and keeps its value. Everything else in offline mode stays offline.
 `AreaRealtimeFeeds` asks `OfflineMode.realtimeOff` before each fetch: true only with
 offline mode on and live transit off. A change takes effect for the next fetch.
 
+Out of offline mode, the first plan waits for the first fetch, so it has live data if
+there's any. In offline mode, where there's likely no network, it waits at most 1.5 s
+(`offlineFirstFetchWait`) and plans on the timetable; the fetch goes on, for the next
+plan. Live transit has its own listenable (`OfflineMode.liveTransit`), so flipping it
+doesn't notify what follows offline mode, and a setting that can't be read reads as
+off.
+
 ## States
 
 Axes: offline mode on/off; `premium` active, inactive (or still loading), or

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cardinal/offline/offline_area.dart';
 import 'package:cardinal/offline/realtime.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -117,6 +118,57 @@ void main() {
     expect(await feeds.fresh(), hasLength(1));
     expect(requests, 1);
     expect(agents, ['Cardinal/0.2.0+2']);
+  });
+
+  test('in offline mode the first plan waits only briefly for the first '
+      'fetch, which goes to the next', () {
+    fakeAsync((async) {
+      final release = Completer<void>();
+      final feeds = RealtimeFeeds(
+        () => Future.value([source('https://a.test/alerts.pb')]),
+        cacheUrl: cacheUrl,
+        offlineMode: () async => true,
+        timeout: const Duration(seconds: 6),
+        client: MockClient((request) async {
+          await release.future;
+          return reply([1]);
+        }),
+      );
+      List<TransitFeed>? first;
+      feeds.fresh().then((f) => first = f);
+      async.elapse(offlineFirstFetchWait - const Duration(milliseconds: 1));
+      expect(first, isNull);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(first, isEmpty);
+      release.complete();
+      async.flushMicrotasks();
+      List<TransitFeed>? next;
+      feeds.fresh().then((f) => next = f);
+      async.flushMicrotasks();
+      expect(next, hasLength(1));
+    });
+  });
+
+  test('out of offline mode the first plan waits for the first fetch', () {
+    fakeAsync((async) {
+      final release = Completer<void>();
+      final feeds = RealtimeFeeds(
+        () => Future.value([source('https://a.test/alerts.pb')]),
+        cacheUrl: cacheUrl,
+        offlineMode: () async => false,
+        client: MockClient((request) async {
+          await release.future;
+          return reply([1]);
+        }),
+      );
+      List<TransitFeed>? first;
+      feeds.fresh().then((f) => first = f);
+      async.elapse(const Duration(seconds: 3));
+      expect(first, isNull);
+      release.complete();
+      async.flushMicrotasks();
+      expect(first, hasLength(1));
+    });
   });
 
   test('fetches each message, then only once it is old', () async {

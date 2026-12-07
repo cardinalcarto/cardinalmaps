@@ -187,7 +187,10 @@ void main() {
   }
   // Directions, go mode and nearby transit share each area's real-time messages,
   // fetched in offline mode too while live transit is on.
-  final realtime = AreaRealtimeFeeds(offline: offlineMode.realtimeOff);
+  final realtime = AreaRealtimeFeeds(
+    offline: offlineMode.realtimeOff,
+    offlineMode: offlineMode.current,
+  );
   final transit = ModeTransitSource(
     offline: OfflineTransitSource(offline.area, realtime),
     online: transitRouter == null ? null : OnlineTransitSource(transitRouter),
