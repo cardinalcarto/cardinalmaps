@@ -1976,6 +1976,65 @@ fn a_second_stay_seated_row_from_a_trip_is_counted() {
     assert_eq!(output.reports[0].seated_rows_conflicting, 1);
 }
 
+/// Two vehicles whose rows alternate in the file, each with a second row from its first trip.
+/// The first row in the file still decides each vehicle's chain.
+#[test]
+fn the_first_row_decides_when_vehicles_rows_alternate() {
+    let source = seated_source()
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id
+             R,S,T1
+R2,S,T2
+R2,S,T3
+R,S,U1
+R2,S,U2
+R2,S,U3
+",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence
+             T1,10:00:00,10:00:00,A,1
+T1,10:30:00,10:30:00,M,2
+             T2,10:31:00,10:31:00,M,1
+T2,11:00:00,11:00:00,B,2
+             T3,10:32:00,10:32:00,M,1
+T3,11:02:00,11:02:00,B,2
+             U1,12:00:00,12:00:00,A,1
+U1,12:30:00,12:30:00,M,2
+             U2,12:31:00,12:31:00,M,1
+U2,13:00:00,13:00:00,B,2
+             U3,12:32:00,12:32:00,M,1
+U3,13:02:00,13:02:00,B,2
+",
+        )
+        .with(
+            "transfers.txt",
+            "from_stop_id,to_stop_id,from_trip_id,to_trip_id,transfer_type
+             ,,U1,U3,4
+,,T1,T2,4
+,,U1,U2,4
+,,T1,T3,4
+",
+        );
+    let output = compile_one(source);
+    let report = &output.reports[0];
+    assert_eq!(report.seated_trips_merged, 2);
+    assert_eq!(report.seated_rows_conflicting, 2);
+    let view = CompiledTimetable::parse(&output.bytes).expect("parse");
+    let date = date("20260602");
+    let row = |id: &str| {
+        view.trip_run_for_start_time("kcm", id, date, None)
+            .expect("resolves")
+            .trip
+    };
+    assert_eq!(row("T1"), row("T2"));
+    assert_ne!(row("T1"), row("T3"));
+    assert_eq!(row("U1"), row("U3"));
+    assert_ne!(row("U1"), row("U2"));
+}
+
 #[test]
 fn a_merged_trip_with_a_shapeless_part_draws_straight_across_it() {
     use valinor_transit::TripId;
