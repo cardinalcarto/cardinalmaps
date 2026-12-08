@@ -22,11 +22,11 @@ import '../geocoder/address.dart';
 import '../geocoder/geocoder.dart' hide Viewport;
 import '../map/location.dart';
 import '../map/map.dart';
+import '../map/map_cover.dart';
 import '../map/route_layer.dart';
 import '../map/selection.dart';
 import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
-import '../go/go_scope.dart';
 import '../go/go_start.dart';
 import '../routes.dart';
 import '../saved/saved_feedback.dart';
@@ -210,7 +210,7 @@ class DirectionsPage extends StatefulWidget {
 }
 
 class _DirectionsPageState extends State<DirectionsPage>
-    with TickerProviderStateMixin, RouteAware {
+    with TickerProviderStateMixin {
   /// Ends under the last row the sheet first opens to show.
   static const _opening = #directionsOpening;
 
@@ -442,11 +442,16 @@ class _DirectionsPageState extends State<DirectionsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _map = MapScope.of(context);
-    final route = ModalRoute.of(context);
-    if (route != _route) {
-      sheetPages.unsubscribe(this);
-      if (route is PageRoute<Object?>) sheetPages.subscribe(this, route);
-      _route = route;
+    if (_cover == null) {
+      if (pageKeyOf(context) case final page?) {
+        _cover = MapCover(
+          router: GoRouter.of(context),
+          page: page,
+          // Trip details, the steps and turn-by-turn: its own, which it draws for.
+          own: (location, {required at}) => location.startsWith('$at/'),
+          onChanged: _coverChanged,
+        );
+      }
     }
     final navigation = NavigationScope.of(context).screen;
     if (navigation != _navigation) {
@@ -606,7 +611,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   @override
   void dispose() {
-    sheetPages.unsubscribe(this);
+    _cover?.dispose();
     _watchTo?.cancel();
     _watchFrom?.cancel();
     _watchSaved?.cancel();
@@ -629,11 +634,14 @@ class _DirectionsPageState extends State<DirectionsPage>
     _sheet?.removeListener(_viewChanged);
     _navigation?.removeListener(_navigationChanged);
     _offlineMode?.removeListener(_offlineModeChanged);
-    _map
-      ..setGeoJson(routeSource, empty)
-      ..setGeoJson(routeCalloutSource, empty)
-      ..setGeoJson(transitSource, empty)
-      ..setGeoJson(scrubSource, empty);
+    // Only what's still this page's: go mode's screen, in its place, draws there.
+    clearOwnLayers(_map, const [
+      routeSource,
+      routeCalloutSource,
+      transitSource,
+    ], owner: this);
+    // The scrub marker's alone.
+    _map.setGeoJson(scrubSource, empty);
     _directions?.dispose();
     // Trip details over this page may outlast it, as when the sheet's pages are taken
     // away without their back: its journey is closed before the legs it follows are
@@ -658,13 +666,20 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// back flat and north up, as they were first shown, in the same flight that fits
   /// them.
   void _navigationChanged() {
+    // Turn-by-turn under another page's, go mode's say, is that page's.
     if (!mounted) return;
+    if (_covered) {
+      // Turn-by-turn under another page's, go mode's say, is that page's; it may leave
+      // the map turned and tilted, so it comes back flat.
+      if (!_navigating) _flattenUncovered = true;
+      return;
+    }
     if (_navigating) {
       _calloutTimer?.cancel();
       _marker.hide();
       _callouts = const [];
       _drawRoutes();
-      _map.setGeoJson(routeCalloutSource, empty);
+      drawLayer(_map, routeCalloutSource, empty, owner: this);
     } else {
       _drawRoutes();
       _showAll(flat: true);
@@ -781,6 +796,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     final directions = _directions!;
     return _ready &&
         _appShown &&
+        !_covered &&
         _editing == null &&
         directions.mode == TravelMode.transit &&
         directions.from != null &&
@@ -936,9 +952,11 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// while navigating, only the pin, the trip's own drawing taking the place of the
   /// rest.
   void _drawRoutes() {
+    if (_covered) return;
     final directions = _directions!;
     final navigating = _navigating;
-    _map.setGeoJson(
+    drawLayer(
+      _map,
       routeSource,
       routesGeoJson(
         navigating ? const [] : directions.routes,
@@ -949,13 +967,16 @@ class _DirectionsPageState extends State<DirectionsPage>
             : directions.from!.point,
         dark: _dark,
       ),
+      owner: this,
     );
-    _map.setGeoJson(
+    drawLayer(
+      _map,
       transitSource,
       journeyGeoJson(
         navigating ? null : _drawnJourney,
         rides: navigating ? const {} : _chosenRides(),
       ),
+      owner: this,
     );
   }
 
@@ -1001,10 +1022,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// one a newer plan hasn't; otherwise the one selected.
   Journey? get _drawnJourney => _open?.chain.journey ?? _shownJourney;
 
-  /// Makes the transit journey the map's subject.
-  void _showJourney() {
+  /// Makes the transit journey the map's subject: see [_showAll] for [flat].
+  void _showJourney({bool flat = false}) {
     final points = _drawnJourney?.legs.expand((leg) => leg.shape) ?? const [];
-    _fit(points);
+    _fit(points, flat: flat);
   }
 
   /// Makes all of the routes the map's subject, kept in view as the sheet moves. With
@@ -1015,7 +1036,8 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Makes [points] the map's subject: see [_showAll] for [flat].
   void _fit(Iterable<DirectionsPoint> points, {bool flat = false}) {
-    if (points.isEmpty) return;
+    // The camera is the page on top's; this page's subject shows once it's back.
+    if (_covered || points.isEmpty) return;
     var west = double.infinity, south = double.infinity;
     var east = -double.infinity, north = -double.infinity;
     for (final p in points) {
@@ -1064,7 +1086,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Places each route's callout somewhere in what the sheet leaves uncovered.
   void _placeCallouts() {
-    if (!mounted) return;
+    if (!mounted || _covered) return;
     final placer = _placer;
     final List<Callout> callouts;
     if (placer == null) {
@@ -1076,9 +1098,11 @@ class _DirectionsPageState extends State<DirectionsPage>
     }
     if (_sameCallouts(callouts)) return;
     _callouts = callouts;
-    _map.setGeoJson(
+    drawLayer(
+      _map,
       routeCalloutSource,
       calloutsGeoJson(callouts, _shownRoutes),
+      owner: this,
     );
   }
 
@@ -1145,7 +1169,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// be [_scrubMargin] inside what shows of it, if it isn't; not while the map is
   /// moved by hand. The zoom stays as it is.
   void _keepInView(DirectionsPoint point) {
-    if (!mounted || _navigating || _mapTouched) return;
+    if (!mounted || _covered || _navigating || _mapTouched) return;
     final outline = _visibleOutline(_scrubMargin);
     if (outline == null) return;
     final shift = panInto(outline, point.lng, point.lat);
@@ -1174,13 +1198,49 @@ class _DirectionsPageState extends State<DirectionsPage>
     unawaited(_settings!.set(lastTransitAccess, access));
   }
 
-  /// This page's route, as [sheetPages] is told of it.
-  ModalRoute<Object?>? _route;
+  /// Whether this page is covered by one that isn't its own ([MapCover]); its own are
+  /// Trip details, the steps and turn-by-turn, which it draws the map for. Null until
+  /// its page is known.
+  MapCover? _cover;
 
-  /// A page over this one went back to it, go mode's screen say, which draws its own
-  /// journey: the map draws this page's again.
-  @override
-  void didPopNext() => _drawRoutes();
+  /// Whether a page that isn't this one's own shows over it, or it has left the stack:
+  /// go mode's screen, say, in its place or as the bubble opens it over it. While it
+  /// is, the map is that page's: this page has cleared what it drew, and draws
+  /// nothing, moves nothing and plans nothing; it catches up once it's back.
+  bool get _covered => _cover?.covered ?? false;
+
+  /// Whether turn-by-turn closed while [_covered], so the map comes back flat.
+  bool _flattenUncovered = false;
+
+  /// Covered: what this page drew is cleared, the map the page on top's. Uncovered:
+  /// the map draws this page's trip again, with its subject, and transit is planned
+  /// again if it's due.
+  void _coverChanged() {
+    if (!mounted) return;
+    if (_covered) {
+      _calloutTimer?.cancel();
+      _callouts = const [];
+      _marker.hide();
+      clearOwnLayers(_map, const [
+        routeSource,
+        routeCalloutSource,
+        transitSource,
+      ], owner: this);
+    } else {
+      _drawRoutes();
+      _placeCallouts();
+      final flat = _flattenUncovered;
+      _flattenUncovered = false;
+      if (_navigating) {
+        // Its own turn-by-turn has the camera.
+      } else if (_directions!.mode == TravelMode.transit) {
+        _showJourney(flat: flat);
+      } else {
+        _showAll(flat: flat);
+      }
+    }
+    _scheduleRefresh();
+  }
 
   /// Go on the selected journey: go mode follows it, its screen over this page
   /// ([startGo]).
@@ -1203,17 +1263,12 @@ class _DirectionsPageState extends State<DirectionsPage>
   }
 
   /// Opens the selected journey's Trip details over this page, which bring the sheet
-  /// low enough for the map to show it; or for the journey go mode follows, go mode's
-  /// screen, as no journey has two screens that could disagree.
+  /// low enough for the map to show it.
   void _openDetails() {
     final directions = _directions!;
     final plan = directions.plan;
     final journey = directions.journey;
     if (plan == null || journey == null) return;
-    if (GoScope.maybeOf(context)?.controller.follows(journey) ?? false) {
-      openGo(context);
-      return;
-    }
     _open?.close();
     _openQuestion = directions.transitQuestion;
     final scope = DirectionsScope.of(context);

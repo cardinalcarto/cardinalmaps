@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart' show Color;
 import 'package:routing/routing.dart';
+import 'package:sparkle/sparkle.dart' show SparkleMapController;
 
 import '../directions/callouts.dart';
 import '../directions/format.dart';
@@ -45,6 +46,41 @@ const routeIndexProperty = 'route';
 final routeTaps = StreamController<int>.broadcast();
 
 const empty = {'type': 'FeatureCollection', 'features': <Object>[]};
+
+/// Which page drew each source of a map last, as [drawLayer] has it.
+final _drawnBy = Expando<Map<String, Object>>('route layers drawn by');
+
+/// Draws [geojson] in [source] of [map] for [owner], a page: it's [owner]'s until
+/// another draws there.
+///
+/// Pages share the route layers, each drawing while it's the one showing. One that
+/// leaves clears only what's still its own ([clearOwnLayers]), so it never wipes what
+/// the page that took its place has drawn since, as go mode's screen does in place of
+/// directions.
+void drawLayer(
+  SparkleMapController map,
+  String source,
+  Object geojson, {
+  required Object owner,
+}) {
+  (_drawnBy[map] ??= {})[source] = owner;
+  map.setGeoJson(source, geojson);
+}
+
+/// Clears each of [sources] of [map] that [owner] drew last ([drawLayer]).
+void clearOwnLayers(
+  SparkleMapController map,
+  Iterable<String> sources, {
+  required Object owner,
+}) {
+  final drawn = _drawnBy[map];
+  if (drawn == null) return;
+  for (final source in sources) {
+    if (!identical(drawn[source], owner)) continue;
+    drawn.remove(source);
+    map.setGeoJson(source, empty);
+  }
+}
 
 const _selectedColor = '#3b81de';
 const _selectedCasing = '#1a4c90';

@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show DirectionsPoint;
+import 'package:sparkle/sparkle.dart' show SparkleMapController;
 
 import '../directions/connections.dart';
 import '../directions/format.dart';
@@ -16,6 +17,7 @@ import '../directions/transit_details.dart';
 import '../directions/transit_plan.dart';
 import '../directions/transit_sheet.dart';
 import '../map/map.dart';
+import '../map/map_cover.dart';
 import '../map/route_layer.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_scope.dart';
@@ -34,8 +36,8 @@ import 'go_scope.dart';
 /// Go mode's screen, as a sheet page of its own: at its top the hero ([GoHero]), held
 /// in view as the itinerary scrolls under it; under it the itinerary, live
 /// ([JourneyItinerary.progress]); once arrived, the
-/// journey as it was taken ([JourneySummary]). The map draws the journey with the leg
-/// the rider is on as ever and the rest dimmed, and the camera on that leg.
+/// journey as it was taken ([JourneySummary]). The map draws the journey, every leg in
+/// its own color, and the camera on the leg the rider is on.
 ///
 /// | In | When | Then |
 /// |---|---|---|
@@ -124,6 +126,16 @@ class _GoPageState extends State<GoPage> {
       }
       return;
     }
+    _map = MapScope.of(context);
+    if (pageKeyOf(context) case final page?) {
+      _cover = MapCover(
+        router: GoRouter.of(context),
+        page: page,
+        // Turn-by-turn over it draws its route over the journey.
+        own: (location, {required at}) => location.startsWith('$at/'),
+        onChanged: _coverChanged,
+      );
+    }
     final scope = GoScope.of(context);
     final controller = _controller = scope.controller..addListener(_changed);
     _directionsOf = scope.directions..asked.addListener(_asked);
@@ -144,8 +156,34 @@ class _GoPageState extends State<GoPage> {
     });
   }
 
+  /// The map drawn on, for the layers to be cleared as the screen closes.
+  SparkleMapController? _map;
+
+  /// Whether a page that isn't this screen's own covers it ([MapCover]): its own is
+  /// turn-by-turn, which draws its route over the journey. Null until its page is known.
+  MapCover? _cover;
+  bool get _covered => _cover?.covered ?? false;
+
+  /// Covered, as by a place opened over it: the journey and pin are cleared, the map
+  /// the page on top's. Uncovered: drawn again, the camera back on the rider's leg.
+  void _coverChanged() {
+    if (!mounted) return;
+    if (_covered) {
+      if (_map case final map?) {
+        clearOwnLayers(map, const [routeSource, transitSource], owner: this);
+      }
+    } else {
+      _framed = null;
+      _draw();
+    }
+  }
+
   @override
   void dispose() {
+    _cover?.dispose();
+    if (_map case final map?) {
+      clearOwnLayers(map, const [routeSource, transitSource], owner: this);
+    }
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
     _release?.call();
     _clock?.cancel();
@@ -201,16 +239,30 @@ class _GoPageState extends State<GoPage> {
     };
   }
 
-  /// Draws the journey on the map, and puts the camera on the rider's leg as the state
-  /// or the leg changes.
+  /// Draws the journey on the map, every leg in its own color, with the destination's
+  /// pin, and puts the camera on the rider's leg as the state or the leg changes. The
+  /// layers are this screen's alone while it's open, turn-by-turn over it included,
+  /// which draws its route over the journey; it clears them as it closes.
   void _draw() {
     final go = _controller!;
     final chain = go.chain;
-    if (chain == null) return;
-    final map = MapScope.of(context);
+    final map = _map;
+    if (chain == null || map == null || _covered) return;
     final legs = chain.journey.legs;
     final current = _currentLeg(go);
-    map.setGeoJson(
+    drawLayer(
+      map,
+      routeSource,
+      routesGeoJson(
+        const [],
+        selected: 0,
+        destination: go.destination,
+        dark: Theme.of(context).brightness == Brightness.dark,
+      ),
+      owner: this,
+    );
+    drawLayer(
+      map,
       transitSource,
       journeyGeoJson(
         chain.journey,
@@ -225,6 +277,7 @@ class _GoPageState extends State<GoPage> {
               ),
         },
       ),
+      owner: this,
     );
     final framed = (go.state, current);
     if (_framed == framed) return;

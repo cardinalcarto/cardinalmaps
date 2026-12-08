@@ -44,7 +44,7 @@ class TripDetails {
 /// | showing the journey | a departure is chosen | the rest of the journey re-timed, nothing above the departure moving |
 /// | showing the journey | the leg of a departure chosen arrives | its stops listed, its line on the map |
 /// | showing the journey | back | the directions page, the sheet and its list where they were left |
-/// | showing the journey | Go | go mode follows it, with the departures chosen, and its screen takes this page's place ([startGo]); with go mode following another journey, only once the rider says to end that one |
+/// | showing the journey | Go | go mode follows it, with the departures chosen, and its screen takes the place of directions and this page ([startGo]); with go mode following another journey, only once the rider says to end that one |
 /// | showing the journey, on screen, go mode idle | the rider boards one of its rides, by go mode's rule | "Looks like you boarded the 44", Go and Change line, starting go mode riding it ([GoAutoStart]); backing out, never again this session |
 /// | showing the journey, a finger down anywhere | a newer plan, whoever gives it | held until no finger is down ([FollowedJourney.hold]), then shown as below |
 /// | showing the journey | transit planned again, the new plan with this journey | the same journey as that plan has it: its times and timeline ease to the new ones, the departures chosen kept, what's open of its stops still open |
@@ -187,7 +187,7 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
   }
 
   /// Go on the journey as it's shown, with the departures chosen: go mode follows it,
-  /// and its screen takes this page's place ([startGo]).
+  /// and its screen takes the place of directions and this page ([startGo]).
   void _go() {
     final journey = widget.journey;
     if (journey.closed) return;
@@ -199,7 +199,6 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
         access: journey.access,
         startName: journey.from.label,
         destinationName: journey.to.label,
-        replace: true,
       ),
     );
   }
