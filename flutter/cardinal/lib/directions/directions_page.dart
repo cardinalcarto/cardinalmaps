@@ -882,14 +882,65 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// Plans transit again, for the clock if [byClock]. A slow answer isn't given up for
   /// the next; one that fails leaves what's showing, and the next is asked for in its
   /// turn.
-  Future<void> _refresh({bool byClock = false}) async {
+  Future<void> _refresh({
+    bool byClock = false,
+    bool afterUnderWay = false,
+  }) async {
     _refreshTimer = null;
     final directions = _directions!;
     if (!directions.refreshing) _refreshByClock = byClock;
-    await directions.refreshTransit();
+    await directions.refreshTransit(afterUnderWay: afterUnderWay);
     if (!mounted) return;
     _transitAnswered = DirectionsScope.of(context).clock();
     _scheduleRefresh();
+  }
+
+  /// Whether a tap on transit's status is having the live data fetched again and
+  /// transit planned with it.
+  bool _refreshingLive = false;
+
+  /// Fetches transit's live data again and plans with it, for a tap on the status
+  /// that says some is missing or stale.
+  Future<void> _refreshLive() async {
+    if (_refreshingLive) return;
+    setState(() => _refreshingLive = true);
+    final transit = DirectionsScope.of(context).transit;
+    try {
+      await transit.refreshRealtime();
+      // Left meanwhile: planned again when it's showing again.
+      if (!mounted || !_transitShowing) return;
+      _refreshTimer?.cancel();
+      // A refresh already under way took the data from before the fetch.
+      await _refresh(afterUnderWay: true);
+    } finally {
+      if (mounted) setState(() => _refreshingLive = false);
+    }
+  }
+
+  /// The line above transit's rows. A tap on a device plan's missing or stale live
+  /// data refreshes it, unless offline mode is on with live transit off, and nothing
+  /// would be fetched.
+  Widget _transitStrip({
+    required TransitPlan? plan,
+    required TimelineAxis? axis,
+    required TransitAccess access,
+  }) {
+    final mode = OfflineModeScope.maybeOf(context);
+    final offline = mode?.value ?? false;
+    Widget strip({required bool fetches}) => TransitStrip(
+      plan: plan,
+      axis: axis,
+      access: access,
+      onAccess: _setTransitAccess,
+      refreshing: _refreshingLive,
+      onRefresh: fetches ? _refreshLive : null,
+    );
+    if (mode == null || !offline) return strip(fetches: true);
+    // Live transit tells its own listeners, not offline mode's.
+    return ValueListenableBuilder(
+      valueListenable: mode.liveTransit,
+      builder: (context, live, _) => strip(fetches: live ?? false),
+    );
   }
 
   /// Whether a finger is down, or one lifted within [structureSettle].
@@ -1553,11 +1604,10 @@ class _DirectionsPageState extends State<DirectionsPage>
           children: [
             FadeTransition(
               opacity: reveal,
-              child: TransitStrip(
+              child: _transitStrip(
                 plan: listed ? plan : null,
                 axis: listed ? axis : null,
                 access: access,
-                onAccess: _setTransitAccess,
               ),
             ),
             FadeLayers(

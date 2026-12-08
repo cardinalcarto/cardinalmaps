@@ -1,3 +1,4 @@
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/directions/connections.dart';
 import 'package:cardinal/directions/directions_page.dart';
 import 'package:cardinal/directions/journey_list.dart';
@@ -29,8 +30,16 @@ import 'picker_harness.dart';
 /// A plan of one journey for each of [tags], which tell their trips apart, each
 /// leaving [shifts] seconds after the fake plan's first would, or ten minutes after
 /// the one before.
-TransitPlan planOf(List<String> tags, {List<int>? shifts}) =>
-    fakePlan(journeys: tags.length, tags: tags, shifts: shifts);
+TransitPlan planOf(
+  List<String> tags, {
+  List<int>? shifts,
+  bool onDevice = true,
+}) => fakePlan(
+  journeys: tags.length,
+  tags: tags,
+  shifts: shifts,
+  onDevice: onDevice,
+);
 
 /// [seconds] after the fake plans' first journey leaves.
 DateTime at(int seconds) =>
@@ -113,9 +122,10 @@ void main() {
     WidgetTester tester, {
     TransitPlan? plan,
     TargetPlatform? platform,
+    OfflineMode? offlineMode,
   }) async {
     if (plan != null) picker.transit.immediately = plan;
-    await picker.open(tester, platform: platform);
+    await picker.open(tester, platform: platform, offlineMode: offlineMode);
     await showMode(tester, TravelMode.transit);
   }
 
@@ -829,6 +839,100 @@ void main() {
       expect(during, inExclusiveRange(after, before));
       expect(tickLeft(), lessThan(tick));
       expect(tickDuring, inExclusiveRange(tickLeft(), tick));
+    });
+
+    testWidgets('in offline mode, a tap on missing live data fetches it '
+        'again and plans with it', (tester) async {
+      await openTransit(
+        tester,
+        plan: planOf(['-x', '-y']),
+        offlineMode: OfflineMode.fixed(true, liveTransit: true),
+      );
+      await moveTo(tester, const SheetAnchor.full());
+      picker.transit.immediately = null;
+      final asked = picker.transit.asked.length;
+      await tester.tap(find.text('Live times from 1 of 2 feeds'));
+      await tester.pump();
+      expect(picker.transit.realtimeRefreshed, 1);
+      expect(picker.transit.asked, hasLength(asked + 1));
+      // While it's under way, another tap does nothing.
+      await tester.tap(find.text('Live times from 1 of 2 feeds'));
+      await tester.pump();
+      expect(picker.transit.realtimeRefreshed, 1);
+      picker.transit.asked.last.answer.complete(planOf(['-x', '-y']));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Live times from 1 of 2 feeds'));
+      await tester.pump();
+      expect(picker.transit.realtimeRefreshed, 2);
+    });
+
+    testWidgets('in offline mode with live transit off, missing live data '
+        "can't be tapped", (tester) async {
+      await openTransit(
+        tester,
+        plan: planOf(['-x', '-y']),
+        offlineMode: OfflineMode.fixed(true),
+      );
+      await moveTo(tester, const SheetAnchor.full());
+      expect(find.text('Live times from 1 of 2 feeds'), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      final asked = picker.transit.asked.length;
+      await tester.tap(find.text('Live times from 1 of 2 feeds'));
+      await tester.pump();
+      expect(picker.transit.realtimeRefreshed, 0);
+      expect(picker.transit.asked, hasLength(asked));
+    });
+
+    testWidgets("the server's plans say only whether times are live, and "
+        "taps on that don't refresh", (tester) async {
+      await openTransit(
+        tester,
+        plan: planOf(['-x', '-y'], onDevice: false),
+        offlineMode: OfflineMode.fixed(false),
+      );
+      await moveTo(tester, const SheetAnchor.full());
+      expect(find.text('Live times'), findsOneWidget);
+      expect(find.textContaining('feeds'), findsNothing);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      final asked = picker.transit.asked.length;
+      await tester.tap(find.text('Live times'));
+      await tester.pump();
+      expect(picker.transit.realtimeRefreshed, 0);
+      expect(picker.transit.asked, hasLength(asked));
+    });
+
+    testWidgets("a server's plan says only whether times are live, even "
+        'once offline mode is on', (tester) async {
+      await openTransit(
+        tester,
+        plan: planOf(['-x', '-y'], onDevice: false),
+        offlineMode: OfflineMode.fixed(true, liveTransit: true),
+      );
+      await moveTo(tester, const SheetAnchor.full());
+      expect(find.text('Live times'), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+    });
+
+    testWidgets('a tap during a refresh plans again once it ends, with what '
+        'the tap fetched', (tester) async {
+      await openTransit(
+        tester,
+        plan: planOf(['-x', '-y']),
+        offlineMode: OfflineMode.fixed(true, liveTransit: true),
+      );
+      await moveTo(tester, const SheetAnchor.full());
+      final under = await refreshDue(tester);
+      await tester.tap(find.text('Live times from 1 of 2 feeds'));
+      await tester.pump();
+      expect(picker.transit.realtimeRefreshed, 1);
+      final asked = picker.transit.asked.length;
+      under.answer.complete(planOf(['-x', '-y']));
+      await tester.pump();
+      await tester.pump();
+      expect(picker.transit.asked, hasLength(asked + 1));
+      picker.transit.asked.last.answer.complete(planOf(['-x', '-y']));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
     });
 
     testWidgets('a refresh that fails leaves the plan, and the next asks '

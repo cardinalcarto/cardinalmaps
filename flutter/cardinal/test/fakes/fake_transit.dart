@@ -76,6 +76,7 @@ class FakeTransit implements TransitSource {
   final stopDeparturesAsked = <StopDeparturesQuestion>[];
   final ridePlansAsked = <RidePlanQuestion>[];
   var prepared = 0;
+  var realtimeRefreshed = 0;
 
   @override
   Future<List<RideDeparture>> departures({
@@ -126,6 +127,9 @@ class FakeTransit implements TransitSource {
 
   @override
   void prepare() => prepared++;
+
+  @override
+  Future<void> refreshRealtime() async => realtimeRefreshed++;
 
   @override
   Future<TransitPlan> plan({
@@ -588,8 +592,10 @@ TransitPlan fakePlan({
   int journeys = 1,
   List<String>? tags,
   List<int>? shifts,
+  bool onDevice = true,
 }) => TransitPlan.fromJson(
   fakePlanJson(journeys: journeys, tags: tags, shifts: shifts),
+  onDevice: onDevice,
 );
 
 /// A plan with no journeys, and why.

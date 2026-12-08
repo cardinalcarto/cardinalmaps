@@ -120,9 +120,14 @@ class TransitPlan {
     required this.feedsReported,
     this.noJourneysReason,
     this.directSeconds,
+    this.onDevice = false,
   });
 
-  factory TransitPlan.fromJson(Map<String, Object?> json) {
+  /// [onDevice] if the device's planner answered, not the server's.
+  factory TransitPlan.fromJson(
+    Map<String, Object?> json, {
+    bool onDevice = false,
+  }) {
     final realtime = RealtimeStatus.fromJson(_map(json['realtime']));
     final direct = _map(json['direct']);
     return TransitPlan(
@@ -134,11 +139,15 @@ class TransitPlan {
       directSeconds: direct['status'] == 'found'
           ? (direct['seconds'] as num?)?.toInt()
           : null,
+      onDevice: onDevice,
     );
   }
 
-  static TransitPlan decode(List<int> body) =>
-      TransitPlan.fromJson(_map(jsonDecode(utf8.decode(body))));
+  static TransitPlan decode(List<int> body, {bool onDevice = false}) =>
+      TransitPlan.fromJson(
+        _map(jsonDecode(utf8.decode(body))),
+        onDevice: onDevice,
+      );
 
   /// Every journey of the departure window, by departure.
   final List<Journey> journeys;
@@ -152,6 +161,10 @@ class TransitPlan {
 
   /// How long going there directly, without transit, takes, when that was found.
   final int? directSeconds;
+
+  /// Whether the device's planner made it, with live data the device fetched; the
+  /// server's plans apply the server's.
+  final bool onDevice;
 }
 
 /// One way to make the trip.

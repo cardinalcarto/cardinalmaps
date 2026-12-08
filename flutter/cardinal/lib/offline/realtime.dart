@@ -189,6 +189,18 @@ class RealtimeFeeds {
     });
   }
 
+  /// Fetches every message again now, however recently it was fetched, once any fetch
+  /// under way is done: for a plan asked after it to take with [fresh]. Completes to
+  /// the number of new messages fetched.
+  Future<int> refresh() async {
+    // Another may start while one is awaited.
+    for (var fetch = _inFlight; fetch != null; fetch = _inFlight) {
+      await fetch.catchError((Object _) => 0);
+    }
+    _nextFetchAt.clear();
+    return prefetch();
+  }
+
   /// Whether the last fetch was skipped for offline mode.
   var _offline = false;
 

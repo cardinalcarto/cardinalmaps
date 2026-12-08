@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/directions/directions_page.dart';
 import 'package:cardinal/directions/mode_tabs.dart';
 import 'package:cardinal/directions/option_row.dart';
@@ -177,6 +178,7 @@ class Picker {
     TargetPlatform? platform,
     Size size = appScreen,
     FakeLocation? location,
+    OfflineMode? offlineMode,
   }) async {
     await store.places.put(destination);
     final router = await pumpFakeApp(
@@ -192,6 +194,7 @@ class Picker {
       locationSource: location ?? FakeLocation(now: here),
       location: placeLocation(destination.id),
       go: go,
+      offlineMode: offlineMode,
     );
     // As the place's Directions button does, which the largest text sizes leave
     // out of a small window's reach.
