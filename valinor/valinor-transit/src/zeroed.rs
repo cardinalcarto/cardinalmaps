@@ -199,10 +199,11 @@ impl<T: Zeroable> ZeroedArray<T> {
             // Only Linux promises that `MADV_DONTNEED` zeros a private anonymous map. Darwin
             // (iOS, macOS) takes it as a hint and keeps the pages' contents, so stale cells
             // would read as current. A new map is zeros everywhere; dropping the old one
-            // gives its pages back.
-            let len = self.len;
-            *self = Self::new();
-            self.resize(len);
+            // gives its pages back. The new map is made first, so if the system refuses it
+            // the array is left as it was.
+            let mut fresh = Self::new();
+            fresh.resize(self.len);
+            *self = fresh;
         }
         self.written.fill(0);
         self.written_pages = 0;

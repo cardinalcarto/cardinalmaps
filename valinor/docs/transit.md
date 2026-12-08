@@ -901,7 +901,11 @@ whose stamp isn't the search's version reads as unreached. The arrays are alloca
 never filled: stamp zero is never a search's version, so the kernel's zero pages read as
 unreached, and only pages of stops a search reaches become resident. When the version wraps,
 or a worker's resident labels exceed a cap, the worker gives the pages back to the kernel
-(`madvise(MADV_DONTNEED)`, which reads as zeros again) instead of filling them.
+instead of filling them. On Linux and Android that is `madvise(MADV_DONTNEED)`, after which a
+private anonymous map reads as zeros. Elsewhere the array maps a new range and drops the old one:
+Darwin (iOS, macOS) takes `MADV_DONTNEED` as a hint and keeps the pages' contents, so stale
+cells would read as current. That matters most for a `StopTable`, whose costs have no stamp:
+a released table that kept its costs showed every stop earlier queries reached as reachable.
 
 Each array keeps a bitmap of the pages it has written since it was last given back, and a
 router's label bytes (part of a worker's retained bytes) are those pages, not the arrays'
