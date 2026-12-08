@@ -3,6 +3,7 @@ import CoreText
 import Flutter
 import MapKit
 import UIKit
+import os
 
 /// A car's screen: the trip the phone is navigating, in CarPlay's map template, over
 /// the app's own map.
@@ -59,7 +60,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let engine = FlutterEngine(name: "cardinal.carplay")
     engine.run(withEntrypoint: "carMain")
     bridge.attachScreen(messenger: engine.binaryMessenger)
-    window.rootViewController = FlutterViewController(
+    window.rootViewController = CarFlutterViewController(
       engine: engine, nibName: nil, bundle: nil)
     self.engine = engine
 
@@ -280,6 +281,44 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     return CPTravelEstimates(
       distanceRemaining: Measurement(value: value, unit: unit),
       timeRemaining: number(seconds) ?? 0)
+  }
+}
+
+/// The car's Flutter view, told which screen it's on.
+///
+/// Flutter takes the screen, and from it the pixel scale, from the window's
+/// `windowScene`, in two places: the view controller, for the size it tells the
+/// engine, and the view (`-[FlutterView screen]`), for its Metal layer's
+/// `contentsScale`. A `CPWindow` has no `windowScene`: its scene is a
+/// `CPTemplateApplicationScene`, a `UIScene` but not a `UIWindowScene`. So both scales
+/// were 0. With the controller's at 0 the engine measured the car 0 by 0 pixels and
+/// made no surface; with the layer's at 0 the frames it then drew showed nothing. Both
+/// left CarPlay's empty glass.
+///
+/// `flutterScreenIfViewLoaded` is Flutter's own (a private category on
+/// `UIViewController`, Flutter 3.47.9), called through Objective-C, so this one
+/// answers in its place with the window's screen, the car's. `FlutterView` is private
+/// and made by the controller, so its layer's scale is set again after each of its
+/// layouts, which set it to 0: UIKit calls `viewDidLayoutSubviews` right after.
+final class CarFlutterViewController: FlutterViewController {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
+
+  @objc func flutterScreenIfViewLoaded() -> UIScreen? {
+    viewIfLoaded?.window?.screen
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    guard let scale = flutterScreenIfViewLoaded()?.scale, scale > 0 else {
+      // The map would draw nothing: see above.
+      Self.log.error("The car's screen has no scale: its map can't be shown")
+      return
+    }
+    let layer = view.layer
+    if layer.contentsScale != scale {
+      layer.contentsScale = scale
+      layer.rasterizationScale = scale
+    }
   }
 }
 

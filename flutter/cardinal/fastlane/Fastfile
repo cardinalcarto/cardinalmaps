@@ -59,6 +59,20 @@ platform :android do
 end
 
 platform :ios do
+  # Remakes the App Store profiles in the match repo, e.g. after Apple grants a
+  # new entitlement. Signs in with an App Store Connect API key, so no 2FA:
+  #   ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=~/.keys/AuthKey_....p8 \
+  #     bundle exec fastlane ios refresh_profiles
+  desc 'Regenerate the App Store provisioning profiles in match'
+  lane :refresh_profiles do
+    app_store_connect_api_key(
+      key_id: ENV.fetch('ASC_KEY_ID'),
+      issuer_id: ENV.fetch('ASC_ISSUER_ID'),
+      key_filepath: File.expand_path(ENV.fetch('ASC_KEY_PATH'))
+    )
+    match(type: 'appstore', app_identifier: IOS_TARGETS.values, readonly: false, force: true)
+  end
+
   desc 'Build a signed App Store IPA (macOS only)'
   lane :release do |options|
     args = release_args(options)
