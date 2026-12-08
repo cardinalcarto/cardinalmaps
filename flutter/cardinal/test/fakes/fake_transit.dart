@@ -76,6 +76,7 @@ class FakeTransit implements TransitSource {
   final stopDeparturesAsked = <StopDeparturesQuestion>[];
   final ridePlansAsked = <RidePlanQuestion>[];
   var prepared = 0;
+  var realtimeRefreshed = 0;
 
   @override
   Future<List<RideDeparture>> departures({
@@ -126,6 +127,9 @@ class FakeTransit implements TransitSource {
 
   @override
   void prepare() => prepared++;
+
+  @override
+  Future<void> refreshRealtime() async => realtimeRefreshed++;
 
   @override
   Future<TransitPlan> plan({

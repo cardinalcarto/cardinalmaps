@@ -892,6 +892,52 @@ class _DirectionsPageState extends State<DirectionsPage>
     _scheduleRefresh();
   }
 
+  /// Whether a tap on transit's status is having the live data fetched again and
+  /// transit planned with it.
+  bool _refreshingLive = false;
+
+  /// Fetches transit's live data again and plans with it, for a tap on the status
+  /// that says some is missing or stale.
+  Future<void> _refreshLive() async {
+    if (_refreshingLive) return;
+    setState(() => _refreshingLive = true);
+    final transit = DirectionsScope.of(context).transit;
+    try {
+      await transit.refreshRealtime();
+      if (!mounted) return;
+      _refreshTimer?.cancel();
+      await _refresh();
+    } finally {
+      if (mounted) setState(() => _refreshingLive = false);
+    }
+  }
+
+  /// The line above transit's rows. In offline mode, a tap on missing or stale live
+  /// data refreshes it, unless live transit is off there and nothing would be fetched.
+  Widget _transitStrip({
+    required TransitPlan? plan,
+    required TimelineAxis? axis,
+    required TransitAccess access,
+  }) {
+    final mode = OfflineModeScope.maybeOf(context);
+    final offline = mode?.value ?? false;
+    Widget strip({required bool fetches}) => TransitStrip(
+      plan: plan,
+      axis: axis,
+      access: access,
+      onAccess: _setTransitAccess,
+      offlineMode: offline,
+      refreshing: _refreshingLive,
+      onRefresh: fetches ? _refreshLive : null,
+    );
+    if (mode == null || !offline) return strip(fetches: true);
+    // Live transit tells its own listeners, not offline mode's.
+    return ValueListenableBuilder(
+      valueListenable: mode.liveTransit,
+      builder: (context, live, _) => strip(fetches: live ?? false),
+    );
+  }
+
   /// Whether a finger is down, or one lifted within [structureSettle].
   bool get _touched => _pointers.isNotEmpty || _settling != null;
 
@@ -1553,11 +1599,10 @@ class _DirectionsPageState extends State<DirectionsPage>
           children: [
             FadeTransition(
               opacity: reveal,
-              child: TransitStrip(
+              child: _transitStrip(
                 plan: listed ? plan : null,
                 axis: listed ? axis : null,
                 access: access,
-                onAccess: _setTransitAccess,
               ),
             ),
             FadeLayers(

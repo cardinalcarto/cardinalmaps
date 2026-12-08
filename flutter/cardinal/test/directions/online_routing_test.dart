@@ -273,6 +273,9 @@ class _Unreachable implements TransitSource {
   void prepare() {}
 
   @override
+  Future<void> refreshRealtime() async {}
+
+  @override
   Future<TransitPlan> plan({
     required TransitAccess access,
     required LngLat from,

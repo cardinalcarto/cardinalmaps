@@ -115,6 +115,10 @@ abstract class TransitSource {
   /// Gets ready to plan, if that takes a while, so the first plan doesn't wait as long.
   void prepare() {}
 
+  /// Fetches the real-time data plans are made with again now, if plans are made with
+  /// data fetched here, so the next plan has the latest. Never throws.
+  Future<void> refreshRealtime();
+
   /// Journeys [from] to [to] leaving in the next hour, getting to and from stops by
   /// [access]. Throws [TransitPlanError] if the plan fails, [OutsideOfflineArea] or
   /// [NoOfflineArea] if it can't be made, and [http.RequestAbortedException] if [abort]
@@ -531,6 +535,17 @@ class OfflineTransitSource implements TransitSource {
         debugPrint('transit: $e');
       }
     }());
+  }
+
+  @override
+  Future<void> refreshRealtime() async {
+    try {
+      final area = await _area();
+      if (area == null || !area.hasTransit) return;
+      await _realtime(area).refresh();
+    } on Object catch (e) {
+      debugPrint('transit: refreshing real-time: $e');
+    }
   }
 
   @override

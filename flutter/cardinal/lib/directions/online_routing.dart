@@ -188,6 +188,10 @@ class OnlineTransitSource implements TransitSource {
   @override
   void prepare() {}
 
+  /// The server applies real-time data itself, so there's none here to refresh.
+  @override
+  Future<void> refreshRealtime() async {}
+
   @override
   Future<TransitPlan> plan({
     required TransitAccess access,
@@ -348,6 +352,9 @@ class ModeTransitSource implements TransitSource {
   /// Opens the device's timetables only when they're what will be asked.
   @override
   void prepare() => unawaited(_source().then((source) => source.prepare()));
+
+  @override
+  Future<void> refreshRealtime() async => (await _source()).refreshRealtime();
 
   @override
   Future<TransitPlan> plan({

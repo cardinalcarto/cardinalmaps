@@ -193,6 +193,35 @@ void main() {
     expect(fetches, 2);
   });
 
+  test('a refresh fetches every message again, however recently it was '
+      'fetched, and takes only those the updater has since replaced', () async {
+    var fetches = 0;
+    // The updater's first objects are ten seconds old; then it replaces one.
+    final updated = DateTime.now();
+    final earlier = updated.subtract(const Duration(seconds: 10));
+    final alerts = cachedRealtimeUrl(
+      source('https://a.test/alerts.pb'),
+      cacheUrl,
+    );
+    final feeds = RealtimeFeeds(
+      () => Future.value([
+        source('https://a.test/alerts.pb'),
+        source('https://a.test/tripupdates.pb'),
+      ]),
+      cacheUrl: cacheUrl,
+      client: MockClient((request) async {
+        fetches++;
+        final replaced = fetches > 2 && request.url == alerts;
+        return reply([1, 2, 3], replaced ? updated : earlier);
+      }),
+    );
+    expect(await feeds.fresh(), hasLength(2));
+    expect(await feeds.refresh(), 1);
+    expect(fetches, 4);
+    expect(await feeds.fresh(), hasLength(1));
+    expect(fetches, 4);
+  });
+
   test(
     'uses the cache, polls at 60 seconds, and expires at 5 minutes',
     () async {
