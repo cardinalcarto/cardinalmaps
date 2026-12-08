@@ -159,25 +159,37 @@ fn walks_start_and_end_on_the_street() {
         }
         _ => panic!("not a walk to or from a stop: {leg:?}"),
     };
-    let first = shape(&legs[0])[0];
-    let last = *shape(legs.last().expect("legs")).last().expect("points");
-    let origin = micro(request.origin.lat, request.origin.lon);
-    let destination = micro(request.destination.lat, request.destination.lon);
-    assert_ne!(
-        first, origin,
-        "the access walk starts at the origin, off the street"
-    );
-    assert_ne!(
-        last, destination,
-        "the egress walk ends at the destination, off the street"
-    );
-    // On the street nearest each: within a block, in millionths of a degree.
-    for (on_street, place) in [(first, origin), (last, destination)] {
+    let access = shape(&legs[0]);
+    let egress = shape(legs.last().expect("legs"));
+    for (what, place, end) in [
+        ("access", request.origin, access[0]),
+        (
+            "egress",
+            request.destination,
+            *egress.last().expect("points"),
+        ),
+    ] {
+        let on_street: Vec<_> = planner
+            .correlated_points(TravelMode::Walking, place)
+            .into_iter()
+            .map(|(lon, lat)| micro(lat, lon))
+            .collect();
         assert!(
-            (on_street.0 - place.0).abs() < 1000 && (on_street.1 - place.1).abs() < 1000,
-            "{on_street:?} is far from {place:?}"
+            on_street.contains(&end),
+            "the {what} walk ends at {end:?}, not where Loki put its place: {on_street:?}"
         );
     }
+    // Both places are off the street, so the old drawing would show here.
+    let origin = micro(request.origin.lat, request.origin.lon);
+    let destination = micro(request.destination.lat, request.destination.lon);
+    assert!(
+        !access.contains(&origin),
+        "the access walk goes to the origin itself"
+    );
+    assert!(
+        !egress.contains(&destination),
+        "the egress walk goes to the destination itself"
+    );
 }
 
 #[test]

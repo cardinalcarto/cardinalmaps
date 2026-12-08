@@ -19,6 +19,7 @@ use illuvatar::Odin;
 use jiff::Timestamp;
 use self_cell::self_cell;
 use thiserror::Error;
+use tracing::warn;
 use valhalla_graphtile::GraphId;
 use valhalla_graphtile::graph_tile::BuildId;
 use valhalla_proto::costing::Type as CostingType;
@@ -282,11 +283,20 @@ fn point_on(location: &Location, edge: GraphId) -> Option<(f64, f64)> {
         .edges
         .iter()
         .find(|candidate| candidate.graph_id == edge.value())?;
-    let ll = candidate.ll.as_ref()?;
+    lng_lat(candidate.ll.as_ref()?)
+}
+
+/// A Loki point as longitude and latitude, if it has both.
+fn lng_lat(ll: &LatLng) -> Option<(f64, f64)> {
     match (ll.has_lat, ll.has_lng) {
         (Some(HasLat::Lat(lat)), Some(HasLng::Lng(lng))) => Some((lng, lat)),
         _ => None,
     }
+}
+
+/// A point's key in [`StreetSearch::located`].
+fn located_key(point: LatLon) -> (u64, u64) {
+    (point.lon.to_bits(), point.lat.to_bits())
 }
 
 fn lon_lat(point: LatLon) -> (f64, f64) {
@@ -600,7 +610,7 @@ struct StreetSearch<'w, 'a> {
     transfer_paths: HashMap<(AccessSide, StopId, StopId), Option<WalkPath>>,
     /// The query's origin and destination as Loki correlated them, by their points' bits:
     /// the tables search from them, and the access and egress walks are drawn to them.
-    located: HashMap<(u64, u64), Location>,
+    located: HashMap<(u64, u64), Arc<Location>>,
 }
 
 impl StreetSearch<'_, '_> {
@@ -610,14 +620,36 @@ impl StreetSearch<'_, '_> {
     }
 
     /// [`correlated`], once a query for each point.
-    fn correlate(&mut self, point: LatLon) -> Result<Location, StreetError> {
-        let key = (point.lon.to_bits(), point.lat.to_bits());
-        if let Some(location) = self.located.get(&key) {
-            return Ok(location.clone());
+    fn correlate(&mut self, point: LatLon) -> Result<Arc<Location>, StreetError> {
+        if let Some(location) = self.located.get(&located_key(point)) {
+            return Ok(Arc::clone(location));
         }
-        let location = correlated(self.tiles, self.costing, self.snap, point)?;
-        self.located.insert(key, location.clone());
+        let location = Arc::new(correlated(self.tiles, self.costing, self.snap, point)?);
+        self.located
+            .insert(located_key(point), Arc::clone(&location));
         Ok(location)
+    }
+
+    /// Where the access or egress walk drawn from or to `point` meets the street: where
+    /// [`correlate`](Self::correlate) put it on `edge`, the walk's seed edge.
+    ///
+    /// The tables correlated `point` and seeded their searches with its candidates, so a walk
+    /// they found has one of them as its seed edge, and this needs no search of its own.
+    /// Should that fail, the walk is drawn from `point` itself, and the log says so.
+    fn street_point(&self, point: LatLon, edge: Option<GraphId>) -> (f64, f64) {
+        let located = self.located.get(&located_key(point));
+        let on_street = edge
+            .zip(located)
+            .and_then(|(edge, location)| point_on(location, edge));
+        on_street.unwrap_or_else(|| {
+            warn!(
+                ?edge,
+                correlated = located.is_some(),
+                "a walk's seed edge isn't among its place's correlated candidates: \
+                 drawing it from the place itself"
+            );
+            lon_lat(point)
+        })
     }
 
     /// A snapped stop's point on the street network.
@@ -997,12 +1029,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         let Some(leg) = self.mode_worker_access.leg(stop) else {
             return Ok(None);
         };
-        let origin = self.correlate(request.origin)?;
-        let start = leg
-            .edges
-            .first()
-            .and_then(|edge| point_on(&origin, edge.edge));
-        let start = start.unwrap_or_else(|| lon_lat(request.origin));
+        let start = self.street_point(request.origin, leg.edges.first().map(|e| e.edge));
         let Some(thor_leg) = access_leg(&leg, sif_mode(self.mode), 0, 1, start, end) else {
             return Ok(None);
         };
@@ -1022,12 +1049,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         let Some(leg) = self.mode_worker_egress.leg(stop) else {
             return Ok(None);
         };
-        let destination = self.correlate(request.destination)?;
-        let end = leg
-            .edges
-            .last()
-            .and_then(|edge| point_on(&destination, edge.edge));
-        let end = end.unwrap_or_else(|| lon_lat(request.destination));
+        let end = self.street_point(request.destination, leg.edges.last().map(|e| e.edge));
         let Some(thor_leg) = access_leg(&leg, sif_mode(self.mode), 0, 1, start, end) else {
             return Ok(None);
         };
@@ -1968,6 +1990,20 @@ pub(crate) struct IdleWorker {
 
 #[cfg(test)]
 impl StreetPlanner {
+    /// Where Loki puts `point` on the streets for `mode`, as the tables seed from it: each
+    /// candidate edge's point, as longitude and latitude.
+    pub(crate) fn correlated_points(&self, mode: TravelMode, point: LatLon) -> Vec<(f64, f64)> {
+        self.cell.with_dependent(|_, pool| {
+            let costing = any_costing(mode).expect("a costing");
+            let location = correlated(pool.tiles, &costing, pool.snap, point).expect("correlates");
+            let candidates = location.correlation.map(|c| c.edges).unwrap_or_default();
+            candidates
+                .iter()
+                .filter_map(|candidate| lng_lat(candidate.ll.as_ref()?))
+                .collect()
+        })
+    }
+
     /// The pool's idle workers, most recently returned last.
     pub(crate) fn idle_workers(&self) -> Vec<IdleWorker> {
         fn attachments(mode: &ModeWorker<'_>) -> (usize, usize) {
