@@ -119,7 +119,8 @@ class CarLink {
   /// Where the map's tiles come from.
   final Future<MapTiles> Function() tiles;
 
-  /// Where the phone's map is looking, or was when the app last closed.
+  /// Where the car's map opens: where you are as last known, or where the phone's
+  /// map is looking, or was when the app last closed.
   final Future<MapViewport> Function() view;
 
   /// Offline mode, which the car's map follows as the phone's does; off without it.

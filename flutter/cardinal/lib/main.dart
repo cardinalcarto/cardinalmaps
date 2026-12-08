@@ -168,7 +168,17 @@ void main() {
       settings: store.settings,
       tiles: offline.tiles,
       offlineMode: offlineMode,
+      // Where you are, as last known: free drive moves it from there once it has a
+      // fix. Without one, where the phone's map is, or was.
       view: () async =>
+          switch (await const GeolocatorSource().lastKnown()) {
+            final here? => MapViewport(
+              lng: here.lng,
+              lat: here.lat,
+              zoom: carOpeningMaxZoom,
+            ),
+            null => null,
+          } ??
           MapViewport.of(map) ??
           openingView(await store.settings.get(savedViewport)),
       freeDrive: true,
