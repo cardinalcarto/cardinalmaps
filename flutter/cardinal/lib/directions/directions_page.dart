@@ -27,7 +27,6 @@ import '../map/route_layer.dart';
 import '../map/selection.dart';
 import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
-import '../go/go_scope.dart';
 import '../go/go_start.dart';
 import '../routes.dart';
 import '../saved/saved_feedback.dart';
@@ -1008,8 +1007,13 @@ class _DirectionsPageState extends State<DirectionsPage>
         if (chain.forLeg(i) case final choice?
             when choice.made && !choice.suggested)
           i: switch (_legs.legOf(choice, access)) {
-            final fetched? => (shape: fetched.shape, route: fetched.route),
-            null => (shape: leg.shape, route: choice.route),
+            final fetched? => (
+              shape: fetched.shape,
+              route: fetched.route,
+              stops: fetched.stops,
+            ),
+            // Another departure's stops aren't known until it's fetched.
+            null => (shape: leg.shape, route: choice.route, stops: null),
           },
     };
   }

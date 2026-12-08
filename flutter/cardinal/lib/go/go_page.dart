@@ -36,8 +36,8 @@ import 'go_scope.dart';
 /// Go mode's screen, as a sheet page of its own: at its top the hero ([GoHero]), held
 /// in view as the itinerary scrolls under it; under it the itinerary, live
 /// ([JourneyItinerary.progress]); once arrived, the
-/// journey as it was taken ([JourneySummary]). The map draws the journey with the leg
-/// the rider is on as ever and the rest dimmed, and the camera on that leg.
+/// journey as it was taken ([JourneySummary]). The map draws the journey, every leg in
+/// its own color, and the camera on the leg the rider is on.
 ///
 /// | In | When | Then |
 /// |---|---|---|
@@ -239,10 +239,10 @@ class _GoPageState extends State<GoPage> {
     };
   }
 
-  /// Draws the journey on the map, the rider's leg as ever and the rest dimmed, with
-  /// the destination's pin, and puts the camera on that leg as the state or the leg
-  /// changes. The layers are this screen's alone while it's open, turn-by-turn over it
-  /// included, which draws its route over the journey; it clears them as it closes.
+  /// Draws the journey on the map, every leg in its own color, with the destination's
+  /// pin, and puts the camera on the rider's leg as the state or the leg changes. The
+  /// layers are this screen's alone while it's open, turn-by-turn over it included,
+  /// which draws its route over the journey; it clears them as it closes.
   void _draw() {
     final go = _controller!;
     final chain = go.chain;
@@ -273,9 +273,9 @@ class _GoPageState extends State<GoPage> {
               legs.indexOf(choice.ride): (
                 shape: taken.shape,
                 route: taken.route,
+                stops: taken.stops,
               ),
         },
-        current: current,
       ),
       owner: this,
     );
