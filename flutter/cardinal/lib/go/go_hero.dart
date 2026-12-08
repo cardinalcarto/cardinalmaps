@@ -1075,7 +1075,10 @@ class GoView {
           subLead: next == null ? null : 'Next',
           subBadge: beforeLeaving ? null : badge,
           number: minutes(until),
-          numberColor: !destination && nextRealtime ? live : null,
+          // The time to leave isn't a vehicle's time: never in the live color.
+          numberColor: !destination && !beforeLeaving && nextRealtime
+              ? live
+              : null,
           facts: destination
               ? TextSpan(text: arrival == null ? '' : 'Arrive ${at(arrival)}')
               : beforeLeaving && leavesAt != null

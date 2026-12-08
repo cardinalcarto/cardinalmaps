@@ -371,10 +371,6 @@
       "minutes": {"type": "int"}
     }
   },
-  "goNotificationLeaveNow": "Leave now",
-  "@goNotificationLeaveNow": {
-    "description": "The title of go mode's Android notification before the rider sets off for their first bus or train, once it's time to leave for its stop."
-  },
   "goNotificationLeavesAt": "{route} leaves {time} · {line}",
   "@goNotificationLeavesAt": {
     "description": "The line of go mode's Android notification before the rider sets off for their first bus or train: the route's name and the clock time it leaves the stop, then goNotificationStreet's line, perhaps with goNotificationToSpare.",

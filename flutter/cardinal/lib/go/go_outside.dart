@@ -35,7 +35,7 @@ const _step = 100;
 ///
 /// | State | Title | Text | Chip |
 /// |---|---|---|---|
-/// | waiting to leave | "Leave in 12 min" | "44 leaves 8:44 AM · Walk 6 min to Alder St & 12th Ave · 3 min to spare" | "in 12 min", the walk's icon (the bike's when cycling) |
+/// | waiting to leave | "Leave in 12 min" | "44 leaves 8:44 AM · Walk 6 min to Alder St & 12th Ave · 15 min to spare", to spare as if leaving now, as transferring has it | "in 12 min", the walk's icon (the bike's when cycling) |
 /// | transferring to a ride | "44 leaves in 9 min" | "Walk 6 min to Alder St & 12th Ave · 3 min to spare" | "in 9 min", the vehicle's icon |
 /// | transferring, the ride's departure [GoController.left] | "Next 44 leaves in 9 min", "No more departures today", or "44 left at 8:44 AM" when whether more run isn't known | as above, to spare for the next one | "in 9 min" to the next, none without one |
 /// | transferring to the destination | "Arrive in 4 min" | "Walk 4 min to Linden Books" | "in 4 min", a flag |
@@ -192,11 +192,8 @@ NavigationNotice? goNoticeOf(
       final mode = street?.mode ?? 'walking';
       final stop = choice!.ride.boarding.stop.name;
       final leave = bubble is GoLeave ? bubble.minutes : null;
-      title = leave == null
-          ? stop
-          : leave <= 0
-          ? words.goNotificationLeaveNow
-          : words.goNotificationLeaveIn(leave);
+      // Counted up, never 0: the wait ends as the time to leave comes.
+      title = leave == null ? stop : words.goNotificationLeaveIn(leave);
       final leaves = choice.departureTime;
       final line = walk == null ? stop : streetTo(mode, walk, stop, leaves);
       text = leaves == null

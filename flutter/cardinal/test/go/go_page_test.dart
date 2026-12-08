@@ -4,6 +4,7 @@ import 'package:cardinal/directions/connections.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/directions/transit_details.dart';
+import 'package:cardinal/directions/transit_sheet.dart' show liveColor;
 import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_directions.dart';
 import 'package:cardinal/go/go_page.dart';
@@ -125,6 +126,41 @@ void main() {
         expect(screen.state, GoState.transferring);
         expect(inHero('leaves in'), findsOneWidget);
         expect(tester.getSize(hero).height, height);
+        await screen.finish(tester);
+      },
+    );
+
+    testWidgets(
+      "waiting to leave: the minutes to leave never in the live color, the "
+      "vehicle's minutes on the way in it",
+      (tester) async {
+        Color? bigColor() => tester
+            .widget<Text>(
+              find
+                  .descendant(of: hero, matching: find.byType(Text))
+                  .evaluate()
+                  .map((e) => find.byWidget(e.widget))
+                  .firstWhere(
+                    (f) =>
+                        tester.widget<Text>(f).style?.fontSize ==
+                        GoHeroMetrics.bigStyle.fontSize,
+                  ),
+            )
+            .style
+            ?.color;
+        final screen = GoScreen();
+        await screen.open(
+          tester,
+          goTrip(startMinute: 10, firstRideDelay: 60),
+          from: startPoint,
+        );
+        expect(screen.state, GoState.waitingToLeave);
+        final live = liveColor(Theme.of(tester.element(hero)));
+        expect(bigColor(), isNot(live));
+        await screen.until(tester, screen.controller.leaveAt!);
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        expect(bigColor(), live);
         await screen.finish(tester);
       },
     );

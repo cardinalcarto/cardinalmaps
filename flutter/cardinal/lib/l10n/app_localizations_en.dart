@@ -292,9 +292,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get goNotificationLeaveNow => 'Leave now';
-
-  @override
   String goNotificationLeavesAt(String route, String time, String line) {
     return '$route leaves $time · $line';
   }

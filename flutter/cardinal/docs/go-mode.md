@@ -77,7 +77,7 @@ trip.
 | | | transferring | Go, rider away from the next ride's boarding stop, otherwise |
 | | | waiting | Go, rider at the next ride's boarding stop |
 | | | riding | Go from the boarding dialog |
-| waitingToLeave | min until the time to leave, over min until the first ride leaves | transferring | the clock reaches the time to leave, never movement: "Time to leave" alert; also, with no alert, when picking a departure, Undo or real-time data put it at now or before |
+| waitingToLeave | min until the time to leave, over min until the first ride leaves | transferring | the clock reaches the time to leave, never movement: "Time to leave" alert; also when real-time data or planning again put it at now or before, with the alert; with none when picking a departure or Undo does; no alert once the vehicle has left (the app kept from running past the time) |
 | | | waiting | rider reaches the boarding stop early: no alert |
 | transferring(leg) | min until the next ride leaves (once it has left, the next of its line); for the last leg, min to arrival | waiting | rider reaches the boarding stop (turn-by-turn closes itself) |
 | | | arrived | last leg reaches the destination |
@@ -95,7 +95,8 @@ the walk the journey's first leg (`leaveTime`, `leaveMargin`, `leaveShare`). Tha
 2 min plus 15% of the time from leaving until the vehicle leaves to spare at the stop,
 so the countdown runs at the clock's speed and moves only as the departure does.
 Waiting to leave is entered only from Go, and kept by planning again from here while
-in it; never entered from transferring or any later state; fixes and the activity are as
+in it (even if the new time to leave has passed, which ends it with the alert); never
+entered from transferring or any later state; fixes and the activity are as
 transferring's, and turn-by-turn for the walk is offered as it is then.
 
 Events that change the trip without changing the kind of state:
@@ -316,8 +317,10 @@ A ride shorter than 3 minutes gets no alert: the rider just boarded and is watch
 One alert per departure, as the clock reaches the time to leave for the first ride
 (waiting to leave ends): "Time to leave", over "Walk 6 min to Alder St & 12th Ave for
 the 44 at 8:44 AM" (`LeaveAlert`, `goAlertsOf`). None when the rider reaches the stop
-early or boards first, nor when picking a departure, Undo or real-time data move the
-time to leave to now or before: only the clock reaching the time counted down to. It goes the same ways as the approach alert, with the same rule
+early or boards first, nor when the rider's own pick of a departure, or Undo, moves
+the time to leave to now or before. Real-time data or a plan made while waiting that
+does so alerts, as the clock does. None once the vehicle's time has passed, as when the
+app was kept from running past the time to leave. It goes the same ways as the approach alert, with the same rule
 in front: on Android a high-priority notification on the alerts channel, quiet while
 Cardinal is in front; on iOS a Live Activity update with an alert (or the local
 notification in its place), quiet in front. It stands until the state next changes,
@@ -389,7 +392,7 @@ Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
   than starting and stopping its own, so ending turn-by-turn doesn't end the service.
   The ongoing notification shows the bubble's value and the next step. Waiting to
   leave, it's "Leave in 12 min" over "44 leaves 8:44 AM · Walk 6 min to Alder St &
-  12th Ave · 3 min to spare", its chip "in 12 min" with the walk's icon. Once the
+  12th Ave · 15 min to spare" (to spare if leaving now, as while transferring), its chip "in 12 min" with the walk's icon. Once the
   ride's departure has left, its title counts down to the next of the line ("Next 44
   leaves in 9 min"), or says "No more departures today" over "Alder St · Left 8:44
   AM", or, when whether more run that day isn't known, "44 left at 8:44 AM";

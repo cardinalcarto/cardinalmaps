@@ -436,12 +436,6 @@ abstract class AppLocalizations {
   /// **'Leave in {minutes} min'**
   String goNotificationLeaveIn(int minutes);
 
-  /// The title of go mode's Android notification before the rider sets off for their first bus or train, once it's time to leave for its stop.
-  ///
-  /// In en, this message translates to:
-  /// **'Leave now'**
-  String get goNotificationLeaveNow;
-
   /// The line of go mode's Android notification before the rider sets off for their first bus or train: the route's name and the clock time it leaves the stop, then goNotificationStreet's line, perhaps with goNotificationToSpare.
   ///
   /// In en, this message translates to:

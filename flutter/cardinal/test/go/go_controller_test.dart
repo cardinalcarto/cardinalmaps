@@ -2686,72 +2686,89 @@ void main() {
       });
     });
 
-    test(
-      'real-time data moving the time to leave into the past sets off without '
-      'an alert',
-      () {
-        fakeAsync((async, h) {
-          h.start(later(), from: startPoint);
-          h.until(leave.subtract(const Duration(minutes: 1)));
-          expect(h.state, GoState.waitingToLeave);
-          async.elapse(refreshEvery);
-          // The 40 two minutes early: its time to leave a minute ago.
-          h.answerDepartures(
-            'A',
-            departuresFromA(firstRideDelay: -120, startMinute: 10),
-          );
-          expect(h.chain.rides[0].departureTime, at(13));
-          expect(h.state, GoState.transferring);
-          expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
-          h.until(at(14));
-          expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
-        });
-      },
-    );
+    test('real-time data moving the time to leave into the past sets off with the '
+        'alert; none once the vehicle has left', () {
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.until(leave.subtract(const Duration(minutes: 1)));
+        expect(h.state, GoState.waitingToLeave);
+        async.elapse(refreshEvery);
+        // The 40 two minutes early: its time to leave a minute ago.
+        h.answerDepartures(
+          'A',
+          departuresFromA(firstRideDelay: -120, startMinute: 10),
+        );
+        expect(h.chain.rides[0].departureTime, at(13));
+        expect(h.state, GoState.transferring);
+        expect(h.controller.notices.single, isA<LeaveAlert>());
+      });
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.until(leave.subtract(const Duration(minutes: 1)));
+        async.elapse(refreshEvery);
+        // The 40 eleven minutes early, at 4: gone before the rider hears of it.
+        h.answerDepartures(
+          'A',
+          departuresFromA(firstRideDelay: -660, startMinute: 10),
+        );
+        expect(h.chain.rides[0].departureTime, at(4));
+        expect(h.state, GoState.transferring);
+        expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
+      });
+    });
 
-    test(
-      'planned again while waiting to leave: waits again; on the way or once '
-      'a ride is boarded, never again',
-      () {
-        fakeAsync((async, h) {
-          h.start(later(), from: startPoint);
-          h.send(startPoint);
-          final again = goTrip(startMinute: 30);
-          h.planner.answer = again.journey;
-          unawaited(h.controller.replan());
-          async.flushMicrotasks();
-          expect(h.chain.journey, same(again.journey));
-          expect(h.state, GoState.waitingToLeave);
-          expect(
-            h.controller.leaveAt,
-            at(35).subtract(const Duration(microseconds: 352941176)),
-          );
-        });
-        fakeAsync((async, h) {
-          h.start(later(), from: startPoint);
-          // Past the time to leave, not yet boarded.
-          h.until(at(11));
-          expect(h.state, GoState.transferring);
-          h.send(startPoint);
-          final again = goTrip(startMinute: 30);
-          h.planner.answer = again.journey;
-          unawaited(h.controller.replan());
-          async.flushMicrotasks();
-          expect(h.chain.journey, same(again.journey));
-          expect(h.state, GoState.transferring);
-          expect(h.controller.leaveAt, isNull);
-        });
-        fakeAsync((async, h) {
-          h.rideFromA();
-          final again = goTrip(startMinute: 30);
-          h.planner.answer = again.journey;
-          unawaited(h.controller.replan());
-          async.flushMicrotasks();
-          expect(h.chain.journey, same(again.journey));
-          expect(h.state, GoState.transferring);
-          expect(h.controller.leaveAt, isNull);
-        });
-      },
-    );
+    test('planned again while waiting to leave: waits again; on the way or once '
+        'a ride is boarded, never again', () {
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.send(startPoint);
+        final again = goTrip(startMinute: 30);
+        h.planner.answer = again.journey;
+        unawaited(h.controller.replan());
+        async.flushMicrotasks();
+        expect(h.chain.journey, same(again.journey));
+        expect(h.state, GoState.waitingToLeave);
+        expect(
+          h.controller.leaveAt,
+          at(35).subtract(const Duration(microseconds: 352941176)),
+        );
+      });
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.send(startPoint);
+        // Planned again while waiting, to the 40 at 15 again: its time to leave
+        // passed meanwhile, so it comes with the alert.
+        h.until(leave.subtract(const Duration(seconds: 30)));
+        h.planner.answer = later().journey;
+        unawaited(h.controller.replan());
+        async.elapse(const Duration(seconds: 40));
+        expect(h.state, GoState.transferring);
+        expect(h.controller.notices.whereType<LeaveAlert>(), hasLength(1));
+      });
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        // Past the time to leave, not yet boarded.
+        h.until(at(11));
+        expect(h.state, GoState.transferring);
+        h.send(startPoint);
+        final again = goTrip(startMinute: 30);
+        h.planner.answer = again.journey;
+        unawaited(h.controller.replan());
+        async.flushMicrotasks();
+        expect(h.chain.journey, same(again.journey));
+        expect(h.state, GoState.transferring);
+        expect(h.controller.leaveAt, isNull);
+      });
+      fakeAsync((async, h) {
+        h.rideFromA();
+        final again = goTrip(startMinute: 30);
+        h.planner.answer = again.journey;
+        unawaited(h.controller.replan());
+        async.flushMicrotasks();
+        expect(h.chain.journey, same(again.journey));
+        expect(h.state, GoState.transferring);
+        expect(h.controller.leaveAt, isNull);
+      });
+    });
   });
 }

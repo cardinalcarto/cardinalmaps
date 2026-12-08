@@ -421,6 +421,10 @@ void main() {
       tester,
     ) async {
       final screen = await _openAway(tester, goTrip(firstRideDelay: 60));
+      // The 40 a minute late puts the time to leave 7 s after Go: on the way after.
+      await screen.until(tester, screen.controller.leaveAt!);
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.transferring);
       // The minutes until it leaves, on the second line, after the badge.
       final leaves = tester.widget<RichText>(
         find.descendant(of: _bubble, matching: find.byType(RichText)).last,
