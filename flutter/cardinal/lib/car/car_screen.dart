@@ -16,6 +16,7 @@ import 'package:flutter/widgets.dart';
 import 'package:sparkle/sparkle.dart';
 
 import '../map/layers.dart';
+import '../map/map_fonts.dart';
 import '../navigation/navigation_camera.dart';
 import 'car_keys.dart';
 import 'car_map.dart';
@@ -164,9 +165,10 @@ class _CarScreenState extends State<CarScreen> {
   }
 
   /// Sparkle's arguments for what the phone's `map` message says: the style and the
-  /// bundled sprites, copied out to files of the car's own, beside the phone's, and
-  /// the tiles the phone's map reads. The tile cache is the car's own too, and small:
-  /// two maps in one app shouldn't share one.
+  /// bundled sprites, copied out to files of the car's own, beside the phone's, the
+  /// bundled fonts, shared with the phone's map, and the tiles the phone's map reads.
+  /// The tile cache is the car's own too, and small: two maps in one app shouldn't
+  /// share one.
   Future<List<String>> _start(Map<Object?, Object?> config) async {
     final tileJson = config[CarKeys.tileJson];
     final support = config[CarKeys.support];
@@ -186,6 +188,7 @@ class _CarScreenState extends State<CarScreen> {
         flush: true,
       );
     }
+    final fonts = await copyMapFonts(support);
     final layers = _wanted;
     await _writeStyle(dir, layers);
     _dir = dir;
@@ -197,6 +200,8 @@ class _CarScreenState extends State<CarScreen> {
       '$dir/style.json',
       '--sprite',
       '$dir/sprites',
+      '--fonts',
+      fonts,
       '--cache',
       '$cache/car-tiles',
       '--cache-size',

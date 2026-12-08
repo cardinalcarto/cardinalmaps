@@ -20,6 +20,7 @@ import '../store/store.dart';
 import '../user_agent.dart';
 import 'layers.dart';
 import 'map_drawing.dart';
+import 'map_fonts.dart';
 import 'overlays.dart';
 import 'poi.dart';
 import 'route_layer.dart';
@@ -381,8 +382,8 @@ Future<void> _writeStyle(MapLayers layers) async {
 }
 
 /// Arguments for sparkle (as `sparkle_harness` takes them): the style for [layers] and
-/// the bundled sprites, copied out to files, [tiles]' TileJSON, and the [view] to open.
-/// With a basemap, the downloaded tiles are read before the tile server's, once the
+/// the bundled sprites and fonts, copied out to files, [tiles]' TileJSON, and the
+/// [view] to open. With a basemap, the downloaded tiles are read before the tile server's, once the
 /// first download creates the file (`--local-tiles`). The tile server is sent
 /// [userAgent], and with [offline] isn't asked at all until the map's controller says.
 Future<List<String>> _mapArgs(
@@ -407,6 +408,7 @@ Future<List<String>> _mapArgs(
     );
   }
   await _writeStyle(layers);
+  final fonts = await copyMapFonts(dir.parent.path);
   final cache = await getApplicationCacheDirectory();
   final d = dir.path;
   return [
@@ -414,6 +416,8 @@ Future<List<String>> _mapArgs(
     '$d/style.json',
     '--sprite',
     '$d/sprites',
+    '--fonts',
+    fonts,
     '--cache',
     '${cache.path}/tiles',
     '--cache-size',
