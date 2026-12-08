@@ -68,6 +68,10 @@ class RedemptionLinks {
 
   static const _channel = MethodChannel('cardinal/redemption');
 
+  /// The tokens being redeemed: a link that arrives twice, from a second tap, has
+  /// one turn.
+  final _redeeming = <String, Future<void>>{};
+
   /// Starts listening, taking the links the app was opened with, if it was. Does
   /// nothing for a store that doesn't redeem links.
   Future<void> start() async {
@@ -111,6 +115,13 @@ class RedemptionLinks {
       await _held();
       return;
     }
+    await (_redeeming[token] ??= _redeem(service, token).whenComplete(() {
+      // Not returned: whenComplete would wait for it, and it's this very future.
+      _redeeming.remove(token);
+    }));
+  }
+
+  Future<void> _redeem(WebCheckout service, String token) async {
     say('Unlocking Cardinal Premium…');
     try {
       final info = await service.redeem(token);

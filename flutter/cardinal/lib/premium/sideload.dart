@@ -233,7 +233,9 @@ class SideloadPurchases implements WebCheckout {
   Future<void> start() async {
     await _ensureCustomer();
     try {
-      _answer ??= await settings.get(sideloadAnswer);
+      // Not over an answer that came while this was being read.
+      final kept = await settings.get(sideloadAnswer);
+      _answer ??= kept;
     } on Object catch (e) {
       debugPrint('premium: reading the last answer: $e');
     }

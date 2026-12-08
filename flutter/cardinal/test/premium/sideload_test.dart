@@ -336,6 +336,30 @@ void main() {
       },
     );
 
+    test('nor does the kept answer, read while a link is redeemed', () async {
+      // An inactive answer is kept from before.
+      final before = service();
+      await before.start();
+      await before.info();
+
+      final slow = _FailingSettings(settings)..reading = Completer<void>();
+      final store = SideloadPurchases(
+        apiKey: 'strp_test',
+        purchaseLink: Uri.parse('https://pay.example/link'),
+        settings: slow,
+        client: MockClient(
+          (_) async =>
+              json(subscriber(expires: asked.add(const Duration(days: 14)))),
+        ),
+        now: () => now,
+      );
+      final starting = store.start();
+      expect((await store.redeem('a-token')).active, isTrue);
+      slow.reading!.complete();
+      await starting;
+      expect((await store.info()).active, isTrue);
+    });
+
     test('asks at once are one ask', () async {
       final store = service();
       await store.start();
@@ -652,9 +676,15 @@ class _FailingSettings implements SettingsStore {
   /// What writing waits for, if anything.
   Completer<void>? gate;
 
+  /// What reading the kept answer waits for, if anything.
+  Completer<void>? reading;
+
   @override
-  Future<T> get<T>(Setting<T> setting) =>
-      fails ? Future.error(StateError('settings')) : _inner.get(setting);
+  Future<T> get<T>(Setting<T> setting) async {
+    if (setting.key == sideloadAnswer.key) await reading?.future;
+    if (fails) throw StateError('settings');
+    return _inner.get(setting);
+  }
 
   @override
   Future<void> set<T>(Setting<T> setting, T value) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/premium/redemption.dart';
@@ -138,6 +140,25 @@ void main() {
         await saidFor(const RedemptionFailure(RedemptionFailureKind.network)),
         "Couldn't reach the store. Tap the link again when you're online.",
       );
+    });
+
+    test('a link that arrives twice at once has one turn', () async {
+      final (links, store, entitlements, said) = await open();
+      store.redeeming = Completer<void>();
+      final first = links.handle(link);
+      final second = links.handle(link);
+      await pumpEventQueue();
+      store.redeeming!.complete();
+      await Future.wait([first, second]);
+      expect(store.redeemed, ['abc']);
+      expect(said, [
+        'Unlocking Cardinal Premium…',
+        'Cardinal Premium unlocked.',
+      ]);
+      expect(entitlements.status.unlocked, isTrue);
+      // Later, it has its turn again, as any link does.
+      await links.handle(link);
+      expect(store.redeemed, ['abc', 'abc']);
     });
 
     test('says it is unlocking before anything is waited for', () async {

@@ -129,9 +129,13 @@ class FakeWebPurchases extends FakePurchases implements WebCheckout {
     checkouts++;
   }
 
+  /// What redeeming waits for, if anything.
+  Completer<void>? redeeming;
+
   @override
   Future<PremiumInfo> redeem(String token) async {
     redeemed.add(token);
+    await redeeming?.future;
     final redeems = this.redeems;
     if (redeems is PremiumInfo) return current = redeems;
     throw redeems;

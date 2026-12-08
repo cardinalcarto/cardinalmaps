@@ -205,6 +205,7 @@ rest (an open paywall closes on `active`).
 | redeeming | invalid (400, code 7849) | toast "That link didn't work. Use the newest one in your email." |
 | redeeming | network, or anything else | toast "Couldn't reach the store. Tap the link again when you're online." |
 | redeeming | expired, already redeemed, or network, and asking the store again finds `premium` active here (the redemption's answer was lost, or the link was tapped twice) | entitlement `active`; toast "Cardinal Premium unlocked." in place of the failure's |
+| redeeming | the same link arrives again (a second tap) | nothing more: it has one turn, and one set of toasts |
 | any | the return link without a `redeem_url`, or with one of another scheme | the entitlement is asked again |
 
 Settings' rows are as for the other stores. Restore purchases there asks again, as the

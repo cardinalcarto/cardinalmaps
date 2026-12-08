@@ -79,24 +79,39 @@ class Entitlements extends ChangeNotifier {
   StreamSubscription<PremiumInfo>? _updates;
   Future<void>? _starting;
 
-  /// Starts the store and asks it once. Safe to call again; it starts only once, and
-  /// every call waits for that.
-  Future<void> start() => _starting ??= _start();
+  /// Starts the store and asks it once. Safe to call again: it starts only once, every
+  /// call waits for that, and a start that failed is tried again by the next call.
+  Future<void> start() {
+    final starting = _starting;
+    if (starting != null) return starting;
+    late final Future<void> mine;
+    mine = _start().then((started) {
+      if (!started && identical(_starting, mine)) _starting = null;
+    });
+    return _starting = mine;
+  }
 
-  Future<void> _start() async {
-    if (service.store == null) return;
+  /// Whether the store started.
+  Future<bool> _start() async {
+    if (service.store == null) return true;
     // First, so nothing the store says on its own is missed, even if it starts badly.
     _updates ??= service.updates.listen(apply);
     try {
       await service.start();
     } on Object catch (e) {
       debugPrint('premium: starting the store: $e');
-      _set(const EntitlementStatus(EntitlementState.inactive, offline: true));
-      // The next call tries again.
-      _starting = null;
-      return;
+      // What's known stands, as when asking fails.
+      _set(
+        EntitlementStatus(
+          _status.settled ? _status.state : EntitlementState.inactive,
+          offline: true,
+          manageUrl: _status.manageUrl,
+        ),
+      );
+      return false;
     }
     await refresh();
+    return true;
   }
 
   /// Asks the store again.

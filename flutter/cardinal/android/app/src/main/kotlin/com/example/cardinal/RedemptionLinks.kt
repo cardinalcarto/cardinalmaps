@@ -16,6 +16,8 @@ object RedemptionLinks {
     /** Where the sideload flavor's manifest names the links' scheme. */
     private const val SCHEME = "cardinal.redemptionScheme"
 
+    private const val MAX_PENDING = 8
+
     private var channel: MethodChannel? = null
     private var listening = false
     private val pending = ArrayList<String>()
@@ -56,6 +58,8 @@ object RedemptionLinks {
         if (listening && channel != null) {
             channel.invokeMethod("link", link.toString())
         } else {
+            // A few, not however many are sent to a build that never asks.
+            if (pending.size >= MAX_PENDING) pending.removeAt(0)
             pending.add(link.toString())
         }
     }

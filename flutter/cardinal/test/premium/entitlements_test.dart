@@ -182,7 +182,25 @@ void main() {
       store.update(const PremiumInfo(active: true));
       await pumpEventQueue();
       expect(entitlements.status.unlocked, isTrue);
+      // Starting badly again doesn't take that away.
+      await entitlements.start();
+      expect(entitlements.status.unlocked, isTrue);
+      expect(entitlements.status.offline, isTrue);
       // And the next start tries again.
+      store.bad = false;
+      await entitlements.start();
+      expect(store.starts, 1);
+    },
+  );
+
+  test(
+    'a store that fails to start before it has begun is started again',
+    () async {
+      final store = _BadStart(sync: true);
+      final entitlements = Entitlements(store);
+      addTearDown(entitlements.dispose);
+      await entitlements.start();
+      expect(entitlements.status.offline, isTrue);
       store.bad = false;
       await entitlements.start();
       expect(store.starts, 1);
@@ -297,13 +315,18 @@ class _CountingNoPurchases extends NoPurchases {
   }
 }
 
-/// A store whose start fails until it's told not to.
+/// A store whose start fails until it's told not to: as a failed future, or, with
+/// [sync], by throwing before it returns one.
 class _BadStart extends FakePurchases {
+  _BadStart({this.sync = false});
+
+  final bool sync;
   bool bad = true;
 
   @override
-  Future<void> start() async {
-    if (bad) throw StateError('settings');
-    await super.start();
+  Future<void> start() {
+    if (bad && sync) throw StateError('settings');
+    if (bad) return Future.error(StateError('settings'));
+    return super.start();
   }
 }
