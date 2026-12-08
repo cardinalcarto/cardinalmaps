@@ -49,6 +49,9 @@ object RedemptionLinks {
         val scheme = scheme(context) ?: return
         if (!scheme.equals(link.scheme, ignoreCase = true)) return
         intent.data = null
+        // Reopened from Recents after the activity finished, Android hands back the
+        // intent the task began with: a link that has had its turn.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val channel = channel
         if (listening && channel != null) {
             channel.invokeMethod("link", link.toString())

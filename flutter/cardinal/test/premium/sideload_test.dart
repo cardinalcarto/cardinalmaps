@@ -217,6 +217,47 @@ void main() {
       expect((await store.info()).active, isFalse);
     });
 
+    test(
+      'a device whose clock is wrong isn\'t taken for an old answer',
+      () async {
+        // A trial RevenueCat says has 14 days left, on phones days behind and a month
+        // ahead of RevenueCat's clock.
+        for (final skew in [
+          const Duration(days: -4),
+          const Duration(days: 30),
+        ]) {
+          settings = SettingsStore.inMemory();
+          now = asked.add(skew);
+          answer = (_) =>
+              json(subscriber(expires: asked.add(const Duration(days: 14))));
+          final store = service();
+          await store.start();
+          expect((await store.info()).active, isTrue, reason: '$skew');
+          // Nor is it asked for again as though it were old.
+          final asks = sent.length;
+          await store.resumed();
+          expect(sent, hasLength(asks), reason: '$skew');
+          // It still runs out, by the time gone by on the phone's own clock.
+          answer = (_) => throw http.ClientException('offline');
+          now = now.add(const Duration(days: 13));
+          expect((await store.info()).active, isTrue, reason: '$skew');
+          now = now.add(const Duration(days: 2));
+          expect((await store.info()).active, isFalse, reason: '$skew');
+          await pumpEventQueue();
+        }
+      },
+    );
+
+    test('an answer kept before its arrival was noted reads as it did', () {
+      final kept = SideloadAnswer.fromJson({
+        'asked': asked.toIso8601String(),
+        'entitled': true,
+        'expires': asked.add(const Duration(days: 14)).toIso8601String(),
+      })!;
+      expect(kept.received, asked);
+      expect(kept.activeAt(asked.add(const Duration(days: 1))), isTrue);
+    });
+
     test('an expiry that can\'t be read isn\'t taken for none', () async {
       final body = subscriber(expires: asked);
       (((body['subscriber']! as Map)['entitlements'] as Map)['premium']
@@ -392,6 +433,30 @@ void main() {
       expect((await store.offer())!.trial, isNull);
     });
 
+    test(
+      'is none without a monthly package: the price is a month\'s',
+      () async {
+        answer = (_) => json({
+          'current_offering_id': 'default',
+          'offerings': [
+            {
+              'identifier': 'default',
+              'packages': [
+                {
+                  'identifier': r'$rc_annual',
+                  'platform_product_identifier': 'price_other',
+                },
+              ],
+            },
+          ],
+        });
+        final store = service();
+        await store.start();
+        expect(await store.offer(), isNull);
+        expect(sent, hasLength(1));
+      },
+    );
+
     test('is none without a current offering', () async {
       answer = (_) => json({'current_offering_id': null, 'offerings': []});
       final store = service();
@@ -484,6 +549,41 @@ void main() {
       });
       // Kept, as any answer is.
       expect((await settings.get(sideloadAnswer))!.entitled, isTrue);
+    });
+
+    test('redeemed with an answer that can\'t be read: the store is asked, '
+        'after any ask from before', () async {
+      final store = service();
+      await store.start();
+      final early = Completer<http.Response>();
+      var gets = 0;
+      pending = (request) {
+        if (request.method == 'POST') return Future.value(json({'ok': true}));
+        gets++;
+        return gets == 1
+            ? early.future
+            : Future.value(
+                json(subscriber(expires: asked.add(const Duration(days: 14)))),
+              );
+      };
+      final asking = store.restore();
+      await pumpEventQueue();
+      final redeeming = store.redeem('a-token');
+      await pumpEventQueue();
+      // The ask from before the redemption, inactive, lands; a new one follows it.
+      early.complete(json(subscriber(entitled: false)));
+      expect((await asking).active, isFalse);
+      expect((await redeeming).active, isTrue);
+      expect(gets, 2);
+      pending = null;
+      expect((await store.info()).active, isTrue);
+    });
+
+    test('buying isn\'t this store\'s way, and says so as a future', () async {
+      final store = service();
+      await store.start();
+      final buying = store.purchase(const PremiumOffer(price: r'$2.99'));
+      await expectLater(buying, throwsA(isA<PurchaseFailure>()));
     });
 
     Future<RedemptionFailure> failure(http.Response response) async {

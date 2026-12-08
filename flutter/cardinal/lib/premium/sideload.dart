@@ -41,6 +41,7 @@ final sideloadAnswer = Setting<SideloadAnswer?>(
 class SideloadAnswer {
   const SideloadAnswer({
     required this.asked,
+    required this.received,
     required this.entitled,
     this.expires,
     this.manageUrl,
@@ -48,6 +49,9 @@ class SideloadAnswer {
 
   /// When RevenueCat answered, by its clock (`request_date`).
   final DateTime asked;
+
+  /// When the answer came, by the device's clock.
+  final DateTime received;
 
   /// Whether the customer has [premiumEntitlement] at all, expired or not.
   final bool entitled;
@@ -58,8 +62,9 @@ class SideloadAnswer {
   final Uri? manageUrl;
 
   /// The answer in a subscriber response ([body], decoded), as `GET
-  /// /v1/subscribers/{id}` and a redemption give it; null if it isn't one.
-  static SideloadAnswer? fromResponse(Object? body) {
+  /// /v1/subscribers/{id}` and a redemption give it, come at [received]; null if it
+  /// isn't one.
+  static SideloadAnswer? fromResponse(Object? body, DateTime received) {
     if (body is! Map) return null;
     final subscriber = body['subscriber'];
     final asked = DateTime.tryParse('${body['request_date']}');
@@ -74,6 +79,7 @@ class SideloadAnswer {
     );
     return SideloadAnswer(
       asked: asked,
+      received: received,
       // An expiry that can't be read isn't taken for none.
       entitled: premium is Map && dated,
       expires: expires,
@@ -92,6 +98,8 @@ class SideloadAnswer {
     final manage = json['manage'];
     return SideloadAnswer(
       asked: asked,
+      // Answers kept before this was weren't told apart from RevenueCat's time.
+      received: DateTime.tryParse('${json['received']}') ?? asked,
       entitled: json['entitled'] == true && dated,
       expires: expires,
       manageUrl: manage is String ? Uri.tryParse(manage) : null,
@@ -108,26 +116,31 @@ class SideloadAnswer {
 
   Map<String, Object?> toJson() => {
     'asked': asked.toUtc().toIso8601String(),
+    'received': received.toUtc().toIso8601String(),
     'entitled': entitled,
     'expires': expires?.toUtc().toIso8601String(),
     'manage': manageUrl?.toString(),
   };
 
-  /// How long an answer is taken at RevenueCat's clock, not the device's, as
-  /// RevenueCat's SDKs take theirs.
-  static const _trustsItsClock = Duration(days: 3);
+  /// How long an answer is taken as it stands, as RevenueCat's SDKs take theirs.
+  static const _trusted = Duration(days: 3);
 
-  /// Whether `premium` is active at [now]: it expires after the answer's own time
-  /// while the answer is recent, and after the device's once it's old. A device whose
-  /// clock is well before the answer can't say how old the answer is, so an expiry
-  /// isn't trusted there.
+  /// How long ago the answer came, at [now], by the device's clock alone: the
+  /// device's clock and RevenueCat's are never compared, so a device whose clock is
+  /// wrong is not taken for one whose answer is old.
+  Duration ageAt(DateTime now) => now.difference(received);
+
+  /// Whether `premium` is active at [now]. A recent answer stands as RevenueCat gave
+  /// it. An older one has expired once RevenueCat's clock, moved on by the answer's
+  /// age, passes its expiry. A device clock well before the answer came can't say how
+  /// old the answer is, so an expiry isn't trusted there.
   bool activeAt(DateTime now) {
     if (!entitled) return false;
     final expires = this.expires;
     if (expires == null) return true;
-    final age = now.difference(asked);
-    if (age.abs() < _trustsItsClock) return expires.isAfter(asked);
-    return !age.isNegative && expires.isAfter(now);
+    final age = ageAt(now);
+    if (age.abs() < _trusted) return expires.isAfter(asked);
+    return !age.isNegative && expires.isAfter(asked.add(age));
   }
 
   PremiumInfo infoAt(DateTime now) =>
@@ -266,7 +279,7 @@ class SideloadPurchases implements WebCheckout {
   /// back to the front. A failure leaves the last answer standing.
   Future<void> resumed() async {
     final answer = _answer;
-    if (answer != null && _now().difference(answer.asked).abs() < fresh) return;
+    if (answer != null && answer.ageAt(_now()).abs() < fresh) return;
     return _asking ??= () async {
       try {
         _updates.add(await restore());
@@ -315,7 +328,8 @@ class SideloadPurchases implements WebCheckout {
     return _offer(products);
   }
 
-  /// The product of the current offering's monthly package, or of its first package.
+  /// The product of the current offering's monthly package; null without one, as the
+  /// paywall's price is a month's.
   static String? _monthlyProduct(Object? body) {
     if (body is! Map || body['offerings'] is! List) return null;
     final current = (body['offerings'] as List).whereType<Map>().where(
@@ -323,12 +337,11 @@ class SideloadPurchases implements WebCheckout {
     );
     if (current.isEmpty || current.first['packages'] is! List) return null;
     final packages = (current.first['packages'] as List).whereType<Map>();
-    if (packages.isEmpty) return null;
-    final package = packages.firstWhere(
+    final monthly = packages.where(
       (package) => package['identifier'] == r'$rc_monthly',
-      orElse: () => packages.first,
     );
-    final product = package['platform_product_identifier'];
+    if (monthly.isEmpty) return null;
+    final product = monthly.first['platform_product_identifier'];
     return product is String ? product : null;
   }
 
@@ -361,7 +374,7 @@ class SideloadPurchases implements WebCheckout {
 
   /// Not how this store buys: see [openCheckout].
   @override
-  Future<PremiumInfo> purchase(PremiumOffer offer) =>
+  Future<PremiumInfo> purchase(PremiumOffer offer) async =>
       throw const PurchaseFailure(PurchaseFailureKind.other, 'web checkout');
 
   @override
@@ -407,11 +420,22 @@ class SideloadPurchases implements WebCheckout {
       body = null;
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      try {
+      final answer = SideloadAnswer.fromResponse(body, _now());
+      if (answer != null) {
         // Before anything is waited for: an ask that lands while this is being kept
         // is already the older one.
         _redemptions++;
-        return await _take(body);
+        return _keep(answer);
+      }
+      // Redeemed, by the status, with an answer that can't be read: the store is
+      // asked what it came to, once any ask from before it is out of the way.
+      try {
+        await _restoring;
+      } on Object {
+        // That ask's own askers have its failure.
+      }
+      try {
+        return await restore();
       } on PurchaseFailure catch (e) {
         throw RedemptionFailure(RedemptionFailureKind.network, detail: '$e');
       }
@@ -437,14 +461,18 @@ class SideloadPurchases implements WebCheckout {
   }
 
   /// Keeps the answer in [body], a subscriber response, and says what it comes to.
-  Future<PremiumInfo> _take(Object? body) async {
-    final answer = SideloadAnswer.fromResponse(body);
+  Future<PremiumInfo> _take(Object? body) {
+    final answer = SideloadAnswer.fromResponse(body, _now());
     if (answer == null) {
       throw const PurchaseFailure(
         PurchaseFailureKind.other,
         'not a subscriber',
       );
     }
+    return _keep(answer);
+  }
+
+  Future<PremiumInfo> _keep(SideloadAnswer answer) async {
     _answer = answer;
     try {
       await settings.set(sideloadAnswer, answer);

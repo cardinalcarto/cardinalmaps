@@ -77,13 +77,21 @@ class RedemptionLinks {
         unawaited(handle(call.arguments as String));
       }
     });
+    List<String>? waiting;
     try {
-      final waiting = await _channel.invokeListMethod<String>('take');
-      for (final link in waiting ?? const <String>[]) {
-        await handle(link);
-      }
+      waiting = await _channel.invokeListMethod<String>('take');
     } on MissingPluginException {
       // Not the sideload flavor's activity.
+    } on Object catch (e) {
+      debugPrint('premium: taking the links: $e');
+    }
+    for (final link in waiting ?? const <String>[]) {
+      try {
+        await handle(link);
+      } on Object catch (e) {
+        // The next link still has its turn.
+        debugPrint('premium: a link: $e');
+      }
     }
   }
 
