@@ -43,7 +43,8 @@ final class CarPlayBridge {
   var onTrip: (([String: Any]?) -> Void)?
 
   /// What the car offers to get directions to, as the phone last said: `{title,
-  /// recent, saved: {title, places}}`, each place `{id, name, detail}`.
+  /// recent, saved: {title, places, lists}}`, each list in it `{id, name, places,
+  /// lists}`, each place `{id, name, detail}`.
   private(set) var places: [String: Any]?
 
   /// Called with `places` as it changes.

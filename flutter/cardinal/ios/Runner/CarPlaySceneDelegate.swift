@@ -421,8 +421,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// trip starts or the phone says why not.
   private func choose(_ id: String, done: @escaping () -> Void) {
     guard finding == nil, bridge.trip == nil else { return done() }
+    // Why the last place couldn't be got to goes from under it.
+    let wasFailed = failed != nil
     chosen = id
     failed = nil
+    if wasFailed { updateLists() }
     finding = (id, done)
     bridge.go(id)
   }
@@ -529,6 +532,8 @@ final class CarFlutterViewController: FlutterViewController {
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    // Laid out before it's in the car's window: nothing to tell yet.
+    guard viewIfLoaded?.window != nil else { return }
     guard let scale = flutterScreenIfViewLoaded()?.scale, scale > 0 else {
       // The map would draw nothing: see above.
       Self.log.error("The car's screen has no scale: its map can't be shown")

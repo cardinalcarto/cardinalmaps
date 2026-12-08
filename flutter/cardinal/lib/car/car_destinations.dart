@@ -264,13 +264,15 @@ class CarDestinations {
   }
 
   /// Gets directions to the place sent under [id], and navigates them. Does nothing
-  /// while a trip is under way or directions are being found, or for a place that
-  /// isn't offered.
+  /// while a trip is under way or directions are being found: the car shows the trip,
+  /// or the directions being found end. A place that isn't offered, as one sent before
+  /// the places changed, can't be got to, and the car is told so: it shows its loading
+  /// indicator until it's told something.
   Future<void> go(Object? id) async {
+    if (_finding != null || controller.state != NavigationState.idle) return;
     final place = _offered[id];
-    if (place == null ||
-        _finding != null ||
-        controller.state != NavigationState.idle) {
+    if (place == null) {
+      _setProblem(_words().carDirectionsFailed);
       return;
     }
     final run = _run;

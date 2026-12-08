@@ -369,6 +369,10 @@ void main() {
         unawaited(h.destinations.go('recent/elsewhere'));
         async.flushMicrotasks();
         expect(h.routes.asked, isEmpty);
+        // The car is waiting to hear: it's told the place can't be got to.
+        expect(h.of('directions'), [
+          {'status': words.carDirectionsFailed},
+        ]);
 
         h.controller.start(
           route: fakeRoute([
