@@ -250,7 +250,7 @@ impl<S: TransferSearch> Router<S> {
 
     /// Gives back both directions' label memory.
     ///
-    /// The labels keep their address ranges and read as unreached, so the next search costs
+    /// The labels keep their lengths and read as unreached, so the next search costs
     /// only the pages it writes, as any search does; its results are the same.
     /// No [`SearchRun`] can be alive meanwhile: each one borrows the router.
     pub fn release_labels(&mut self) {

@@ -175,28 +175,35 @@ impl<T: Zeroable> ZeroedArray<T> {
 
     /// Gives every page back to the system. Every cell reads as zeros again.
     ///
-    /// The array keeps its length and its address range, so it costs nothing to use again.
+    /// The array keeps its length, so it costs nothing to use again. On Linux and Android it
+    /// keeps its address range too; elsewhere it maps a new one.
     ///
     /// # Panics
     ///
-    /// If the system refuses the advice, which it does only for a bad range.
+    /// If the system refuses the advice, which it does only for a bad range,
+    /// or refuses a new map (address space, not memory).
     pub fn release(&mut self) {
         if self.written_pages == 0 {
             return;
         }
-        #[cfg(unix)]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         if let Some(map) = &self.map {
-            // SAFETY: `&mut self` means no reference into the map is alive. `MADV_DONTNEED` on a
-            // private anonymous map makes its pages read as zeros, a valid `T` (`Zeroable`).
+            // SAFETY: `&mut self` means no reference into the map is alive. On Linux,
+            // `MADV_DONTNEED` on a private anonymous map makes its pages read as zeros,
+            // a valid `T` (`Zeroable`).
             unsafe { map.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }
                 .unwrap_or_else(|error| panic!("releasing zeroed cells: {error}"));
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {
-            // Without `madvise`, a new map gives the same zeros.
-            let len = self.len;
-            *self = Self::new();
-            self.resize(len);
+            // Only Linux promises that `MADV_DONTNEED` zeros a private anonymous map. Darwin
+            // (iOS, macOS) takes it as a hint and keeps the pages' contents, so stale cells
+            // would read as current. A new map is zeros everywhere; dropping the old one
+            // gives its pages back. The new map is made first, so if the system refuses it
+            // the array is left as it was.
+            let mut fresh = Self::new();
+            fresh.resize(self.len);
+            *self = fresh;
         }
         self.written.fill(0);
         self.written_pages = 0;

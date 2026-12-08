@@ -88,7 +88,7 @@ impl StopTable {
     }
 
     /// Empties the table, and gives its memory back: its pages to the system, and its list of
-    /// reachable stops. It keeps its stop count and address range.
+    /// reachable stops. It keeps its stop count.
     pub fn release(&mut self) {
         self.costs.release();
         self.reachable = Vec::new();
