@@ -85,14 +85,17 @@ class Entitlements extends ChangeNotifier {
 
   Future<void> _start() async {
     if (service.store == null) return;
+    // First, so nothing the store says on its own is missed, even if it starts badly.
+    _updates ??= service.updates.listen(apply);
     try {
       await service.start();
     } on Object catch (e) {
       debugPrint('premium: starting the store: $e');
       _set(const EntitlementStatus(EntitlementState.inactive, offline: true));
+      // The next call tries again.
+      _starting = null;
       return;
     }
-    _updates = service.updates.listen(apply);
     await refresh();
   }
 

@@ -281,7 +281,14 @@ class SideloadPurchases implements WebCheckout {
   /// Asks RevenueCat now. A backup's restored customer, or one a link was redeemed
   /// into, has its subscription here.
   @override
-  Future<PremiumInfo> restore() async {
+  Future<PremiumInfo> restore() =>
+      _restoring ??= _restore().whenComplete(() => _restoring = null);
+
+  /// The ask on its way, which every asker shares: two at once could land out of
+  /// order.
+  Future<PremiumInfo>? _restoring;
+
+  Future<PremiumInfo> _restore() async {
     final redemptions = _redemptions;
     final body = await _get(await _subscriber());
     // A link was redeemed while this was on its way: its answer is the newer one.
@@ -401,9 +408,10 @@ class SideloadPurchases implements WebCheckout {
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       try {
-        final info = await _take(body);
+        // Before anything is waited for: an ask that lands while this is being kept
+        // is already the older one.
         _redemptions++;
-        return info;
+        return await _take(body);
       } on PurchaseFailure catch (e) {
         throw RedemptionFailure(RedemptionFailureKind.network, detail: '$e');
       }

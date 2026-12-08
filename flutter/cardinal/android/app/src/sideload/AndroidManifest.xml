@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- The scheme again, for MainActivity to know these links by
+             (RedemptionLinks.kt). -->
+        <meta-data
+            android:name="cardinal.redemptionScheme"
+            android:value="${redemptionScheme}"/>
         <!-- Web purchases reach this flavor as redemption links, from checkout's last
              page and from receipt emails (docs/premium.md). The scheme is the
              RevenueCat web config's, CARDINAL_REVENUECAT_SIDELOAD_SCHEME. -->

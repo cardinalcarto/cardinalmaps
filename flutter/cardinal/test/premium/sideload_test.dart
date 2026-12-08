@@ -261,6 +261,59 @@ void main() {
       expect((await store.info()).active, isTrue);
     });
 
+    test(
+      'nor does one that lands while the redemption is being kept',
+      () async {
+        final slow = _FailingSettings(settings);
+        final held = Completer<http.Response>();
+        final store = SideloadPurchases(
+          apiKey: 'strp_test',
+          purchaseLink: Uri.parse('https://pay.example/link'),
+          settings: slow,
+          client: MockClient(
+            (request) async => request.method == 'GET'
+                ? held.future
+                : json(
+                    subscriber(expires: asked.add(const Duration(days: 14))),
+                  ),
+          ),
+          now: () => now,
+        );
+        await store.start();
+        final asking = store.restore();
+        await pumpEventQueue();
+        slow.gate = Completer<void>();
+        final redeeming = store.redeem('a-token');
+        await pumpEventQueue();
+        // The ask's answer arrives with the redemption's still being written.
+        held.complete(json(subscriber(entitled: false)));
+        expect((await asking).active, isTrue);
+        slow.gate!.complete();
+        expect((await redeeming).active, isTrue);
+        expect((await store.info()).active, isTrue);
+        expect((await settings.get(sideloadAnswer))!.entitled, isTrue);
+      },
+    );
+
+    test('asks at once are one ask', () async {
+      final store = service();
+      await store.start();
+      final held = Completer<http.Response>();
+      pending = (_) => held.future;
+      final first = store.restore();
+      final second = store.restore();
+      final third = store.resumed();
+      await pumpEventQueue();
+      expect(sent, hasLength(1));
+      held.complete(json(subscriber()));
+      expect((await first).active, isTrue);
+      expect((await second).active, isTrue);
+      await third;
+      pending = null;
+      await store.restore();
+      expect(sent, hasLength(2));
+    });
+
     test('with no answer kept, failing to ask is a network failure', () async {
       answer = (_) => throw http.ClientException('offline');
       final store = service();
@@ -496,13 +549,19 @@ class _FailingSettings implements SettingsStore {
   final SettingsStore _inner;
   bool fails = false;
 
+  /// What writing waits for, if anything.
+  Completer<void>? gate;
+
   @override
   Future<T> get<T>(Setting<T> setting) =>
       fails ? Future.error(StateError('settings')) : _inner.get(setting);
 
   @override
-  Future<void> set<T>(Setting<T> setting, T value) =>
-      fails ? Future.error(StateError('settings')) : _inner.set(setting, value);
+  Future<void> set<T>(Setting<T> setting, T value) async {
+    await gate?.future;
+    if (fails) throw StateError('settings');
+    await _inner.set(setting, value);
+  }
 
   @override
   Stream<T> watch<T>(Setting<T> setting) => _inner.watch(setting);

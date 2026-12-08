@@ -108,6 +108,17 @@ class FakeWebPurchases extends FakePurchases implements WebCheckout {
   Object redeems = const PremiumInfo(active: true);
   final redeemed = <String>[];
 
+  /// What [restore] answers at once, if set; else it waits, as [FakePurchases]' does.
+  PremiumInfo? restoreAnswers;
+
+  @override
+  Future<PremiumInfo> restore() {
+    final answer = restoreAnswers;
+    if (answer == null) return super.restore();
+    restores++;
+    return Future.value(current = answer);
+  }
+
   /// What opening the browser waits for, if anything.
   Completer<void>? opening;
 

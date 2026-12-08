@@ -104,6 +104,7 @@ void main() {
     test('says what each failure needs', () async {
       Future<String> saidFor(RedemptionFailure failure) async {
         final (links, store, entitlements, said) = await open();
+        store.restoreAnswers = const PremiumInfo(active: false);
         store.redeems = failure;
         await links.handle(link);
         expect(entitlements.status.unlocked, isFalse);
@@ -137,6 +138,41 @@ void main() {
         await saidFor(const RedemptionFailure(RedemptionFailureKind.network)),
         "Couldn't reach the store. Tap the link again when you're online.",
       );
+    });
+
+    test('says it is unlocking before anything is waited for', () async {
+      final (links, _, _, said) = await open();
+      final handled = links.handle(link);
+      expect(said, ['Unlocking Cardinal Premium…']);
+      await handled;
+    });
+
+    test(
+      'a failure with the subscription already here says unlocked',
+      () async {
+        // The answer to an earlier redemption was lost, or the link was tapped twice.
+        for (final kind in [
+          RedemptionFailureKind.network,
+          RedemptionFailureKind.expired,
+          RedemptionFailureKind.alreadyRedeemed,
+        ]) {
+          final (links, store, entitlements, said) = await open();
+          store.restoreAnswers = const PremiumInfo(active: true);
+          store.redeems = RedemptionFailure(kind);
+          await links.handle(link);
+          expect(entitlements.status.unlocked, isTrue, reason: kind.name);
+          expect(said.last, 'Cardinal Premium unlocked.', reason: kind.name);
+        }
+      },
+    );
+
+    test('a link the store doesn\'t know isn\'t asked about again', () async {
+      final (links, store, _, _) = await open();
+      store.restoreAnswers = const PremiumInfo(active: false);
+      store.redeems = const RedemptionFailure(RedemptionFailureKind.invalid);
+      await links.handle(link);
+      // Only the store's own first ask, at start.
+      expect(store.restores, 0);
     });
 
     test('checkout\'s return link without a purchase asks again', () async {

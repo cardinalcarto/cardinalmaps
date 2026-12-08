@@ -68,7 +68,7 @@ class RedemptionLinks {
 
   static const _channel = MethodChannel('cardinal/redemption');
 
-  /// Starts listening, taking the link the app was opened with, if it was. Does
+  /// Starts listening, taking the links the app was opened with, if it was. Does
   /// nothing for a store that doesn't redeem links.
   Future<void> start() async {
     if (entitlements.service is! WebCheckout) return;
@@ -78,8 +78,10 @@ class RedemptionLinks {
       }
     });
     try {
-      final first = await _channel.invokeMethod<String>('take');
-      if (first != null) await handle(first);
+      final waiting = await _channel.invokeListMethod<String>('take');
+      for (final link in waiting ?? const <String>[]) {
+        await handle(link);
+      }
     } on MissingPluginException {
       // Not the sideload flavor's activity.
     }
@@ -93,15 +95,12 @@ class RedemptionLinks {
     if (service is! WebCheckout || uri == null) return;
     final found = redemptionIn(uri, scheme);
     if (found == null) return;
-    // The store may not have started yet when the link opened the app.
-    await entitlements.start();
+    // The store may not have started yet when the link opened the app. Nothing here
+    // waits for its first answer: redeeming and asking find the customer themselves.
+    unawaited(entitlements.start());
     final token = found.token;
     if (token == null) {
-      try {
-        await entitlements.restore();
-      } on PurchaseFailure catch (e) {
-        debugPrint('premium: asking after checkout: $e');
-      }
+      await _held();
       return;
     }
     say('Unlocking Cardinal Premium…');
@@ -111,7 +110,24 @@ class RedemptionLinks {
       say(redeemedMessage(info));
     } on RedemptionFailure catch (e) {
       debugPrint('premium: redeeming: $e');
-      say(redemptionFailureMessage(e));
+      // The link may have been redeemed into this install already: by an answer
+      // that never arrived, or by an earlier tap. Then there's nothing to put right.
+      final already = e.kind != RedemptionFailureKind.invalid && await _held();
+      say(
+        already
+            ? redeemedMessage(const PremiumInfo(active: true))
+            : redemptionFailureMessage(e),
+      );
+    }
+  }
+
+  /// Asks the store again; whether this install has `premium`.
+  Future<bool> _held() async {
+    try {
+      return (await entitlements.restore()).active;
+    } on Object catch (e) {
+      debugPrint('premium: asking after a link: $e');
+      return false;
     }
   }
 }

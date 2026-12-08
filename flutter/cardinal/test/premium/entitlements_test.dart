@@ -169,6 +169,26 @@ void main() {
     });
   });
 
+  test(
+    'a store that starts badly is still listened to, and started again',
+    () async {
+      final store = _BadStart();
+      final entitlements = Entitlements(store);
+      addTearDown(entitlements.dispose);
+      await entitlements.start();
+      expect(entitlements.status.state, EntitlementState.inactive);
+      expect(entitlements.status.offline, isTrue);
+      // What it says on its own still counts.
+      store.update(const PremiumInfo(active: true));
+      await pumpEventQueue();
+      expect(entitlements.status.unlocked, isTrue);
+      // And the next start tries again.
+      store.bad = false;
+      await entitlements.start();
+      expect(store.starts, 1);
+    },
+  );
+
   group('the store a build buys from', () {
     PremiumStore? store(
       TargetPlatform platform, {
@@ -274,5 +294,16 @@ class _CountingNoPurchases extends NoPurchases {
   Future<PremiumInfo> info() async {
     calls++;
     return const PremiumInfo(active: false);
+  }
+}
+
+/// A store whose start fails until it's told not to.
+class _BadStart extends FakePurchases {
+  bool bad = true;
+
+  @override
+  Future<void> start() async {
+    if (bad) throw StateError('settings');
+    await super.start();
   }
 }
