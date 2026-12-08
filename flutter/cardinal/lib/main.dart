@@ -31,6 +31,7 @@ import 'l10n/lookup.dart';
 import 'map/location.dart';
 import 'map/map.dart';
 import 'map/map_drawing.dart';
+import 'map/map_fonts.dart';
 import 'map/overlays.dart';
 import 'map/viewport.dart';
 import 'navigation/road_matcher.dart';
@@ -77,6 +78,7 @@ void carMain() => runCarScreen();
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  registerMapFontLicenses();
   // Draw under the system bars; the sheet keeps its content clear of them. Asked again
   // each time the app comes to the screen: on Android this may have started for a car,
   // with no screen of the phone's to ask it of yet (see `AppEngine.kt`).
