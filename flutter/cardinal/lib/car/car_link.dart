@@ -317,6 +317,11 @@ class CarLink {
   }
 
   void _changed({bool force = false}) {
+    // The trip the car left behind is over: a later one isn't ended for it.
+    if (controller.state == NavigationState.idle) {
+      _carGone?.cancel();
+      _carGone = null;
+    }
     if (!_connected) return;
     final route = controller.route;
     if (route == null) {
