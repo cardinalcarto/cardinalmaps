@@ -101,6 +101,9 @@ class PaywallController extends ChangeNotifier {
 
   bool _disposed = false;
 
+  /// Whether the browser is being opened: taps wait for it.
+  bool _opening = false;
+
   void _set(PaywallPhase phase, {String? message}) {
     if (_disposed || _phase == PaywallPhase.done) return;
     _phase = phase;
@@ -136,16 +139,20 @@ class PaywallController extends ChangeNotifier {
     final offer = _offer;
     final service = _service;
     if (service is WebCheckout) {
-      if (offer == null ||
+      if (_opening ||
+          offer == null ||
           (_phase != PaywallPhase.ready && _phase != PaywallPhase.checkout)) {
         return;
       }
+      _opening = true;
       try {
         await service.openCheckout();
         _set(PaywallPhase.checkout, message: _finishInBrowser);
-      } on PurchaseFailure catch (e) {
+      } on Object catch (e) {
         debugPrint('premium: checkout: $e');
         _set(_phase, message: "Couldn't open your browser.");
+      } finally {
+        _opening = false;
       }
       return;
     }
@@ -167,6 +174,7 @@ class PaywallController extends ChangeNotifier {
   }
 
   Future<void> restore() async {
+    if (_opening) return;
     if (_phase != PaywallPhase.ready &&
         _phase != PaywallPhase.offerFailed &&
         _phase != PaywallPhase.checkout) {
@@ -177,9 +185,9 @@ class PaywallController extends ChangeNotifier {
     try {
       final info = await entitlements.restore();
       if (!info.active) _set(before, message: notFoundIn(_service.store));
-    } on PurchaseFailure catch (e) {
+    } on Object catch (e) {
       debugPrint('premium: restore: $e');
-      _set(before, message: failureMessage(e.kind));
+      _set(before, message: failureMessage(failureKind(e)));
     }
   }
 
@@ -189,10 +197,15 @@ class PaywallController extends ChangeNotifier {
     if (_phase != PaywallPhase.checkout) return;
     try {
       await entitlements.restore();
-    } on PurchaseFailure catch (e) {
+    } on Object catch (e) {
       debugPrint('premium: asking after checkout: $e');
     }
   }
+
+  /// The kind of failure [error] is; anything a store didn't name is
+  /// [PurchaseFailureKind.other].
+  static PurchaseFailureKind failureKind(Object error) =>
+      error is PurchaseFailure ? error.kind : PurchaseFailureKind.other;
 
   static const _didntGoThrough = "The purchase didn't go through.";
   static const _finishInBrowser =

@@ -216,6 +216,14 @@ void main() {
         store(TargetPlatform.android, flavor: 'sideload', scheme: ''),
         isNull,
       );
+      // A link that isn't a web address is as good as none.
+      for (final link in ['pay.example/link', 'https:///link', 'ftp://x/y']) {
+        expect(
+          store(TargetPlatform.android, flavor: 'sideload', link: link),
+          isNull,
+          reason: link,
+        );
+      }
       ({PremiumStore store, String key})? keyed(String flavor) => storeFor(
         platform: TargetPlatform.android,
         flavor: flavor,

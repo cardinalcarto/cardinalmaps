@@ -67,13 +67,23 @@ const sideloadFlavor = 'sideload';
     ),
     (TargetPlatform.android, sideloadFlavor) => (
       PremiumStore.webBilling,
-      sideloadPurchaseLink.isEmpty || sideloadScheme.isEmpty ? '' : sideloadKey,
+      purchaseLinkOf(sideloadPurchaseLink) == null || sideloadScheme.isEmpty
+          ? ''
+          : sideloadKey,
     ),
     (TargetPlatform.iOS, _) => (PremiumStore.appStore, iosKey),
     _ => (null, ''),
   };
   if (store == null || key.isEmpty) return null;
   return (store: store, key: key);
+}
+
+/// [link] as a Web Purchase Link, or null if it isn't a web address: a define that's
+/// empty or mistyped leaves the build without a store, not unable to start.
+Uri? purchaseLinkOf(String link) {
+  final uri = Uri.tryParse(link.trim());
+  if (uri == null || !uri.isScheme('https') || uri.host.isEmpty) return null;
+  return uri;
 }
 
 /// This build's store: RevenueCat if it has a key for this platform, else none. The
@@ -93,7 +103,7 @@ PurchasesService purchasesForThisBuild(SettingsStore settings) {
   if (found.store == PremiumStore.webBilling) {
     return SideloadPurchases(
       apiKey: found.key,
-      purchaseLink: Uri.parse(revenueCatSideloadPurchaseLink),
+      purchaseLink: purchaseLinkOf(revenueCatSideloadPurchaseLink)!,
       settings: settings,
       client: cardinalHttpClient(),
     );

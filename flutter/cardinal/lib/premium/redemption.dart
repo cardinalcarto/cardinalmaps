@@ -26,7 +26,8 @@ import 'purchases.dart';
   }
   final inner = Uri.tryParse(link.queryParameters['redeem_url'] ?? '');
   if (inner != null && inner.host == 'redeem_web_purchase') {
-    return redemptionIn(inner, scheme);
+    // One of another scheme isn't this store's: the link still asks again.
+    return redemptionIn(inner, scheme) ?? (token: null);
   }
   return (token: null);
 }
@@ -115,11 +116,27 @@ class RedemptionLinks {
   }
 }
 
-/// A [RedemptionLinks.say] that toasts over [navigator]'s pages.
-void Function(String message) toastOver(GlobalKey<NavigatorState> navigator) =>
-    (message) {
-      final state = navigator.currentState;
-      final overlay = state?.overlay;
-      if (state == null || overlay == null) return;
+/// A [RedemptionLinks.say] that toasts over [navigator]'s pages. A link that opened
+/// the app can have something to say before there's a page to say it over: that
+/// waits for one, in order, the last of them left showing.
+void Function(String message) toastOver(GlobalKey<NavigatorState> navigator) {
+  final waiting = <String>[];
+  void show() {
+    final state = navigator.currentState;
+    final overlay = state?.overlay;
+    if (state == null || overlay == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => show());
+      return;
+    }
+    for (final message in waiting) {
       showToast(state.context, message, overlay: overlay);
-    };
+    }
+    waiting.clear();
+  }
+
+  return (message) {
+    final idle = waiting.isEmpty;
+    waiting.add(message);
+    if (idle) show();
+  };
+}

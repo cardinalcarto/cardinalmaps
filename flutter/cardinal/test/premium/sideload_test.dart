@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cardinal/premium/purchases.dart';
@@ -81,6 +82,9 @@ void main() {
   late http.Response Function(http.Request request) answer;
   Uri? launched;
 
+  /// Answers in its own time, in place of [answer], when set.
+  Future<http.Response> Function(http.Request request)? pending;
+
   // As RevenueCat answers: UTF-8, with no charset named.
   http.Response json(Object? body, [int status = 200]) => http.Response.bytes(
     utf8.encode(jsonEncode(body)),
@@ -94,7 +98,7 @@ void main() {
     settings: settings,
     client: MockClient((request) async {
       sent.add(request);
-      return answer(request);
+      return pending?.call(request) ?? answer(request);
     }),
     launch: (url) async {
       launched = url;
@@ -109,6 +113,7 @@ void main() {
     sent = [];
     now = asked;
     launched = null;
+    pending = null;
     answer = (_) => json(subscriber(entitled: false));
   });
 
@@ -196,6 +201,64 @@ void main() {
       // Past its expiry by the device's clock, with the answer too old to go by.
       now = asked.add(const Duration(days: 15));
       expect((await second.info()).active, isFalse);
+    });
+
+    test('a clock set back doesn\'t keep an expired answer alive', () async {
+      answer = (_) =>
+          json(subscriber(expires: asked.add(const Duration(days: 14))));
+      final store = service();
+      await store.start();
+      await store.info();
+      answer = (_) => throw http.ClientException('offline');
+      // Within the answer's own three days, either side, its clock is the one.
+      now = asked.subtract(const Duration(days: 2));
+      expect((await store.info()).active, isTrue);
+      now = asked.subtract(const Duration(days: 30));
+      expect((await store.info()).active, isFalse);
+    });
+
+    test('an expiry that can\'t be read isn\'t taken for none', () async {
+      final body = subscriber(expires: asked);
+      (((body['subscriber']! as Map)['entitlements'] as Map)['premium']
+              as Map)['expires_date'] =
+          'next Tuesday';
+      answer = (_) => json(body);
+      final store = service();
+      await store.start();
+      expect((await store.info()).active, isFalse);
+      expect((await settings.get(sideloadAnswer))!.activeAt(now), isFalse);
+      expect(
+        SideloadAnswer.fromJson({
+          'asked': asked.toIso8601String(),
+          'entitled': true,
+          'expires': 'next Tuesday',
+        })!.activeAt(now),
+        isFalse,
+      );
+    });
+
+    test('an answer asked for before a redemption doesn\'t undo it', () async {
+      final store = service();
+      await store.start();
+      // The ask is answered, inactive, only after the link has been redeemed.
+      final held = Completer<http.Response>();
+      final redeemed = json(
+        subscriber(expires: asked.add(const Duration(days: 14))),
+      );
+      pending = (request) =>
+          request.method == 'GET' ? held.future : Future.value(redeemed);
+      final updates = <PremiumInfo>[];
+      store.updates.listen(updates.add);
+      final asking = store.resumed();
+      await pumpEventQueue();
+      expect((await store.redeem('a-token')).active, isTrue);
+      held.complete(json(subscriber(entitled: false)));
+      await asking;
+      await pumpEventQueue();
+      expect(updates.every((info) => info.active), isTrue);
+      expect((await settings.get(sideloadAnswer))!.entitled, isTrue);
+      pending = null;
+      expect((await store.info()).active, isTrue);
     });
 
     test('with no answer kept, failing to ask is a network failure', () async {
@@ -296,6 +359,54 @@ void main() {
     });
   });
 
+  group('a settings store that fails', () {
+    test('at start: nothing is asked of RevenueCat without a customer, and it '
+        'is made once the store works', () async {
+      final failing = _FailingSettings(settings)..fails = true;
+      final store = SideloadPurchases(
+        apiKey: 'strp_test',
+        purchaseLink: Uri.parse('https://pay.example/link'),
+        settings: failing,
+        client: MockClient((request) async {
+          sent.add(request);
+          return answer(request);
+        }),
+        now: () => now,
+      );
+      await expectLater(store.start(), throwsA(isA<PurchaseFailure>()));
+      await expectLater(store.restore(), throwsA(isA<PurchaseFailure>()));
+      await expectLater(store.resumed(), completes);
+      await expectLater(
+        store.redeem('a-token'),
+        throwsA(isA<RedemptionFailure>()),
+      );
+      expect(sent, isEmpty);
+
+      failing.fails = false;
+      answer = (_) =>
+          json(subscriber(expires: asked.add(const Duration(days: 14))));
+      expect((await store.redeem('a-token')).active, isTrue);
+      expect(
+        jsonDecode(sent.single.body)['app_user_id'],
+        await settings.get(sideloadCustomer),
+      );
+    });
+
+    test('keeping an answer: the answer still stands', () async {
+      final failing = _FailingSettings(settings);
+      final store = SideloadPurchases(
+        apiKey: 'strp_test',
+        purchaseLink: Uri.parse('https://pay.example/link'),
+        settings: failing,
+        client: MockClient((_) async => json(subscriber())),
+        now: () => now,
+      );
+      await store.start();
+      failing.fails = true;
+      expect((await store.restore()).active, isTrue);
+    });
+  });
+
   test('checkout opens the purchase link, with no customer on it', () async {
     final store = service();
     await store.start();
@@ -376,4 +487,23 @@ void main() {
       );
     });
   });
+}
+
+/// A settings store that can be made to fail.
+class _FailingSettings implements SettingsStore {
+  _FailingSettings(this._inner);
+
+  final SettingsStore _inner;
+  bool fails = false;
+
+  @override
+  Future<T> get<T>(Setting<T> setting) =>
+      fails ? Future.error(StateError('settings')) : _inner.get(setting);
+
+  @override
+  Future<void> set<T>(Setting<T> setting, T value) =>
+      fails ? Future.error(StateError('settings')) : _inner.set(setting, value);
+
+  @override
+  Stream<T> watch<T>(Setting<T> setting) => _inner.watch(setting);
 }

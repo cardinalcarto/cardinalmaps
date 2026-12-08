@@ -92,6 +92,7 @@ class FakePurchases implements PurchasesService {
   void restoreFinds(PremiumInfo info) => _restore!.complete(current = info);
   void restoreFails(PurchaseFailureKind kind) =>
       _restore!.completeError(PurchaseFailure(kind));
+  void restoreThrows(Object error) => _restore!.completeError(error);
 }
 
 /// A store whose checkout is in the browser and whose purchases come as links.
@@ -107,8 +108,12 @@ class FakeWebPurchases extends FakePurchases implements WebCheckout {
   Object redeems = const PremiumInfo(active: true);
   final redeemed = <String>[];
 
+  /// What opening the browser waits for, if anything.
+  Completer<void>? opening;
+
   @override
   Future<void> openCheckout() async {
+    await opening?.future;
     if (!opens) throw const PurchaseFailure(PurchaseFailureKind.other);
     checkouts++;
   }

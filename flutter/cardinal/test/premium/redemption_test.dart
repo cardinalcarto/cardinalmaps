@@ -30,6 +30,17 @@ void main() {
         ),
         (token: 'abc'),
       );
+      // One of another store's scheme isn't redeemed; the link still asks again.
+      final other = Uri.encodeComponent(
+        'rc-other://redeem_web_purchase?redemption_token=abc',
+      );
+      expect(
+        redemptionIn(
+          Uri.parse('rc-test://purchased?redeem_url=$other'),
+          scheme,
+        ),
+        (token: null),
+      );
       // Without one, it only asks again.
       expect(redemptionIn(Uri.parse('rc-test://purchased'), scheme), (
         token: null,

@@ -69,12 +69,14 @@ class SideloadAnswer {
         ? entitlements[premiumEntitlement]
         : null;
     final manage = subscriber['management_url'];
+    final (expires, dated) = _expiry(
+      premium is Map ? premium['expires_date'] : null,
+    );
     return SideloadAnswer(
       asked: asked,
-      entitled: premium is Map,
-      expires: premium is Map && premium['expires_date'] is String
-          ? DateTime.tryParse(premium['expires_date'] as String)
-          : null,
+      // An expiry that can't be read isn't taken for none.
+      entitled: premium is Map && dated,
+      expires: expires,
       // RevenueCat gives an empty string when there's nowhere to manage it.
       manageUrl: manage is String && manage.isNotEmpty
           ? Uri.tryParse(manage)
@@ -86,14 +88,22 @@ class SideloadAnswer {
     if (json is! Map) return null;
     final asked = DateTime.tryParse('${json['asked']}');
     if (asked == null) return null;
-    final expires = json['expires'];
+    final (expires, dated) = _expiry(json['expires']);
     final manage = json['manage'];
     return SideloadAnswer(
       asked: asked,
-      entitled: json['entitled'] == true,
-      expires: expires is String ? DateTime.tryParse(expires) : null,
+      entitled: json['entitled'] == true && dated,
+      expires: expires,
       manageUrl: manage is String ? Uri.tryParse(manage) : null,
     );
+  }
+
+  /// An expiry as JSON has it, and whether it could be read: null is no expiry, which
+  /// reads; a date that doesn't parse doesn't.
+  static (DateTime?, bool) _expiry(Object? json) {
+    if (json == null) return (null, true);
+    final expires = json is String ? DateTime.tryParse(json) : null;
+    return (expires, expires != null);
   }
 
   Map<String, Object?> toJson() => {
@@ -108,13 +118,16 @@ class SideloadAnswer {
   static const _trustsItsClock = Duration(days: 3);
 
   /// Whether `premium` is active at [now]: it expires after the answer's own time
-  /// while the answer is recent, and after the device's once it's old.
+  /// while the answer is recent, and after the device's once it's old. A device whose
+  /// clock is well before the answer can't say how old the answer is, so an expiry
+  /// isn't trusted there.
   bool activeAt(DateTime now) {
     if (!entitled) return false;
     final expires = this.expires;
     if (expires == null) return true;
-    final recent = now.difference(asked).abs() < _trustsItsClock;
-    return expires.isAfter(recent || now.isBefore(asked) ? asked : now);
+    final age = now.difference(asked);
+    if (age.abs() < _trustsItsClock) return expires.isAfter(asked);
+    return !age.isNegative && expires.isAfter(now);
   }
 
   PremiumInfo infoAt(DateTime now) =>
@@ -195,22 +208,49 @@ class SideloadPurchases implements WebCheckout {
   Stream<PremiumInfo> get updates => _updates.stream;
 
   String? _customer;
+  Future<String>? _findingCustomer;
   SideloadAnswer? _answer;
   Future<void>? _asking;
 
+  /// How many links have been redeemed: an answer asked for before one was is older
+  /// than the redemption's own.
+  int _redemptions = 0;
+
   @override
   Future<void> start() async {
-    _customer = await settings.get(sideloadCustomer);
-    if (_customer == null) {
-      final random = Random.secure();
-      final hex = [
-        for (var i = 0; i < 16; i++)
-          random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-      ].join();
-      _customer = '\$RCAnonymousID:$hex';
-      await settings.set(sideloadCustomer, _customer);
+    await _ensureCustomer();
+    try {
+      _answer ??= await settings.get(sideloadAnswer);
+    } on Object catch (e) {
+      debugPrint('premium: reading the last answer: $e');
     }
-    _answer = await settings.get(sideloadAnswer);
+  }
+
+  /// This install's customer, read or made once it can be; asked for again after a
+  /// failure. Throws [PurchaseFailure] if the settings store can't be read or
+  /// written: a customer that isn't kept would lose what's redeemed into it.
+  Future<String> _ensureCustomer() async {
+    final customer = _customer;
+    if (customer != null) return customer;
+    return _findingCustomer ??= () async {
+      try {
+        var customer = await settings.get(sideloadCustomer);
+        if (customer == null) {
+          final random = Random.secure();
+          final hex = [
+            for (var i = 0; i < 16; i++)
+              random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+          ].join();
+          customer = '\$RCAnonymousID:$hex';
+          await settings.set(sideloadCustomer, customer);
+        }
+        return _customer = customer;
+      } on Object catch (e) {
+        throw PurchaseFailure(PurchaseFailureKind.other, 'no customer: $e');
+      } finally {
+        _findingCustomer = null;
+      }
+    }();
   }
 
   /// The last answer if there is one, asking again behind it if it's old; else asked.
@@ -242,18 +282,26 @@ class SideloadPurchases implements WebCheckout {
   /// into, has its subscription here.
   @override
   Future<PremiumInfo> restore() async {
-    final body = await _get(_subscriber());
+    final redemptions = _redemptions;
+    final body = await _get(await _subscriber());
+    // A link was redeemed while this was on its way: its answer is the newer one.
+    final answer = _answer;
+    if (redemptions != _redemptions && answer != null) {
+      return answer.infoAt(_now());
+    }
     return _take(body);
   }
 
   @override
   Future<PremiumOffer?> offer() async {
-    final offerings = await _get(_subscriber('/offerings'));
+    final offerings = await _get(await _subscriber('/offerings'));
     final product = _monthlyProduct(offerings);
     if (product == null) return null;
     final products = await _get(
       _api.replace(
-        path: '/rcbilling/v1/subscribers/${_encodedCustomer()}/products',
+        path:
+            '/rcbilling/v1/subscribers/'
+            '${Uri.encodeComponent(await _ensureCustomer())}/products',
         queryParameters: {'id': product},
       ),
     );
@@ -324,6 +372,12 @@ class SideloadPurchases implements WebCheckout {
 
   @override
   Future<PremiumInfo> redeem(String token) async {
+    final String customer;
+    try {
+      customer = await _ensureCustomer();
+    } on PurchaseFailure catch (e) {
+      throw RedemptionFailure(RedemptionFailureKind.network, detail: '$e');
+    }
     final http.Response response;
     try {
       response = await client
@@ -332,7 +386,7 @@ class SideloadPurchases implements WebCheckout {
             headers: _headers(json: true),
             body: jsonEncode({
               'redemption_token': token,
-              'app_user_id': _customer,
+              'app_user_id': customer,
             }),
           )
           .timeout(_timeout);
@@ -347,7 +401,9 @@ class SideloadPurchases implements WebCheckout {
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       try {
-        return await _take(body);
+        final info = await _take(body);
+        _redemptions++;
+        return info;
       } on PurchaseFailure catch (e) {
         throw RedemptionFailure(RedemptionFailureKind.network, detail: '$e');
       }
@@ -382,14 +438,20 @@ class SideloadPurchases implements WebCheckout {
       );
     }
     _answer = answer;
-    await settings.set(sideloadAnswer, answer);
+    try {
+      await settings.set(sideloadAnswer, answer);
+    } on Object catch (e) {
+      // Still the answer for this session.
+      debugPrint('premium: keeping the answer: $e');
+    }
     return answer.infoAt(_now());
   }
 
-  String _encodedCustomer() => Uri.encodeComponent(_customer!);
-
-  Uri _subscriber([String rest = '']) =>
-      _api.replace(path: '/v1/subscribers/${_encodedCustomer()}$rest');
+  Future<Uri> _subscriber([String rest = '']) async => _api.replace(
+    path:
+        '/v1/subscribers/'
+        '${Uri.encodeComponent(await _ensureCustomer())}$rest',
+  );
 
   Map<String, String> _headers({bool json = false}) => {
     'Authorization': 'Bearer $apiKey',

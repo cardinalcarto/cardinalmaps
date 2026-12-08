@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
@@ -62,6 +64,29 @@ void main() {
         expect(controller.phase, PaywallPhase.ready);
         expect(controller.message, "Couldn't open your browser.");
         expect(controller.messageIsHint, isFalse);
+      });
+
+      test('taps while the browser is opening wait for it', () async {
+        final (controller, store, _) = await openWeb();
+        final opening = Completer<void>();
+        store.opening = opening;
+        final first = controller.purchase();
+        await controller.purchase();
+        await controller.restore();
+        expect(store.restores, 0);
+        opening.complete();
+        await first;
+        expect(store.checkouts, 1);
+        expect(controller.phase, PaywallPhase.checkout);
+      });
+
+      test('a restore that fails some other way still ends', () async {
+        final (controller, store, _) = await openWeb();
+        final restoring = controller.restore();
+        store.restoreThrows(StateError('settings'));
+        await restoring;
+        expect(controller.phase, PaywallPhase.ready);
+        expect(controller.message, isNotNull);
       });
 
       test('a redeemed link closes it from checkout', () async {
