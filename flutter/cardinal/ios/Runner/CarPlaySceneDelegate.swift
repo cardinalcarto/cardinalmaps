@@ -162,6 +162,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     savedLists = []
     chosen = nil
     failed = nil
+    // Of the template that's gone: the next one's buttons are set anew.
+    buttonsKey = nil
     bridge.setConnected(false)
     bridge.detachScreen()
     forgetSession()

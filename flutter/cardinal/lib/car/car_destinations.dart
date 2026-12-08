@@ -29,6 +29,10 @@ const carPlacesMost = 50;
 /// as many screens, and has fewer under them.
 const carSavedDepth = 2;
 
+/// How long a place chosen on the car waits for where you are before it says it
+/// couldn't be had.
+const carLocationWait = Duration(seconds: 30);
+
 /// A list of saved places as the car shows it: the pinned places (at the top only),
 /// then the lists in it, then its places.
 class CarSavedList {
@@ -324,7 +328,12 @@ class CarDestinations {
       if (!await location.serviceEnabled()) {
         return (at: null, problem: LocationProblem.off);
       }
-      final fix = await location.current();
+      // Bounded: while it's waited for, the car's spinner shows and no other place can
+      // be chosen there.
+      final fix = await location.current().timeout(
+        carLocationWait,
+        onTimeout: () => null,
+      );
       return fix == null
           ? (at: null, problem: LocationProblem.failed)
           : (at: LngLat(fix.lng, fix.lat), problem: null);

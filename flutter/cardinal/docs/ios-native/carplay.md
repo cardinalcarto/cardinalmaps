@@ -2,7 +2,8 @@
 
 A trip started on the phone shows on a connected car: the app's map with the route and
 the chevron, the next maneuver and the trip's distance and time in CarPlay's own panels,
-End, mute, and a button for the rest of the trip. Nothing is started from the car yet.
+End, mute, and a button for the rest of the trip. With no trip, the map follows where
+you are, and Destinations starts a trip to a saved or recent place.
 
 **Written without a Mac: none of this has been compiled, run in the CarPlay simulator, or
 run through `dart format` and the tests.** The first build is the first check.
@@ -55,10 +56,9 @@ NavigationController
    foreground for location isn't known: lock the phone with the car showing free drive
    and check the chevron keeps moving and the blue indicator shows, and that it goes
    as the car disconnects.
-7. Connect the car with the app not running, then open the app on the phone. The car has
-   no map until the phone's engine is up to say where the tiles are; if iOS doesn't start
-   the phone's scene by itself, that needs a fix (starting the phone's engine without its
-   scene).
+7. Connect the car with the app not running, then open the app on the phone. The car's
+   scene starts the app's engine itself (`AppDelegate.engine`), with no phone scene, and
+   the phone's scene shows that engine when it opens (`SceneDelegate`).
 8. The camera: where the chevron sits beside CarPlay's panels (`followPadding` with the
    view's safe area), and the chevron's size (`carPuckStyle`) on a small screen.
 9. ~~A second iPad window.~~ `UIApplicationSupportsMultipleScenes` is off: CarPlay
@@ -68,12 +68,11 @@ NavigationController
 ## The entitlement
 
 `ios/Runner/Runner.entitlements` asks for `com.apple.developer.carplay-maps`, and the
-project uses it for simulator builds only (`"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]"`),
-so device builds still sign while Apple hasn't granted it. A device build that asks for
-it without the grant fails to sign ("Entitlement com.apple.developer.carplay-maps not
-found and could not be included in profile"; tried 2026-11-28, Xcode 27.2). Once Apple
-has granted it and the provisioning profile carries it, make the setting unconditional
-in the three Runner configurations.
+three Runner configurations use it for every build, device builds included. A device
+build that asks for it without the grant fails to sign ("Entitlement
+com.apple.developer.carplay-maps not found and could not be included in profile"; tried
+2026-11-28, Xcode 27.2), so the App Store profiles must carry it: remake them after
+Apple grants it with `bundle exec fastlane ios refresh_profiles`.
 
 ## Not done
 
