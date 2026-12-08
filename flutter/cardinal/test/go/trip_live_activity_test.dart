@@ -129,6 +129,25 @@ List<String?> wordsOf(GoActivityContent content) => [
 ];
 
 void main() {
+  test("a route's badge in text that reads on its color, on the activity and "
+      'the notification', () {
+    fakeAsync((async, h) {
+      h.start(
+        goTrip(
+          firstRoute: {...route40, 'color': '#F0B840', 'text_color': 'FFFFFF'},
+        ),
+        from: startPoint,
+      );
+      final badge = h.activity.shown!.badge;
+      expect(badge.color, 'F0B840');
+      expect(badge.textColor, '000000');
+      expect(
+        h.notice.badge,
+        const NoticeBadge('40', color: 'F0B840', textColor: '000000'),
+      );
+    });
+  });
+
   test('starts on Go, worded as the Android notification is, and asks once '
       'to notify', () {
     fakeAsync((async, h) {

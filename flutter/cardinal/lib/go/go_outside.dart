@@ -11,7 +11,8 @@ import 'package:material_ui/material_ui.dart' show Icons, IconData;
 
 import '../directions/connections.dart';
 import '../directions/transit_plan.dart';
-import '../directions/transit_sheet.dart' show streetIcon, vehicleIcon;
+import '../directions/transit_sheet.dart'
+    show readableTextColor, streetIcon, vehicleIcon;
 import '../l10n/app_localizations.dart';
 import '../navigation/navigation_notification.dart';
 import '../transit/countdown.dart';
@@ -506,7 +507,7 @@ String _routeName(TransitRoute? route) => switch (route) {
 NoticeBadge _badge(TransitRoute route) => NoticeBadge(
   _routeName(route),
   color: route.color,
-  textColor: route.textColor,
+  textColor: readableTextColor(route.color, route.textColor),
 );
 
 /// Whole minutes for [seconds] of walking, rounded up, and at least one.
@@ -666,12 +667,14 @@ GoActivityContent? goActivityContentOf(
   if (choice == null) {
     badge = const GoBadge(GoGlyph.destination);
   } else {
-    final named = notice.badge;
+    // The name and its colors from the one route: the notice's badge's, else the
+    // ride's. The notice's may be a route other than the ride's, and without a color.
+    final named = notice.badge ?? (route == null ? null : _badge(route));
     badge = GoBadge(
       _activityGlyph(route?.kind ?? VehicleKind.other),
       name: named?.text ?? _routeName(route),
-      color: named?.color ?? route?.color,
-      textColor: named?.textColor ?? route?.textColor,
+      color: named?.color,
+      textColor: named?.textColor,
     );
   }
 

@@ -451,6 +451,15 @@ class TransitLeg extends JourneyLeg {
       : [for (final s in stops) ?s.stop.point];
 }
 
+/// [value] as `RRGGBB`, upper case: feeds give `#rrggbb` or padded ones too. Null for
+/// anything else.
+String? _routeHex(Object? value) {
+  if (value is! String) return null;
+  var hex = value.trim();
+  if (hex.startsWith('#')) hex = hex.substring(1);
+  return RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(hex) ? hex.toUpperCase() : null;
+}
+
 /// A route, as riders know it.
 class TransitRoute {
   TransitRoute.fromJson(Map<String, Object?> json)
@@ -458,8 +467,8 @@ class TransitRoute {
       shortName = json['short_name'] as String?,
       longName = json['long_name'] as String?,
       type = (json['route_type'] as num?)?.toInt() ?? 3,
-      color = json['color'] as String?,
-      textColor = json['text_color'] as String?;
+      color = _routeHex(json['color']),
+      textColor = _routeHex(json['text_color']);
 
   /// GTFS `route_id`, unique within its feed.
   final String id;
@@ -469,7 +478,8 @@ class TransitRoute {
   /// GTFS `route_type`, including extended values.
   final int type;
 
-  /// `RRGGBB`, when the feed gives one.
+  /// `RRGGBB`, upper case, when the feed gives one; null for anything that isn't
+  /// one, so every consumer, and the notifications' native code, agrees on it.
   final String? color;
   final String? textColor;
 

@@ -62,11 +62,14 @@ object NoticeArt {
         )
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = color(badge.color) ?: BADGE }
+        val background = color(badge.color)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background ?: BADGE }
         val radius = size * 0.22f
         canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, fill)
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = color(badge.textColor) ?: Color.WHITE
+            // Dart has made the route's text color read on its color
+            // (`readableTextColor`); white on ours.
+            color = background?.let { color(badge.textColor) } ?: Color.WHITE
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
             textSize = size * 0.5f
