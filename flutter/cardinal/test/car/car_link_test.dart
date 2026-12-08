@@ -49,11 +49,16 @@ class FakeCarChannel implements CarChannel {
 final words = lookupAppLocalizations(const Locale('en'));
 
 class Harness {
-  Harness({bool connected = false, bool freeDrive = false}) {
+  Harness({
+    bool connected = false,
+    bool freeDrive = false,
+    bool freeDriveInBackground = false,
+  }) {
     channel.connected = connected;
     link = CarLink(
       controller: controller,
       freeDrive: freeDrive,
+      freeDriveInBackground: freeDriveInBackground,
       destinations: CarDestinations(
         controller: controller,
         saved: FakeSavedStore(FakePlaceStore()),
@@ -126,9 +131,14 @@ void run(
   void Function(FakeAsync async, Harness h) body, {
   bool connected = false,
   bool freeDrive = false,
+  bool freeDriveInBackground = false,
 }) {
   FakeAsync().run((async) {
-    final h = Harness(connected: connected, freeDrive: freeDrive);
+    final h = Harness(
+      connected: connected,
+      freeDrive: freeDrive,
+      freeDriveInBackground: freeDriveInBackground,
+    );
     async.flushMicrotasks();
     body(async, h);
     unawaited(h.controller.end());
@@ -286,6 +296,20 @@ void main() {
       unawaited(h.controller.end());
       async.flushMicrotasks();
       expect(h.location.listening, isFalse);
+    });
+  });
+
+  test("free drive's fixes are kept with the phone locked only if asked", () {
+    run(freeDrive: true, (async, h) {
+      h.car(async, 'connected');
+      expect(h.location.background, isFalse);
+    });
+    run(freeDrive: true, freeDriveInBackground: true, (async, h) {
+      h.car(async, 'connected');
+      expect(h.location.background, isTrue);
+      h.car(async, 'disconnected');
+      async.flushMicrotasks();
+      expect(h.location.background, isFalse);
     });
   });
 

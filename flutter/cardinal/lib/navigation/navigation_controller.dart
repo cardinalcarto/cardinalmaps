@@ -349,12 +349,15 @@ class NavigationController extends ChangeNotifier {
 
   /// Takes fixes, matched to the roads, for [freeDrive], or stops. While a trip is under
   /// way it shows nothing, and picks up as the trip ends.
-  void setFreeDrive(bool on) {
+  ///
+  /// With [background], the fixes are asked for with the screen off too
+  /// ([SharedFixes.fixes]): taken as free drive starts, it holds until it stops.
+  void setFreeDrive(bool on, {bool background = false}) {
     if (on == _freeDriveWanted) return;
     _freeDriveWanted = on;
     if (on) {
       _freeFixes = _location
-          .fixes(LocationActivity.driving)
+          .fixes(LocationActivity.driving, background: background)
           .listen(
             _onFreeFix,
             onError: (Object error) {

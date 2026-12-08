@@ -71,7 +71,8 @@ class PlatformCarChannel implements CarChannel {
 ///
 /// With [freeDrive], it's also sent `here` while there's no trip: where free drive puts
 /// you ([NavigationController.freeDrive]), as `{lat, lng, bearing, speed}`, and null
-/// when it has nowhere. Free drive takes fixes only while a car is connected.
+/// when it has nowhere. Free drive takes fixes only while a car is connected, and with
+/// [freeDriveInBackground] it takes them with the phone locked too.
 ///
 /// With [destinations], the car is offered places to get directions to
 /// ([CarDestinations]): it's sent `places` and `directions`, and says which it chose
@@ -84,9 +85,8 @@ class PlatformCarChannel implements CarChannel {
 /// The car's End ends the trip ([NavigationController.end]) and its mute button sets
 /// [NavigationController.setMuted], as the phone's do, so both screens show the same.
 ///
-/// [freeDrive] and [destinations] are for the car code that shows them: Android Auto's
-/// for now. CarPlay's would take them by handling `here`, `places` and `directions`,
-/// and sending `go`.
+/// [freeDrive] and [destinations] are for the car code that shows them, which handles
+/// `here`, `places` and `directions`, and sends `go`: Android Auto's and CarPlay's.
 class CarLink {
   CarLink({
     required this.controller,
@@ -95,6 +95,7 @@ class CarLink {
     required this.view,
     this.offlineMode,
     this.freeDrive = false,
+    this.freeDriveInBackground = false,
     this.destinations,
     CarChannel? channel,
     AppLocalizations Function()? words,
@@ -105,6 +106,11 @@ class CarLink {
 
   /// Whether the car is shown where you are with no trip (see `here` above).
   final bool freeDrive;
+
+  /// Whether free drive's fixes are asked for with the screen off: CarPlay's, since
+  /// whether iOS counts the CarPlay scene as foreground for location isn't known.
+  /// Android Auto's needn't be: Android counts the car's host as foreground.
+  final bool freeDriveInBackground;
 
   /// What the car offers to get directions to, if it offers any.
   final CarDestinations? destinations;
@@ -195,7 +201,7 @@ class CarLink {
     if (freeDrive) {
       _sendHere();
       // Fixes from now until the car goes.
-      controller.setFreeDrive(true);
+      controller.setFreeDrive(true, background: freeDriveInBackground);
     }
   }
 

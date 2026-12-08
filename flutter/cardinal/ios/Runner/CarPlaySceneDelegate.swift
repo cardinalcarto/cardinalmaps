@@ -26,7 +26,12 @@ import os
 /// - End in the navigation bar, and map buttons to mute and to show the rest of the
 ///   trip or follow again.
 ///
-/// With no trip there's only the map: a trip is started on the phone.
+/// With no trip the map follows where you are (free drive, drawn by the car's map from
+/// `here`), and the navigation bar has Destinations, when the phone offers any places
+/// (`car_destinations.dart`): a list of the recent searches, under a row that opens the
+/// saved places. A place chosen shows CarPlay's spinner while the phone finds
+/// directions; the trip then shows as any does, or why there's none shows under the
+/// place.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
   private let bridge = CarPlayBridge.shared
   private var interface: CPInterfaceController?
@@ -48,6 +53,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   /// Whether the map shows the rest of the trip rather than following.
   private var overview = false
+
+  /// Destinations and the saved places, while pushed (or until made again).
+  private var placesList: CPListTemplate?
+  private var savedList: CPListTemplate?
+
+  /// The place chosen, while the phone finds directions to it, with what stops its
+  /// row's spinner.
+  private var finding: (id: String, done: () -> Void)?
+
+  /// The place last chosen, and why it couldn't be got to, shown under its name.
+  private var chosen: String?
+  private var failed: String?
 
   func templateApplicationScene(
     _ templateApplicationScene: CPTemplateApplicationScene,
@@ -77,6 +94,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     interfaceController.setRootTemplate(template, animated: false, completion: nil)
 
     bridge.onTrip = { [weak self] trip in self?.show(trip) }
+    bridge.onPlaces = { [weak self] _ in self?.placesChanged() }
+    bridge.onDirections = { [weak self] directions in
+      self?.directionsFailed(directions?["status"] as? String)
+    }
     bridge.setConnected(true)
   }
 
@@ -86,6 +107,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     from window: CPWindow
   ) {
     bridge.onTrip = nil
+    bridge.onPlaces = nil
+    bridge.onDirections = nil
+    stopFinding()
+    placesList = nil
+    savedList = nil
+    chosen = nil
+    failed = nil
     bridge.setConnected(false)
     bridge.detachScreen()
     forgetSession()
@@ -122,7 +150,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       showButtons(nil)
       return
     }
-    if session == nil { begin(trip, in: template) }
+    if session == nil {
+      // Started from Destinations, or on the phone while it was open: back to the
+      // map to show it.
+      stopFinding()
+      chosen = nil
+      failed = nil
+      if (interface?.templates.count ?? 0) > 1 {
+        interface?.popToRootTemplate(animated: true, completion: nil)
+      }
+      begin(trip, in: template)
+    }
     showButtons(trip)
     if let instruction = trip["instruction"] as? String {
       guide(trip, instruction: instruction)
@@ -227,15 +265,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   // MARK: Buttons
 
-  /// End while there's a trip, with the mute and overview buttons; nothing otherwise.
+  /// End while there's a trip, with the mute and overview buttons; Destinations
+  /// otherwise, if there are places to offer.
   private func showButtons(_ trip: [String: Any]?) {
     guard let template else { return }
     guard let trip else {
-      if buttonsKey != nil {
-        template.leadingNavigationBarButtons = []
-        template.mapButtons = []
-        buttonsKey = nil
-      }
+      let title = hasPlaces ? bridge.places?["title"] as? String : nil
+      let key = title.map { "places|\($0)" }
+      guard key != buttonsKey else { return }
+      buttonsKey = key
+      template.mapButtons = []
+      template.leadingNavigationBarButtons =
+        title.map { title in
+          [CPBarButton(title: title) { [weak self] _ in self?.openPlaces() }]
+        } ?? []
       return
     }
     let muted = trip["muted"] as? Bool ?? false
@@ -265,6 +308,119 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // Once arrived the map shows the destination, and there's nothing to follow.
     template.mapButtons = arrived ? [mute] : [mute, camera]
+  }
+
+  // MARK: Destinations
+
+  private var recentPlaces: [[String: Any]] {
+    (bridge.places?["recent"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+  }
+
+  /// The saved places, under the title of the row that opens them, if there are any.
+  private var savedPlaces: (title: String, places: [[String: Any]])? {
+    guard let section = bridge.places?["saved"] as? [String: Any] else { return nil }
+    let places = (section["places"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    guard !places.isEmpty else { return nil }
+    return (section["title"] as? String ?? "", places)
+  }
+
+  private var hasPlaces: Bool { !recentPlaces.isEmpty || savedPlaces != nil }
+
+  private func openPlaces() {
+    let list = CPListTemplate(
+      title: bridge.places?["title"] as? String, sections: placesSections())
+    placesList = list
+    interface?.pushTemplate(list, animated: true, completion: nil)
+  }
+
+  private func openSaved() {
+    guard let saved = savedPlaces else { return }
+    let list = CPListTemplate(title: saved.title, sections: [section(saved.places)])
+    savedList = list
+    interface?.pushTemplate(list, animated: true, completion: nil)
+  }
+
+  /// Destinations: the row that opens the saved places, then the recent searches, as
+  /// many as the car shows (fewer while driving is CarPlay's own doing).
+  private func placesSections() -> [CPListSection] {
+    var items: [CPListItem] = []
+    if let saved = savedPlaces {
+      let row = CPListItem(text: saved.title, detailText: nil)
+      row.accessoryType = .disclosureIndicator
+      row.handler = { [weak self] _, done in
+        self?.openSaved()
+        done()
+      }
+      items.append(row)
+    }
+    items += recentPlaces.compactMap(item)
+    return [CPListSection(items: Array(items.prefix(CPListTemplate.maximumItemCount)))]
+  }
+
+  private func section(_ places: [[String: Any]]) -> CPListSection {
+    CPListSection(
+      items: Array(places.compactMap(item).prefix(CPListTemplate.maximumItemCount)))
+  }
+
+  /// A place's row: its name, and the line under it, or why it couldn't be got to.
+  private func item(_ place: [String: Any]) -> CPListItem? {
+    guard let id = place["id"] as? String, let name = place["name"] as? String,
+      !name.isEmpty
+    else { return nil }
+    let detail = id == chosen && failed != nil ? failed : place["detail"] as? String
+    let item = CPListItem(text: name, detailText: detail)
+    item.handler = { [weak self] _, done in self?.choose(id, done: done) }
+    return item
+  }
+
+  /// Asks the phone for directions to the place; its row's spinner shows until the
+  /// trip starts or the phone says why not.
+  private func choose(_ id: String, done: @escaping () -> Void) {
+    guard finding == nil, bridge.trip == nil else { return done() }
+    chosen = id
+    failed = nil
+    finding = (id, done)
+    bridge.go(id)
+  }
+
+  private func stopFinding() {
+    finding?.done()
+    finding = nil
+  }
+
+  /// Why the place chosen couldn't be got to, shown under its name; nil once past.
+  private func directionsFailed(_ status: String?) {
+    guard let status, !status.isEmpty else { return }
+    stopFinding()
+    failed = status
+    updateLists()
+  }
+
+  /// The phone's places changed: the lists follow, and close if they're emptied.
+  private func placesChanged() {
+    if chosen != nil, !(recentPlaces + (savedPlaces?.places ?? [])).contains(where: {
+      $0["id"] as? String == chosen
+    }) {
+      chosen = nil
+      failed = nil
+    }
+    if bridge.trip == nil { showButtons(nil) }
+    guard let interface else { return }
+    if !hasPlaces {
+      if interface.templates.count > 1 {
+        interface.popToRootTemplate(animated: true, completion: nil)
+      }
+    } else if savedPlaces == nil, let savedList, interface.templates.contains(savedList) {
+      interface.popTemplate(animated: true, completion: nil)
+    }
+    updateLists()
+  }
+
+  /// Fills the lists again from what's kept. A spinner showing goes with its row.
+  private func updateLists() {
+    if finding != nil, placesList != nil || savedList != nil { stopFinding() }
+    placesList?.updateSections(placesSections())
+    if let saved = savedPlaces { savedList?.updateSections([section(saved.places)]) }
   }
 
   // MARK: Reading the trip
