@@ -31,13 +31,32 @@ pub struct DecodeLimits {
 }
 
 impl Default for DecodeLimits {
-    /// Generous for real feeds: King County's largest is about 400 KB and 400 entities.
+    /// Sized for a phone, and generous for the feeds one fetches:
+    /// King County's largest is about 400 KB and 400 entities.
+    /// A server that takes national feeds wants [`DecodeLimits::server`].
     fn default() -> Self {
         Self {
             max_feed_bytes: 32 * 1024 * 1024,
             max_entity_bytes: 512 * 1024,
             max_entities: 200_000,
             max_decoded_bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+
+impl DecodeLimits {
+    /// Limits for a server, sized for the largest real feeds (national ones) to pass at 100 MiB.
+    ///
+    /// Germany's DELFI trip updates measured 26 MiB on a weekday midday (2026-12-08):
+    /// 134,000 entities with 561,000 stop time updates, 357 MiB decoded,
+    /// which is already past the default.
+    /// The entity and memory limits are that scaled to 100 MiB, with room to spare.
+    pub fn server() -> Self {
+        Self {
+            max_feed_bytes: 100 * 1024 * 1024,
+            max_entity_bytes: 512 * 1024,
+            max_entities: 1_000_000,
+            max_decoded_bytes: 2048 * 1024 * 1024,
         }
     }
 }
@@ -75,6 +94,7 @@ pub enum DecodeError {
 pub struct DecodedFeed {
     message: FeedMessage,
     dropped_entities: usize,
+    decoded_bytes: usize,
 }
 
 impl DecodedFeed {
@@ -118,7 +138,7 @@ impl DecodedFeed {
                         dropped_entities += 1;
                         continue;
                     }
-                    let decoded = FeedEntity::decode(payload)?;
+                    let mut decoded = FeedEntity::decode(payload)?;
                     if !carries_payload(&decoded) {
                         dropped_entities += 1;
                         continue;
@@ -129,7 +149,11 @@ impl DecodedFeed {
                             limit: limits.max_entities,
                         });
                     }
-                    held = held.saturating_add(held_bytes(&decoded));
+                    tighten(&mut decoded);
+                    // Its text and scalars can't hold more than the wire did.
+                    held = held
+                        .saturating_add(held_bytes(&decoded))
+                        .saturating_add(payload.len());
                     if held > limits.max_decoded_bytes {
                         return Err(DecodeError::TooLarge {
                             what: "decoded bytes",
@@ -151,20 +175,32 @@ impl DecodedFeed {
         Ok(Self {
             message: FeedMessage { header, entity },
             dropped_entities,
+            decoded_bytes: held,
         })
     }
 
     /// Wraps a message that has already been decoded.
     pub fn from_message(message: FeedMessage) -> Self {
+        let decoded_bytes = message
+            .entity
+            .iter()
+            .map(|entity| held_bytes(entity).saturating_add(entity.encoded_len()))
+            .fold(0, usize::saturating_add);
         Self {
             message,
             dropped_entities: 0,
+            decoded_bytes,
         }
     }
 
     /// How many entities were dropped for being empty or oversized.
     pub fn dropped_entities(&self) -> usize {
         self.dropped_entities
+    }
+
+    /// The memory the message holds, estimated as [`DecodeLimits::max_decoded_bytes`] counts it.
+    pub fn decoded_bytes(&self) -> usize {
+        self.decoded_bytes
     }
 
     /// The message.
@@ -199,10 +235,21 @@ fn carries_payload(entity: &FeedEntity) -> bool {
         || entity.shape.is_some()
 }
 
+/// Gives back the spare capacity of the repeated fields that grow long,
+/// which decoding leaves at up to twice what they hold.
+fn tighten(entity: &mut FeedEntity) {
+    if let Some(update) = &mut entity.trip_update {
+        update.stop_time_update.shrink_to_fit();
+    }
+    if let Some(alert) = &mut entity.alert {
+        alert.informed_entity.shrink_to_fit();
+    }
+}
+
 /// The memory an entity's repeated fields hold, beyond its text.
 ///
-/// Text costs what it costs on the wire. Repeated messages are what amplify,
-/// so this counts them at their in-memory size.
+/// Text costs what it costs on the wire, which the caller adds.
+/// Repeated messages are what amplify, so this counts them at their in-memory size.
 #[allow(deprecated)]
 fn held_bytes(entity: &FeedEntity) -> usize {
     let mut held = size_of::<FeedEntity>() + entity.id.len();

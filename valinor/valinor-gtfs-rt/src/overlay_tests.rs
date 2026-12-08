@@ -33,11 +33,15 @@ fn three_stop_net() -> Net {
         .build()
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "tests build their feeds in the call"
+)]
 fn run(net: &Net, feeds: Vec<FeedInput>) -> RealtimeOverlay {
     build_overlay(
         &net.lookup,
         Arc::clone(&net.base),
-        feeds,
+        &feeds,
         NOW,
         OverlayOptions::default(),
     )
@@ -728,7 +732,7 @@ fn a_new_stop_disappears_when_its_feed_goes_stale() {
     let stale = build_overlay(
         &net.lookup,
         Arc::clone(&net.base),
-        vec![feed],
+        &[feed],
         NOW + 3600,
         OverlayOptions::default(),
     )
@@ -846,14 +850,31 @@ fn a_flood_of_modifications_in_one_feed_leaves_another_alone() {
 /// Each feed's limit is an equal share of the whole, and never more than one feed's limit.
 #[test]
 fn feed_limits_keep_a_whole_overlay_bounded() {
-    let one = crate::overlay::tests_limits_for(1);
+    let phone = crate::OverlayBudgets::default();
+    let one = crate::overlay::tests_limits_for(1, phone);
     assert_eq!(one.0, 4_096);
-    let many = crate::overlay::tests_limits_for(26);
+    let many = crate::overlay::tests_limits_for(26, phone);
     assert_eq!(many.0, 65_536 / 26);
     assert!(many.0 * 26 <= 65_536);
-    let huge = crate::overlay::tests_limits_for(100_000);
+    let huge = crate::overlay::tests_limits_for(100_000, phone);
     assert!(huge.0 >= 1);
     assert!(many.1 * 26 <= 10_000);
+}
+
+/// A server's budgets leave one feed what it has on a phone, and keep a share useful with
+/// every feed of the planet sending data: a national feed added 512 trips when measured.
+#[test]
+fn server_budgets_keep_a_share_useful_among_thousands_of_feeds() {
+    let server = crate::OverlayBudgets::server();
+    assert_eq!(
+        crate::overlay::tests_limits_for(1, server),
+        crate::overlay::tests_limits_for(1, crate::OverlayBudgets::default())
+    );
+    let (added_trips, new_stops) = crate::overlay::tests_limits_for(2_048, server);
+    assert!(added_trips >= 512);
+    assert!(new_stops >= 128);
+    let (phone_share, _) = crate::overlay::tests_limits_for(562, crate::OverlayBudgets::default());
+    assert!(phone_share < 512);
 }
 
 #[test]
@@ -1408,7 +1429,7 @@ fn no_service_ends_when_the_alert_feed_goes_stale() {
     let overlay = build_overlay(
         &net.lookup,
         Arc::clone(&net.base),
-        vec![feed],
+        &[feed],
         NOW + 120,
         OverlayOptions::default(),
     )
@@ -2229,10 +2250,8 @@ proptest! {
         let overlay = build_overlay(
             &net.lookup,
             Arc::clone(&net.base),
-            vec![
-                input(KCM, FeedKind::Combined, NOW, entity),
-                alerts_feed(alerts),
-            ],
+            &[input(KCM, FeedKind::Combined, NOW, entity),
+                alerts_feed(alerts)],
             NOW,
             OverlayOptions::default(),
         ).expect("feed content can't fail a build");
@@ -2254,7 +2273,7 @@ proptest! {
             build_overlay(
                 &net.lookup,
                 Arc::clone(&net.base),
-                vec![feed],
+                &[feed],
                 NOW,
                 OverlayOptions::default(),
             ).expect("feed content can't fail a build");

@@ -8,6 +8,7 @@
 //! contiguously in route order, exactly like the base window, and the route scan's
 //! prefetching behaves the same on both.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -57,6 +58,74 @@ pub struct OverlayOptions {
     pub new_stop_min_change: Seconds,
     /// See [`DEFAULT_MAX_PREDICTION_OFFSET`].
     pub max_prediction_offset: i64,
+    /// What the feeds may spend in one build.
+    pub budgets: OverlayBudgets,
+}
+
+/// What the feeds of one build may spend, each and together.
+///
+/// A feed gets an equal share of each overall limit, up to the limit for one feed;
+/// see [`OverlayOptions::budgets`].
+/// The default is sized for a phone, which loads the few feeds around it.
+/// A server that loads every feed wants [`OverlayBudgets::server`]:
+/// with hundreds of feeds, a phone's overall limits leave each a share too small for a large one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayBudgets {
+    /// The most trips one feed may add or move to new patterns.
+    ///
+    /// Lanes are built first-fit, so mutually overtaking trips on one pattern cost quadratic
+    /// time.
+    pub added_trips: usize,
+    /// The most trips one build may add or move to new patterns, across all its feeds.
+    ///
+    /// This, with `new_stops_overall`, is what bounds an overlay's memory.
+    pub added_trips_overall: usize,
+    /// The most stops one feed may append; each one costs a street search snap.
+    pub new_stops: usize,
+    /// The most stops one build may append, across all its feeds.
+    pub new_stops_overall: usize,
+    /// How much `TripModifications` work one feed may do, in run lookups and modifications.
+    pub modification_work: u64,
+    /// How much `TripModifications` work one build may do across all its feeds.
+    pub modification_work_overall: u64,
+    /// How much alert matching work one build may do across all its feeds.
+    pub alert_work_overall: u64,
+}
+
+impl Default for OverlayBudgets {
+    /// Well beyond any feed a phone loads (King County sends no modifications),
+    /// and a bound on what a feed can make a phone do.
+    fn default() -> Self {
+        Self {
+            added_trips: 4_096,
+            added_trips_overall: 65_536,
+            new_stops: 10_000,
+            new_stops_overall: 10_000,
+            modification_work: 50_000,
+            modification_work_overall: 1 << 20,
+            alert_work_overall: ALERT_WORK_LIMIT,
+        }
+    }
+}
+
+impl OverlayBudgets {
+    /// Budgets for a server that loads every feed at once.
+    ///
+    /// One feed may spend what it may on a phone; the overall limits are what grow,
+    /// so that a share stays useful with a couple of thousand feeds sending data.
+    /// Germany's DELFI trip updates (2026-12-08) added or moved 512 trips,
+    /// and the planet has 562 feeds with real-time data,
+    /// whose share of a phone's overall limit would be 116 each.
+    /// Here 2,048 feeds still get 512 trips, 128 stops, and 32,768 modification work each.
+    pub fn server() -> Self {
+        Self {
+            added_trips_overall: 1 << 20,
+            new_stops_overall: 1 << 18,
+            modification_work_overall: 1 << 26,
+            alert_work_overall: 1 << 30,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for OverlayOptions {
@@ -65,6 +134,7 @@ impl Default for OverlayOptions {
             new_stop_min_change: Seconds::try_new(DEFAULT_NEW_STOP_TRANSFER_SECONDS)
                 .unwrap_or(Seconds::ZERO),
             max_prediction_offset: DEFAULT_MAX_PREDICTION_OFFSET,
+            budgets: OverlayBudgets::default(),
         }
     }
 }
@@ -210,31 +280,6 @@ pub struct RealtimeOverlay {
     pub stats: OverlayStats,
 }
 
-/// How much `TripModifications` work one feed may do, in run lookups and modifications.
-///
-/// Well beyond any feed yet seen (King County sends none), and a bound on what a feed
-/// can make a phone do.
-const MAX_MODIFICATION_WORK: u64 = 50_000;
-
-/// How much `TripModifications` work one build may do across all its feeds.
-const MAX_MODIFICATION_WORK_OVERALL: u64 = 1 << 20;
-
-/// The most trips one feed may add or move to new patterns.
-///
-/// Lanes are built first-fit, so mutually overtaking trips on one pattern cost quadratic time.
-const MAX_ADDED_TRIPS: usize = 4_096;
-
-/// The most trips one build may add or move to new patterns, across all its feeds.
-///
-/// This, with [`MAX_NEW_STOPS_OVERALL`], is what bounds an overlay's memory.
-const MAX_ADDED_TRIPS_OVERALL: usize = 65_536;
-
-/// The most stops one feed may append; each one costs a street search snap.
-const MAX_NEW_STOPS: usize = 10_000;
-
-/// The most stops one build may append, across all its feeds.
-const MAX_NEW_STOPS_OVERALL: usize = 10_000;
-
 /// What each feed may spend in one build.
 ///
 /// Budgets are per feed, so one noisy feed can only lose its own data.
@@ -251,23 +296,23 @@ struct FeedLimits {
 
 impl FeedLimits {
     /// Each feed's limits when `feeds` feeds have data in a build.
-    fn shared_by(feeds: usize) -> Self {
+    fn shared_by(feeds: usize, budgets: OverlayBudgets) -> Self {
         let feeds = feeds.max(1);
         let wide = u64::try_from(feeds).unwrap_or(u64::MAX);
         Self {
-            alert_work: (ALERT_WORK_LIMIT / wide).max(1),
-            added_trips: (MAX_ADDED_TRIPS_OVERALL / feeds).clamp(1, MAX_ADDED_TRIPS),
-            new_stops: (MAX_NEW_STOPS_OVERALL / feeds).clamp(1, MAX_NEW_STOPS),
-            modification_work: (MAX_MODIFICATION_WORK_OVERALL / wide)
-                .clamp(1, MAX_MODIFICATION_WORK),
+            alert_work: (budgets.alert_work_overall / wide).max(1),
+            added_trips: (budgets.added_trips_overall / feeds).clamp(1, budgets.added_trips.max(1)),
+            new_stops: (budgets.new_stops_overall / feeds).clamp(1, budgets.new_stops.max(1)),
+            modification_work: (budgets.modification_work_overall / wide)
+                .clamp(1, budgets.modification_work.max(1)),
         }
     }
 }
 
 /// `(added trips, new stops)` a feed may use when `feeds` feeds have data, for tests.
 #[cfg(test)]
-pub(crate) fn tests_limits_for(feeds: usize) -> (usize, usize) {
-    let limits = FeedLimits::shared_by(feeds);
+pub(crate) fn tests_limits_for(feeds: usize, budgets: OverlayBudgets) -> (usize, usize) {
+    let limits = FeedLimits::shared_by(feeds, budgets);
     (limits.added_trips, limits.new_stops)
 }
 
@@ -285,12 +330,12 @@ const MAX_DUPLICATE_START_TIME: u32 = 3 * 86_400;
 
 /// Input a change pipeline carries for each feed's data.
 #[derive(Debug, Default)]
-struct FreshFeeds {
-    trip_updates: Vec<(FeedId, TripUpdate)>,
-    vehicles: Vec<(FeedId, proto::VehiclePosition)>,
-    alerts: Vec<(FeedId, String, proto::Alert)>,
-    stops: Vec<(FeedId, proto::Stop)>,
-    modifications: Vec<(FeedId, String, TripModifications)>,
+struct FreshFeeds<'a> {
+    trip_updates: Vec<(FeedId, &'a TripUpdate)>,
+    vehicles: Vec<(FeedId, &'a proto::VehiclePosition)>,
+    alerts: Vec<(FeedId, &'a str, &'a proto::Alert)>,
+    stops: Vec<(FeedId, &'a proto::Stop)>,
+    modifications: Vec<(FeedId, &'a str, &'a TripModifications)>,
 }
 
 /// What happens to a static trip in its base route's block.
@@ -413,10 +458,10 @@ struct Context<'a, L: StaticLookup + ?Sized> {
 ///
 /// If `lookup` and `base` disagree, or the overlay can't be laid out.
 /// Feed content never causes an error: what can't be used is counted in the stats and dropped.
-pub fn build_overlay<L: StaticLookup + ?Sized>(
+pub fn build_overlay<L: StaticLookup + ?Sized, F: Borrow<FeedInput>>(
     lookup: &L,
     base: Arc<BaseWindow>,
-    feeds: Vec<FeedInput>,
+    feeds: &[F],
     now: i64,
     options: OverlayOptions,
 ) -> Result<RealtimeOverlay, OverlayError> {
@@ -437,7 +482,7 @@ pub fn build_overlay<L: StaticLookup + ?Sized>(
     let mut fresh = FreshFeeds::default();
     let mut feed_clocks: HashMap<FeedId, Vec<DayClock>> = HashMap::new();
     let mut feeds_with_data: BTreeSet<FeedId> = BTreeSet::new();
-    for input in feeds {
+    for input in feeds.iter().map(Borrow::borrow) {
         feed_clocks.entry(input.feed.clone()).or_insert_with(|| {
             clocks
                 .iter()
@@ -468,7 +513,7 @@ pub fn build_overlay<L: StaticLookup + ?Sized>(
         blocks: HashMap::new(),
         new_stops: HashMap::new(),
         new_stop_names: HashMap::new(),
-        limits: FeedLimits::shared_by(feeds_with_data.len()),
+        limits: FeedLimits::shared_by(feeds_with_data.len(), options.budgets),
         budgets: HashMap::new(),
         modified: HashMap::new(),
         modified_refs: HashMap::new(),
@@ -504,31 +549,31 @@ pub fn build_overlay<L: StaticLookup + ?Sized>(
     })
 }
 
-fn sort_entities(input: FeedInput, fresh: &mut FreshFeeds) {
-    let feed = input.feed;
-    let Ok(decoded) = input.decoded else {
+fn sort_entities<'a>(input: &'a FeedInput, fresh: &mut FreshFeeds<'a>) {
+    let feed = &input.feed;
+    let Ok(decoded) = &input.decoded else {
         return;
     };
-    for entity in decoded.into_message().entity {
+    for entity in &decoded.message().entity {
         if entity.is_deleted == Some(true) {
             continue;
         }
-        if let Some(update) = entity.trip_update {
+        if let Some(update) = &entity.trip_update {
             fresh.trip_updates.push((feed.clone(), update));
         }
-        if let Some(vehicle) = entity.vehicle {
+        if let Some(vehicle) = &entity.vehicle {
             fresh.vehicles.push((feed.clone(), vehicle));
         }
-        if let Some(alert) = entity.alert {
-            fresh.alerts.push((feed.clone(), entity.id.clone(), alert));
+        if let Some(alert) = &entity.alert {
+            fresh.alerts.push((feed.clone(), entity.id.as_str(), alert));
         }
-        if let Some(stop) = entity.stop {
+        if let Some(stop) = &entity.stop {
             fresh.stops.push((feed.clone(), stop));
         }
-        if let Some(modifications) = entity.trip_modifications {
+        if let Some(modifications) = &entity.trip_modifications {
             fresh
                 .modifications
-                .push((feed.clone(), entity.id.clone(), modifications));
+                .push((feed.clone(), entity.id.as_str(), modifications));
         }
     }
 }
@@ -630,7 +675,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
     /// Appends every usable `Stop` that the static feed doesn't have.
     fn add_new_stops(
         &mut self,
-        stops: Vec<(FeedId, proto::Stop)>,
+        stops: Vec<(FeedId, &proto::Stop)>,
         overlay: &mut OverlayBuilder,
         options: OverlayOptions,
     ) -> Result<Vec<NewStop>, OverlayError> {
@@ -679,7 +724,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
                 id: scoped,
                 latitude,
                 longitude,
-                details: stop,
+                details: stop.clone(),
             });
         }
         Ok(out)
@@ -750,7 +795,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
     /// Applies each `TripModifications` to the runs it selects.
     ///
     /// Its lists multiply, so they are deduplicated, and each run costs from one shared budget.
-    fn apply_modifications(&mut self, modifications: Vec<(FeedId, String, TripModifications)>) {
+    fn apply_modifications(&mut self, modifications: Vec<(FeedId, &str, &TripModifications)>) {
         let limit = self.limits.modification_work;
         for (feed, _, set) in modifications {
             let dates: BTreeSet<CalendarDate> = set
@@ -787,7 +832,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
                             break 'set;
                         }
                         budget.modification_work += run_cost;
-                        self.apply_modification(&feed, trip_id, date, start_time, &set);
+                        self.apply_modification(&feed, trip_id, date, start_time, set);
                     }
                 }
             }
@@ -848,7 +893,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
 
     fn apply_trip_updates(
         &mut self,
-        updates: Vec<(FeedId, TripUpdate)>,
+        updates: Vec<(FeedId, &TripUpdate)>,
     ) -> Result<(), OverlayError> {
         let mut updates = updates;
         // Trip identity, then time, so that the newest update of each run comes last.
@@ -860,7 +905,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
         while let Some((feed, update)) = iter.next() {
             if iter
                 .peek()
-                .is_some_and(|(f, next)| f == &feed && identity_key(next) == identity_key(&update))
+                .is_some_and(|(f, next)| f == &feed && identity_key(next) == identity_key(update))
             {
                 self.stats.duplicate_trip_updates += 1;
                 continue;
@@ -881,7 +926,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
         for (index, run) in runs.iter().enumerate() {
             let Some(run) = *run else { continue };
             let current = winners.entry(run).or_insert(index);
-            if newness(&kept[index].1) >= newness(&kept[*current].1) {
+            if newness(kept[index].1) >= newness(kept[*current].1) {
                 *current = index;
             }
         }
@@ -889,7 +934,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
         // Oldest first: when several vehicles share one grid run, the run routes on
         // the newest of them, and that vehicle is the one `RiderData` finds by the run.
         let mut order: Vec<usize> = (0..kept.len()).collect();
-        order.sort_by_key(|&index| newness(&kept[index].1));
+        order.sort_by_key(|&index| newness(kept[index].1));
         for index in order {
             if runs[index].is_some_and(|run| winners.get(&run) != Some(&index)) {
                 self.stats.duplicate_trip_updates += 1;
@@ -2027,7 +2072,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
         details
     }
 
-    fn add_vehicles(&mut self, vehicles: Vec<(FeedId, proto::VehiclePosition)>) {
+    fn add_vehicles(&mut self, vehicles: Vec<(FeedId, &proto::VehiclePosition)>) {
         for (feed, vehicle) in vehicles {
             self.stats.vehicles += 1;
             let descriptor = vehicle.trip.as_ref();
@@ -2082,7 +2127,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
 
     /// Stores every alert for display, and returns those that remove service.
     #[allow(deprecated)]
-    fn add_alerts(&mut self, alerts: Vec<(FeedId, String, proto::Alert)>) -> Vec<NoServiceAlert> {
+    fn add_alerts(&mut self, alerts: Vec<(FeedId, &str, &proto::Alert)>) -> Vec<NoServiceAlert> {
         let mut compiled = Vec::new();
         for (feed, entity_id, alert) in alerts {
             self.stats.alerts += 1;
@@ -2105,7 +2150,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
                 .get(&feed)
                 .map_or(self.clocks.as_slice(), Vec::as_slice);
             if let Some(no_service) = compile_no_service(
-                &alert,
+                alert,
                 &feed,
                 rider_index,
                 lookup,
@@ -2131,7 +2176,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
                 .collect();
             let details = AlertDetails {
                 feed: Some(feed),
-                entity_id,
+                entity_id: entity_id.to_owned(),
                 active_periods: alert.active_period.iter().map(Period::from_range).collect(),
                 communication_periods: alert
                     .communication_period
@@ -2143,15 +2188,15 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
                 effect: alert.effect.map(|_| alert.effect()),
                 severity: alert.severity_level.map(|_| alert.severity_level()),
                 informed: alert.informed_entity.iter().map(informed_entity).collect(),
-                url: alert.url,
-                header: alert.header_text,
-                description: alert.description_text,
-                tts_header: alert.tts_header_text,
-                tts_description: alert.tts_description_text,
-                image: alert.image,
-                image_alternative_text: alert.image_alternative_text,
-                cause_detail: alert.cause_detail,
-                effect_detail: alert.effect_detail,
+                url: alert.url.clone(),
+                header: alert.header_text.clone(),
+                description: alert.description_text.clone(),
+                tts_header: alert.tts_header_text.clone(),
+                tts_description: alert.tts_description_text.clone(),
+                image: alert.image.clone(),
+                image_alternative_text: alert.image_alternative_text.clone(),
+                cause_detail: alert.cause_detail.clone(),
+                effect_detail: alert.effect_detail.clone(),
             };
             let index = self.rider.push_alert(details);
             for platform in platforms {

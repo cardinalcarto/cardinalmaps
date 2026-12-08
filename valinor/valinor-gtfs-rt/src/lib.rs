@@ -39,8 +39,8 @@ pub use lookup::{
     RouteInfo, ScheduledSegment, ScheduledTrip, StaticLookup, TripQuery, TripRef, WindowDay,
 };
 pub use overlay::{
-    AlertImpact, DEFAULT_MAX_PREDICTION_OFFSET, NewStop, OverlayError, OverlayOptions,
-    OverlayStats, RealtimeOverlay, build_overlay,
+    AlertImpact, DEFAULT_MAX_PREDICTION_OFFSET, NewStop, OverlayBudgets, OverlayError,
+    OverlayOptions, OverlayStats, RealtimeOverlay, build_overlay,
 };
 pub use rider::{
     AlertDetails, InformedEntity, RiderData, StopTimeDetails, TripDetails, VehicleDetails,

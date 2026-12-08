@@ -20,18 +20,20 @@
 //! `kind` is one of `trip_updates`, `vehicle_positions`, `alerts`, or `combined`;
 //! an empty body clears the feed.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::{FromRef, FromRequestParts, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{debug, error, info, warn};
 use valinor_gtfs_rt::FeedKind;
 use valinor_transit_plan::{FeedUpdate, IngestOutcome, JsonResponse, StateError, StreetPlanner};
@@ -42,17 +44,34 @@ use crate::app::AppState;
 pub struct Transit {
     planner: StreetPlanner,
     ingest_token: Option<String>,
+    max_feed_bytes: usize,
+    /// One permit for each ingest that may hold a body or decode it.
+    pub(crate) ingest_slots: Arc<Semaphore>,
+}
+
+/// How GTFS-RT may be fed to `PUT /transit/feeds/...`.
+#[derive(Debug, Clone)]
+pub struct Ingest {
+    /// The shared secret; without one, nothing can be ingested.
+    pub token: Option<String>,
+    /// The largest feed message accepted, in bytes (larger ones are a 413).
+    pub max_feed_bytes: usize,
+    /// How many feeds may be received and decoded at once; more wait, before their bodies
+    /// are read. This is what bounds the memory of ingest in flight.
+    pub concurrency: NonZeroUsize,
 }
 
 impl Transit {
-    /// Transit over a planner; `ingest_token` is the shared secret for the ingest path.
+    /// Transit over a planner, fed as `ingest` says.
     ///
     /// An empty token configures no ingest: nothing an unset variable or flag set by mistake
     /// produces may grant access.
-    pub fn new(planner: StreetPlanner, ingest_token: Option<String>) -> Self {
+    pub fn new(planner: StreetPlanner, ingest: Ingest) -> Self {
         Self {
             planner,
-            ingest_token: ingest_token.filter(|token| !token.is_empty()),
+            ingest_token: ingest.token.filter(|token| !token.is_empty()),
+            max_feed_bytes: ingest.max_feed_bytes,
+            ingest_slots: Arc::new(Semaphore::new(ingest.concurrency.get())),
         }
     }
 
@@ -110,9 +129,9 @@ impl Transit {
 /// The transit paths, if transit is configured; otherwise none, so they fall through as unknown.
 pub fn routes(state: &Arc<AppState>) -> axum::Router<Arc<AppState>> {
     let router = axum::Router::new();
-    if state.transit().is_none() {
+    let Some(transit) = state.transit() else {
         return router;
-    }
+    };
     router
         .route("/transit/plan", post(plan))
         .route("/transit/nearby", post(nearby))
@@ -122,7 +141,12 @@ pub fn routes(state: &Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .route("/transit/stop_departures", post(stop_departures))
         .route("/transit/vehicle/{feed}/{id}", get(vehicle))
         .route("/transit/ready", get(ready))
-        .route("/transit/feeds/{feed}/{kind}", put(ingest))
+        // A feed has its own size limit, whatever other bodies are held to: national feeds
+        // run to tens of megabytes. The token is checked before the body is read.
+        .route(
+            "/transit/feeds/{feed}/{kind}",
+            put(ingest).layer(DefaultBodyLimit::max(transit.max_feed_bytes)),
+        )
 }
 
 /// POSIX seconds now. The server is the only part of transit with a clock.
@@ -376,8 +400,35 @@ where
     }
 }
 
+/// A slot to ingest in, waited for after the token is checked and before the body is read,
+/// so feeds arriving together are held in memory only a few at a time.
+struct IngestSlot {
+    _permit: OwnedSemaphorePermit,
+}
+
+impl<S> FromRequestParts<S> for IngestSlot
+where
+    Arc<AppState>: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(_parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let state = Arc::<AppState>::from_ref(state);
+        let Some(transit) = state.transit() else {
+            return Err(StatusCode::NOT_FOUND.into_response());
+        };
+        match Arc::clone(&transit.ingest_slots).acquire_owned().await {
+            Ok(permit) => Ok(Self { _permit: permit }),
+            // Never closed.
+            Err(_) => Err(error_response(500, "internal", "ingest is closed")),
+        }
+    }
+}
+
 async fn ingest(
     _authorized: IngestAuthorized,
+    slot: IngestSlot,
     State(state): State<Arc<AppState>>,
     Path((feed, kind)): Path<(String, String)>,
     body: Bytes,
@@ -389,6 +440,8 @@ async fn ingest(
         return error_response(400, "invalid_request", "unknown feed kind");
     };
     let work = tokio::task::spawn_blocking(move || {
+        // Held until the bytes are decoded and stored, and the body dropped.
+        let _slot = slot;
         let now = unix_now();
         let update = FeedUpdate {
             feed: &feed,

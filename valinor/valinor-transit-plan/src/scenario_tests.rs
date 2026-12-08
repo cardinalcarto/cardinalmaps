@@ -622,6 +622,77 @@ fn a_pin_serves_the_current_snapshot_while_a_rebuild_is_running() {
     assert_eq!(state.pin(FEED_TIME).expect("pin").stats().trip_updates, 1);
 }
 
+/// The state's own limits decide what decodes, so a server can take what a phone refuses.
+#[test]
+fn a_feed_is_decoded_under_the_states_limits() {
+    let update = || vec![delay_update("T1", JUNE_15, 10, 120)];
+    assert_eq!(
+        trip_feed(&synthetic_state(), FEED_TIME, update()),
+        IngestOutcome::Accepted
+    );
+    let config = StateConfig {
+        feed_limits: valinor_gtfs_rt::DecodeLimits {
+            max_feed_bytes: 4,
+            ..valinor_gtfs_rt::DecodeLimits::default()
+        },
+        ..StateConfig::default()
+    };
+    let strict = TransitState::new(synthetic_timetable(), config).expect("state builds");
+    assert!(matches!(
+        trip_feed(&strict, FEED_TIME, update()),
+        IngestOutcome::Undecodable(valinor_gtfs_rt::DecodeError::TooLarge { what: "bytes", .. })
+    ));
+}
+
+/// Stored messages share one memory budget: the one that would pass it is refused, and
+/// replacing a message frees what it held.
+#[test]
+fn stored_feeds_share_a_memory_budget() {
+    let ingest = |state: &TransitState, kind| {
+        let bytes = encoded_feed(FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 120)]);
+        state
+            .ingest(FeedUpdate {
+                feed: FEED,
+                kind,
+                bytes: Some(&bytes),
+                received_at: FEED_TIME,
+                stale_after: None,
+            })
+            .expect("known feed")
+    };
+    let bytes = encoded_feed(FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 120)]);
+    let one = valinor_gtfs_rt::DecodedFeed::decode(&bytes)
+        .expect("valid")
+        .decoded_bytes();
+    assert!(one > bytes.len());
+    let config = StateConfig {
+        max_stored_feed_bytes: Some(one + one / 2),
+        ..StateConfig::default()
+    };
+    let state = TransitState::new(synthetic_timetable(), config).expect("state builds");
+    assert_eq!(
+        ingest(&state, FeedKind::TripUpdates),
+        IngestOutcome::Accepted
+    );
+    // The same feed and kind again replaces what is stored.
+    assert_eq!(
+        ingest(&state, FeedKind::TripUpdates),
+        IngestOutcome::Accepted
+    );
+    assert!(matches!(
+        ingest(&state, FeedKind::Combined),
+        IngestOutcome::Undecodable(valinor_gtfs_rt::DecodeError::TooLarge {
+            what: "stored feeds' decoded bytes",
+            ..
+        })
+    ));
+    // The refused message holds nothing, so the first can still be replaced.
+    assert_eq!(
+        ingest(&state, FeedKind::TripUpdates),
+        IngestOutcome::Accepted
+    );
+}
+
 #[test]
 fn a_pin_waits_when_the_service_date_has_rolled_over() {
     let state = synthetic_state();
