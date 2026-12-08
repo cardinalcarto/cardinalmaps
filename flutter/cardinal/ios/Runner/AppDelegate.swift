@@ -36,6 +36,8 @@ import UIKit
   /// Whether those are needed with the screen off, as that changes.
   private var navigationBackground: FlutterMethodChannel?
   private let navigationFixHandler = NavigationFixes()
+  /// The voice's audio session, let go off the main thread (see `SpeechSession`).
+  private let speechSession = SpeechSession()
 
   private func register(with engine: FlutterEngine) {
     GeneratedPluginRegistrant.register(with: engine)
@@ -56,6 +58,7 @@ import UIKit
         result(nil)
       }
       navigationBackground = background
+      speechSession.attach(messenger: registrar.messenger())
       // A car's screen is told of the trip from this engine (see `CarPlayBridge`).
       CarPlayBridge.shared.attachPhone(messenger: registrar.messenger())
     }

@@ -18,6 +18,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1CA5E0F2F00000100000001 /* NavigationFixes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA5E0F2F00000100000002 /* NavigationFixes.swift */; };
+		A1CA5E1F2F00000100000001 /* SpeechSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA5E1F2F00000100000002 /* SpeechSession.swift */; };
 		A1CA5E0F2F00000200000001 /* CarPlayBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA5E0F2F00000200000002 /* CarPlayBridge.swift */; };
 		A1CA5E0F2F00000300000001 /* MapRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA5E0F2F00000300000002 /* MapRequests.swift */; };
 		A1CA5E0F2F00000200000003 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA5E0F2F00000200000004 /* CarPlaySceneDelegate.swift */; };
@@ -94,6 +95,7 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1CA5E0F2F00000100000002 /* NavigationFixes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationFixes.swift; sourceTree = "<group>"; };
+		A1CA5E1F2F00000100000002 /* SpeechSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechSession.swift; sourceTree = "<group>"; };
 		A1CA5E0F2F00000200000002 /* CarPlayBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayBridge.swift; sourceTree = "<group>"; };
 		A1CA5E0F2F00000300000002 /* MapRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapRequests.swift; sourceTree = "<group>"; };
 		A1CA5E0F2F00000200000004 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
@@ -214,6 +216,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				A1CA5E0F2F00000100000002 /* NavigationFixes.swift */,
+				A1CA5E1F2F00000100000002 /* SpeechSession.swift */,
 				A1CA5E0F2F00000200000002 /* CarPlayBridge.swift */,
 				A1CA5E0F2F00000300000002 /* MapRequests.swift */,
 				A1CA5E0F2F00000200000004 /* CarPlaySceneDelegate.swift */,
@@ -487,6 +490,7 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A1CA5E0F2F00000100000001 /* NavigationFixes.swift in Sources */,
+				A1CA5E1F2F00000100000001 /* SpeechSession.swift in Sources */,
 				A1CA5E0F2F00000200000001 /* CarPlayBridge.swift in Sources */,
 				A1CA5E0F2F00000300000001 /* MapRequests.swift in Sources */,
 				A1CA5E0F2F00000200000003 /* CarPlaySceneDelegate.swift in Sources */,
