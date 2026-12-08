@@ -85,7 +85,9 @@ class PlatformCarChannel implements CarChannel {
 ///
 /// With [endTripCarLeaves], a trip under way as the car goes ends with it, unless the
 /// phone's screen is showing the app ([phoneShown]): CarPlay's, since iOS shows nothing of
-/// a trip the car left behind but its location indicator. Android Auto's carries on, in
+/// a trip the car left behind but its location indicator. It ends [carGoneGrace] after,
+/// if the car hasn't come back by then, as wireless CarPlay does after a moment's
+/// dropout, nor the phone shown it. Android Auto's carries on, in
 /// the navigation notification, with its End.
 ///
 /// The car's End ends the trip ([NavigationController.end]) and its mute button sets
@@ -123,6 +125,13 @@ class CarLink {
 
   /// Whether a trip under way ends as the car goes, if the phone isn't showing it.
   final bool endTripCarLeaves;
+
+  /// How long a car that went has to come back before the trip ends with it
+  /// ([endTripCarLeaves]).
+  static const carGoneGrace = Duration(seconds: 15);
+
+  /// Ends the trip once [carGoneGrace] is up, while the car's gone.
+  Timer? _carGone;
 
   /// Whether the phone's screen is showing the app.
   final bool Function() _phoneShown;
@@ -184,6 +193,7 @@ class CarLink {
 
   void dispose() {
     _channel.onCall = null;
+    _carGone?.cancel();
     controller.removeListener(_changed);
     offlineMode?.removeListener(_offlineModeChanged);
     unawaited(_watchUnits?.cancel());
@@ -194,16 +204,14 @@ class CarLink {
   void _called(String method, Object? arguments) {
     switch (method) {
       case 'connected':
+        _carGone?.cancel();
+        _carGone = null;
         _connect();
       case 'disconnected':
         _disconnect();
-        if (endTripCarLeaves &&
-            controller.state != NavigationState.idle &&
-            !_phoneShown()) {
-          debugPrint(
-            'car: the car went mid-trip, with the phone not showing it',
-          );
-          unawaited(controller.end());
+        if (endTripCarLeaves && controller.state != NavigationState.idle) {
+          _carGone?.cancel();
+          _carGone = Timer(carGoneGrace, _carStayedGone);
         }
       case 'go':
         unawaited(destinations?.go(arguments));
@@ -213,6 +221,17 @@ class CarLink {
       case 'setMuted':
         if (arguments case final bool muted) controller.setMuted(muted);
     }
+  }
+
+  void _carStayedGone() {
+    _carGone = null;
+    if (_connected ||
+        controller.state == NavigationState.idle ||
+        _phoneShown()) {
+      return;
+    }
+    debugPrint('car: the car went mid-trip, with the phone not showing it');
+    unawaited(controller.end());
   }
 
   /// Sends everything again: the car's screen starts knowing nothing.

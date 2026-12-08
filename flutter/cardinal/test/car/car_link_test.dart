@@ -327,10 +327,15 @@ void main() {
         h.start(async);
         h.phoneShown = true;
         h.car(async, 'disconnected');
+        async.elapse(CarLink.carGoneGrace);
         expect(h.controller.state, isNot(NavigationState.idle));
         h.car(async, 'connected');
         h.phoneShown = false;
         h.car(async, 'disconnected');
+        // Not at once: the car may be back in a moment.
+        async.elapse(CarLink.carGoneGrace - const Duration(seconds: 1));
+        expect(h.controller.state, isNot(NavigationState.idle));
+        async.elapse(const Duration(seconds: 1));
         expect(h.controller.state, NavigationState.idle);
       });
       run((async, h) {
@@ -341,6 +346,30 @@ void main() {
       });
     },
   );
+
+  test('a trip goes on if the car comes back within the grace', () {
+    run(endTripCarLeaves: true, (async, h) {
+      h.car(async, 'connected');
+      h.start(async);
+      h.car(async, 'disconnected');
+      async.elapse(const Duration(seconds: 3));
+      h.car(async, 'connected');
+      async.elapse(CarLink.carGoneGrace * 2);
+      expect(h.controller.state, isNot(NavigationState.idle));
+    });
+  });
+
+  test('a trip goes on if the phone shows it before the grace is up', () {
+    run(endTripCarLeaves: true, (async, h) {
+      h.car(async, 'connected');
+      h.start(async);
+      h.car(async, 'disconnected');
+      async.elapse(const Duration(seconds: 3));
+      h.phoneShown = true;
+      async.elapse(CarLink.carGoneGrace);
+      expect(h.controller.state, isNot(NavigationState.idle));
+    });
+  });
 
   test('without free drive, no fixes are taken for the car', () {
     run((async, h) {
