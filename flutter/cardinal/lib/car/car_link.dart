@@ -127,8 +127,11 @@ class CarLink {
   /// Whether the phone's screen is showing the app.
   final bool Function() _phoneShown;
 
-  static bool _appResumed() =>
-      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  /// Showing the app, if only behind Control Center or a call's banner (inactive).
+  static bool _appResumed() => switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+    _ => false,
+  };
 
   /// What the car offers to get directions to, if it offers any.
   final CarDestinations? destinations;

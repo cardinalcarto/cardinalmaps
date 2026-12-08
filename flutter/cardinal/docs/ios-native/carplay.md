@@ -61,8 +61,9 @@ NavigationController
    scene).
 8. The camera: where the chevron sits beside CarPlay's panels (`followPadding` with the
    view's safe area), and the chevron's size (`carPuckStyle`) on a small screen.
-9. On an iPad, `UIApplicationSupportsMultipleScenes` is now on, as CarPlay needs: check
-   that a second window can't be opened onto the one Flutter engine.
+9. ~~A second iPad window.~~ `UIApplicationSupportsMultipleScenes` is off: CarPlay
+   doesn't need it (checked on the head unit, 2026-12-08), and the phone's one window
+   has the app's one engine, so iPad offers no second.
 
 ## The entitlement
 

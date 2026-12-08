@@ -62,6 +62,9 @@ final class CarPlayBridge {
     let channel = FlutterMethodChannel(name: "cardinal/car", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { return result(nil) }
+      // What's sent is of a car, and comes only while one's connected; one sent as the
+      // car went, already on its way, isn't kept for the next.
+      guard call.method == "hello" || self.connected else { return result(nil) }
       switch call.method {
       case "hello":
         result(self.connected)

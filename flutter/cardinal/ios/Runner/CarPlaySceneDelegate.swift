@@ -362,6 +362,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   private func openPlaces() {
+    // Once: a second tap, before the first's list is shown, would push another.
+    guard let template, interface?.topTemplate === template else { return }
     let list = CPListTemplate(
       title: bridge.places?["title"] as? String, sections: placesSections())
     placesList = list
@@ -619,7 +621,12 @@ final class CarFlutterViewController: FlutterViewController {
   /// its surface, which it also logs.
   func drawn() {
     lastDrawn = CACurrentMediaTime()
-    guard watchdog == nil, let layer = viewIfLoaded?.layer else { return }
+    // Only Flutter's own layer sets its contents to each frame; a plain CAMetalLayer,
+    // which Flutter can be told to use (`FLTUseFlutterMetalLayer`), presents them
+    // without, and would seem never to show one.
+    guard watchdog == nil, let layer = viewIfLoaded?.layer,
+      NSStringFromClass(type(of: layer)) == "FlutterMetalLayer"
+    else { return }
     // Each frame Flutter shows is set as the layer's contents, on the main thread.
     lastShown = lastDrawn
     shownObservation = layer.observe(\.contents) { [weak self] _, _ in
@@ -694,11 +701,26 @@ enum ManeuverGlyph {
 
   private static var images: [UInt32: UIImage] = [:]
 
-  /// The font's icon at `codePoint`, in white for the guidance panel's dark gray
-  /// (`guidanceBackgroundColor`); nil if the font has none. Not a template image:
-  /// CarPlay tinted that black, on the dark panel.
+  /// The font's icon at `codePoint`, white on dark and black on light; nil if the font
+  /// has none. CarPlay shows a maneuver's icon on the guidance panel, whose dark gray
+  /// (`guidanceBackgroundColor`) it takes as dark, and on banners, the dashboard and
+  /// instrument clusters, which can be light: it picks the variant for each. Not a
+  /// template image: CarPlay tinted that black, on the dark panel.
   static func image(codePoint: UInt32) -> UIImage? {
     if let image = images[codePoint] { return image }
+    guard let white = glyph(codePoint, color: .white),
+      let black = glyph(codePoint, color: .black)
+    else { return nil }
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    let asset = UIImageAsset()
+    asset.register(black, with: UITraitCollection(userInterfaceStyle: .light))
+    asset.register(white, with: dark)
+    let image = asset.image(with: dark)
+    images[codePoint] = image
+    return image
+  }
+
+  private static func glyph(_ codePoint: UInt32, color: UIColor) -> UIImage? {
     guard let font = font, let scalar = Unicode.Scalar(codePoint) else { return nil }
     let characters = Array(String(Character(scalar)).utf16)
     var glyphs = [CGGlyph](repeating: 0, count: characters.count)
@@ -719,10 +741,9 @@ enum ManeuverGlyph {
         y: (side - box.height * scale) / 2 - box.minY * scale)
       cg.scaleBy(x: scale, y: scale)
       cg.addPath(path)
-      cg.setFillColor(UIColor.white.cgColor)
+      cg.setFillColor(color.cgColor)
       cg.fillPath()
-    }.withRenderingMode(.alwaysOriginal)
-    images[codePoint] = image
-    return image
+    }
+    return image.withRenderingMode(.alwaysOriginal)
   }
 }
