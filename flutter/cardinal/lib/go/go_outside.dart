@@ -585,18 +585,14 @@ GoActivityContent? goActivityContentOf(
   if (choice == null) {
     badge = const GoBadge(GoGlyph.destination);
   } else {
-    final named = notice.badge;
-    // The colors as a pair, from the one route: the notice's badge when it has a
-    // color, else the ride's.
-    final color = named?.color ?? route?.color;
-    final textColor = named?.color != null
-        ? named!.textColor
-        : route?.textColor;
+    // The name and its colors from the one route: the notice's badge's, else the
+    // ride's. The notice's may be a route other than the ride's, and without a color.
+    final named = notice.badge ?? (route == null ? null : _badge(route));
     badge = GoBadge(
       _activityGlyph(route?.kind ?? VehicleKind.other),
       name: named?.text ?? _routeName(route),
-      color: color,
-      textColor: readableTextColor(color, textColor),
+      color: named?.color,
+      textColor: named?.textColor,
     );
   }
 

@@ -148,17 +148,19 @@ extension GoActivityAttributes.Badge {
     name != nil && glyph != "walk" && glyph != "bike" && glyph != "destination"
   }
 
-  /// The route's color, or the rider's for a glyph alone; the itinerary's blue for a
-  /// route with none of its own. The keyline, the minimal ring and the stop mark.
+  /// The route's color, or the rider's for a glyph alone; a light neutral blue for a
+  /// route with none of its own, to show on the black island. The keyline, the
+  /// minimal ring, the track and the stop mark.
   func background(_ palette: GoPalette) -> Color {
-    isRoute ? (Color(hex: color) ?? Color(hex: "1F6FB5")!) : palette.you
+    isRoute ? (Color(hex: color) ?? Color(hex: "4A9BE0")!) : palette.you
   }
 
-  /// What's behind [foreground]: [background], except that a glyph alone sits on the
-  /// light palette's rider color in dark too, since white doesn't read on the dark
-  /// one's.
+  /// What's behind [foreground]: the route's color; where [background] is a blue that
+  /// white doesn't read on, a darker one: the itinerary's for a route without a
+  /// color, the light palette's rider color for a glyph alone.
   func fill(_ palette: GoPalette) -> Color {
-    isRoute ? background(palette) : GoPalette.light.you
+    guard isRoute else { return GoPalette.light.you }
+    return Color(hex: color) ?? Color(hex: "1F6FB5")!
   }
 
   /// The route's text color, which Dart has already made to read on its color

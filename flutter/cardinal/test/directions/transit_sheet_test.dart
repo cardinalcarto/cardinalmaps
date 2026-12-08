@@ -15,10 +15,17 @@ void main() {
       expect(readableTextColor('1A1A1A', '333333'), 'FFFFFF');
     });
 
+    test("overrides an agency's own pair when it falls short", () {
+      // White on a mid blue: 2.9:1, a common agency look.
+      expect(readableTextColor('3AA0D8', 'FFFFFF'), '000000');
+    });
+
     test("without the feed's, white where it reads, else black", () {
       expect(readableTextColor('005DAA', null), 'FFFFFF');
       // Orange: white still reads, as badges have had it.
       expect(readableTextColor('E66B21', null), 'FFFFFF');
+      // A light blue, luminance about 0.31: white is under 3:1.
+      expect(readableTextColor('00A0DF', null), '000000');
       expect(readableTextColor('F0B840', null), '000000');
       expect(readableTextColor('005DAA', 'nope'), 'FFFFFF');
     });

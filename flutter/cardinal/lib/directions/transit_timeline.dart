@@ -260,8 +260,10 @@ List<PlacedPiece> placePieces(
 }
 
 /// The text color to draw on [background], a route's color: the feed's when it reads
-/// there, as [readableTextColor] has it.
+/// there, as [readableTextColor] has it. [background] must be opaque: contrast is
+/// measured against it as given, not as composited over what's behind it.
 Color routeTextColor(TransitRoute? route, Color background) {
+  assert(background.a == 1, 'routeTextColor needs an opaque background');
   final hex = (background.toARGB32() & 0xffffff)
       .toRadixString(16)
       .padLeft(6, '0');

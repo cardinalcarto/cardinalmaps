@@ -128,8 +128,9 @@ int? journeyUtcOffset(Journey journey) =>
 /// The text color, `RRGGBB`, for a route's badge of [color]: the feed's [textColor]
 /// when it reads on [color] (3:1, as for large or bold text), else white when that
 /// reads, as badges have mostly been, and black when it doesn't. Feeds give white on
-/// yellow, or no text color at all.
-/// [textColor] as it is without a [color]. The app's badges ([routeTextColor]) and the
+/// yellow, or no text color at all, and an agency's own pair is overridden too when
+/// it falls short. Returns [textColor] unchanged, not normalized, when [color] isn't
+/// a color. The app's badges ([routeTextColor]) and the
 /// notifications' (`go_outside.dart`) both take it.
 String? readableTextColor(String? color, String? textColor) {
   final background = _luminance(color);
