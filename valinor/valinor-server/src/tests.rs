@@ -323,6 +323,9 @@ fn transit_state_served(
     transit_state_with(planner, token)
 }
 
+/// The largest feed the test servers take: more than the 1 MiB other bodies are held to.
+const TEST_MAX_FEED_BYTES: usize = 3 << 20;
+
 /// A server with Andorra's streets and `planner`'s transit.
 fn transit_state_with(
     planner: valinor_transit_plan::StreetPlanner,
@@ -335,7 +338,14 @@ fn transit_state_with(
     .unwrap();
     Arc::new(
         app::AppState::new(router, 2, Duration::from_secs(30)).with_transit(Some(
-            transit::Transit::new(planner, token.map(str::to_owned)),
+            transit::Transit::new(
+                planner,
+                transit::Ingest {
+                    token: token.map(str::to_owned),
+                    max_feed_bytes: TEST_MAX_FEED_BYTES,
+                    concurrency: std::num::NonZeroUsize::MIN,
+                },
+            ),
         )),
     )
 }
@@ -999,7 +1009,7 @@ async fn ingest_needs_the_shared_secret() {
     assert_eq!(body["outcome"], "cleared");
 }
 
-/// A feed is held to the decoder's size limit, not to the one on other bodies (1 MiB here).
+/// A feed is held to its own size limit, not to the one on other bodies (1 MiB here).
 #[tokio::test]
 async fn ingest_takes_a_feed_larger_than_other_bodies_may_be() {
     let state = transit_state(Some("secret"));
@@ -1011,9 +1021,31 @@ async fn ingest_takes_a_feed_larger_than_other_bodies_may_be() {
     let (status, ..) = send(&state, request("POST", "/transit/plan", &large)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 
-    let over = "x".repeat(valinor_gtfs_rt::DecodeLimits::server().max_feed_bytes + 1);
+    let over = "x".repeat(TEST_MAX_FEED_BYTES + 1);
     let (status, ..) = send(&state, ingest_request(Some("secret"), "alerts", &over)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// The test servers ingest one feed at a time: another waits, its body unread, until the
+/// first is done.
+#[tokio::test]
+async fn ingest_waits_for_a_slot() {
+    let state = transit_state(Some("secret"));
+    let slots = Arc::clone(&state.transit().unwrap().ingest_slots);
+    let held = slots.acquire_owned().await.unwrap();
+    let mut waiting = Box::pin(send(&state, ingest_request(Some("secret"), "alerts", "x")));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut waiting)
+            .await
+            .is_err(),
+        "ingested with no slot free"
+    );
+    // A stranger is turned away without waiting for one.
+    let (status, ..) = send(&state, ingest_request(None, "alerts", "x")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    drop(held);
+    let (status, ..) = waiting.await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

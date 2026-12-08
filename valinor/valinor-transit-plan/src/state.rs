@@ -137,6 +137,13 @@ pub struct StateConfig {
     /// The default is sized for a phone; a server that takes national feeds wants
     /// [`valinor_gtfs_rt::DecodeLimits::server`].
     pub feed_limits: valinor_gtfs_rt::DecodeLimits,
+    /// The most memory all stored GTFS-RT messages may hold together, as
+    /// [`valinor_gtfs_rt::DecodedFeed::decoded_bytes`] estimates it.
+    ///
+    /// `feed_limits` bounds one message, and a state stores one for each feed and kind.
+    /// A message that would take the total past this is refused as undecodable,
+    /// so its feed falls back to the schedule and says why. `None` (the default): no limit.
+    pub max_stored_feed_bytes: Option<usize>,
 }
 
 /// Bytes for one feed, for [`TransitState::ingest`].
@@ -965,6 +972,23 @@ impl TransitState {
             }
             input
         });
+        let mut feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut input = input;
+        if let (Some(limit), Some(input)) = (self.config.max_stored_feed_bytes, &mut input) {
+            // What the others hold; the message this one replaces is on its way out.
+            let others = feeds
+                .inputs
+                .iter()
+                .filter(|(stored, _)| **stored != key)
+                .map(|(_, stored)| stored_bytes(stored))
+                .fold(0, usize::saturating_add);
+            if others.saturating_add(stored_bytes(input)) > limit {
+                input.decoded = Err(DecodeError::TooLarge {
+                    what: "stored feeds' decoded bytes",
+                    limit,
+                });
+            }
+        }
         let outcome = match &input {
             None => IngestOutcome::Cleared,
             Some(input) => match &input.decoded {
@@ -972,7 +996,6 @@ impl TransitState {
                 Err(error) => IngestOutcome::Undecodable(error.clone()),
             },
         };
-        let mut feeds = self.feeds.lock().unwrap_or_else(PoisonError::into_inner);
         match input {
             None => {
                 feeds.inputs.remove(&key);
@@ -1357,12 +1380,12 @@ impl TransitState {
         feed_generation: u64,
     ) -> Result<TransitSnapshot, StateError> {
         let lookup = CompiledLookup::new(&self.data, &window);
-        // The deep copy the overlay builder takes, outside the lock.
-        let inputs = shared.iter().map(|input| (**input).clone()).collect();
+        // The builder reads the stored messages where they are: a national feed is too large
+        // to copy for every rebuild.
         let overlay = build_overlay(
             &lookup,
             Arc::clone(&window.base),
-            inputs,
+            shared,
             now,
             self.config.overlay,
         )?;
@@ -1459,6 +1482,14 @@ pub(crate) fn stop_points(set: &TimetableSet) -> Vec<(f64, f64)> {
 }
 
 /// The feeds in a stable order, so overlays and statuses are deterministic.
+/// The memory a stored message holds; one that didn't decode holds none.
+fn stored_bytes(input: &FeedInput) -> usize {
+    input
+        .decoded
+        .as_ref()
+        .map_or(0, valinor_gtfs_rt::DecodedFeed::decoded_bytes)
+}
+
 fn feeds_in_order(feeds: &HashMap<(FeedId, FeedKind), Arc<FeedInput>>) -> Vec<Arc<FeedInput>> {
     let mut inputs: Vec<(&FeedId, u8, &Arc<FeedInput>)> = feeds
         .iter()

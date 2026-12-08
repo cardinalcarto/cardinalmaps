@@ -30,11 +30,15 @@ fn net() -> Net {
         .build()
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "tests build their feeds in the call"
+)]
 fn run(net: &Net, feeds: Vec<FeedInput>) -> RealtimeOverlay {
     build_overlay(
         &net.lookup,
         Arc::clone(&net.base),
-        feeds,
+        &feeds,
         NOW,
         OverlayOptions::default(),
     )
@@ -514,7 +518,7 @@ proptest! {
         let overlay = build_overlay(
             &net.lookup,
             Arc::clone(&net.base),
-            vec![fresh(vec![u])],
+            &[fresh(vec![u])],
             NOW,
             OverlayOptions::default(),
         );

@@ -568,7 +568,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let overlay = build_overlay(
             &lookup,
             Arc::clone(&base),
-            inputs,
+            &inputs,
             now,
             OverlayOptions::default(),
         )?;
@@ -591,7 +591,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let only_updates = build_overlay(
             &lookup,
             Arc::clone(&base),
-            vec![FeedInput::new(
+            &[FeedInput::new(
                 feed.clone(),
                 FeedKind::TripUpdates,
                 DecodedFeed::decode(&fs::read(&paths[0])?)?,

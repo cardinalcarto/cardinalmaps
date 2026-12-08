@@ -101,7 +101,7 @@ struct Cli {
     timeout_seconds: u64,
 
     /// The largest request body, in bytes (larger ones are a 413).
-    /// GTFS-RT ingest is apart from this: a feed may be up to 100 MiB.
+    /// GTFS-RT ingest has its own limit, `--max-feed-bytes`.
     #[arg(env, long, default_value = "16777216")]
     max_body_bytes: usize,
 
@@ -129,6 +129,22 @@ struct Cli {
     /// Without one, real-time data can't be ingested and transit serves the schedule.
     #[arg(env, long)]
     transit_ingest_token: Option<String>,
+
+    /// The largest GTFS-RT message `PUT /transit/feeds/...` accepts, in bytes
+    /// (larger ones are a 413). National feeds run to tens of megabytes.
+    #[arg(env, long, default_value = "104857600")]
+    max_feed_bytes: usize,
+
+    /// How many GTFS-RT messages may be received and decoded at once; more wait, before their
+    /// bodies are read. With `--max-feed-bytes`, this bounds the memory of ingest in flight.
+    #[arg(env, long, default_value = "2")]
+    transit_ingest_concurrency: NonZeroUsize,
+
+    /// The most memory all stored GTFS-RT messages may hold together once decoded, in bytes.
+    /// A message that would take the total past this is refused and reported as undecodable,
+    /// and its feed serves the schedule.
+    #[arg(env, long, default_value = "3221225472")]
+    transit_max_feed_memory_bytes: usize,
 
     /// How often ingested GTFS-RT is applied, in seconds: the overlay is rebuilt at most this
     /// often, and only when something changed. Queries serve the previous overlay for up to
@@ -226,8 +242,15 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         window_cache: Some(cache.clone()),
         state: StateConfig {
             max_feed_lag: Some(max_feed_lag(cli.transit_refresh_seconds)),
-            feed_limits: valinor_gtfs_rt::DecodeLimits::server(),
-            ..StateConfig::default()
+            feed_limits: valinor_gtfs_rt::DecodeLimits {
+                max_feed_bytes: cli.max_feed_bytes,
+                ..valinor_gtfs_rt::DecodeLimits::server()
+            },
+            max_stored_feed_bytes: Some(cli.transit_max_feed_memory_bytes),
+            overlay: valinor_gtfs_rt::OverlayOptions {
+                budgets: valinor_gtfs_rt::OverlayBudgets::server(),
+                ..valinor_gtfs_rt::OverlayOptions::default()
+            },
         },
         ..StreetConfig::default()
     };
@@ -244,7 +267,14 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         planner.state().feeds().len(),
         path.display()
     );
-    let transit = transit::Transit::new(planner, cli.transit_ingest_token.clone());
+    let transit = transit::Transit::new(
+        planner,
+        transit::Ingest {
+            token: cli.transit_ingest_token.clone(),
+            max_feed_bytes: cli.max_feed_bytes,
+            concurrency: cli.transit_ingest_concurrency,
+        },
+    );
     transit
         .spawn_refresh_thread(Duration::from_secs(cli.transit_refresh_seconds.get()))
         .context("start the transit refresh thread")?;

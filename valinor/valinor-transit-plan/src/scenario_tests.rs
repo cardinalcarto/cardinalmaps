@@ -644,6 +644,55 @@ fn a_feed_is_decoded_under_the_states_limits() {
     ));
 }
 
+/// Stored messages share one memory budget: the one that would pass it is refused, and
+/// replacing a message frees what it held.
+#[test]
+fn stored_feeds_share_a_memory_budget() {
+    let ingest = |state: &TransitState, kind| {
+        let bytes = encoded_feed(FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 120)]);
+        state
+            .ingest(FeedUpdate {
+                feed: FEED,
+                kind,
+                bytes: Some(&bytes),
+                received_at: FEED_TIME,
+                stale_after: None,
+            })
+            .expect("known feed")
+    };
+    let bytes = encoded_feed(FEED_TIME, vec![delay_update("T1", JUNE_15, 10, 120)]);
+    let one = valinor_gtfs_rt::DecodedFeed::decode(&bytes)
+        .expect("valid")
+        .decoded_bytes();
+    assert!(one > bytes.len());
+    let config = StateConfig {
+        max_stored_feed_bytes: Some(one + one / 2),
+        ..StateConfig::default()
+    };
+    let state = TransitState::new(synthetic_timetable(), config).expect("state builds");
+    assert_eq!(
+        ingest(&state, FeedKind::TripUpdates),
+        IngestOutcome::Accepted
+    );
+    // The same feed and kind again replaces what is stored.
+    assert_eq!(
+        ingest(&state, FeedKind::TripUpdates),
+        IngestOutcome::Accepted
+    );
+    assert!(matches!(
+        ingest(&state, FeedKind::Combined),
+        IngestOutcome::Undecodable(valinor_gtfs_rt::DecodeError::TooLarge {
+            what: "stored feeds' decoded bytes",
+            ..
+        })
+    ));
+    // The refused message holds nothing, so the first can still be replaced.
+    assert_eq!(
+        ingest(&state, FeedKind::TripUpdates),
+        IngestOutcome::Accepted
+    );
+}
+
 #[test]
 fn a_pin_waits_when_the_service_date_has_rolled_over() {
     let state = synthetic_state();
