@@ -67,6 +67,19 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// once they're found, or not.
   private var listsChanged = false
 
+  /// Whether a list is being pushed: a second tap meanwhile, before the first's list is
+  /// on top, would push it again, and one more level past CarPlay's five templates,
+  /// which it throws for.
+  private var pushing = false
+
+  private func push(_ list: CPListTemplate) {
+    guard let interface else { return }
+    pushing = true
+    interface.pushTemplate(list, animated: true) { [weak self] _, _ in
+      self?.pushing = false
+    }
+  }
+
   /// The place last chosen, and why it couldn't be got to, shown under its name.
   private var chosen: String?
   private var failed: String?
@@ -125,6 +138,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.onPlaces = nil
     bridge.onDirections = nil
     listsChanged = false
+    pushing = false
     stopFinding()
     placesList = nil
     savedLists = []
@@ -370,17 +384,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func openPlaces() {
     // Once: a second tap, before the first's list is shown, would push another.
-    guard let template, interface?.topTemplate === template else { return }
+    guard !pushing, let template, interface?.topTemplate === template else { return }
     let list = CPListTemplate(
       title: bridge.places?["title"] as? String, sections: placesSections())
     placesList = list
     savedLists = []
-    interface?.pushTemplate(list, animated: true, completion: nil)
+    push(list)
   }
 
   /// Opens the saved places' top (nil), or one of their lists.
   private func openSaved(_ id: String?) {
-    guard let saved = savedList(id) else { return }
+    guard !pushing, let saved = savedList(id) else { return }
     let title = (id == nil ? saved["title"] : saved["name"]) as? String
     let list = CPListTemplate(title: title, sections: [section(saved)])
     // Those deeper than the one it's opened from are no longer shown.
@@ -388,7 +402,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       savedLists.removeAll { !interface.templates.contains($0.template) }
     }
     savedLists.append((id, list))
-    interface?.pushTemplate(list, animated: true, completion: nil)
+    push(list)
   }
 
   /// Destinations: the row that opens the saved places, then the recent searches, as
@@ -809,6 +823,10 @@ enum ManeuverGlyph {
 
   private static var images: [UInt32: UIImage] = [:]
 
+  /// Each icon's light and dark variants, kept: an image doesn't keep an asset made in
+  /// code, and without it the image is only its dark (white) variant.
+  private static var assets: [UInt32: UIImageAsset] = [:]
+
   /// The font's icon at `codePoint`, white on dark and black on light; nil if the font
   /// has none. CarPlay shows a maneuver's icon on the guidance panel, whose dark gray
   /// (`guidanceBackgroundColor`) it takes as dark, and on banners, the dashboard and
@@ -824,6 +842,7 @@ enum ManeuverGlyph {
     asset.register(black, with: UITraitCollection(userInterfaceStyle: .light))
     asset.register(white, with: dark)
     let image = asset.image(with: dark)
+    assets[codePoint] = asset
     images[codePoint] = image
     return image
   }
