@@ -114,9 +114,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     let template = CPMapTemplate()
     template.automaticallyHidesNavigationBar = false
-    // Neutral, as the phone's maneuver banner is: with none set, CarPlay picks a color
-    // of its own, a pure red, glaring at night. CarPlay picks the text's color for it.
-    template.guidanceBackgroundColor = UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
+    var style = UIUserInterfaceStyle.dark
+    if #available(iOS 15.4, *) { style = templateApplicationScene.contentStyle }
+    template.guidanceBackgroundColor = Self.guidanceColor(style)
     self.template = template
     interfaceController.setRootTemplate(template, animated: false, completion: nil)
 
@@ -126,6 +126,21 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       self?.directionsFailed(directions?["status"] as? String)
     }
     bridge.setConnected(true)
+  }
+
+  /// The maneuver panel's color, light or dark as the car is, as the phone's maneuver
+  /// banner is: with none set, CarPlay picks one of its own, a pure red, glaring at
+  /// night. CarPlay picks the text's color, and the icon's variant, for it.
+  private static func guidanceColor(_ style: UIUserInterfaceStyle) -> UIColor {
+    style == .light
+      ? UIColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1)
+      : UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
+  }
+
+  /// The car went light or dark, as by the time of day or its headlights.
+  @available(iOS 15.4, *)
+  func contentStyleDidChange(_ contentStyle: UIUserInterfaceStyle) {
+    template?.guidanceBackgroundColor = Self.guidanceColor(contentStyle)
   }
 
   func templateApplicationScene(
@@ -828,10 +843,10 @@ enum ManeuverGlyph {
   private static var assets: [UInt32: UIImageAsset] = [:]
 
   /// The font's icon at `codePoint`, white on dark and black on light; nil if the font
-  /// has none. CarPlay shows a maneuver's icon on the guidance panel, whose dark gray
-  /// (`guidanceBackgroundColor`) it takes as dark, and on banners, the dashboard and
+  /// has none. CarPlay shows a maneuver's icon on the guidance panel, dark or light
+  /// as the car is (`guidanceBackgroundColor`), and on banners, the dashboard and
   /// instrument clusters, which can be light: it picks the variant for each. Not a
-  /// template image: CarPlay tinted that black, on the dark panel.
+  /// template image: CarPlay tinted that black, even on the dark panel.
   static func image(codePoint: UInt32) -> UIImage? {
     if let image = images[codePoint] { return image }
     guard let white = glyph(codePoint, color: .white),
