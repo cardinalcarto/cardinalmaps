@@ -29,7 +29,7 @@ import os
 /// With no trip the map follows where you are (free drive, drawn by the car's map from
 /// `here`), and the navigation bar has Destinations, when the phone offers any places
 /// (`car_destinations.dart`): a list of the recent searches, under a row that opens the
-/// saved places. A place chosen shows CarPlay's spinner while the phone finds
+/// saved places, in the lists Saved has them in. A place chosen shows CarPlay's spinner while the phone finds
 /// directions; the trip then shows as any does, or why there's none shows under the
 /// place.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
@@ -54,9 +54,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// Whether the map shows the rest of the trip rather than following.
   private var overview = false
 
-  /// Destinations and the saved places, while pushed (or until made again).
+  /// Destinations, and the lists of saved places opened from it, each by the ID of
+  /// the list it shows (nil for the top), while pushed (or until made again).
   private var placesList: CPListTemplate?
-  private var savedList: CPListTemplate?
+  private var savedLists: [(id: String?, template: CPListTemplate)] = []
 
   /// The place chosen, while the phone finds directions to it, with what stops its
   /// row's spinner.
@@ -111,7 +112,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.onDirections = nil
     stopFinding()
     placesList = nil
-    savedList = nil
+    savedLists = []
     chosen = nil
     failed = nil
     bridge.setConnected(false)
@@ -316,27 +317,59 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     (bridge.places?["recent"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
   }
 
-  /// The saved places, under the title of the row that opens them, if there are any.
-  private var savedPlaces: (title: String, places: [[String: Any]])? {
-    guard let section = bridge.places?["saved"] as? [String: Any] else { return nil }
-    let places = (section["places"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
-    guard !places.isEmpty else { return nil }
-    return (section["title"] as? String ?? "", places)
+  /// The saved places, if there are any: `{title, places, lists}`, each of its lists
+  /// `{id, name, places, lists}`, as Saved has them (`car_destinations.dart`).
+  private var savedPlaces: [String: Any]? {
+    guard let saved = bridge.places?["saved"] as? [String: Any],
+      !rows(saved, "places").isEmpty || !rows(saved, "lists").isEmpty
+    else { return nil }
+    return saved
   }
 
   private var hasPlaces: Bool { !recentPlaces.isEmpty || savedPlaces != nil }
+
+  private func rows(_ list: [String: Any]?, _ key: String) -> [[String: Any]] {
+    (list?[key] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+  }
+
+  /// The saved places' top (nil), or the list of theirs with this ID.
+  private func savedList(_ id: String?) -> [String: Any]? {
+    guard let saved = savedPlaces else { return nil }
+    guard let id else { return saved }
+    func find(_ list: [String: Any]) -> [String: Any]? {
+      for child in rows(list, "lists") {
+        if child["id"] as? String == id { return child }
+        if let found = find(child) { return found }
+      }
+      return nil
+    }
+    return find(saved)
+  }
+
+  /// Every saved place's ID, at every level.
+  private func savedIDs(_ list: [String: Any]?) -> [String] {
+    rows(list, "places").compactMap { $0["id"] as? String }
+      + rows(list, "lists").flatMap(savedIDs)
+  }
 
   private func openPlaces() {
     let list = CPListTemplate(
       title: bridge.places?["title"] as? String, sections: placesSections())
     placesList = list
+    savedLists = []
     interface?.pushTemplate(list, animated: true, completion: nil)
   }
 
-  private func openSaved() {
-    guard let saved = savedPlaces else { return }
-    let list = CPListTemplate(title: saved.title, sections: [section(saved.places)])
-    savedList = list
+  /// Opens the saved places' top (nil), or one of their lists.
+  private func openSaved(_ id: String?) {
+    guard let saved = savedList(id) else { return }
+    let title = (id == nil ? saved["title"] : saved["name"]) as? String
+    let list = CPListTemplate(title: title, sections: [section(saved)])
+    // Those deeper than the one it's opened from are no longer shown.
+    if let interface {
+      savedLists.removeAll { !interface.templates.contains($0.template) }
+    }
+    savedLists.append((id, list))
     interface?.pushTemplate(list, animated: true, completion: nil)
   }
 
@@ -345,21 +378,32 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func placesSections() -> [CPListSection] {
     var items: [CPListItem] = []
     if let saved = savedPlaces {
-      let row = CPListItem(text: saved.title, detailText: nil)
-      row.accessoryType = .disclosureIndicator
-      row.handler = { [weak self] _, done in
-        self?.openSaved()
-        done()
-      }
-      items.append(row)
+      items.append(listRow(title: saved["title"] as? String ?? "", id: nil))
     }
     items += recentPlaces.compactMap(item)
     return [CPListSection(items: Array(items.prefix(CPListTemplate.maximumItemCount)))]
   }
 
-  private func section(_ places: [[String: Any]]) -> CPListSection {
-    CPListSection(
-      items: Array(places.compactMap(item).prefix(CPListTemplate.maximumItemCount)))
+  /// A list of saved places: the lists in it, then its places.
+  private func section(_ list: [String: Any]) -> CPListSection {
+    let lists = rows(list, "lists").compactMap { child -> CPListItem? in
+      guard let id = child["id"] as? String else { return nil }
+      return listRow(title: child["name"] as? String ?? "", id: id)
+    }
+    let places = rows(list, "places").compactMap(item)
+    return CPListSection(
+      items: Array((lists + places).prefix(CPListTemplate.maximumItemCount)))
+  }
+
+  /// A row that opens a list of saved places.
+  private func listRow(title: String, id: String?) -> CPListItem {
+    let row = CPListItem(text: title, detailText: nil)
+    row.accessoryType = .disclosureIndicator
+    row.handler = { [weak self] _, done in
+      self?.openSaved(id)
+      done()
+    }
+    return row
   }
 
   /// A place's row: its name, and the line under it, or why it couldn't be got to.
@@ -396,12 +440,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     updateLists()
   }
 
-  /// The phone's places changed: the lists follow, and close if they're emptied.
+  /// The phone's places changed: the lists follow, and close if they're emptied or
+  /// gone.
   private func placesChanged() {
-    if chosen != nil, !(recentPlaces + (savedPlaces?.places ?? [])).contains(where: {
-      $0["id"] as? String == chosen
-    }) {
-      chosen = nil
+    if let chosen,
+      !(recentPlaces.compactMap { $0["id"] as? String } + savedIDs(savedPlaces)).contains(
+        chosen)
+    {
+      self.chosen = nil
       failed = nil
     }
     if bridge.trip == nil { showButtons(nil) }
@@ -410,17 +456,28 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       if interface.templates.count > 1 {
         interface.popToRootTemplate(animated: true, completion: nil)
       }
-    } else if savedPlaces == nil, let savedList, interface.templates.contains(savedList) {
-      interface.popTemplate(animated: true, completion: nil)
+    } else if let gone = savedLists.firstIndex(where: {
+      interface.templates.contains($0.template) && savedList($0.id) == nil
+    }) {
+      // Back to the list it was opened from.
+      let back = gone == 0 ? placesList : savedLists[gone - 1].template
+      if let back, interface.templates.contains(back) {
+        interface.pop(to: back, animated: true, completion: nil)
+      } else {
+        interface.popToRootTemplate(animated: true, completion: nil)
+      }
+      savedLists.removeSubrange(gone...)
     }
     updateLists()
   }
 
   /// Fills the lists again from what's kept. A spinner showing goes with its row.
   private func updateLists() {
-    if finding != nil, placesList != nil || savedList != nil { stopFinding() }
+    if finding != nil, placesList != nil || !savedLists.isEmpty { stopFinding() }
     placesList?.updateSections(placesSections())
-    if let saved = savedPlaces { savedList?.updateSections([section(saved.places)]) }
+    for (id, template) in savedLists {
+      if let list = savedList(id) { template.updateSections([section(list)]) }
+    }
   }
 
   // MARK: Reading the trip

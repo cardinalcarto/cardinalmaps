@@ -94,18 +94,60 @@ void run(void Function(FakeAsync async, Harness h) body) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('saved places go pinned first, each place once', () {
+  /// What [carSavedPlaces] shows, by entry IDs and list names.
+  Object shape(CarSavedList shown) => {
+    'places': [for (final p in shown.places) p.entryId],
+    for (final child in shown.lists) child.list!.name: shape(child),
+  };
+
+  test('saved places keep their lists, the pinned ones first at the top', () {
     final a = place('a'), b = place('b'), c = place('c');
     final tree = SavedTree(
-      lists: const [SavedList(id: 1, parent: null, name: 'List')],
+      lists: const [
+        SavedList(id: 1, parent: null, name: 'Food'),
+        SavedList(id: 2, parent: null, name: 'Empty'),
+      ],
       places: [
         SavedPlace(entryId: 1, place: a, parent: 1),
+        SavedPlace(entryId: 5, place: a, parent: 1),
         SavedPlace(entryId: 2, place: b, parent: null),
         SavedPlace(entryId: 3, place: c, parent: null, pinned: true),
         SavedPlace(entryId: 4, place: a, parent: null),
       ],
     );
-    expect(carSavedPlaces(tree).map((p) => p.entryId), [3, 1, 2]);
+    // Each place once in a list; the pinned one isn't again among the top's places;
+    // the empty list isn't shown.
+    expect(shape(carSavedPlaces(tree)), {
+      'places': [3, 2, 4],
+      'Food': {
+        'places': [1],
+      },
+    });
+  });
+
+  test('lists deeper than the car shows are opened in the deepest', () {
+    final tree = SavedTree(
+      lists: const [
+        SavedList(id: 1, parent: null, name: 'Trips'),
+        SavedList(id: 2, parent: 1, name: 'Spain'),
+        SavedList(id: 3, parent: 2, name: 'Madrid'),
+        SavedList(id: 4, parent: 3, name: 'Museums'),
+      ],
+      places: [
+        SavedPlace(entryId: 1, place: place('a'), parent: 4),
+        SavedPlace(entryId: 2, place: place('b'), parent: 3),
+        SavedPlace(entryId: 3, place: place('c'), parent: 2),
+      ],
+    );
+    expect(shape(carSavedPlaces(tree)), {
+      'places': <int>[],
+      'Trips': {
+        'places': <int>[],
+        'Spain': {
+          'places': [1, 2, 3],
+        },
+      },
+    });
   });
 
   test('sends the saved places and the recent searches, as they change', () {
@@ -119,7 +161,7 @@ void main() {
       expect(places['title'], words.carDestinations);
       expect((places['saved'] as Map)['title'], words.carSavedPlaces);
       expect(h.offered('saved').single, {
-        'id': 'saved/s1',
+        'id': startsWith('saved/'),
         'name': 'Saved one',
       });
       expect(h.offered('recent').single, {
@@ -133,6 +175,29 @@ void main() {
         'Recent two',
         'Recent one',
       ]);
+    });
+  });
+
+  test("a saved place in a list is sent in it, and can be driven to", () {
+    run((async, h) {
+      unawaited(() async {
+        final food = await h.saved.createList('Food');
+        await h.places.put(place('s1', name: 'Saved one', lng: 1.6));
+        await h.saved.setLocations('s1', {food});
+      }());
+      async.flushMicrotasks();
+      h.start();
+      async.flushMicrotasks();
+      final saved = (h.of('places').last! as Map)['saved'] as Map;
+      expect(saved['places'], isEmpty);
+      final food = (saved['lists'] as List).single as Map;
+      expect(food['id'], startsWith('list/'));
+      expect(food['name'], 'Food');
+      expect(food['lists'], isEmpty);
+      final chosen = ((food['places'] as List).single as Map)['id'];
+      unawaited(h.destinations.go(chosen));
+      async.flushMicrotasks();
+      expect(h.routes.asked.single.to, const LngLat(1.6, 42.5));
     });
   });
 
@@ -154,7 +219,7 @@ void main() {
       async.flushMicrotasks();
       h.start();
       async.flushMicrotasks();
-      unawaited(h.destinations.go('saved/s1'));
+      unawaited(h.destinations.go(h.offered('saved').single['id']));
       async.flushMicrotasks();
       final asked = h.routes.asked.single;
       expect(asked.mode, TravelMode.driving);

@@ -317,7 +317,11 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
     /** The title of the row that opens the saved places, if there are any. */
     private fun savedTitle(): String? {
         val section = CarBridge.places?.get("saved") as? Map<*, *> ?: return null
-        if ((section["places"] as? List<*>).isNullOrEmpty()) return null
+        if ((section["places"] as? List<*>).isNullOrEmpty() &&
+            (section["lists"] as? List<*>).isNullOrEmpty()
+        ) {
+            return null
+        }
         return (section["title"] as? String)?.takeIf { it.isNotEmpty() }
     }
 

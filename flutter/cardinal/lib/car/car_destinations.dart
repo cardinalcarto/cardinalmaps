@@ -18,19 +18,85 @@ import '../saved/saved_names.dart';
 import '../store/store.dart';
 import 'car_keys.dart';
 
-/// The most places of each kind the car is sent. The car's system shows fewer than
-/// this, as many as it allows (fewer while driving); this only bounds the message for
-/// someone with a great many saved.
+/// The most places of each kind the car is sent, and the most rows of a list of saved
+/// places. The car's system shows fewer than this, as many as it allows (fewer while
+/// driving); this only bounds the message for someone with a great many saved.
 const carPlacesMost = 50;
 
-/// The saved places the car offers, in [tree]'s order with the pinned ones first, each
-/// place once, by the name and second line Saved gives its first copy.
-List<SavedPlace> carSavedPlaces(SavedTree tree) {
-  final seen = <String>{};
-  return [
-    for (final copy in [...tree.pinned, ...tree.inOrder])
-      if (seen.add(copy.id)) copy,
-  ].take(carPlacesMost).toList();
+/// How many levels of lists the car shows under the saved places' row; what's deeper
+/// is shown in the deepest, opened. CarPlay allows five templates on its stack: the
+/// map, Destinations, the saved places, and two levels of lists. Android Auto allows
+/// as many screens, and has fewer under them.
+const carSavedDepth = 2;
+
+/// A list of saved places as the car shows it: the lists in it, then its places.
+class CarSavedList {
+  const CarSavedList(this.list, {required this.lists, required this.places});
+
+  /// The list in Saved; null for the top level.
+  final SavedList? list;
+  final List<CarSavedList> lists;
+  final List<SavedPlace> places;
+}
+
+/// The saved places the car offers, in lists as Saved has them ([carSavedDepth] levels
+/// deep), in Saved's order: at the top the pinned ones first, then the lists, then the
+/// places in none. Each place shows once in a list, by its first copy there; a list
+/// with no places in it, at any level, isn't shown.
+CarSavedList carSavedPlaces(SavedTree tree) {
+  List<SavedPlace> once(Iterable<SavedPlace> copies) {
+    final seen = <String>{};
+    return [
+      for (final copy in copies)
+        if (seen.add(copy.id)) copy,
+    ];
+  }
+
+  CarSavedList? folder(SavedList list, int depth) {
+    // Everything under the deepest level shows in it, as Saved's order opens it.
+    final List<CarSavedList> lists;
+    final List<SavedPlace> places;
+    if (depth >= carSavedDepth) {
+      lists = const [];
+      places = once(_opened(tree, list.id));
+    } else {
+      lists = _folders(tree, list.id, depth + 1, folder);
+      places = once(tree.placesIn(list.id));
+    }
+    if (lists.isEmpty && places.isEmpty) return null;
+    return _bounded(list, lists, places);
+  }
+
+  final lists = _folders(tree, null, 1, folder);
+  return _bounded(null, lists, once([...tree.pinned, ...tree.placesIn(null)]));
+}
+
+List<CarSavedList> _folders(
+  SavedTree tree,
+  int? parent,
+  int depth,
+  CarSavedList? Function(SavedList list, int depth) folder,
+) => [for (final list in tree.listsIn(parent)) ?folder(list, depth)];
+
+/// Every copy in the list [id], every level opened, in Saved's order: as
+/// [SavedTree.inOrder] for one list.
+List<SavedPlace> _opened(SavedTree tree, int id) => [
+  for (final list in tree.listsIn(id)) ..._opened(tree, list.id),
+  ...tree.placesIn(id),
+];
+
+/// A list of no more than [carPlacesMost] rows, its lists first.
+CarSavedList _bounded(
+  SavedList? list,
+  List<CarSavedList> lists,
+  List<SavedPlace> places,
+) {
+  final shown = lists.take(carPlacesMost).toList();
+  return CarSavedList(
+    list,
+    lists: shown,
+    places: places.take(carPlacesMost - shown.length).toList(),
+  );
 }
 
 /// What the car offers to get directions to, with no trip under way, and what it does
@@ -41,8 +107,9 @@ List<SavedPlace> carSavedPlaces(SavedTree tree) {
 /// - `places`, now and whenever Saved or the recent searches change: what the car's
 ///   Destinations panel shows, under its `title`: the saved places
 ///   ([carSavedPlaces]), under the title of the row that opens them (`saved`:
-///   `{title, places}`), and the recent searches, newest first (`recent`). Each place
-///   has an ID, its name and a line under it.
+///   `{title, places, lists}`), each list in it `{id, name, places, lists}`, and the
+///   recent searches, newest first (`recent`). Each place has an ID, its name and a
+///   line under it.
 /// - `directions`, when a place chosen ([go]) couldn't be got to, with the status the
 ///   trip screen shows for why (`{status}`), and null once that's no longer so: when
 ///   another place is chosen, or a trip starts.
@@ -72,7 +139,7 @@ class CarDestinations {
   void Function(String method, Object? arguments)? _send;
   StreamSubscription<SavedTree>? _watchSaved;
   StreamSubscription<List<Place>>? _watchRecents;
-  List<SavedPlace> _saved = const [];
+  CarSavedList _saved = const CarSavedList(null, lists: [], places: []);
   List<Place> _recents = const [];
 
   /// The places last sent, by the ID they were sent under, with the name a trip to
@@ -142,6 +209,27 @@ class CarDestinations {
       };
     }
 
+    // Each copy under its own ID: a place in two lists may have a name in each.
+    Map<String, Object?> savedList(CarSavedList shown) => {
+      CarKeys.places: [
+        for (final copy in shown.places)
+          row(
+            'saved/${copy.entryId}',
+            savedName(copy),
+            savedSubtitle(copy),
+            copy.place.center,
+          ),
+      ],
+      CarKeys.lists: [
+        for (final child in shown.lists)
+          {
+            CarKeys.id: 'list/${child.list!.id}',
+            CarKeys.name: child.list!.name,
+            ...savedList(child),
+          },
+      ],
+    };
+
     final places = {
       CarKeys.title: words.carDestinations,
       CarKeys.recent: [
@@ -155,15 +243,7 @@ class CarDestinations {
       ],
       CarKeys.saved: {
         CarKeys.title: words.carSavedPlaces,
-        CarKeys.places: [
-          for (final copy in _saved)
-            row(
-              'saved/${copy.id}',
-              savedName(copy),
-              savedSubtitle(copy),
-              copy.place.center,
-            ),
-        ],
+        ...savedList(_saved),
       },
     };
     _offered = offered;

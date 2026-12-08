@@ -38,6 +38,7 @@ abstract final class CarKeys {
   static const recent = 'recent';
   static const title = 'title';
   static const places = 'places';
+  static const lists = 'lists';
   static const name = 'name';
   static const detail = 'detail';
 
