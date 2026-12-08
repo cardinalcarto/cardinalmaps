@@ -2494,4 +2494,264 @@ void main() {
       });
     });
   });
+
+  group('waiting to leave', () {
+    /// [goTrip] ten minutes on: the walk to A from minute 10, the 40 at 15.
+    GoTrip later() => goTrip(startMinute: 10);
+
+    /// When to leave for the 40 at minute 15 of [later], three minutes' walk from A:
+    /// (3 + 2) / 0.85 min before it.
+    final leave = at(15).subtract(const Duration(microseconds: 352941176));
+
+    test('the time to leave: the walk and 2 min, over 85% of the time until the '
+        'vehicle', () {
+      final departure = at(20);
+      final leaving = leaveTime(departure, walk: const Duration(minutes: 6));
+      // A 6 min walk: 9.4 min before.
+      expect(departure.difference(leaving).inSeconds, 564);
+      expect(departure.difference(leaving).inMicroseconds, 564705882);
+      // What's to spare at the stop is 2 min and 15% of the time from leaving.
+      final before = departure.difference(leaving);
+      final spare = before - const Duration(minutes: 6);
+      expect(
+        spare.inMicroseconds,
+        closeTo(
+          (const Duration(minutes: 2) + before * leaveShare).inMicroseconds,
+          1,
+        ),
+      );
+    });
+
+    test(
+      'idle to waiting to leave, on Go away from the stop before the time to '
+      'leave',
+      () {
+        fakeAsync((async, h) {
+          h.start(later(), from: startPoint);
+          expect(h.state, GoState.waitingToLeave);
+          expect(h.controller.ride, 0);
+          expect(h.controller.leg, 0);
+          expect(h.controller.leaveAt, leave);
+          // 9 min 7 s to leaving, counted up; the 40 leaves in 15.
+          expect(h.controller.bubble, const GoLeave(10, ride: 15));
+          expect(h.controller.activity, LocationActivity.walking);
+          expect(h.controller.notices, isEmpty);
+          expect(h.controller.left, isNull);
+        });
+        fakeAsync((async, h) {
+          h.start(later());
+          expect(h.state, GoState.waitingToLeave);
+        });
+      },
+    );
+
+    test('idle to transferring, on Go once it is time to leave', () {
+      fakeAsync((async, h) {
+        h.until(leave);
+        h.start(later(), from: startPoint);
+        expect(h.state, GoState.transferring);
+        expect(h.controller.leaveAt, isNull);
+        expect(h.controller.notices, isEmpty);
+        expect(h.controller.bubble, const GoMinutes(5));
+      });
+      // The plan's own times: already past it.
+      fakeAsync((async, h) {
+        h.start(goTrip(), from: startPoint);
+        expect(h.state, GoState.transferring);
+      });
+    });
+
+    test('idle to waiting, on Go at the stop, however early', () {
+      fakeAsync((async, h) {
+        h.start(later(), from: stopA);
+        expect(h.state, GoState.waiting);
+        h.until(at(14));
+        expect(h.state, GoState.waiting);
+        expect(h.controller.notices, isEmpty);
+      });
+    });
+
+    test('a journey starting at the stop has no walk to leave for', () {
+      fakeAsync((async, h) {
+        h.start(goTrip(startMinute: 10, access: false), from: startPoint);
+        expect(h.state, GoState.transferring);
+      });
+    });
+
+    test('to transferring at the time to leave, by the clock alone, with one '
+        'alert', () {
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.until(at(2));
+        // Setting off early changes nothing: only the clock ends it.
+        h.send((47.601, -122.330));
+        expect(h.state, GoState.waitingToLeave);
+        h.until(leave.subtract(const Duration(seconds: 1)));
+        expect(h.state, GoState.waitingToLeave);
+        expect(h.controller.bubble, const GoLeave(1, ride: 5));
+        h.until(leave);
+        expect(h.state, GoState.transferring);
+        expect(h.controller.ride, 0);
+        expect(h.controller.leg, 0);
+        final alert = h.controller.notices.single as LeaveAlert;
+        expect(alert.ride, 0);
+        expect(alert.run.tripId, '40a');
+        expect(h.controller.bubble, const GoMinutes(5));
+        h.until(at(12));
+        expect(h.controller.notices.whereType<LeaveAlert>(), hasLength(1));
+        // Gone as the rider reaches the stop, as the approach alert is off the ride.
+        h.send(stopA);
+        expect(h.state, GoState.waiting);
+        expect(h.controller.notices, isEmpty);
+      });
+    });
+
+    test('to waiting on reaching the stop early, with no alert', () {
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.until(at(3));
+        h.send(stopA);
+        expect(h.state, GoState.waiting);
+        expect(h.controller.leaveAt, isNull);
+        h.until(at(14));
+        expect(h.state, GoState.waiting);
+        expect(h.controller.notices, isEmpty);
+      });
+    });
+
+    test("to riding on I'm on board, with no alert", () {
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        h.until(at(1));
+        h.controller.onBoard();
+        expect(h.state, GoState.riding);
+        h.until(at(10));
+        expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
+      });
+    });
+
+    test(
+      'a departure picked moves the time to leave; one whose time has passed, '
+      'or undoing back to it, sets off without an alert',
+      () {
+        fakeAsync((async, h) {
+          h.start(later(), from: startPoint);
+          // The 40 at 31.
+          h.controller.select(0, 3);
+          expect(h.chain.rides[0].departureTime, at(31));
+          expect(
+            h.controller.leaveAt,
+            at(31).subtract(const Duration(microseconds: 352941176)),
+          );
+          h.until(at(12));
+          expect(h.state, GoState.waitingToLeave);
+          final retimed = h.controller.notices.whereType<TripRetimed>().single;
+          // Back on the 40 at 15, whose time to leave has passed.
+          h.controller.undo(retimed);
+          expect(h.chain.rides[0].departureTime, at(15));
+          expect(h.state, GoState.transferring);
+          // Only the clock reaching the time to leave alerts.
+          expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
+        });
+        fakeAsync((async, h) {
+          h.start(later(), from: startPoint);
+          h.controller.select(0, 3);
+          h.until(at(12));
+          expect(h.state, GoState.waitingToLeave);
+          h.controller.select(0, 0);
+          expect(h.state, GoState.transferring);
+          expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
+          // Never waiting to leave again, though the next is far off.
+          h.controller.select(0, 3);
+          expect(h.state, GoState.transferring);
+        });
+      },
+    );
+
+    test('real-time data moves the time to leave with the departure', () {
+      fakeAsync((async, h) {
+        h.start(later(), from: startPoint);
+        async.elapse(refreshEvery);
+        h.answerDepartures(
+          'A',
+          departuresFromA(firstRideDelay: 120, startMinute: 10),
+        );
+        expect(h.chain.rides[0].departureTime, at(17));
+        expect(h.controller.leaveAt, leave.add(const Duration(minutes: 2)));
+        h.until(leave);
+        expect(h.state, GoState.waitingToLeave);
+        h.until(leave.add(const Duration(minutes: 2)));
+        expect(h.state, GoState.transferring);
+        expect(h.controller.notices.single, isA<LeaveAlert>());
+      });
+    });
+
+    test(
+      'real-time data moving the time to leave into the past sets off without '
+      'an alert',
+      () {
+        fakeAsync((async, h) {
+          h.start(later(), from: startPoint);
+          h.until(leave.subtract(const Duration(minutes: 1)));
+          expect(h.state, GoState.waitingToLeave);
+          async.elapse(refreshEvery);
+          // The 40 two minutes early: its time to leave a minute ago.
+          h.answerDepartures(
+            'A',
+            departuresFromA(firstRideDelay: -120, startMinute: 10),
+          );
+          expect(h.chain.rides[0].departureTime, at(13));
+          expect(h.state, GoState.transferring);
+          expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
+          h.until(at(14));
+          expect(h.controller.notices.whereType<LeaveAlert>(), isEmpty);
+        });
+      },
+    );
+
+    test(
+      'planned again while waiting to leave: waits again; on the way or once '
+      'a ride is boarded, never again',
+      () {
+        fakeAsync((async, h) {
+          h.start(later(), from: startPoint);
+          h.send(startPoint);
+          final again = goTrip(startMinute: 30);
+          h.planner.answer = again.journey;
+          unawaited(h.controller.replan());
+          async.flushMicrotasks();
+          expect(h.chain.journey, same(again.journey));
+          expect(h.state, GoState.waitingToLeave);
+          expect(
+            h.controller.leaveAt,
+            at(35).subtract(const Duration(microseconds: 352941176)),
+          );
+        });
+        fakeAsync((async, h) {
+          h.start(later(), from: startPoint);
+          // Past the time to leave, not yet boarded.
+          h.until(at(11));
+          expect(h.state, GoState.transferring);
+          h.send(startPoint);
+          final again = goTrip(startMinute: 30);
+          h.planner.answer = again.journey;
+          unawaited(h.controller.replan());
+          async.flushMicrotasks();
+          expect(h.chain.journey, same(again.journey));
+          expect(h.state, GoState.transferring);
+          expect(h.controller.leaveAt, isNull);
+        });
+        fakeAsync((async, h) {
+          h.rideFromA();
+          final again = goTrip(startMinute: 30);
+          h.planner.answer = again.journey;
+          unawaited(h.controller.replan());
+          async.flushMicrotasks();
+          expect(h.chain.journey, same(again.journey));
+          expect(h.state, GoState.transferring);
+          expect(h.controller.leaveAt, isNull);
+        });
+      },
+    );
+  });
 }

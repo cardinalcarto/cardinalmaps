@@ -35,6 +35,7 @@ const _step = 100;
 ///
 /// | State | Title | Text | Chip |
 /// |---|---|---|---|
+/// | waiting to leave | "Leave in 12 min" | "44 leaves 8:44 AM · Walk 6 min to Alder St & 12th Ave · 3 min to spare" | "in 12 min", the walk's icon (the bike's when cycling) |
 /// | transferring to a ride | "44 leaves in 9 min" | "Walk 6 min to Alder St & 12th Ave · 3 min to spare" | "in 9 min", the vehicle's icon |
 /// | transferring, the ride's departure [GoController.left] | "Next 44 leaves in 9 min", "No more departures today", or "44 left at 8:44 AM" when whether more run isn't known | as above, to spare for the next one | "in 9 min" to the next, none without one |
 /// | transferring to the destination | "Arrive in 4 min" | "Walk 4 min to Linden Books" | "in 4 min", a flag |
@@ -44,7 +45,8 @@ const _step = 100;
 /// | arrived | "You've arrived" | the destination | none |
 ///
 /// While transferring, both the walk and the vehicle show: the vehicle's time in the
-/// title, the walk in the text.
+/// title, the walk in the text. While waiting to leave, the time to leave is the
+/// title, and the vehicle's time leads the text.
 ///
 /// A departure that left is shown that way and nothing more: no alert, sound or
 /// heads-up, on either platform; the notification and the Live Activity just update.
@@ -54,12 +56,14 @@ const _step = 100;
 /// "Next" while an [ApproachAlert] stands, and "Answer" while a [RodePastPrompt] waits
 /// on the rider, whose alert is [goAlertsOf]'s.
 ///
-/// While transferring on a leg on the streets, it has Directions, which opens
-/// turn-by-turn for that leg as Directions on its row in go mode's screen does.
+/// While waiting to leave or transferring, on a leg on the streets, it has Directions,
+/// which opens turn-by-turn for that leg as Directions on its row in go mode's screen
+/// does.
 ///
 /// The chip asks for a Live Update; there's none when arrived, nor when the bubble has
-/// no value. The bar ([NoticeProgress]) is the walk's progress while transferring and
-/// the stops ridden while riding, with each stop a point; none while waiting.
+/// no value. The bar ([NoticeProgress]) is the walk's progress while waiting to leave
+/// or transferring, and the stops ridden while riding, with each stop a point; none
+/// while waiting.
 NavigationNotice? goNoticeOf(
   GoController go, {
   required AppLocalizations words,
@@ -68,13 +72,7 @@ NavigationNotice? goNoticeOf(
 }) {
   final chain = go.chain;
   if (chain == null || go.state == GoState.idle) return null;
-  final offset = chain.journey.rides.firstOrNull?.boarding.utcOffset;
-  String time(DateTime at) {
-    final local = offset == null
-        ? at.toLocal()
-        : at.toUtc().add(Duration(seconds: offset));
-    return clock(local.hour, local.minute);
-  }
+  String time(DateTime at) => _clockAt(chain, at, clock);
 
   final legs = chain.journey.legs;
   final ride = go.ride;
@@ -82,6 +80,31 @@ NavigationNotice? goNoticeOf(
   final route = choice?.route;
   final bubble = go.bubble;
   final minutes = bubble is GoMinutes ? bubble.minutes : null;
+
+  /// The line of the [walk] left, by [mode], to [stop], with the minutes to spare
+  /// there before [leaves].
+  String streetTo(
+    String mode,
+    ({int seconds, double? fraction}) walk,
+    String stop,
+    DateTime? leaves,
+  ) {
+    final line = words.goNotificationStreet(
+      mode,
+      _wholeMinutes(walk.seconds),
+      stop,
+    );
+    if (leaves == null) return line;
+    final spare = Countdown.at(
+      leaves,
+      now: now,
+      walkSeconds: walk.seconds,
+    ).secondsToSpare;
+    return spare >= 0
+        ? words.goNotificationToSpare(line, spareMinutes(spare))
+        : line;
+  }
+
   // Once the departure has left, the next of its line in its place, if there's one.
   final left = go.left;
   final next = choice == null ? null : left?.nextDeparture;
@@ -139,26 +162,14 @@ NavigationNotice? goNoticeOf(
             : minutes <= 0
             ? words.goNotificationLeavesNow(name)
             : words.goNotificationLeavesIn(name, minutes);
-        if (walk == null) {
-          text = stop;
-        } else {
-          text = words.goNotificationStreet(
-            mode,
-            _wholeMinutes(walk.seconds),
-            stop,
-          );
-          final leaves = left == null ? choice.departureTime : next?.departure;
-          if (leaves != null) {
-            final spare = Countdown.at(
-              leaves,
-              now: now,
-              walkSeconds: walk.seconds,
-            ).secondsToSpare;
-            if (spare >= 0) {
-              text = words.goNotificationToSpare(text, spareMinutes(spare));
-            }
-          }
-        }
+        text = walk == null
+            ? stop
+            : streetTo(
+                mode,
+                walk,
+                stop,
+                left == null ? choice.departureTime : next?.departure,
+              );
         chipGlyph = vehicleIcon(
           (route ?? choice.ride.route)?.kind ?? VehicleKind.other,
         );
@@ -170,6 +181,37 @@ NavigationNotice? goNoticeOf(
           color: route?.color,
           tracker: streetIcon(mode),
           endGlyph: chipGlyph,
+        );
+      }
+    case GoState.waitingToLeave:
+      final street = switch (go.leg) {
+        final int leg => legs[leg] as StreetLeg,
+        null => null,
+      };
+      final walk = _streetLeft(go, street, now);
+      final mode = street?.mode ?? 'walking';
+      final stop = choice!.ride.boarding.stop.name;
+      final leave = bubble is GoLeave ? bubble.minutes : null;
+      title = leave == null
+          ? stop
+          : leave <= 0
+          ? words.goNotificationLeaveNow
+          : words.goNotificationLeaveIn(leave);
+      final leaves = choice.departureTime;
+      final line = walk == null ? stop : streetTo(mode, walk, stop, leaves);
+      text = leaves == null
+          ? line
+          : words.goNotificationLeavesAt(_routeName(route), time(leaves), line);
+      chipGlyph = streetIcon(mode);
+      if (walk?.fraction case final fraction?) {
+        progress = NoticeProgress(
+          length: _step,
+          progress: (fraction * _step).round().clamp(0, _step),
+          color: route?.color,
+          tracker: streetIcon(mode),
+          endGlyph: vehicleIcon(
+            (route ?? choice.ride.route)?.kind ?? VehicleKind.other,
+          ),
         );
       }
     case GoState.waiting:
@@ -246,7 +288,7 @@ NavigationNotice? goNoticeOf(
   chip = switch (bubble) {
     null => null,
     GoStops(:final stops) => words.goChipStops(stops),
-    GoMinutes(:final minutes) =>
+    GoMinutes(:final minutes) || GoLeave(:final minutes) =>
       minutes <= 0 ? words.goChipNow : words.goChipMinutes(minutes),
   };
   final notices = go.notices;
@@ -279,7 +321,10 @@ NavigationNotice? goNoticeOf(
         : _badge(route),
     progress: chip == null ? null : progress,
     open: NavigationNotice.openGo,
-    directions: go.state == GoState.transferring && go.leg != null
+    directions:
+        (go.state == GoState.transferring ||
+                go.state == GoState.waitingToLeave) &&
+            go.leg != null
         ? words.goNotificationDirections
         : null,
   );
@@ -312,6 +357,8 @@ String? goSummaryOf(
 ///
 /// - [ApproachAlert]: "Get off at Pine St & 8th Ave in 3 min", over "Harbor Point ·
 ///   the stop after 8th Ave & Fir St", with no actions;
+/// - [LeaveAlert]: "Time to leave", over "Walk 6 min to Alder St & 12th Ave for the 44
+///   at 8:44 AM", with no actions;
 /// - [RodePastPrompt]: "Still on the 44?", with I'm on it and I got off
 ///   ([GoController.stillOn], [GoController.dismiss]).
 ///
@@ -360,6 +407,32 @@ List<NavigationAlert> goAlertsOf(
             channel: words.goAlertChannel,
           ),
         );
+      case LeaveAlert():
+        // The departure as it is now, as the notification has it.
+        final leaves = choice.departureTime;
+        if (leaves == null) continue;
+        final legs = chain.journey.legs;
+        final street = legs
+            .take(legs.indexOf(choice.ride))
+            .whereType<StreetLeg>()
+            .firstOrNull;
+        final mode = street?.mode ?? 'walking';
+        final walk = _streetLeft(go, street, now);
+        alerts.add(
+          NavigationAlert(
+            key: key,
+            title: words.goAlertLeave,
+            text: words.goAlertLeaveFor(
+              mode,
+              _wholeMinutes(walk?.seconds ?? 0),
+              choice.ride.boarding.stop.name,
+              name,
+              _clockAt(chain, leaves, clock),
+            ),
+            badge: badge,
+            channel: words.goAlertChannel,
+          ),
+        );
       case RodePastPrompt(:final stop):
         alerts.add(
           NavigationAlert(
@@ -394,6 +467,8 @@ abstract final class GoAnswer {
 /// notice with no alert.
 String? goAlertKey(GoNotice notice) => switch (notice) {
   ApproachAlert(:final ride) => 'approach:$ride',
+  LeaveAlert(:final ride, :final run) =>
+    'leave:$ride:${run.tripId}:${run.startDate}',
   RodePastPrompt(:final ride) => 'past:$ride',
   _ => null,
 };
@@ -412,6 +487,16 @@ bool answerGoAlert(GoController go, String key, String answer) {
       return false;
   }
   return true;
+}
+
+/// [at] as a clock time, written by [clock] at [chain]'s journey's own UTC offset (its
+/// first ride's boarding stop's), else the device's.
+String _clockAt(ConnectionChain chain, DateTime at, ClockFormat clock) {
+  final offset = chain.journey.rides.firstOrNull?.boarding.utcOffset;
+  final local = offset == null
+      ? at.toLocal()
+      : at.toUtc().add(Duration(seconds: offset));
+  return clock(local.hour, local.minute);
 }
 
 /// What a rider calls [route]: its name, or its kind of vehicle without one.
@@ -559,13 +644,13 @@ String? _noticeLine(
 /// |---|---|
 /// | badge | the ride's route, in its colors; the destination's flag on the way there and once arrived |
 /// | headsign | where the ride's vehicle is headed |
-/// | headline | the notice's title as a sentence ("40 leaves in 5 min"), its text under it |
+/// | headline | the notice's title as a sentence ("40 leaves in 5 min"), its text under it; while waiting to leave, a count, "Leave in" 12 min, beside "for the 44 at 8:44 AM · 6 min walk" |
 /// | under the bar | the notice's subtext (what a notice in the line displaced), else its expanded line ("Next: A1") |
-/// | compact Dynamic Island | the notice's chip ("in 5 min", "3 stops", "Answer") |
-/// | minimal Dynamic Island | the bubble's number |
+/// | compact Dynamic Island | the notice's chip ("in 5 min", "3 stops", "Answer"); while waiting to leave, the minutes until it's time ("12 min") |
+/// | minimal Dynamic Island | the bubble's number: while waiting to leave, the minutes until it's time |
 /// | bar | the notice's progress: the walk done while transferring, to the ride's stop or the destination, the stops ridden while riding; none while waiting |
 /// | question | a question's alert ("Still on the 40?"), with its actions as the answers |
-/// | attention | while an [ApproachAlert] stands |
+/// | attention | while an [ApproachAlert] or a [LeaveAlert] stands |
 GoActivityContent? goActivityContentOf(
   GoController go, {
   required AppLocalizations words,
@@ -618,8 +703,9 @@ GoActivityContent? goActivityContentOf(
       ? '?'
       : switch (bubble) {
           GoStops(:final stops) => '$stops',
-          GoMinutes(:final minutes) when minutes > 0 => '$minutes',
-          GoMinutes() => words.goChipNow,
+          GoMinutes(:final minutes) ||
+          GoLeave(:final minutes) when minutes > 0 => '$minutes',
+          GoMinutes() || GoLeave() => words.goChipNow,
           null => '',
         };
 
@@ -643,25 +729,63 @@ GoActivityContent? goActivityContentOf(
     }
   }
 
+  // Waiting to leave, the count to leaving leads, the number prominent.
+  final leave = question == null && bubble is GoLeave && bubble.minutes > 0
+      ? bubble.minutes
+      : null;
+  final leaves = choice?.departureTime;
+  final GoHeadline headline;
+  if (leave != null && choice != null && leaves != null) {
+    final legs = chain.journey.legs;
+    final street = switch (go.leg) {
+      final int leg => legs[leg] as StreetLeg,
+      null => null,
+    };
+    final walk = _streetLeft(go, street, now);
+    headline = GoHeadline.count(
+      verb: words.goActivityLeaveIn,
+      value: '$leave',
+      unit: words.goActivityMinutesUnit,
+      detail: [
+        GoSpan(
+          walk == null
+              ? words.goActivityLeaveFor(
+                  _routeName(route),
+                  _clockAt(chain, leaves, clock),
+                )
+              : words.goActivityLeaveForWalk(
+                  _routeName(route),
+                  _clockAt(chain, leaves, clock),
+                  _wholeMinutes(walk.seconds),
+                  street!.mode,
+                ),
+          tone: GoTone.secondary,
+        ),
+      ],
+    );
+  } else {
+    headline = GoHeadline.sentence(
+      notice.title,
+      detail: [
+        if (notice.text case final text?) GoSpan(text, tone: GoTone.secondary),
+      ],
+    );
+  }
+
   final under = notice.subText ?? notice.detail;
   return GoActivityContent(
     badge: badge,
     headsign: choice?.headsign,
     compact: GoSpan(
-      notice.chip ?? '',
+      leave != null ? words.goActivityMinutes(leave) : notice.chip ?? '',
       tone: question != null ? GoTone.accent : GoTone.plain,
     ),
     minimal: minimal,
-    headline: GoHeadline.sentence(
-      notice.title,
-      detail: [
-        if (notice.text case final text?) GoSpan(text, tone: GoTone.secondary),
-      ],
-    ),
+    headline: headline,
     track: track,
     trackStart: [if (under != null) GoSpan(under, tone: GoTone.secondary)],
     question: question,
-    attention: go.notices.any((n) => n is ApproachAlert),
+    attention: go.notices.any((n) => n is ApproachAlert || n is LeaveAlert),
   );
 }
 

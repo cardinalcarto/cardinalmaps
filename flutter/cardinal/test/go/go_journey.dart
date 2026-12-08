@@ -204,6 +204,9 @@ Map<String, Object?> _ride({
 /// With [fromRide], the journey is one planned from a ride the rider is on: it starts
 /// with the 40 (on [firstRideTrip]), which lists no departures, as the rest of that
 /// ride.
+///
+/// With [startMinute], every time is that many minutes later: the walk to A starts
+/// then, and the 40 leaves A five minutes after.
 GoTrip goTrip({
   bool access = true,
   bool secondRide = true,
@@ -219,10 +222,11 @@ GoTrip goTrip({
   int? utcOffset = stopUtcOffset,
   bool walkPath = false,
   bool egressPath = false,
+  int startMinute = 0,
 }) {
   // A ride the rider is on has no walk to it.
   final walksToStop = access && !fromRide;
-  int m(int minutes) => t0 + minutes * 60;
+  int m(int minutes) => t0 + (startMinute + minutes) * 60;
   final ride1 = firstRideMinutes * 60;
   final firstArrives = m(5) + ride1 + firstRideDelay;
   final legs = <Map<String, Object?>>[
@@ -368,9 +372,15 @@ TransitLeg outAndBack() => TransitLeg.fromJson(
 );
 
 /// The departures the plan lists for the 40's ride from A to B, as a departures lookup
-/// between A and B would give them now, the 40 [firstRideDelay] seconds late.
-List<RideDeparture> departuresFromA({int firstRideDelay = 0}) =>
-    goTrip(firstRideDelay: firstRideDelay).journey.rides.first.departures;
+/// between A and B would give them now, the 40 [firstRideDelay] seconds late; with
+/// [startMinute], as [goTrip]'s.
+List<RideDeparture> departuresFromA({
+  int firstRideDelay = 0,
+  int startMinute = 0,
+}) => goTrip(
+  firstRideDelay: firstRideDelay,
+  startMinute: startMinute,
+).journey.rides.first.departures;
 
 /// The departures between C and D, as a departures lookup would give them now, the 8
 /// at minute 20 [firstDelay] seconds late (early, below zero).

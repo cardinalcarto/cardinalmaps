@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:routing/routing.dart' show NavLocation;
@@ -20,6 +21,11 @@ import 'ride_progress.dart';
 enum GoState {
   /// No trip.
   idle,
+
+  /// Before the first ride, not yet on the way to its boarding stop: until it's time to
+  /// leave ([GoController.leaveAt]), with the street leg to the stop ahead
+  /// ([GoController.leg]) and the ride ([GoController.ride]) as while transferring.
+  waitingToLeave,
 
   /// On the streets: to the next ride's boarding stop ([GoController.ride]), or, after
   /// the last ride, to the destination.
@@ -50,6 +56,30 @@ const arrivedTimeout = Duration(minutes: 5);
 /// How long before the alighting stop the approach alert comes, and the shortest ride,
 /// from boarding, that gets one: a rider who just boarded a shorter one is watching.
 const approachLead = Duration(minutes: 3);
+
+/// The fixed part of the time to spare the rider is told to leave with for the first
+/// ride: see [leaveTime].
+const leaveMargin = Duration(minutes: 2);
+
+/// The share of the time from leaving until the first ride's vehicle leaves its stop
+/// that the rider is told to leave with to spare, on top of [leaveMargin]: a longer
+/// wait leaves more room for the walk to go wrong, and for the vehicle to come early.
+/// See [leaveTime].
+const leaveShare = 0.15;
+
+/// When to leave for a vehicle leaving its stop at [departure], [walk] away, so that
+/// at the stop there's [leaveMargin] plus [leaveShare] of the time from leaving until
+/// [departure] to spare: `departure − (walk + leaveMargin) / (1 − leaveShare)`.
+///
+/// It's the time whose own margin is that, so counting down to it, the count ticks
+/// at the clock's speed: it moves only as [departure] does.
+DateTime leaveTime(DateTime departure, {required Duration walk}) =>
+    departure.subtract(
+      Duration(
+        microseconds: ((walk + leaveMargin).inMicroseconds / (1 - leaveShare))
+            .round(),
+      ),
+    );
 
 /// How long the approach alert's reason must hold, over two of go mode's estimates at
 /// least this far apart, before it comes: a moment's dip in the estimate, as when the
@@ -109,6 +139,26 @@ class GoMinutes extends GoBubble {
 
   @override
   String toString() => 'GoMinutes($minutes)';
+}
+
+/// While waiting to leave: whole [minutes] until it's time to leave
+/// ([GoController.leaveAt]), rounded up, so the count is never 0 before the state
+/// ends; and [GoMinutes]' minutes until the first ride leaves, [ride].
+class GoLeave extends GoBubble {
+  const GoLeave(this.minutes, {required this.ride});
+
+  final int minutes;
+  final int ride;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GoLeave && other.minutes == minutes && other.ride == ride;
+
+  @override
+  int get hashCode => Object.hash(minutes, ride);
+
+  @override
+  String toString() => 'GoLeave($minutes, ride $ride)';
 }
 
 /// Stops left while riding, the alighting stop included ([GoController.stopsLeft]).
@@ -224,9 +274,10 @@ sealed class GoNotice {
 
   /// Whether it's told in the line under go mode's bar, where it stays until the
   /// state next changes (the kind of state, the ride, or the journey followed), or
-  /// it's dismissed: [TripRetimed] and [ApproachAlert]. The others have rules of their
-  /// own.
-  bool get inLine => this is TripRetimed || this is ApproachAlert;
+  /// it's dismissed: [TripRetimed], [ApproachAlert] and [LeaveAlert]. The others have
+  /// rules of their own.
+  bool get inLine =>
+      this is TripRetimed || this is ApproachAlert || this is LeaveAlert;
 }
 
 /// The rider chose to change the trip, and it was re-timed ([GoController.select], or
@@ -245,6 +296,19 @@ class ApproachAlert extends GoNotice {
   const ApproachAlert(super.ride, {required this.stop});
 
   final StopRef stop;
+}
+
+/// It's time to leave for the first ride ([GoController.leaveAt]): "Time to leave ·
+/// Walk 6 min to Alder St & 12th Ave for the 44 at 8:44 AM". Once per departure, [run],
+/// as waiting to leave ends because the time to leave has come: by the clock, or as a
+/// departure picked, undone or moved by real-time data has it passed. Never as the
+/// rider reaches the stop early or boards.
+class LeaveAlert extends GoNotice {
+  const LeaveAlert(super.ride, {required this.run});
+
+  /// The departure it's for: its trip and service day, null where the plan doesn't
+  /// name them.
+  final ({String? tripId, String? startDate}) run;
 }
 
 /// The departure the ride ahead takes left, by its time, without the rider aboard
@@ -425,13 +489,16 @@ abstract class GoPlanner {
 ///
 /// | State | Bubble shows | Leaves to | When |
 /// |---|---|---|---|
-/// | [GoState.idle] | — | transferring | [start], the rider away from the first ride's boarding stop, or where they are not known |
+/// | [GoState.idle] | — | waitingToLeave | [start], the journey's first leg one on the streets to the first ride, the rider away from its boarding stop, or where they are not known, before [leaveAt] |
+/// | | | transferring | [start] otherwise, the rider away from the first ride's boarding stop, or where they are not known |
 /// | | | waiting | [start], the rider at the first ride's boarding stop |
 /// | | | riding | [start] with the ride boarded, from the boarding dialog |
+/// | [GoState.waitingToLeave] | min until [leaveAt], and min until the first ride leaves ([GoLeave]) | transferring | the clock reaches [leaveAt], however the rider moves: a [LeaveAlert], once per departure. Also, with no alert, when [select], [undo] or real-time data move [leaveAt] to now or before |
+/// | | | waiting | the rider reaches the first ride's boarding stop ([atStop]): no alert |
 /// | [GoState.transferring] | min until the next ride leaves; for the last leg, min to arrival | waiting | the rider reaches the next ride's boarding stop ([atStop]) |
 /// | | | arrived | after the last ride, the rider reaches the destination ([atStopRadius]) |
 /// | [GoState.waiting] | min until the vehicle comes; once it has left ([left]), min until the next of its line | riding | the rider is on the ride's line ([offLineDistance]), more than [boardedDistance] past the boarding stop along it, at any speed; the departure boarded is taken ([_pickBoarded]) |
-/// | transferring to a ride, or [GoState.waiting] | (as that state) | riding | [onBoard]: the rider says they're on board; the departure boarded is taken ([_pickBoarded]) |
+/// | transferring to a ride, waitingToLeave, or [GoState.waiting] | (as that state) | riding | [onBoard]: the rider says they're on board; the departure boarded is taken ([_pickBoarded]) |
 /// | [GoState.riding] | stops left | transferring | the rider is taken to have got off: on the line, within [gotOffDistance] of the alighting stop along it, or past it; then on to waiting at once if that's the next boarding stop. The ride's line is watched from then on (see below) |
 /// | | | arrived | as for transferring, at the last ride's alighting stop, where the journey ends |
 /// | | | transferring or arrived | on a ride the rider said they're still on past its stop ([stillOn]): they leave its line, and so got off after all; the journey goes on as it was, unwatched |
@@ -440,11 +507,15 @@ abstract class GoPlanner {
 /// | [GoState.arrived] | — | idle | [end], or [arrivedTimeout] after arriving |
 /// | any | — | idle | [end] |
 ///
+/// Waiting to leave is only ever before the first ride, entered from [start] alone: a
+/// journey planned again ([replan]) while waiting to leave waits to leave too, if its
+/// time to leave is ahead, but it's never entered from transferring or any later state.
+///
 /// Events change the trip without changing the kind of state:
 ///
 /// | In | Event | Then |
 /// |---|---|---|
-/// | transferring to a ride, or waiting | the clock passes [missGrace] after the ride's departure (real-time if known), the rider not aboard, and the departure's own vehicle not reported, within [vehicleFresh], at the boarding stop ([atStopRadius]) or before it along the line, as one held at the stop is | the departure has [left]: shown, never asked, and nothing re-timed or planned until the rider picks a departure ([select]), plans again ([replan]) or boards. No fix is needed, and how far the rider is from the stop doesn't matter |
+/// | transferring to a ride (or waiting to leave), or waiting | the clock passes [missGrace] after the ride's departure (real-time if known), the rider not aboard, and the departure's own vehicle not reported, within [vehicleFresh], at the boarding stop ([atStopRadius]) or before it along the line, as one held at the stop is | the departure has [left]: shown, never asked, and nothing re-timed or planned until the rider picks a departure ([select]), plans again ([replan]) or boards. No fix is needed, and how far the rider is from the stop doesn't matter |
 /// | riding, boarding noticed (not from the dialog) | other vehicles left the boarding stop within [lineCorrectionWindow] of boarding | a [LineCorrection], until the rider passes the first stop after boarding (by progress along the line, else the vehicle's position, else the timetable, as [stopsLeft] counts), or gets off; the vehicles are [boardedLines] for as long as the ride lasts |
 /// | riding, boarded any way but on a journey planned from the ride | other vehicles left the boarding stop within [lineCorrectionWindow] of boarding | no card unless boarding was noticed (above), but the vehicles are [boardedLines], and Change line offers them from the ride's row ([lineChoices]) for as long as the ride lasts |
 /// | riding | [correctLine] | the ride on that departure, if it's one of the ride's and the trip can take it, with a [TripRetimed]; otherwise ([BoardedLine.serves] or not) planned again from that ride ([GoPlanner.fromRide], from the next stop its vehicle reaches), riding the new journey's first leg, the rest of that ride |
@@ -457,7 +528,7 @@ abstract class GoPlanner {
 /// | a [RodePastPrompt] showing | [dismiss]: the rider got off | the watch ends; that ride isn't asked about again |
 /// | the ride before watched | the rider leaves its line ([offLineDistance]), or boards the next ride | the watch ends, and a [RodePastPrompt] still showing is withdrawn |
 /// | riding | [approachLead] before the alighting stop, on a ride that had that long left at boarding | an [ApproachAlert], once per ride |
-/// | transferring to a ride | departures looked up have its departure leaving before the rider can be at its stop (the ride before's arrival and the transfer) | nothing re-timed: a [TightConnection], once per departure, with the next option the rider can make, which [select] takes |
+/// | transferring to a ride, or waiting to leave | departures looked up have its departure leaving before the rider can be at its stop (the ride before's arrival and the transfer) | nothing re-timed: a [TightConnection], once per departure, with the next option the rider can make, which [select] takes |
 /// | a [TightConnection] showing | the data has the departure catchable again, the ride takes another ([select]), or the rider reaches the stop (waiting) | the notice withdrawn; from there the clock says whether it [left] |
 ///
 /// Nothing about getting on or off is assumed without a fix fresh and accurate enough
@@ -496,7 +567,7 @@ abstract class GoPlanner {
 ///
 /// | State | Activity |
 /// |---|---|
-/// | [GoState.transferring] | the street leg's mode ([leg]): [LocationActivity.cycling] on a bicycle, [LocationActivity.walking] on foot or by wheelchair, or with no street leg |
+/// | [GoState.waitingToLeave], [GoState.transferring] | the street leg's mode ([leg]): [LocationActivity.cycling] on a bicycle, [LocationActivity.walking] on foot or by wheelchair, or with no street leg |
 /// | [GoState.waiting], [GoState.riding] | [LocationActivity.transit] |
 /// | [GoState.arrived] | as for the journey's last leg: its street leg's mode, or [LocationActivity.walking] off a ride |
 ///
@@ -745,6 +816,15 @@ class GoController extends ChangeNotifier implements GoQuestions {
 
   /// The rides that have had their approach alert, by index.
   final _approached = <int>{};
+
+  /// The departures a [LeaveAlert] has been posted for, by ride and run, so none is
+  /// posted twice in the trip.
+  final _leavePosted = <({int ride, String? tripId, String? startDate})>{};
+
+  /// Ends waiting to leave at [leaveAt], [_leaveTimerAt], to the moment. Only the
+  /// clock reaching [_leaveTimerAt] brings a [LeaveAlert].
+  Timer? _leaveTimer;
+  DateTime? _leaveTimerAt;
   Timer? _arrived;
 
   /// When the card asking about the line should be looked at again, by the
@@ -783,6 +863,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _lastFix = at;
     _startedAt = _clock();
     _follow(chain.untimed, boarded: boarded, boardedAt: boardedAt);
+    _waitToLeave();
     _refresher = Timer.periodic(refreshEvery, (_) => _refresh());
     _estimator = Timer.periodic(estimateEvery, (_) {
       // Through the controller's own notifyListeners, so what follows from the
@@ -885,7 +966,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   void onBoard() {
     final ride = _ride;
     if (ride == null ||
-        (_state != GoState.waiting && _state != GoState.transferring)) {
+        (_state != GoState.waiting &&
+            _state != GoState.transferring &&
+            _state != GoState.waitingToLeave)) {
       return;
     }
     _board(ride, noticed: false, at: _clock(), pick: true);
@@ -1140,7 +1223,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
       }
     }
     switch (_state) {
-      case GoState.transferring:
+      case GoState.transferring || GoState.waitingToLeave:
         final legs = chain.journey.legs;
         final on = _leg;
         final street = on == null ? null : legs[on];
@@ -1286,7 +1369,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final ride = _ride;
     if (chain == null ||
         ride == null ||
-        (_state != GoState.transferring && _state != GoState.waiting)) {
+        (_state != GoState.transferring &&
+            _state != GoState.waitingToLeave &&
+            _state != GoState.waiting)) {
       return null;
     }
     final choice = chain.rides[ride];
@@ -1503,6 +1588,17 @@ class GoController extends ChangeNotifier implements GoQuestions {
     switch (_state) {
       case GoState.idle || GoState.arrived:
         return null;
+      case GoState.waitingToLeave:
+        final leave = leaveAt;
+        final leaves = chain.rides[ride!].departureTime;
+        if (leaves == null) return null;
+        if (leave == null) return GoMinutes(minutesTo(leaves));
+        // Up, so the count ends at the leave time rather than a minute before it.
+        final seconds = leave.difference(now).inMilliseconds / 1000;
+        return GoLeave(
+          math.max(1, (seconds / 60).ceil()),
+          ride: minutesTo(leaves),
+        );
       case GoState.transferring || GoState.waiting:
         if (ride == null) {
           final arrival = chain.arrival;
@@ -1528,6 +1624,8 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// and taken fixes for the activity the state now needs, if that changed.
   @override
   void notifyListeners() {
+    // First, so the alert it posts is one posted with the change of state.
+    _checkLeave();
     _withdrawLineNotices();
     _holdRides();
     _reestimate();
@@ -1573,7 +1671,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final choice = ride == null || chain == null ? null : chain.rides[ride];
     final departure = choice?.departure;
     final tight =
-        _state == GoState.transferring &&
+        (_state == GoState.transferring || _state == GoState.waitingToLeave) &&
         choice != null &&
         departure != null &&
         choice.tight;
@@ -1618,6 +1716,86 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// is posted twice.
   final _tightPosted = <({int ride, String tripId, String? startDate})>{};
 
+  /// While waiting to leave, when it's time to leave for the first ride: [leaveTime]
+  /// of the departure it takes, as go mode counts down to it (real-time when known,
+  /// otherwise scheduled), and the journey's first leg, the one on the streets to its
+  /// stop. It moves as the departure does. Null in any other state.
+  DateTime? get leaveAt =>
+      _state == GoState.waitingToLeave ? _leaveTimeOfFirst() : null;
+
+  /// [leaveTime] for the first ride of the journey followed, from its departure and
+  /// the journey's first leg, the walk or bike ride to its stop; null where the
+  /// journey doesn't start with one, or the ride has no departure left.
+  DateTime? _leaveTimeOfFirst() {
+    final chain = _chain;
+    if (chain == null || chain.rides.isEmpty) return null;
+    final first = chain.journey.legs.firstOrNull;
+    if (first is! StreetLeg) return null;
+    final leaves = chain.rides.first.departureTime;
+    if (leaves == null) return null;
+    return leaveTime(leaves, walk: Duration(seconds: first.duration));
+  }
+
+  /// On the way to the first ride, from [start] or from a plan made while waiting to
+  /// leave: waiting to leave instead, if the journey starts on the streets to it and
+  /// it isn't yet time to leave. Never entered from any other state.
+  void _waitToLeave() {
+    if (_state != GoState.transferring || _ride != 0 || _leg != 0) return;
+    final leave = _leaveTimeOfFirst();
+    if (leave != null && _clock().isBefore(leave)) {
+      _state = GoState.waitingToLeave;
+    }
+  }
+
+  /// While waiting to leave, on to transferring once it's time to leave ([leaveAt]),
+  /// with a [LeaveAlert] once per departure; until then, a timer for that moment.
+  void _checkLeave() {
+    if (_state != GoState.waitingToLeave) {
+      _cancelLeaveTimer();
+      return;
+    }
+    final leave = _leaveTimeOfFirst();
+    final now = _clock();
+    if (leave != null && now.isBefore(leave)) {
+      if (leave != _leaveTimerAt || !(_leaveTimer?.isActive ?? false)) {
+        _leaveTimer?.cancel();
+        _leaveTimerAt = leave;
+        final trip = _trip;
+        _leaveTimer = Timer(leave.difference(now), () {
+          if (trip == _trip) notifyListeners();
+        });
+      }
+      return;
+    }
+    // The leave time counted down to, if the clock reached it; one that moved into
+    // the past (a departure picked, undone, or moved by real-time data) ends the
+    // wait without an alert.
+    final counted = _leaveTimerAt;
+    _cancelLeaveTimer();
+    _state = GoState.transferring;
+    final ride = _ride!;
+    if (leave == null || leave != counted) return;
+    final choice = _chain!.rides[ride];
+    final departure = choice.departure;
+    final run = (
+      tripId: departure?.tripId ?? choice.ride.tripId,
+      startDate: departure?.startDate ?? choice.ride.startDate,
+    );
+    if (_leavePosted.add((
+      ride: ride,
+      tripId: run.tripId,
+      startDate: run.startDate,
+    ))) {
+      _notices.add(LeaveAlert(ride, run: run));
+    }
+  }
+
+  void _cancelLeaveTimer() {
+    _leaveTimer?.cancel();
+    _leaveTimer = null;
+    _leaveTimerAt = null;
+  }
+
   /// Takes fixes for the activity the state needs, if they aren't already: none when
   /// idle.
   void _followActivity() {
@@ -1649,7 +1827,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
         };
     return switch (_state) {
       GoState.idle => null,
-      GoState.transferring => onStreets(_leg),
+      GoState.transferring || GoState.waitingToLeave => onStreets(_leg),
       GoState.waiting || GoState.riding => LocationActivity.transit,
       GoState.arrived => onStreets(
         legs == null || legs.isEmpty ? null : legs.length - 1,
@@ -1664,7 +1842,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final now = _clock();
     if (usable(fix, now)) {
       switch (_state) {
-        case GoState.transferring:
+        case GoState.transferring || GoState.waitingToLeave:
           _whileTransferring(fix);
         case GoState.waiting:
           _whileWaiting(fix);
@@ -2529,6 +2707,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final boardedAt = boarded == null || replanned.ride == null
         ? null
         : _boardedAt[replanned.ride!];
+    // The rider hasn't left yet if they were waiting to leave: the new journey's
+    // walk waits too, while its leave time is ahead. Never entered again otherwise.
+    final waiting = _state == GoState.waitingToLeave;
     // Untimed, as [start] has it: only go mode's rules miss a departure.
     _follow(
       ConnectionChain(journey).untimed,
@@ -2536,6 +2717,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
       boardedAt: boardedAt,
       lines: false,
     );
+    if (waiting) _waitToLeave();
     // Not a change of state for the notices in the line under the bar: the one that
     // says why the trip was planned again stays with the new journey.
     _told = (_state, _ride);
@@ -2567,6 +2749,8 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _past = 0;
     _prompted.clear();
     _tightPosted.clear();
+    _leavePosted.clear();
+    _cancelLeaveTimer();
     _lastFix = null;
     _notices.clear();
     _approached.clear();

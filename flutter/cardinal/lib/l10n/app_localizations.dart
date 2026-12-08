@@ -430,6 +430,24 @@ abstract class AppLocalizations {
   /// **'{route} left at {time}'**
   String goNotificationRouteLeft(String route, String time);
 
+  /// The title of go mode's Android notification before the rider sets off for their first bus or train: whole minutes until it's time to leave for its stop. The verb comes before the number.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave in {minutes} min'**
+  String goNotificationLeaveIn(int minutes);
+
+  /// The title of go mode's Android notification before the rider sets off for their first bus or train, once it's time to leave for its stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave now'**
+  String get goNotificationLeaveNow;
+
+  /// The line of go mode's Android notification before the rider sets off for their first bus or train: the route's name and the clock time it leaves the stop, then goNotificationStreet's line, perhaps with goNotificationToSpare.
+  ///
+  /// In en, this message translates to:
+  /// **'{route} leaves {time} · {line}'**
+  String goNotificationLeavesAt(String route, String time, String line);
+
   /// The action on go mode's Android notification that ends go mode.
   ///
   /// In en, this message translates to:
@@ -513,6 +531,59 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'I got off'**
   String get goAlertGotOff;
+
+  /// The title of go mode's alert when it's time to set off for the stop of the rider's first bus or train.
+  ///
+  /// In en, this message translates to:
+  /// **'Time to leave'**
+  String get goAlertLeave;
+
+  /// The line of the time-to-leave alert: how the rider gets to the stop (mode is walking, cycling or wheelchair), whole minutes it takes, the stop, the route's name and the clock time it leaves.
+  ///
+  /// In en, this message translates to:
+  /// **'{mode, select, cycling{Cycle} wheelchair{Go} other{Walk}} {minutes} min to {stop} for the {route} at {time}'**
+  String goAlertLeaveFor(
+    String mode,
+    int minutes,
+    String stop,
+    String route,
+    String time,
+  );
+
+  /// On go mode's iOS Live Activity before the rider sets off for their first bus or train: the words before the large number of minutes until it's time to leave for its stop, as in "Leave in 12 min".
+  ///
+  /// In en, this message translates to:
+  /// **'Leave in'**
+  String get goActivityLeaveIn;
+
+  /// On go mode's iOS Live Activity: the unit after a large number of minutes, as in "Leave in 12 min".
+  ///
+  /// In en, this message translates to:
+  /// **'min'**
+  String get goActivityMinutesUnit;
+
+  /// On go mode's iOS Live Activity, in the compact Dynamic Island before the rider sets off for their first bus or train: whole minutes until it's time to leave for its stop.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min'**
+  String goActivityMinutes(int minutes);
+
+  /// On go mode's iOS Live Activity, after "Leave in 12 min": the route's name, and the clock time it leaves the stop.
+  ///
+  /// In en, this message translates to:
+  /// **'for the {route} at {time}'**
+  String goActivityLeaveFor(String route, String time);
+
+  /// On go mode's iOS Live Activity, after "Leave in 12 min": the route's name, the clock time it leaves the stop, and the whole minutes it takes to get there (mode is walking, cycling or wheelchair).
+  ///
+  /// In en, this message translates to:
+  /// **'for the {route} at {time} · {minutes} min {mode, select, cycling{by bike} wheelchair{to the stop} other{walk}}'**
+  String goActivityLeaveForWalk(
+    String route,
+    String time,
+    int minutes,
+    String mode,
+  );
 
   /// On iOS, the cancel action of the dialog that asks, over Trip details, whether the rider boarded a bus or train it noticed them board, beside Go and Change line. Tapping it closes the dialog without starting go mode, and the dialog isn't shown again until the app is next started.
   ///

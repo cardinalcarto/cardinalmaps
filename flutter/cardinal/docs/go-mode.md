@@ -73,22 +73,34 @@ trip.
 
 | State | Bubble shows | Leaves to | When |
 |---|---|---|---|
-| idle | — | transferring | Go, rider away from the next ride's boarding stop |
+| idle | — | waitingToLeave | Go, the journey starting with a walk (or bike ride) to the first ride, rider away from its boarding stop, before the time to leave |
+| | | transferring | Go, rider away from the next ride's boarding stop, otherwise |
 | | | waiting | Go, rider at the next ride's boarding stop |
 | | | riding | Go from the boarding dialog |
+| waitingToLeave | min until the time to leave, over min until the first ride leaves | transferring | the clock reaches the time to leave, never movement: "Time to leave" alert; also, with no alert, when picking a departure, Undo or real-time data put it at now or before |
+| | | waiting | rider reaches the boarding stop early: no alert |
 | transferring(leg) | min until the next ride leaves (once it has left, the next of its line); for the last leg, min to arrival | waiting | rider reaches the boarding stop (turn-by-turn closes itself) |
 | | | arrived | last leg reaches the destination |
 | waiting(ride) | min until the vehicle comes; once it has left, min until the next of its line | riding | rider moves off from the stop along the line, more than 60 m past it |
-| transferring to a ride, or waiting | as that state | riding | rider taps "I'm on board" (no GPS underground) |
+| transferring to a ride, waitingToLeave, or waiting | as that state | riding | rider taps "I'm on board" (no GPS underground) |
 | riding(ride) | stops left | transferring(next) | rider gets off at the alighting stop, or taps "I got off" |
 | | | arrived | alighting stop is the destination |
 | transferring, waiting or arrived, after a ride | as that state | riding(that ride) | rider confirms "Still on the 44?" |
 | arrived | — | idle | End, or 5 min after arriving |
 | any | — | idle | End |
 
+**The time to leave** is for the first ride only: `departure − (walk + 2 min) / 0.85`,
+the departure as go mode counts down to it (real-time when known, else scheduled) and
+the walk the journey's first leg (`leaveTime`, `leaveMargin`, `leaveShare`). That leaves
+2 min plus 15% of the time from leaving until the vehicle leaves to spare at the stop,
+so the countdown runs at the clock's speed and moves only as the departure does.
+Waiting to leave is entered only from Go, and kept by planning again from here while
+in it; never entered from transferring or any later state; fixes and the activity are as
+transferring's, and turn-by-turn for the walk is offered as it is then.
+
 Events that change the trip without changing the kind of state:
 
-- **A departure left** (transferring to a ride, or waiting). Shown, never asked, and
+- **A departure left** (transferring to a ride, waiting to leave, or waiting). Shown, never asked, and
   never re-timed by itself. When the time the rider saw for the ride's departure (the
   real-time one if there was one, otherwise the scheduled one) plus a minute
   (`missGrace`) has passed, the rider hasn't boarded, and the departure's own vehicle
@@ -133,7 +145,7 @@ Events that change the trip without changing the kind of state:
   be wrong in ways the rider can read, not prevented by guards. Without real-time data,
   a late bus is shown as left while the rider waits for it; they get on, and boarding
   sorts it out.
-- **Tight connection** (transferring). When real-time data has the departure the rider
+- **Tight connection** (transferring, or waiting to leave). When real-time data has the departure the rider
   is walking to leaving before they can be at its stop (the ride before's arrival plus
   the transfer), the data alone doesn't re-time the trip: the departure stays, and a
   notice says "Tight connection: the 40 may leave before you get there", with one tap
@@ -234,7 +246,10 @@ https://claude.ai/artifact/EVVQUtRMPVc8oiAmxsDXeR), at `/go` (`GoPage`):
   more departures today with Re-plan; otherwise what's next. Once the ride's departure
   has left, what the number counts down to reads "Next [44] leaves in" (or "arrives
   in"), beside the next one's time; with none, "No more departures today" beside "Left
-  8:44"; when that isn't known, "[44] left" beside "Left 8:44". From the approach alert on, the hero takes the container tone. "Still on the
+  8:44"; when that isn't known, "[44] left" beside "Left 8:44". Waiting to leave,
+  it reads "Leave in", the number the minutes until the time to leave, beside "for the
+  [44] at 8:44 AM · 6 min walk", with the bar and its labels as on the way (the time
+  to spare as it would be setting off now). From the approach alert on, the hero takes the container tone. "Still on the
   44?" takes the hero over.
 - **The itinerary** is trip details' (`JourneyItinerary` with `ItineraryProgress`):
   the legs done fold into one row that opens them; the rider's leg is marked; the walk
@@ -296,6 +311,18 @@ isn't posted again as the app comes to the front.
 
 A ride shorter than 3 minutes gets no alert: the rider just boarded and is watching.
 
+## Time to leave alert
+
+One alert per departure, as the clock reaches the time to leave for the first ride
+(waiting to leave ends): "Time to leave", over "Walk 6 min to Alder St & 12th Ave for
+the 44 at 8:44 AM" (`LeaveAlert`, `goAlertsOf`). None when the rider reaches the stop
+early or boards first, nor when picking a departure, Undo or real-time data move the
+time to leave to now or before: only the clock reaching the time counted down to. It goes the same ways as the approach alert, with the same rule
+in front: on Android a high-priority notification on the alerts channel, quiet while
+Cardinal is in front; on iOS a Live Activity update with an alert (or the local
+notification in its place), quiet in front. It stands until the state next changes,
+as at the stop, where the Android alert is taken away.
+
 ## Bubble
 
 Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
@@ -306,6 +333,8 @@ Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
   trip, isn't arrived, and the page showing isn't go mode's screen (`/go`). It fades
   in and out.
 - **Faces** (`GoBubbleView`), native per platform, light and dark:
+  - waiting to leave: two lines, centred, as transferring's: "Leave" and the minutes
+    until the time to leave, over the ride's badge and the minutes until it leaves;
   - transferring to a ride: two lines, centred: the walk glyph (the bike when
     cycling) and the minutes of it left, over the ride's badge and the minutes until it
     leaves, in the live color when real-time;
@@ -321,6 +350,7 @@ Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
   - arrived: none.
 - **The ring** fills clockwise from the top toward the next state, from the bar on go
   mode's screen (`GoTrack.progress`, which the bar draws from too): while
+  waiting to leave, how close the time to leave is, over its last 10 minutes; while
   transferring, how far the rider has come along the street leg's line
   (`streetDone`, which the Android notification's bar fills to as well), in the
   rider's color; waiting, the vehicle's way to the stop, live or muted as the departure is
@@ -357,7 +387,9 @@ Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
 - **Android:** go mode owns the foreground service (location type), which is today's
   `NavigationService` made general. Turn-by-turn for a transfer runs inside it rather
   than starting and stopping its own, so ending turn-by-turn doesn't end the service.
-  The ongoing notification shows the bubble's value and the next step. Once the
+  The ongoing notification shows the bubble's value and the next step. Waiting to
+  leave, it's "Leave in 12 min" over "44 leaves 8:44 AM · Walk 6 min to Alder St &
+  12th Ave · 3 min to spare", its chip "in 12 min" with the walk's icon. Once the
   ride's departure has left, its title counts down to the next of the line ("Next 44
   leaves in 9 min"), or says "No more departures today" over "Alder St · Left 8:44
   AM", or, when whether more run that day isn't known, "44 left at 8:44 AM";
@@ -374,7 +406,11 @@ Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
   opens go mode's screen: its `widgetURL` is `cardinal:///go`, which
   `GoLinkObserver` takes ahead of the router and shows with `showGoScreen`.
   - Compact Dynamic Island: route badge on the left, and on the right the bubble's value
-    (minutes while transferring or waiting, stops while riding).
+    (minutes while transferring or waiting, stops while riding; waiting to leave, the
+    minutes until the time to leave, "12 min").
+  - Waiting to leave, the headline is a count, the number large: "Leave in" **12** min,
+    beside "for the 44 at 8:44 AM · 6 min walk"; the minimal Dynamic Island the same
+    number.
   - Expanded and Lock Screen: route, minutes, stops left, next stop.
   - Needs a widget extension target. See `docs/ios-native/go-mode-live-activity.md`.
 
@@ -390,7 +426,7 @@ Built as the approved mocks' section C (C1–C5), in `lib/go/go_bubble.dart`.
   app is hidden.
 - **Location activity:** listeners ask for an activity (walking, cycling, transit,
   driving) rather than the routing library's `NavigationMode`. Go mode asks for the one
-  its state needs: the leg's mode while transferring, transit while waiting or riding
+  its state needs: the leg's mode while waiting to leave or transferring, transit while waiting or riding
   (iOS's other-navigation type, Apple's category for trains and boats). The owner asks the
   platform for the activity that assumes least (walking, then cycling, then transit, then
   driving), restarting when it changes; only iOS uses it.

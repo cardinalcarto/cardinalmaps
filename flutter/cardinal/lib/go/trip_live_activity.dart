@@ -25,6 +25,7 @@ import 'live_activity.dart';
 /// | a question shows ("Still on the 40?") | the update alerts, once for that question ([GoLiveActivity.update]) |
 /// | the ride's departure left ([GoController.left]) | the activity updated as ever, counting to the next of its line: no alert |
 /// | an [ApproachAlert] shows | the update alerts, once for that ride ([GoLiveActivity.alert]); with no activity showing (Live Activities off or unavailable), as a local notification in its place, in the same words |
+/// | a [LeaveAlert] shows | the same, once for that departure: "Time to leave" |
 /// | that notification, or a question's, is tapped ([GoLiveActivity.opened]) | go mode's screen shown ([onOpenGo]), unless go mode has ended |
 /// | ends (idle) | the activity ended at once, as go mode doesn't outlive the trip |
 ///
@@ -37,7 +38,7 @@ import 'live_activity.dart';
 ///
 /// Notification permission, asked once as the first trip starts, is for the
 /// notifications posted in the activity's place: questions where it can't take
-/// answers, and the approach alert where there's no activity.
+/// answers, and the approach and leave alerts where there's no activity.
 class TripLiveActivity {
   TripLiveActivity({
     required this.go,
@@ -66,7 +67,7 @@ class TripLiveActivity {
   String? _shown;
   GoActivityContent? _last;
 
-  /// The approach alerts given in this trip, by key.
+  /// The approach and leave alerts given in this trip, by key.
   final _alerted = <String>{};
 
   /// Shows go mode's screen: as an alert posted as a notification in the activity's
@@ -126,10 +127,11 @@ class TripLiveActivity {
       unawaited(activity.start(content, appName: appName));
       unawaited(_askOnce());
     }
-    // The approach alert, once a ride.
+    // The approach alert, once a ride, and the leave alert, once a departure.
     final alerts = goAlertsOf(go, words: words, now: now, clock: _clock);
-    for (final approach in go.notices.whereType<ApproachAlert>()) {
-      final key = goAlertKey(approach)!;
+    for (final notice in go.notices) {
+      if (notice is! ApproachAlert && notice is! LeaveAlert) continue;
+      final key = goAlertKey(notice)!;
       final alert = alerts.where((a) => a.key == key).firstOrNull;
       if (alert == null || !_alerted.add(key)) continue;
       _shown = encoded;

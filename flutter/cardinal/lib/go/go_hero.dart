@@ -1014,7 +1014,11 @@ class GoView {
 
     switch (controller.state) {
       case GoState.idle:
+      case GoState.waitingToLeave:
       case GoState.transferring:
+        // Waiting to leave, the number is the time to leave, and the rest as on the
+        // way: the walk, and the time to spare at the stop as it would be now.
+        final beforeLeaving = controller.state == GoState.waitingToLeave;
         final legIndex = controller.leg;
         final street = legIndex == null
             ? null
@@ -1025,7 +1029,10 @@ class GoView {
         final name = destination
             ? controller.destinationName
             : choice!.ride.boarding.stop.name;
-        final until = (bubble as GoMinutes?)?.minutes;
+        final until = switch (bubble) {
+          GoMinutes(:final minutes) || GoLeave(:final minutes) => minutes,
+          _ => null,
+        };
         final secondsUntil = destination
             ? chain.arrival?.difference(now).inSeconds
             : leavesAt?.difference(now).inSeconds;
@@ -1047,21 +1054,50 @@ class GoView {
               : vehicleIcon(choice!.route?.kind ?? VehicleKind.other),
           short: !destination && spare != null && spare < 0,
           walked: left.done,
+          leave: switch (controller.leaveAt) {
+            final leave? =>
+              1 -
+                  (leave.difference(now).inSeconds / _waitWindow.inSeconds)
+                      .clamp(0.0, 1.0),
+            null => null,
+          },
         );
         return GoView._(
           lead: Icon(streetIcon(mode), color: rider),
           title: '${_verb(mode)} to $name',
-          sub: destination
+          sub: beforeLeaving
+              ? 'Leave in'
+              : destination
               ? 'Arrive in'
               : departed != null && next == null
               ? (departed.nextUnknown ? 'left' : 'No more departures today')
               : 'leaves in',
           subLead: next == null ? null : 'Next',
-          subBadge: badge,
+          subBadge: beforeLeaving ? null : badge,
           number: minutes(until),
           numberColor: !destination && nextRealtime ? live : null,
           facts: destination
               ? TextSpan(text: arrival == null ? '' : 'Arrive ${at(arrival)}')
+              : beforeLeaving && leavesAt != null
+              ? TextSpan(
+                  children: [
+                    const TextSpan(text: 'for the '),
+                    _badgeSpan(choice!.route),
+                    const TextSpan(text: ' at '),
+                    TextSpan(
+                      text: at(leavesAt),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: nextRealtime ? live : scheme.onSurface,
+                      ),
+                    ),
+                    TextSpan(
+                      text:
+                          ' · ${formatDuration(left.seconds.toDouble())} '
+                          '${_noun(mode)}',
+                    ),
+                  ],
+                )
               : leaving(choice!),
           bar: GoTrackBar(track: track),
           track: track,
@@ -1179,7 +1215,8 @@ class GoView {
               ),
             ],
           ),
-          GoMinutes(minutes: final m) => minutes(m),
+          GoMinutes(minutes: final m) ||
+          GoLeave(minutes: final m) => minutes(m),
           null => const TextSpan(text: '–'),
         };
         final scheduled =
@@ -1309,7 +1346,8 @@ class GoView {
     }
   }
 
-  /// How long a wait the vehicle's mark on the bar spans, from its start to the stop.
+  /// How long a wait the vehicle's mark on the bar spans, from its start to the stop;
+  /// and waiting to leave, the bubble's ring, up to the time to leave.
   static const _waitWindow = Duration(minutes: 10);
 
   /// Before the title: what the rider is doing, or the ride's badge.

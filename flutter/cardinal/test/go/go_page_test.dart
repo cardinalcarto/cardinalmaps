@@ -97,6 +97,38 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 void main() {
   group('each state', () {
+    testWidgets(
+      'waiting to leave: the minutes to leave large, for the ride and '
+      'its time, the walk, the spare time as on the way, and Directions',
+      (tester) async {
+        final screen = GoScreen();
+        await screen.open(tester, goTrip(startMinute: 10), from: startPoint);
+        expect(screen.state, GoState.waitingToLeave);
+        expect(inHero('Walk to A'), findsOneWidget);
+        expect(inHero('Leave in'), findsOneWidget);
+        expect(inHero('leaves in'), findsNothing);
+        expect(inHero('10 min'), findsOneWidget);
+        expect(inHero('for the '), findsOneWidget);
+        expect(inHero(' at 9:15 AM · 3 min walk'), findsOneWidget);
+        // To spare as on the way: setting off now, 15 min less the 3 min walk.
+        expect(inHero('12 min to spare'), findsOneWidget);
+        expect(inHero('Then ride 3 stops to B'), findsOneWidget);
+        expect(find.text("I'm on board"), findsOneWidget);
+        expect(find.text('Directions'), findsWidgets);
+        final height = tester.getSize(hero).height;
+        // The time to leave: on the way, the top as tall.
+        await screen.until(
+          tester,
+          at(15).subtract(const Duration(microseconds: 352941176)),
+        );
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        expect(inHero('leaves in'), findsOneWidget);
+        expect(tester.getSize(hero).height, height);
+        await screen.finish(tester);
+      },
+    );
+
     testWidgets('on the way to the stop: when the ride leaves, the walk left, '
         'the spare time, what follows, and Directions on the walk', (
       tester,

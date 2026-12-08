@@ -287,6 +287,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String goNotificationLeaveIn(int minutes) {
+    return 'Leave in $minutes min';
+  }
+
+  @override
+  String get goNotificationLeaveNow => 'Leave now';
+
+  @override
+  String goNotificationLeavesAt(String route, String time, String line) {
+    return '$route leaves $time · $line';
+  }
+
+  @override
   String get goNotificationEnd => 'End trip';
 
   @override
@@ -345,6 +358,56 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get goAlertGotOff => 'I got off';
+
+  @override
+  String get goAlertLeave => 'Time to leave';
+
+  @override
+  String goAlertLeaveFor(
+    String mode,
+    int minutes,
+    String stop,
+    String route,
+    String time,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'cycling': 'Cycle',
+      'wheelchair': 'Go',
+      'other': 'Walk',
+    });
+    return '$_temp0 $minutes min to $stop for the $route at $time';
+  }
+
+  @override
+  String get goActivityLeaveIn => 'Leave in';
+
+  @override
+  String get goActivityMinutesUnit => 'min';
+
+  @override
+  String goActivityMinutes(int minutes) {
+    return '$minutes min';
+  }
+
+  @override
+  String goActivityLeaveFor(String route, String time) {
+    return 'for the $route at $time';
+  }
+
+  @override
+  String goActivityLeaveForWalk(
+    String route,
+    String time,
+    int minutes,
+    String mode,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'cycling': 'by bike',
+      'wheelchair': 'to the stop',
+      'other': 'walk',
+    });
+    return 'for the $route at $time · $minutes min $_temp0';
+  }
 
   @override
   String get goBoardedNotNow => 'Not now';
