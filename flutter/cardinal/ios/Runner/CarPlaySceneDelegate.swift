@@ -361,7 +361,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     (bridge.places?["recent"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
   }
 
-  /// The saved places, if there are any: `{title, places, lists}`, each of its lists
+  /// The saved places, if there are any: `{title, pinned, lists, places}`, each of its lists
   /// `{id, name, places, lists}`, as Saved has them (`car_destinations.dart`).
   private var savedPlaces: [String: Any]? {
     guard let saved = bridge.places?["saved"] as? [String: Any],
@@ -431,7 +431,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     return [CPListSection(items: Array(items.prefix(CPListTemplate.maximumItemCount)))]
   }
 
-  /// A list of saved places: the lists in it, then its places.
+  /// A list of saved places: the pinned places (at the top only), the lists in it, then
+  /// its places.
   private func section(_ list: [String: Any]) -> CPListSection {
     // Only the top has pinned places, which come first.
     let pinned = rows(list, "pinned").compactMap(item)

@@ -14,8 +14,8 @@ class SceneDelegate: FlutterSceneDelegate {
   ) {
     if let windowScene = scene as? UIWindowScene {
       let engine = AppDelegate.engine
-      // One view per engine: a second phone window (an iPad's) would take the engine
-      // from the first, so it gets none.
+      // One view per engine: the app has one phone window (`UIApplicationSupportsMultipleScenes`
+      // is off), and a scene made while the last one's view is still the engine's gets none.
       if engine.viewController == nil {
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = FlutterViewController(
