@@ -11,11 +11,17 @@ import os
 /// `flutter_tts` did it, both of the app's screens stopped for it. Here it's done on a
 /// queue of its own, in the order asked, so a hold right after a let-go is never undone
 /// by it. A let-go while the voice is speaking fails, as iOS won't take the session
-/// from audio that's playing, and the voice goes on.
+/// from audio that's playing (busy): as when the voice was cut off and is still
+/// winding down. It's tried once more a moment later, unless the session was asked
+/// for anything since, so other apps' audio isn't left turned down.
 final class SpeechSession {
   private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "Speech")
   private let queue = DispatchQueue(label: "com.cardinalcarto.cardinal.speech-session")
   private var channel: FlutterMethodChannel?
+
+  /// How many times the session was asked to be held or let go, on `queue`: a let-go
+  /// tried again only while it's the last asked.
+  private var asked = 0
 
   func attach(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
@@ -34,14 +40,27 @@ final class SpeechSession {
 
   private func set(active: Bool) {
     queue.async {
-      do {
-        try AVAudioSession.sharedInstance().setActive(
-          active, options: active ? [] : .notifyOthersOnDeactivation)
-      } catch {
-        Self.log.error(
-          "Couldn't \(active ? "activate" : "deactivate", privacy: .public) the speech session: \(error.localizedDescription, privacy: .public)"
-        )
+      self.asked += 1
+      self.apply(active: active, asked: self.asked, again: !active)
+    }
+  }
+
+  private func apply(active: Bool, asked: Int, again: Bool) {
+    do {
+      try AVAudioSession.sharedInstance().setActive(
+        active, options: active ? [] : .notifyOthersOnDeactivation)
+    } catch {
+      let busy = (error as NSError).code == AVAudioSession.ErrorCode.isBusy.rawValue
+      if again && busy {
+        queue.asyncAfter(deadline: .now() + 0.5) {
+          guard self.asked == asked else { return }
+          self.apply(active: false, asked: asked, again: false)
+        }
+        return
       }
+      Self.log.error(
+        "Couldn't \(active ? "activate" : "deactivate", privacy: .public) the speech session: \(error.localizedDescription, privacy: .public)"
+      )
     }
   }
 }
