@@ -208,62 +208,100 @@ class SavedMapLayer {
 /// A [MarkerPainter] that draws with the platform's fonts at [pixelRatio]: the emoji, or
 /// a star, on a white disc with a soft shadow, or for [dark], a gray one with a lighter rim
 /// that shows its edge where a shadow wouldn't.
-MarkerPainter discMarkerPainter(
-  double pixelRatio,
-) => (emoji, {required dark}) async {
-  final size = (_markerSize * pixelRatio).ceil();
+MarkerPainter discMarkerPainter(double pixelRatio) =>
+    (emoji, {required dark}) async {
+      final size = (_markerSize * pixelRatio).ceil();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..scale(pixelRatio);
+      const center = Offset(_markerSize / 2, _markerSize / 2);
+      canvas
+        ..drawCircle(
+          center.translate(0, 1),
+          _discRadius,
+          Paint()
+            ..color = const Color(0x40000000)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+        )
+        ..drawCircle(
+          center,
+          _discRadius,
+          Paint()..color = dark ? const Color(0xFF3C4043) : Colors.white,
+        );
+      if (dark) {
+        canvas.drawCircle(
+          center,
+          _discRadius - 0.5,
+          Paint()
+            ..color = const Color(0xFF80868B)
+            ..style = PaintingStyle.stroke,
+        );
+      }
+      final painter = TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: emoji ?? String.fromCharCode(Icons.star.codePoint),
+          style: TextStyle(
+            fontFamily: emoji == null ? Icons.star.fontFamily : null,
+            fontSize: _emojiSize,
+            // Emoji keep their colors, but draw with this one's opacity.
+            color: emoji == null
+                ? (dark ? const Color(0xFFFDD663) : const Color(0xFFF9AB00))
+                : Colors.black,
+          ),
+        ),
+      )..layout();
+      // The star's font centers it in its box; emoji fonts place the glyph differently in the
+      // line (Apple's sits high), so center what an emoji actually draws.
+      final glyphCenter = emoji == null
+          ? Offset(painter.width / 2, painter.height / 2)
+          : await _inkCenter(painter, pixelRatio) ??
+                Offset(painter.width / 2, painter.height / 2);
+      painter.paint(canvas, center - glyphCenter);
+      painter.dispose();
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(size, size);
+      picture.dispose();
+      // Premultiplied, as sprites are.
+      final bytes = await image.toByteData();
+      image.dispose();
+      return SpriteImageInput(
+        name: markerName(emoji, dark: dark),
+        pixels: bytes!.buffer.asUint8List(
+          bytes.offsetInBytes,
+          bytes.lengthInBytes,
+        ),
+        width: size,
+        height: size,
+        pixelRatio: pixelRatio,
+      );
+    };
+
+/// The center of the pixels [painter], laid out, draws at [pixelRatio], from its top left
+/// in logical pixels, or null if it draws nothing.
+Future<Offset?> _inkCenter(TextPainter painter, double pixelRatio) async {
+  // Room around the box, for glyphs that draw past it.
+  final pad = painter.height / 2;
+  final width = ((painter.width + 2 * pad) * pixelRatio).ceil();
+  final height = ((painter.height + 2 * pad) * pixelRatio).ceil();
   final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder)..scale(pixelRatio);
-  const center = Offset(_markerSize / 2, _markerSize / 2);
-  canvas
-    ..drawCircle(
-      center.translate(0, 1),
-      _discRadius,
-      Paint()
-        ..color = const Color(0x40000000)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
-    )
-    ..drawCircle(
-      center,
-      _discRadius,
-      Paint()..color = dark ? const Color(0xFF3C4043) : Colors.white,
-    );
-  if (dark) {
-    canvas.drawCircle(
-      center,
-      _discRadius - 0.5,
-      Paint()
-        ..color = const Color(0xFF80868B)
-        ..style = PaintingStyle.stroke,
-    );
-  }
-  final painter = TextPainter(
-    textDirection: TextDirection.ltr,
-    text: TextSpan(
-      text: emoji ?? String.fromCharCode(Icons.star.codePoint),
-      style: TextStyle(
-        fontFamily: emoji == null ? Icons.star.fontFamily : null,
-        fontSize: _emojiSize,
-        // Emoji keep their colors, but draw with this one's opacity.
-        color: emoji == null
-            ? (dark ? const Color(0xFFFDD663) : const Color(0xFFF9AB00))
-            : Colors.black,
-      ),
-    ),
-  )..layout();
-  painter.paint(canvas, center - Offset(painter.width / 2, painter.height / 2));
-  painter.dispose();
+  painter.paint(Canvas(recorder)..scale(pixelRatio), Offset(pad, pad));
   final picture = recorder.endRecording();
-  final image = await picture.toImage(size, size);
+  final image = await picture.toImage(width, height);
   picture.dispose();
-  // Premultiplied, as sprites are.
   final bytes = await image.toByteData();
   image.dispose();
-  return SpriteImageInput(
-    name: markerName(emoji, dark: dark),
-    pixels: bytes!.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-    width: size,
-    height: size,
-    pixelRatio: pixelRatio,
-  );
-};
+  if (bytes == null) return null;
+  var left = width, right = -1, top = height, bottom = -1;
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      if (bytes.getUint8((y * width + x) * 4 + 3) == 0) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+  if (right < 0) return null;
+  return Offset((left + right + 1) / 2, (top + bottom + 1) / 2) / pixelRatio -
+      Offset(pad, pad);
+}
