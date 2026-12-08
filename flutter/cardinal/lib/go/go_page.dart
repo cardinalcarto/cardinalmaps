@@ -279,7 +279,11 @@ class _GoPageState extends State<GoPage> {
       ),
       owner: this,
     );
-    final framed = (go.state, current);
+    // Setting off frames nothing new: the same leg, on the way to the same stop.
+    final framed = (
+      go.state == GoState.waitingToLeave ? GoState.transferring : go.state,
+      current,
+    );
     if (_framed == framed) return;
     _framed = framed;
     final points = [

@@ -14,7 +14,8 @@ sealed class GoTrack {
   const GoTrack();
 
   /// How far along toward the next state the bar has the rider, from 0 to 1: how much
-  /// of the leg on the streets they've done ([TransferTrack]), the vehicle's
+  /// of the leg on the streets they've done ([TransferTrack]), or before they set off,
+  /// how close the time to leave is; the vehicle's
   /// way to the stop ([WaitTrack]), the rider's way along the ride ([RideTrack]). The
   /// bubble's ring fills to it.
   double get progress;
@@ -32,6 +33,7 @@ class TransferTrack extends GoTrack {
     this.vehicle,
     this.short = false,
     this.walked = 0,
+    this.leave,
   });
 
   final double stop;
@@ -44,8 +46,12 @@ class TransferTrack extends GoTrack {
   /// it: it's what the bubble's ring fills to, as the notification's bar does.
   final double walked;
 
+  /// While waiting to leave, how close the time to leave is, from 0 to 1, in place of
+  /// [walked]. The bar doesn't draw it either: it's what the bubble's ring fills to.
+  final double? leave;
+
   @override
-  double get progress => walked.clamp(0.0, 1.0);
+  double get progress => (leave ?? walked).clamp(0.0, 1.0);
 
   @override
   bool operator ==(Object other) =>
@@ -54,10 +60,11 @@ class TransferTrack extends GoTrack {
       other.color == color &&
       other.vehicle == vehicle &&
       other.short == short &&
-      other.walked == walked;
+      other.walked == walked &&
+      other.leave == leave;
 
   @override
-  int get hashCode => Object.hash(stop, color, vehicle, short, walked);
+  int get hashCode => Object.hash(stop, color, vehicle, short, walked, leave);
 }
 
 /// At the stop: the vehicle, at [vehicle] of the way, coming on toward the rider's

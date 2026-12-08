@@ -208,6 +208,34 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('what it says', () {
+    test('waiting to leave: the time to leave in the title, the vehicle and the '
+        'walk under it', () {
+      fakeAsync((async, h) {
+        h.start(goTrip(startMinute: 10), from: startPoint);
+        expect(h.go.state, GoState.waitingToLeave);
+        final notice = h.last!;
+        expect(notice.title, 'Leave in 10 min');
+        // The walk is 3 min of the 15 to the 40: 12 to spare, setting off now.
+        expect(
+          notice.text,
+          '40 leaves 9:15 · Walk 3 min to A · 12 min to spare',
+        );
+        expect(notice.subText, isNull);
+        expect(notice.chip, 'in 10 min');
+        expect(notice.chipGlyph, Icons.directions_walk);
+        expect(notice.badge, const NoticeBadge('40'));
+        expect(notice.directions, 'Directions');
+        // Counting down to the time to leave, 9:07.
+        h.until(at(5));
+        expect(h.last!.title, 'Leave in 5 min');
+        expect(h.last!.chip, 'in 5 min');
+        expect(
+          h.last!.text,
+          '40 leaves 9:15 · Walk 3 min to A · 7 min to spare',
+        );
+      });
+    });
+
     test('transferring: the vehicle in the title, the walk and its spare time '
         'under it', () {
       fakeAsync((async, h) {
@@ -442,6 +470,47 @@ void main() {
   });
 
   group('alerts', () {
+    /// When to leave for the 40 at minute 15 of [goTrip] with `startMinute` 10.
+    final leave = at(15).subtract(const Duration(microseconds: 352941176));
+
+    test('time to leave, once, as the clock reaches it; gone at the stop', () {
+      fakeAsync((async, h) {
+        h.start(goTrip(startMinute: 10), from: startPoint);
+        h.until(leave.subtract(const Duration(seconds: 1)));
+        expect(h.notifier.alerted, isEmpty);
+        h.until(leave);
+        final alert = h.notifier.alerted.single;
+        expect(alert.key, 'leave:0:40a:20261130');
+        expect(alert.title, 'Time to leave');
+        expect(alert.text, 'Walk 3 min to A for the 40 at 9:15');
+        expect(alert.badge, const NoticeBadge('40'));
+        expect(alert.actions, isEmpty);
+        expect(alert.channel, 'Transit alerts');
+        expect(alert.quiet, isFalse);
+        expect(h.last!.title, '40 leaves in 5 min');
+        h.until(at(12));
+        expect(h.notifier.alerted, hasLength(1));
+        h.send(stopA);
+        expect(h.notifier.cancelled, ['leave:0:40a:20261130']);
+      });
+    });
+
+    test('no time to leave alert reaching the stop early, nor in front', () {
+      fakeAsync((async, h) {
+        h.start(goTrip(startMinute: 10), from: startPoint);
+        h.until(at(3));
+        h.send(stopA);
+        h.until(at(14));
+        expect(h.notifier.alerted, isEmpty);
+      });
+      fakeAsync((async, h) {
+        h.foreground = true;
+        h.start(goTrip(startMinute: 10), from: startPoint);
+        h.until(leave);
+        expect(h.notifier.alerted.single.quiet, isTrue);
+      });
+    });
+
     test('the approach alert, once, gone on getting off', () {
       fakeAsync((async, h) {
         h.rideFromA();

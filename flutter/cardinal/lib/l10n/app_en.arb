@@ -364,6 +364,22 @@
       "time": {"type": "String", "example": "8:44 AM"}
     }
   },
+  "goNotificationLeaveIn": "Leave in {minutes} min",
+  "@goNotificationLeaveIn": {
+    "description": "The title of go mode's Android notification before the rider sets off for their first bus or train: whole minutes until it's time to leave for its stop. The verb comes before the number.",
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "goNotificationLeavesAt": "{route} leaves {time} · {line}",
+  "@goNotificationLeavesAt": {
+    "description": "The line of go mode's Android notification before the rider sets off for their first bus or train: the route's name and the clock time it leaves the stop, then goNotificationStreet's line, perhaps with goNotificationToSpare.",
+    "placeholders": {
+      "route": {"type": "String", "example": "44"},
+      "time": {"type": "String", "example": "8:44 AM"},
+      "line": {"type": "String", "example": "Walk 6 min to Alder St & 12th Ave · 3 min to spare"}
+    }
+  },
   "goNotificationEnd": "End trip",
   "@goNotificationEnd": {
     "description": "The action on go mode's Android notification that ends go mode."
@@ -439,6 +455,54 @@
   "goAlertGotOff": "I got off",
   "@goAlertGotOff": {
     "description": "The action on the still-on alert that says the rider got off."
+  },
+  "goAlertLeave": "Time to leave",
+  "@goAlertLeave": {
+    "description": "The title of go mode's alert when it's time to set off for the stop of the rider's first bus or train."
+  },
+  "goAlertLeaveFor": "{mode, select, cycling{Cycle} wheelchair{Go} other{Walk}} {minutes} min to {stop} for the {route} at {time}",
+  "@goAlertLeaveFor": {
+    "description": "The line of the time-to-leave alert: how the rider gets to the stop (mode is walking, cycling or wheelchair), whole minutes it takes, the stop, the route's name and the clock time it leaves.",
+    "placeholders": {
+      "mode": {"type": "String"},
+      "minutes": {"type": "int"},
+      "stop": {"type": "String", "example": "Alder St & 12th Ave"},
+      "route": {"type": "String", "example": "44"},
+      "time": {"type": "String", "example": "8:44 AM"}
+    }
+  },
+  "goActivityLeaveIn": "Leave in",
+  "@goActivityLeaveIn": {
+    "description": "On go mode's iOS Live Activity before the rider sets off for their first bus or train: the words before the large number of minutes until it's time to leave for its stop, as in \"Leave in 12 min\"."
+  },
+  "goActivityMinutesUnit": "min",
+  "@goActivityMinutesUnit": {
+    "description": "On go mode's iOS Live Activity: the unit after a large number of minutes, as in \"Leave in 12 min\"."
+  },
+  "goActivityMinutes": "{minutes} min",
+  "@goActivityMinutes": {
+    "description": "On go mode's iOS Live Activity, in the compact Dynamic Island before the rider sets off for their first bus or train: whole minutes until it's time to leave for its stop.",
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "goActivityLeaveFor": "for the {route} at {time}",
+  "@goActivityLeaveFor": {
+    "description": "On go mode's iOS Live Activity, after \"Leave in 12 min\": the route's name, and the clock time it leaves the stop.",
+    "placeholders": {
+      "route": {"type": "String", "example": "44"},
+      "time": {"type": "String", "example": "8:44 AM"}
+    }
+  },
+  "goActivityLeaveForWalk": "for the {route} at {time} · {minutes} min {mode, select, cycling{by bike} wheelchair{to the stop} other{walk}}",
+  "@goActivityLeaveForWalk": {
+    "description": "On go mode's iOS Live Activity, after \"Leave in 12 min\": the route's name, the clock time it leaves the stop, and the whole minutes it takes to get there (mode is walking, cycling or wheelchair).",
+    "placeholders": {
+      "route": {"type": "String", "example": "44"},
+      "time": {"type": "String", "example": "8:44 AM"},
+      "minutes": {"type": "int"},
+      "mode": {"type": "String"}
+    }
   },
   "goBoardedNotNow": "Not now",
   "@goBoardedNotNow": {

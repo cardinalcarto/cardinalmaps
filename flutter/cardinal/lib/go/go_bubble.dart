@@ -79,6 +79,7 @@ final goBubbleTipShown = Setting.flag('go.bubbleTipShown', false);
 ///
 /// | Go mode | Face |
 /// |---|---|
+/// | waiting to leave | two lines, centred, as transferring's: "Leave" and the minutes until it's time to leave; the ride's badge and the minutes until it leaves, live when real-time. The ring fills toward the time to leave |
 /// | transferring to a ride | two lines, centred: the walk's glyph (the bike's when cycling) and the minutes of it left; the ride's badge and the minutes until it leaves, live when real-time |
 /// | transferring to the destination | the walk's glyph, the minutes to arrival, a flag |
 /// | waiting | the ride's badge and the minutes until it leaves, live when real-time |
@@ -192,7 +193,10 @@ class _GoBubbleViewState extends State<GoBubbleView> {
     final bubble = controller.bubble;
     final ride = controller.ride;
     final choice = ride == null ? null : chain.rides[ride];
-    final minutes = bubble is GoMinutes ? bubble.minutes : null;
+    final minutes = switch (bubble) {
+      GoMinutes(:final minutes) || GoLeave(ride: final minutes) => minutes,
+      _ => null,
+    };
     // Once the departure has left, the count is to the next of its line: "Next".
     final next = controller.left == null
         ? const <Widget>[]
@@ -251,6 +255,43 @@ class _GoBubbleViewState extends State<GoBubbleView> {
             ],
           ),
         );
+      case GoState.waitingToLeave:
+        final mode = view.street?.mode ?? 'walking';
+        final leave = _minutes(bubble is GoLeave ? bubble.minutes : null);
+        final leaves = _minutes(minutes);
+        return _Face(
+          f: f,
+          fill: fill,
+          trackColor: trackColor,
+          ring: (progress: track?.progress ?? 0, color: rider),
+          two: true,
+          contentKey:
+              'leave $mode $leave ${choice?.route?.name} $leaves '
+              '${view.numberColor}',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4 * f,
+            children: [
+              _line(f, true, [
+                // Quieter than the number, as a unit is.
+                Text(
+                  'Leave',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: rider,
+                  ),
+                ),
+                _value(leave, null, true),
+              ]),
+              _line(f, true, [
+                RouteBadge(route: choice?.route),
+                _value(leaves, view.numberColor, true),
+              ]),
+            ],
+          ),
+        );
       case GoState.waiting:
         final value = _minutes(minutes);
         return _Face(
@@ -275,7 +316,8 @@ class _GoBubbleViewState extends State<GoBubbleView> {
         final value = switch (bubble) {
           GoStops(stops: 1) => (number: 'Next stop', unit: null),
           GoStops(:final stops) => (number: '$stops', unit: 'stops'),
-          GoMinutes(minutes: final m) => _minutes(m),
+          GoMinutes(minutes: final m) ||
+          GoLeave(minutes: final m) => _minutes(m),
           null => (number: '–', unit: null),
         };
         return _Face(

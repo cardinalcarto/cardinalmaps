@@ -4,6 +4,7 @@ import 'package:cardinal/directions/connections.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/directions/transit_details.dart';
+import 'package:cardinal/directions/transit_sheet.dart' show liveColor;
 import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_directions.dart';
 import 'package:cardinal/go/go_page.dart';
@@ -97,6 +98,73 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 void main() {
   group('each state', () {
+    testWidgets(
+      'waiting to leave: the minutes to leave large, for the ride and '
+      'its time, the walk, the spare time as on the way, and Directions',
+      (tester) async {
+        final screen = GoScreen();
+        await screen.open(tester, goTrip(startMinute: 10), from: startPoint);
+        expect(screen.state, GoState.waitingToLeave);
+        expect(inHero('Walk to A'), findsOneWidget);
+        expect(inHero('Leave in'), findsOneWidget);
+        expect(inHero('leaves in'), findsNothing);
+        expect(inHero('10 min'), findsOneWidget);
+        expect(inHero('for the '), findsOneWidget);
+        expect(inHero(' at 9:15 AM · 3 min walk'), findsOneWidget);
+        // To spare as on the way: setting off now, 15 min less the 3 min walk.
+        expect(inHero('12 min to spare'), findsOneWidget);
+        expect(inHero('Then ride 3 stops to B'), findsOneWidget);
+        expect(find.text("I'm on board"), findsOneWidget);
+        expect(find.text('Directions'), findsWidgets);
+        final height = tester.getSize(hero).height;
+        // The time to leave: on the way, the top as tall.
+        await screen.until(
+          tester,
+          at(15).subtract(const Duration(microseconds: 352941176)),
+        );
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        expect(inHero('leaves in'), findsOneWidget);
+        expect(tester.getSize(hero).height, height);
+        await screen.finish(tester);
+      },
+    );
+
+    testWidgets(
+      "waiting to leave: the minutes to leave never in the live color, the "
+      "vehicle's minutes on the way in it",
+      (tester) async {
+        Color? bigColor() => tester
+            .widget<Text>(
+              find
+                  .descendant(of: hero, matching: find.byType(Text))
+                  .evaluate()
+                  .map((e) => find.byWidget(e.widget))
+                  .firstWhere(
+                    (f) =>
+                        tester.widget<Text>(f).style?.fontSize ==
+                        GoHeroMetrics.bigStyle.fontSize,
+                  ),
+            )
+            .style
+            ?.color;
+        final screen = GoScreen();
+        await screen.open(
+          tester,
+          goTrip(startMinute: 10, firstRideDelay: 60),
+          from: startPoint,
+        );
+        expect(screen.state, GoState.waitingToLeave);
+        final live = liveColor(Theme.of(tester.element(hero)));
+        expect(bigColor(), isNot(live));
+        await screen.until(tester, screen.controller.leaveAt!);
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        expect(bigColor(), live);
+        await screen.finish(tester);
+      },
+    );
+
     testWidgets('on the way to the stop: when the ride leaves, the walk left, '
         'the spare time, what follows, and Directions on the walk', (
       tester,

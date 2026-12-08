@@ -21,7 +21,7 @@ import 'go_start.dart';
 ///
 /// | In | When | Then |
 /// |---|---|---|
-/// | none | [start] for the street leg the rider is on (transferring) | turn-by-turn from where the rider is (or, with no usable fix, the leg's start) to the leg's end, the leg remembered |
+/// | none | [start] for the street leg the rider is on (transferring, or waiting to leave for it) | turn-by-turn from where the rider is (or, with no usable fix, the leg's start) to the leg's end, the leg remembered |
 /// | turn-by-turn for a leg | go mode takes the rider past it: at the next ride's boarding stop (`atStop`, waiting), on board, at the destination, or ended | turn-by-turn ended, so its screen closes back to go mode's |
 /// | turn-by-turn for a leg | the journey followed changes (planned again) | the leg forgotten: turn-by-turn goes on to where it was going, as it would without go mode |
 /// | turn-by-turn for a leg | turn-by-turn ends otherwise | the leg forgotten |
@@ -67,7 +67,8 @@ class GoDirections {
   Future<bool> start(int index) async {
     final chain = go.chain;
     if (chain == null ||
-        go.state != GoState.transferring ||
+        (go.state != GoState.transferring &&
+            go.state != GoState.waitingToLeave) ||
         go.leg != index ||
         navigation.state != NavigationState.idle) {
       return false;
@@ -126,7 +127,7 @@ class GoDirections {
     final ride = go.ride;
     final at = switch (go.state) {
       GoState.idle || GoState.arrived => legs.length,
-      GoState.transferring => go.leg,
+      GoState.transferring || GoState.waitingToLeave => go.leg,
       GoState.waiting || GoState.riding =>
         ride == null ? null : legs.indexOf(chain.rides[ride].ride),
     };
@@ -168,7 +169,10 @@ class GoDirections {
 /// go mode's screen alone.
 void openGoDirections(GoRouter router, GoDirections directions) {
   final go = directions.go;
-  final leg = go.state == GoState.transferring ? go.leg : null;
+  final leg =
+      go.state == GoState.transferring || go.state == GoState.waitingToLeave
+      ? go.leg
+      : null;
   if (leg == null) {
     showGoScreen(router);
     return;

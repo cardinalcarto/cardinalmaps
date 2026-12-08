@@ -254,6 +254,61 @@ void main() {
     });
   });
 
+  test('waiting to leave: the time to leave as a count, the number '
+      'prominent', () {
+    fakeAsync((async, h) {
+      h.start(goTrip(startMinute: 10, walkPath: true), from: startPoint);
+      expect(h.go.state, GoState.waitingToLeave);
+      final content = h.activity.shown!;
+      expect(content.headline.sentence, isNull);
+      expect(content.headline.verb, 'Leave in');
+      expect(content.headline.value, '10');
+      expect(content.headline.unit, 'min');
+      expect(
+        content.headline.detail.single.text,
+        'for the 40 at 9:15 · 3 min walk',
+      );
+      expect(content.compact.text, '10 min');
+      expect(content.minimal, '10');
+      expect(content.badge.glyph, GoGlyph.bus);
+      expect(content.badge.name, '40');
+      // The walk's bar, as on the way: none of it done.
+      expect(content.track!.line, isFalse);
+      expect(content.track!.you, 0);
+      expect(content.trackStart, isEmpty);
+      expect(content.trackEnd, isEmpty);
+      expect(content.attention, isFalse);
+    });
+  });
+
+  test('time to leave alerts once, as the clock reaches it', () {
+    final leave = at(15).subtract(const Duration(microseconds: 352941176));
+    fakeAsync((async, h) {
+      h.start(goTrip(startMinute: 10), from: startPoint);
+      h.until(leave);
+      expect(h.go.state, GoState.transferring);
+      final alert = h.activity.calls.singleWhere((c) => c.method == 'alert');
+      expect(alert.extra, (
+        'leave:0:40a:20261130',
+        'Time to leave',
+        'Walk 3 min to A for the 40 at 9:15',
+        false,
+      ));
+      expect(alert.content!.attention, isTrue);
+      expect(alert.content!.headline.sentence, '40 leaves in 5 min');
+      h.until(at(12));
+      expect(h.methods.where((m) => m == 'alert'), hasLength(1));
+    });
+    // In front, quietly.
+    fakeAsync((async, h) {
+      h.foreground = true;
+      h.start(goTrip(startMinute: 10), from: startPoint);
+      h.until(leave);
+      final alert = h.activity.calls.singleWhere((c) => c.method == 'alert');
+      expect((alert.extra! as (String, String, String, bool)).$4, isTrue);
+    });
+  });
+
   test('the approach alert alerts once, in the background', () {
     fakeAsync((async, h) {
       h.rideFromA();

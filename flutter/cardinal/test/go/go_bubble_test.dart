@@ -325,6 +325,38 @@ void main() {
   });
 
   group('each state', () {
+    testWidgets('waiting to leave: the time to leave over the ride and when it '
+        'leaves, the ring the time to leave, as tall as on the way', (
+      tester,
+    ) async {
+      final screen = await _openAway(tester, goTrip(startMinute: 10));
+      expect(screen.state, GoState.waitingToLeave);
+      expect(_inBubble('Leave'), findsOneWidget);
+      expect(_inBubble('10 min'), findsOneWidget);
+      expect(_inBubble('15 min'), findsOneWidget);
+      expect(
+        find.descendant(of: _bubble, matching: find.text('40')),
+        findsOneWidget,
+      );
+      final leave = tester.getRect(_inBubble('10 min'));
+      final leaves = tester.getRect(_inBubble('15 min'));
+      expect(leave.bottom, lessThanOrEqualTo(leaves.top));
+      // 9 min 7 s to the time to leave, of the ten the ring spans.
+      expect(_progress(tester), closeTo(1 - 547.06 / 600, 0.001));
+      expect(_progress(tester), _track(tester, screen).progress);
+      final waiting = tester.getSize(_bubble);
+      // The time to leave: on the way, the bubble as tall.
+      await screen.until(
+        tester,
+        at(15).subtract(const Duration(microseconds: 352941176)),
+      );
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.transferring);
+      expect(_inBubble('Leave'), findsNothing);
+      expect(tester.getSize(_bubble).height, waiting.height);
+      await screen.finish(tester);
+    });
+
     testWidgets('transferring: the walk left over the ride and when it '
         'leaves, two lines centred, the ring the walk done along its line', (
       tester,
@@ -389,6 +421,10 @@ void main() {
       tester,
     ) async {
       final screen = await _openAway(tester, goTrip(firstRideDelay: 60));
+      // The 40 a minute late puts the time to leave 7 s after Go: on the way after.
+      await screen.until(tester, screen.controller.leaveAt!);
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.transferring);
       // The minutes until it leaves, on the second line, after the badge.
       final leaves = tester.widget<RichText>(
         find.descendant(of: _bubble, matching: find.byType(RichText)).last,
