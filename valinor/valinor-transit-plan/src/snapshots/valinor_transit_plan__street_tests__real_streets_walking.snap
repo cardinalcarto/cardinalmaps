@@ -46,32 +46,32 @@ expression: "&response"
           "walk": {
             "distance_meters": 115.4,
             "duration_seconds": 81.5,
-            "shape": "o`napAgvx{A`LfDt@\\f@Ll@Dj@Et@Ib@s@EwEeAB@fACh@Wl@WTa@@_@C_@Wi@mAcKeb@??",
+            "shape": "gwmapAc|x{AxBbJt@\\f@Ll@Dj@Et@Ib@s@EwEeAB@fACh@Wl@WTa@@_@C_@Wi@mAcKeb@??",
             "maneuvers": [
               {
                 "type": "start",
-                "instruction": "Walk south on Carrer Doctor Nequí.",
-                "verbal_pre_transition_instruction": "Walk south on Carrer Doctor Nequí. Then Turn left onto Carrer de l'Alzinaret.",
-                "verbal_post_transition_instruction": "Continue for 30 meters.",
+                "instruction": "Walk southwest on Carrer Doctor Nequí.",
+                "verbal_pre_transition_instruction": "Walk southwest on Carrer Doctor Nequí. Then Turn left onto Carrer de l'Alzinaret.",
+                "verbal_post_transition_instruction": "Continue for 20 meters.",
                 "street_names": [
                   "Carrer Doctor Nequí"
                 ],
-                "distance_meters": 30.4,
-                "duration_seconds": 21.5,
+                "distance_meters": 16.4,
+                "duration_seconds": 11.6,
                 "begin_shape_index": 0,
-                "end_shape_index": 6
+                "end_shape_index": 1
               },
               {
                 "type": "left",
                 "instruction": "Turn left onto Carrer de l'Alzinaret.",
                 "verbal_pre_transition_instruction": "Turn left onto Carrer de l'Alzinaret. Then Turn left onto Avinguda del Princep Benlloch.",
-                "verbal_post_transition_instruction": "Continue for less than 10 meters.",
+                "verbal_post_transition_instruction": "Continue for 20 meters.",
                 "street_names": [
                   "Carrer de l'Alzinaret"
                 ],
-                "distance_meters": 3.0,
-                "duration_seconds": 2.1,
-                "begin_shape_index": 6,
+                "distance_meters": 17.0,
+                "duration_seconds": 12.0,
+                "begin_shape_index": 1,
                 "end_shape_index": 7
               },
               {
@@ -406,7 +406,7 @@ expression: "&response"
           "walk": {
             "distance_meters": 103.0,
             "duration_seconds": 75.1,
-            "shape": "wedcpAgzr_BAjFk@dIq@hGdBt@p@lBfE{BdCXrEj@`J`DjBk@",
+            "shape": "wedcpAgzr_BAjFk@dIq@hGdBt@p@lBfE{BdCXrEj@`J`DbAB",
             "maneuvers": [
               {
                 "type": "start",

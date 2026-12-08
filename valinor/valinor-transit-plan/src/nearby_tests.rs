@@ -32,7 +32,8 @@ use crate::response::{
 };
 use crate::state::{FeedUpdate, StateConfig, TransitState};
 use crate::testing::{
-    StraightLineAccess, delay_update, descriptor, encoded_feed, entity, june_15, vehicle_entity,
+    StraightLineAccess, delay_update, descriptor, encoded_feed, entity, june_15, micro, polyline6,
+    vehicle_entity,
 };
 
 const FEED: &str = "metro";
@@ -1357,42 +1358,6 @@ fn a_route_detail_lists_departures_a_trip_and_vehicles() {
         try_detail(&state, &missing),
         Err(PlanError::NotFound(Missing::Trip))
     ));
-}
-
-/// Decodes a polyline6 to `(lat, lon)` pairs in millionths of a degree, as it encodes them.
-fn polyline6(encoded: &str) -> Vec<(i64, i64)> {
-    let mut values = Vec::new();
-    let (mut value, mut shift) = (0_i64, 0_u32);
-    for byte in encoded.bytes() {
-        let chunk = i64::from(byte) - 63;
-        value |= (chunk & 0x1f) << shift;
-        shift += 5;
-        if chunk < 0x20 {
-            values.push(if value & 1 == 1 {
-                !(value >> 1)
-            } else {
-                value >> 1
-            });
-            (value, shift) = (0, 0);
-        }
-    }
-    let (mut lat, mut lon) = (0, 0);
-    values
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[d_lat, d_lon]| {
-            lat += d_lat;
-            lon += d_lon;
-            (lat, lon)
-        })
-        .collect()
-}
-
-/// `(lat, lon)` in millionths of a degree.
-fn micro(lat: f64, lon: f64) -> (i64, i64) {
-    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
-    ((lat * 1e6).round() as i64, (lon * 1e6).round() as i64)
 }
 
 fn shape_to_stop(response: &RouteDetailResponse) -> Option<Vec<(i64, i64)>> {

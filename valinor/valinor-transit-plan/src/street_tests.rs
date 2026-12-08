@@ -18,7 +18,7 @@ use crate::plan::{PlanStage, TransitRequest, TravelMode};
 use crate::response::{JourneyLeg, PlanResponse};
 use crate::state::FeedUpdate;
 use crate::street::{OpenPlannerError, StreetConfig, StreetPlanner};
-use crate::testing::{alert_entity, encoded_feed, route_stop_selector};
+use crate::testing::{alert_entity, encoded_feed, micro, polyline6, route_stop_selector};
 
 const FEED: &str = "andorra";
 
@@ -142,6 +142,54 @@ fn real_streets_expand_every_walking_leg() {
     }
     assert_eq!(walks, 3, "access, transfer, and egress");
     assert_json_snapshot!("real_streets_walking", &response);
+}
+
+/// The first walk starts, and the last ends, where the origin and destination meet the street,
+/// as a walk at a stop does at the stop's snapped point: Thor draws a leg from its locations'
+/// points, and the places themselves, off the street, drew a straight line through the block.
+#[test]
+fn walks_start_and_end_on_the_street() {
+    let planner = planner();
+    let request = request(TravelMode::Walking);
+    let response = plan(&planner, &request);
+    let legs = &response.journeys[0].legs;
+    let shape = |leg: &JourneyLeg| match leg {
+        JourneyLeg::Access(leg) | JourneyLeg::Egress(leg) => {
+            polyline6(&leg.walk.as_ref().expect("a path").shape)
+        }
+        _ => panic!("not a walk to or from a stop: {leg:?}"),
+    };
+    let access = shape(&legs[0]);
+    let egress = shape(legs.last().expect("legs"));
+    for (what, place, end) in [
+        ("access", request.origin, access[0]),
+        (
+            "egress",
+            request.destination,
+            *egress.last().expect("points"),
+        ),
+    ] {
+        let on_street: Vec<_> = planner
+            .correlated_points(TravelMode::Walking, place)
+            .into_iter()
+            .map(|(lon, lat)| micro(lat, lon))
+            .collect();
+        assert!(
+            on_street.contains(&end),
+            "the {what} walk ends at {end:?}, not where Loki put its place: {on_street:?}"
+        );
+    }
+    // Both places are off the street, so the old drawing would show here.
+    let origin = micro(request.origin.lat, request.origin.lon);
+    let destination = micro(request.destination.lat, request.destination.lon);
+    assert!(
+        !access.contains(&origin),
+        "the access walk goes to the origin itself"
+    );
+    assert!(
+        !egress.contains(&destination),
+        "the egress walk goes to the destination itself"
+    );
 }
 
 #[test]
