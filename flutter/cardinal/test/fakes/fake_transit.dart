@@ -592,8 +592,10 @@ TransitPlan fakePlan({
   int journeys = 1,
   List<String>? tags,
   List<int>? shifts,
+  bool onDevice = true,
 }) => TransitPlan.fromJson(
   fakePlanJson(journeys: journeys, tags: tags, shifts: shifts),
+  onDevice: onDevice,
 );
 
 /// A plan with no journeys, and why.

@@ -630,22 +630,21 @@ class _JourneySlotState extends State<_JourneySlot>
 /// How live a plan's times are, in a few words; and whether fetching the live data
 /// again could change that ([refreshable]).
 ///
-/// Only a plan made on the device, in [offlineMode], tells of stale or missing feeds:
-/// the device fetches its own live data, so a tap can fetch it again. The server's
-/// plans say only whether they have live times.
+/// Only a plan made on the device ([TransitPlan.onDevice]) tells of stale or missing
+/// feeds: the device fetches its own live data, so a tap can fetch it again. The
+/// server's plans say only whether they have live times.
 ({String text, bool live, bool refreshable}) realtimeSummary(
-  TransitPlan plan, {
-  required bool offlineMode,
-}) => switch (plan) {
+  TransitPlan plan,
+) => switch (plan) {
   TransitPlan(feedsReported: 0) || TransitPlan(feedsApplied: 0)
-      when !offlineMode || plan.feedsReported == 0 =>
+      when !plan.onDevice || plan.feedsReported == 0 =>
     (text: 'Scheduled times', live: false, refreshable: false),
   TransitPlan(feedsApplied: 0) => (
     text: 'Live data out of date',
     live: false,
     refreshable: true,
   ),
-  _ when plan.feedsApplied == plan.feedsReported || !offlineMode => (
+  _ when plan.feedsApplied == plan.feedsReported || !plan.onDevice => (
     text: 'Live times',
     live: true,
     refreshable: false,
@@ -677,7 +676,6 @@ class TransitStrip extends StatelessWidget {
     required this.axis,
     required this.access,
     required this.onAccess,
-    this.offlineMode = false,
     this.refreshing = false,
     this.onRefresh,
   });
@@ -685,15 +683,13 @@ class TransitStrip extends StatelessWidget {
   /// The plan the rows are of, if there is one.
   final TransitPlan? plan;
 
-  /// Whether the plan was made on the device, which tells of stale or missing live
-  /// data, and lets a tap on that fetch it again with [onRefresh].
-  final bool offlineMode;
-
   /// Whether the live data is being fetched again and transit planned with it, after
   /// a tap: the status shows it's under way, and taps do nothing.
   final bool refreshing;
 
-  /// Fetches the live data again and plans transit with it.
+  /// Fetches the live data again and plans transit with it, for a tap on a status
+  /// that tells of stale or missing feeds (see [realtimeSummary]). Without it, that
+  /// status can't be tapped.
   final VoidCallback? onRefresh;
 
   /// The rows' axis, if there are rows.
@@ -713,9 +709,7 @@ class TransitStrip extends StatelessWidget {
     final metrics = OptionRowMetrics.of(context);
     final style = theme.textTheme.bodySmall!;
     final line = textLinesHeight(context, style);
-    final summary = plan == null
-        ? null
-        : realtimeSummary(plan!, offlineMode: offlineMode);
+    final summary = plan == null ? null : realtimeSummary(plan!);
     final color = summary?.live ?? false
         ? liveColor(theme)
         : theme.colorScheme.onSurfaceVariant;
@@ -759,22 +753,23 @@ class TransitStrip extends StatelessWidget {
             ),
     );
     final controlHeight = math.max(_controlHeight, line + 12);
-    // The status, [height] tall for its taps if it has them.
-    Widget status({double? height}) {
-      if (refresh == null) return content;
+    // The status, as tall as [height], its taps (if it has them) reaching across it.
+    Widget status({required double height}) {
+      final box = SizedBox(
+        height: height,
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: content,
+        ),
+      );
+      if (refresh == null) return box;
       return Semantics(
         button: true,
         hint: 'Refresh live data',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: refreshing ? null : refresh,
-          child: SizedBox(
-            height: height,
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: content,
-            ),
-          ),
+          child: box,
         ),
       );
     }
@@ -791,7 +786,9 @@ class TransitStrip extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (metrics.roomy) ...[
-            status(),
+            // On a line to itself, as tall as the control is for its taps, whatever
+            // it says, so that nothing moves when it can be tapped.
+            status(height: math.max(line, _controlHeight)),
             Align(alignment: AlignmentDirectional.centerStart, child: control),
           ] else
             // The control at the end of the line, as wide as it is and no wider

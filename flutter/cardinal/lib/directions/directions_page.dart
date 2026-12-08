@@ -882,11 +882,14 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// Plans transit again, for the clock if [byClock]. A slow answer isn't given up for
   /// the next; one that fails leaves what's showing, and the next is asked for in its
   /// turn.
-  Future<void> _refresh({bool byClock = false}) async {
+  Future<void> _refresh({
+    bool byClock = false,
+    bool afterUnderWay = false,
+  }) async {
     _refreshTimer = null;
     final directions = _directions!;
     if (!directions.refreshing) _refreshByClock = byClock;
-    await directions.refreshTransit();
+    await directions.refreshTransit(afterUnderWay: afterUnderWay);
     if (!mounted) return;
     _transitAnswered = DirectionsScope.of(context).clock();
     _scheduleRefresh();
@@ -907,14 +910,16 @@ class _DirectionsPageState extends State<DirectionsPage>
       // Left meanwhile: planned again when it's showing again.
       if (!mounted || !_transitShowing) return;
       _refreshTimer?.cancel();
-      await _refresh();
+      // A refresh already under way took the data from before the fetch.
+      await _refresh(afterUnderWay: true);
     } finally {
       if (mounted) setState(() => _refreshingLive = false);
     }
   }
 
-  /// The line above transit's rows. In offline mode, a tap on missing or stale live
-  /// data refreshes it, unless live transit is off there and nothing would be fetched.
+  /// The line above transit's rows. A tap on a device plan's missing or stale live
+  /// data refreshes it, unless offline mode is on with live transit off, and nothing
+  /// would be fetched.
   Widget _transitStrip({
     required TransitPlan? plan,
     required TimelineAxis? axis,
@@ -927,7 +932,6 @@ class _DirectionsPageState extends State<DirectionsPage>
       axis: axis,
       access: access,
       onAccess: _setTransitAccess,
-      offlineMode: offline,
       refreshing: _refreshingLive,
       onRefresh: fetches ? _refreshLive : null,
     );

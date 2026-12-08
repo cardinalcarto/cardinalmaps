@@ -589,7 +589,7 @@ class OfflineTransitSource implements TransitSource {
       '${watch.elapsedMilliseconds} ms (${response.status}, '
       '${feeds.length} new real-time messages)',
     );
-    return TransitPlan.decode(transitAnswer(response));
+    return TransitPlan.decode(transitAnswer(response), onDevice: true);
   }
 
   @override
@@ -629,7 +629,7 @@ class OfflineTransitSource implements TransitSource {
       '${watch.elapsedMilliseconds} ms (${response.status}, '
       '${feeds.length} new real-time messages)',
     );
-    return TransitPlan.decode(transitAnswer(response));
+    return TransitPlan.decode(transitAnswer(response), onDevice: true);
   }
 
   @override

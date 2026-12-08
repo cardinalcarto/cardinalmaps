@@ -372,11 +372,30 @@ class Directions extends ChangeNotifier {
   /// Completes to give up the refresh under way, if there is one.
   Completer<void>? _refresh;
 
+  /// The refresh under way ([refreshing]), until it has finished.
+  Future<void>? _refreshRun;
+
   /// Plans transit again for the trip as it is, leaving what transit has as it is: the
   /// answer waits as [refreshed], and listeners are told. Does nothing while transit
-  /// is being asked or refreshed already, or without both ends. If planning fails,
-  /// nothing changes.
-  Future<void> refreshTransit() async {
+  /// is being asked, or without both ends. If planning fails, nothing changes.
+  ///
+  /// While a refresh is under way, this does nothing more, unless [afterUnderWay]: then
+  /// it waits for that one and plans again, for what's changed since it was asked
+  /// (live data fetched meanwhile, say).
+  Future<void> refreshTransit({bool afterUnderWay = false}) async {
+    while (refreshing) {
+      if (!afterUnderWay) return;
+      await _refreshRun;
+    }
+    final run = _refreshRun = _refreshTransit();
+    try {
+      await run;
+    } finally {
+      if (identical(_refreshRun, run)) _refreshRun = null;
+    }
+  }
+
+  Future<void> _refreshTransit() async {
     const mode = TravelMode.transit;
     final from = _from, to = _to;
     if (from == null || to == null || _refresh != null) return;

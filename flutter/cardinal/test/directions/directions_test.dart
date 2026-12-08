@@ -640,6 +640,29 @@ void main() {
       await pumpEventQueue();
     }
 
+    test('asked to plan after a refresh under way, waits for it and asks '
+        'again', () async {
+      await showing(planOf(['-x', '-y']));
+      final first = directions.refreshTransit();
+      expect(transit.asked, hasLength(2));
+      var done = false;
+      final after = directions
+          .refreshTransit(afterUnderWay: true)
+          .then((_) => done = true);
+      await pumpEventQueue();
+      expect(transit.asked, hasLength(2), reason: 'not until the first ends');
+      transit.asked.last.answer.complete(planOf(['-x', '-y']));
+      await first;
+      await pumpEventQueue();
+      expect(transit.asked, hasLength(3));
+      expect(done, isFalse);
+      final fresh = planOf(['-x', '-y']);
+      transit.asked.last.answer.complete(fresh);
+      await after;
+      expect(directions.refreshed, same(fresh));
+      expect(directions.refreshing, isFalse);
+    });
+
     test('keeps its plan while it asks, and has the answer wait', () async {
       final plan = planOf(['-x', '-y']);
       await showing(plan);
