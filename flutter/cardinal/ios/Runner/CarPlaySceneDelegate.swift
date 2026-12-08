@@ -130,10 +130,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   /// The maneuver panel's color, light or dark as the car is, as the phone's maneuver
   /// banner is: with none set, CarPlay picks one of its own, a pure red, glaring at
-  /// night. CarPlay picks the text's color, and the icon's variant, for it.
+  /// night. Light, it's what CarPlay's own glass (End, the trip's estimates) shows over
+  /// the light driving style's background (`cardinal-driving.json`, rgb 241 239 231),
+  /// sampled from the car's screen. CarPlay picks the text's color, and the icon's
+  /// variant, for it.
   private static func guidanceColor(_ style: UIUserInterfaceStyle) -> UIColor {
     style == .light
-      ? UIColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1)
+      ? UIColor(red: 245 / 255, green: 243 / 255, blue: 236 / 255, alpha: 1)
       : UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
   }
 
