@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::decode::{DecodeError, DecodedFeed};
+use crate::decode::{DecodeError, DecodeLimits, DecodedFeed};
 
 /// The default age, in seconds, past which a trip-update, vehicle, or combined feed is stale.
 pub const DEFAULT_REALTIME_STALE_AFTER: i64 = 10 * 60;
@@ -138,12 +138,24 @@ impl FeedInput {
         }
     }
 
-    /// Decodes `bytes`, keeping any failure so that it can be reported rather than lost.
+    /// Decodes `bytes` under the default [`DecodeLimits`],
+    /// keeping any failure so that it can be reported rather than lost.
     pub fn from_bytes(feed: FeedId, kind: FeedKind, bytes: &[u8]) -> Self {
+        Self::from_bytes_with(feed, kind, bytes, DecodeLimits::default())
+    }
+
+    /// Decodes `bytes` under `limits`,
+    /// keeping any failure so that it can be reported rather than lost.
+    pub fn from_bytes_with(
+        feed: FeedId,
+        kind: FeedKind,
+        bytes: &[u8],
+        limits: DecodeLimits,
+    ) -> Self {
         Self {
             feed,
             kind,
-            decoded: DecodedFeed::decode(bytes),
+            decoded: DecodedFeed::decode_with(bytes, limits),
             received_at: None,
             stale_after: kind.default_stale_after(),
             expires_at: None,

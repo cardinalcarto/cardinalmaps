@@ -101,6 +101,7 @@ struct Cli {
     timeout_seconds: u64,
 
     /// The largest request body, in bytes (larger ones are a 413).
+    /// GTFS-RT ingest is apart from this: a feed may be up to 100 MiB.
     #[arg(env, long, default_value = "16777216")]
     max_body_bytes: usize,
 
@@ -225,6 +226,7 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         window_cache: Some(cache.clone()),
         state: StateConfig {
             max_feed_lag: Some(max_feed_lag(cli.transit_refresh_seconds)),
+            feed_limits: valinor_gtfs_rt::DecodeLimits::server(),
             ..StateConfig::default()
         },
         ..StreetConfig::default()

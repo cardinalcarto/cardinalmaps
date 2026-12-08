@@ -31,13 +31,32 @@ pub struct DecodeLimits {
 }
 
 impl Default for DecodeLimits {
-    /// Generous for real feeds: King County's largest is about 400 KB and 400 entities.
+    /// Sized for a phone, and generous for the feeds one fetches:
+    /// King County's largest is about 400 KB and 400 entities.
+    /// A server that takes national feeds wants [`DecodeLimits::server`].
     fn default() -> Self {
         Self {
             max_feed_bytes: 32 * 1024 * 1024,
             max_entity_bytes: 512 * 1024,
             max_entities: 200_000,
             max_decoded_bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+
+impl DecodeLimits {
+    /// Limits for a server, sized for the largest real feeds (national ones) to pass at 100 MiB.
+    ///
+    /// Germany's DELFI trip updates measured 26 MiB on a weekday midday (2026-12-08):
+    /// 134,000 entities with 561,000 stop time updates, about 300 MiB decoded,
+    /// which is already past the default.
+    /// The entity and memory limits are that scaled to 100 MiB, with room to spare.
+    pub fn server() -> Self {
+        Self {
+            max_feed_bytes: 100 * 1024 * 1024,
+            max_entity_bytes: 512 * 1024,
+            max_entities: 1_000_000,
+            max_decoded_bytes: 1536 * 1024 * 1024,
         }
     }
 }

@@ -132,6 +132,11 @@ pub struct StateConfig {
     /// limit, as when that has stopped, a pin catches up itself. `None` (the default): a pin
     /// always catches up itself. A rolled-over date or a feed gone stale is never served late.
     pub max_feed_lag: Option<i64>,
+    /// What a GTFS-RT message may cost to decode.
+    ///
+    /// The default is sized for a phone; a server that takes national feeds wants
+    /// [`valinor_gtfs_rt::DecodeLimits::server`].
+    pub feed_limits: valinor_gtfs_rt::DecodeLimits,
 }
 
 /// Bytes for one feed, for [`TransitState::ingest`].
@@ -951,7 +956,8 @@ impl TransitState {
         let key = (feed.clone(), update.kind);
         // Decoded before taking the lock, which only guards the map.
         let input = update.bytes.map(|bytes| {
-            let mut input = FeedInput::from_bytes(feed, update.kind, bytes);
+            let mut input =
+                FeedInput::from_bytes_with(feed, update.kind, bytes, self.config.feed_limits);
             input.received_at = Some(update.received_at);
             input.expires_at = expires_at;
             if let Some(stale_after) = update.stale_after {

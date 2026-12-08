@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::{FromRef, FromRequestParts, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
@@ -33,7 +33,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use serde::Serialize;
 use tracing::{debug, error, info, warn};
-use valinor_gtfs_rt::FeedKind;
+use valinor_gtfs_rt::{DecodeLimits, FeedKind};
 use valinor_transit_plan::{FeedUpdate, IngestOutcome, JsonResponse, StateError, StreetPlanner};
 
 use crate::app::AppState;
@@ -122,7 +122,12 @@ pub fn routes(state: &Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .route("/transit/stop_departures", post(stop_departures))
         .route("/transit/vehicle/{feed}/{id}", get(vehicle))
         .route("/transit/ready", get(ready))
-        .route("/transit/feeds/{feed}/{kind}", put(ingest))
+        // A feed may be as large as a server decodes, whatever other bodies are held to:
+        // national feeds run to tens of megabytes. The token is checked before the body is read.
+        .route(
+            "/transit/feeds/{feed}/{kind}",
+            put(ingest).layer(DefaultBodyLimit::max(DecodeLimits::server().max_feed_bytes)),
+        )
 }
 
 /// POSIX seconds now. The server is the only part of transit with a clock.

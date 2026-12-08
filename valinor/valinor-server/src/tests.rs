@@ -999,6 +999,23 @@ async fn ingest_needs_the_shared_secret() {
     assert_eq!(body["outcome"], "cleared");
 }
 
+/// A feed is held to the decoder's size limit, not to the one on other bodies (1 MiB here).
+#[tokio::test]
+async fn ingest_takes_a_feed_larger_than_other_bodies_may_be() {
+    let state = transit_state(Some("secret"));
+    let large = "x".repeat(2 << 20);
+    let (status, _, body) = send(&state, ingest_request(Some("secret"), "alerts", &large)).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["outcome"], "undecodable");
+    let (status, ..) = send(&state, request("POST", "/transit/plan", &large)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let over = "x".repeat(valinor_gtfs_rt::DecodeLimits::server().max_feed_bytes + 1);
+    let (status, ..) = send(&state, ingest_request(Some("secret"), "alerts", &over)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 #[tokio::test]
 async fn ingest_is_refused_without_a_configured_token() {
     let state = transit_state(None);

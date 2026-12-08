@@ -622,6 +622,28 @@ fn a_pin_serves_the_current_snapshot_while_a_rebuild_is_running() {
     assert_eq!(state.pin(FEED_TIME).expect("pin").stats().trip_updates, 1);
 }
 
+/// The state's own limits decide what decodes, so a server can take what a phone refuses.
+#[test]
+fn a_feed_is_decoded_under_the_states_limits() {
+    let update = || vec![delay_update("T1", JUNE_15, 10, 120)];
+    assert_eq!(
+        trip_feed(&synthetic_state(), FEED_TIME, update()),
+        IngestOutcome::Accepted
+    );
+    let config = StateConfig {
+        feed_limits: valinor_gtfs_rt::DecodeLimits {
+            max_feed_bytes: 4,
+            ..valinor_gtfs_rt::DecodeLimits::default()
+        },
+        ..StateConfig::default()
+    };
+    let strict = TransitState::new(synthetic_timetable(), config).expect("state builds");
+    assert!(matches!(
+        trip_feed(&strict, FEED_TIME, update()),
+        IngestOutcome::Undecodable(valinor_gtfs_rt::DecodeError::TooLarge { what: "bytes", .. })
+    ));
+}
+
 #[test]
 fn a_pin_waits_when_the_service_date_has_rolled_over() {
     let state = synthetic_state();
