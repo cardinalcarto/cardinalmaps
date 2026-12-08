@@ -67,6 +67,8 @@ struct GoPalette {
   let late: Color
   let you: Color
   let accent: Color
+  /// Text on [accent].
+  let onAccent: Color
   let trackBackground: Color
   let fill: Color
   let background: Color
@@ -78,6 +80,7 @@ struct GoPalette {
     late: Color(hex: "FF8A80")!,
     you: Color(hex: "6EA2FF")!,
     accent: Color(hex: "8BD0EF")!,
+    onAccent: .black,
     trackBackground: Color(hex: "3A4146")!,
     fill: Color.white.opacity(0.16),
     background: Color(red: 28 / 255, green: 30 / 255, blue: 34 / 255).opacity(0.72))
@@ -89,6 +92,7 @@ struct GoPalette {
     late: Color(hex: "BA1A1A")!,
     you: Color(hex: "2F6FED")!,
     accent: Color(hex: "116682")!,
+    onAccent: .white,
     trackBackground: Color(hex: "C3CCD1")!,
     fill: Color.black.opacity(0.08),
     background: Color(hex: "F3F6F8")!.opacity(0.85))
@@ -144,14 +148,23 @@ extension GoActivityAttributes.Badge {
     name != nil && glyph != "walk" && glyph != "bike" && glyph != "destination"
   }
 
-  /// The route's color, or the rider's for a glyph alone; a neutral blue for a route
-  /// with none of its own.
+  /// The route's color, or the rider's for a glyph alone; the itinerary's blue for a
+  /// route with none of its own. The keyline, the minimal ring and the stop mark.
   func background(_ palette: GoPalette) -> Color {
-    isRoute ? (Color(hex: color) ?? Color(hex: "4A9BE0")!) : palette.you
+    isRoute ? (Color(hex: color) ?? Color(hex: "1F6FB5")!) : palette.you
   }
 
+  /// What's behind [foreground]: [background], except that a glyph alone sits on the
+  /// light palette's rider color in dark too, since white doesn't read on the dark
+  /// one's.
+  func fill(_ palette: GoPalette) -> Color {
+    isRoute ? background(palette) : GoPalette.light.you
+  }
+
+  /// The route's text color, which Dart has already made to read on its color
+  /// (`readableTextColor`); white on the blues above.
   func foreground() -> Color {
-    isRoute ? (Color(hex: textColor) ?? .white) : .white
+    isRoute && Color(hex: color) != nil ? (Color(hex: textColor) ?? .white) : .white
   }
 }
 
@@ -192,13 +205,13 @@ struct GoBadgeView: View {
       .padding(.vertical, size * 0.13)
       .background(
         RoundedRectangle(cornerRadius: size * 0.4, style: .continuous)
-          .fill(badge.background(palette)))
+          .fill(badge.fill(palette)))
     } else {
       Image(systemName: badge.symbol)
         .font(.system(size: size * 0.85, weight: .semibold))
         .foregroundColor(.white)
         .frame(width: size * 1.55, height: size * 1.55)
-        .background(Circle().fill(badge.background(palette)))
+        .background(Circle().fill(badge.fill(palette)))
     }
   }
 }
@@ -376,7 +389,7 @@ struct GoVehicleMark: View {
       .font(.system(size: 10, weight: .bold))
       .foregroundColor(badge.foreground())
       .frame(width: 20, height: 20)
-      .background(Circle().fill(badge.background(palette)))
+      .background(Circle().fill(badge.fill(palette)))
       .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
   }
 }
@@ -397,7 +410,7 @@ struct GoAnswerButtons: View {
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
-            .foregroundColor(index == 0 ? .black : palette.primary)
+            .foregroundColor(index == 0 ? palette.onAccent : palette.primary)
             .background(Capsule().fill(index == 0 ? palette.accent : palette.fill))
         }
         .buttonStyle(.plain)

@@ -4,6 +4,8 @@
 /// The look follows Murena Maps, with less padding.
 library;
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'format.dart';
@@ -121,6 +123,41 @@ int? journeyUtcOffset(Journey journey) =>
     color: liveColor(theme),
     live: true,
   );
+}
+
+/// The text color, `RRGGBB`, for a route's badge of [color]: the feed's [textColor]
+/// when it reads on [color] (3:1, as for large or bold text), else white when that
+/// reads, as badges have mostly been, and black when it doesn't. Feeds give white on
+/// yellow, or no text color at all.
+/// [textColor] as it is without a [color]. The app's badges ([routeTextColor]) and the
+/// notifications' (`go_outside.dart`) both take it.
+String? readableTextColor(String? color, String? textColor) {
+  final background = _luminance(color);
+  if (background == null) return textColor;
+  double contrast(double a) {
+    final (hi, lo) = a > background ? (a, background) : (background, a);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  final text = _luminance(textColor);
+  if (text != null && contrast(text) >= 3) return textColor!.toUpperCase();
+  return contrast(1) >= 3 ? 'FFFFFF' : '000000';
+}
+
+/// [rrggbb]'s relative luminance, as WCAG has it; null if it isn't a color.
+double? _luminance(String? rrggbb) {
+  if (rrggbb == null || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(rrggbb)) {
+    return null;
+  }
+  final value = int.parse(rrggbb, radix: 16);
+  double channel(int shift) {
+    final c = ((value >> shift) & 0xff) / 255;
+    return c <= 0.04045
+        ? c / 12.92
+        : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+  }
+
+  return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
 }
 
 Color? parseRouteColor(String? rrggbb) {

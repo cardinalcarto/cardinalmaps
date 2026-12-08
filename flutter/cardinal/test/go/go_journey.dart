@@ -219,6 +219,7 @@ GoTrip goTrip({
   int? utcOffset = stopUtcOffset,
   bool walkPath = false,
   bool egressPath = false,
+  Map<String, Object?> firstRoute = route40,
 }) {
   // A ride the rider is on has no walk to it.
   final walksToStop = access && !fromRide;
@@ -237,7 +238,7 @@ GoTrip goTrip({
         path: walkPath ? [startPoint, stopA] : null,
       ),
     _ride(
-      route: route40,
+      route: firstRoute,
       trip: firstRideTrip,
       stops: [('A', stopA), ('A1', stopA1), ('A2', stopA2), ('B', stopB)],
       departs: m(5),

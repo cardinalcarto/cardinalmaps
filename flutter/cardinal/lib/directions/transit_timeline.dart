@@ -259,10 +259,14 @@ List<PlacedPiece> placePieces(
   ];
 }
 
-/// The text color to draw on a route's color: its own when the feed gives one.
-Color routeTextColor(TransitRoute? route, Color background) =>
-    parseRouteColor(route?.textColor) ??
-    (background.computeLuminance() > 0.4 ? Colors.black : Colors.white);
+/// The text color to draw on [background], a route's color: the feed's when it reads
+/// there, as [readableTextColor] has it.
+Color routeTextColor(TransitRoute? route, Color background) {
+  final hex = (background.toARGB32() & 0xffffff)
+      .toRadixString(16)
+      .padLeft(6, '0');
+  return parseRouteColor(readableTextColor(hex, route?.textColor))!;
+}
 
 /// A journey's timeline: ride badges in route colors, dotted walks, and thin waits.
 ///
