@@ -271,6 +271,24 @@ fn seeds_of(location: &Location) -> Vec<TableSeed> {
         .collect()
 }
 
+/// Where Loki put `location` on `edge`, as longitude and latitude: the point on the street a
+/// walk from or to it starts or ends at, as a stop's walk does at its snapped point. Thor draws
+/// a leg from its locations' points, so the location's own point would add a straight line
+/// from the street to it, through whatever is between.
+fn point_on(location: &Location, edge: GraphId) -> Option<(f64, f64)> {
+    let candidate = location
+        .correlation
+        .as_ref()?
+        .edges
+        .iter()
+        .find(|candidate| candidate.graph_id == edge.value())?;
+    let ll = candidate.ll.as_ref()?;
+    match (ll.has_lat, ll.has_lng) {
+        (Some(HasLat::Lat(lat)), Some(HasLng::Lng(lng))) => Some((lng, lat)),
+        _ => None,
+    }
+}
+
 fn lon_lat(point: LatLon) -> (f64, f64) {
     (point.lon, point.lat)
 }
@@ -580,12 +598,26 @@ struct StreetSearch<'w, 'a> {
     /// Transfers drawn so far: journeys of a window share them, and a draw is a street search.
     /// Keyed by everything a draw depends on within one query.
     transfer_paths: HashMap<(AccessSide, StopId, StopId), Option<WalkPath>>,
+    /// The query's origin and destination as Loki correlated them, by their points' bits:
+    /// the tables search from them, and the access and egress walks are drawn to them.
+    located: HashMap<(u64, u64), Location>,
 }
 
 impl StreetSearch<'_, '_> {
     /// A table to fill: one a query gave back, or a new one.
     fn spare_table(&mut self) -> StopTable {
         self.spare_tables.pop().unwrap_or_else(|| StopTable::new(0))
+    }
+
+    /// [`correlated`], once a query for each point.
+    fn correlate(&mut self, point: LatLon) -> Result<Location, StreetError> {
+        let key = (point.lon.to_bits(), point.lat.to_bits());
+        if let Some(location) = self.located.get(&key) {
+            return Ok(location.clone());
+        }
+        let location = correlated(self.tiles, self.costing, self.snap, point)?;
+        self.located.insert(key, location.clone());
+        Ok(location)
     }
 
     /// A snapped stop's point on the street network.
@@ -817,8 +849,8 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         bind_stops(self.mode_worker_egress, &self.bindings, snaps, request.mode);
 
         (self.probe)(PlanStage::Locate);
-        let origin = correlated(self.tiles, self.costing, self.snap, request.origin)?;
-        let destination = correlated(self.tiles, self.costing, self.snap, request.destination)?;
+        let origin = self.correlate(request.origin)?;
+        let destination = self.correlate(request.destination)?;
         let origin_seeds = seeds_of(&origin);
         let destination_seeds = seeds_of(&destination);
         if origin_seeds.is_empty() {
@@ -892,7 +924,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         bind_stops(self.mode_worker_access, &self.bindings, snaps, request.mode);
 
         (self.probe)(PlanStage::Locate);
-        let origin = correlated(self.tiles, self.costing, self.snap, request.origin)?;
+        let origin = self.correlate(request.origin)?;
         let seeds = seeds_of(&origin);
         if seeds.is_empty() {
             return Err(StreetError::NoStreetNearby("location"));
@@ -927,7 +959,7 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         bind_stops(self.mode_worker_egress, &self.bindings, snaps, request.mode);
 
         (self.probe)(PlanStage::Locate);
-        let destination = correlated(self.tiles, self.costing, self.snap, request.destination)?;
+        let destination = self.correlate(request.destination)?;
         let seeds = seeds_of(&destination);
         if seeds.is_empty() {
             return Err(StreetError::NoStreetNearby("destination"));
@@ -965,14 +997,13 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         let Some(leg) = self.mode_worker_access.leg(stop) else {
             return Ok(None);
         };
-        let Some(thor_leg) = access_leg(
-            &leg,
-            sif_mode(self.mode),
-            0,
-            1,
-            lon_lat(request.origin),
-            end,
-        ) else {
+        let origin = self.correlate(request.origin)?;
+        let start = leg
+            .edges
+            .first()
+            .and_then(|edge| point_on(&origin, edge.edge));
+        let start = start.unwrap_or_else(|| lon_lat(request.origin));
+        let Some(thor_leg) = access_leg(&leg, sif_mode(self.mode), 0, 1, start, end) else {
             return Ok(None);
         };
         self.build_path(thor_leg).map(Some)
@@ -991,14 +1022,13 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         let Some(leg) = self.mode_worker_egress.leg(stop) else {
             return Ok(None);
         };
-        let Some(thor_leg) = access_leg(
-            &leg,
-            sif_mode(self.mode),
-            0,
-            1,
-            start,
-            lon_lat(request.destination),
-        ) else {
+        let destination = self.correlate(request.destination)?;
+        let end = leg
+            .edges
+            .last()
+            .and_then(|edge| point_on(&destination, edge.edge));
+        let end = end.unwrap_or_else(|| lon_lat(request.destination));
+        let Some(thor_leg) = access_leg(&leg, sif_mode(self.mode), 0, 1, start, end) else {
             return Ok(None);
         };
         self.build_path(thor_leg).map(Some)
@@ -1783,6 +1813,7 @@ impl StreetPlanner {
             max_walk_seconds: context.max_walk_seconds,
             snap: pool.snap,
             transfer_paths: HashMap::new(),
+            located: HashMap::new(),
         };
         Ok((router, search))
     }

@@ -18,7 +18,7 @@ use crate::plan::{PlanStage, TransitRequest, TravelMode};
 use crate::response::{JourneyLeg, PlanResponse};
 use crate::state::FeedUpdate;
 use crate::street::{OpenPlannerError, StreetConfig, StreetPlanner};
-use crate::testing::{alert_entity, encoded_feed, route_stop_selector};
+use crate::testing::{alert_entity, encoded_feed, micro, polyline6, route_stop_selector};
 
 const FEED: &str = "andorra";
 
@@ -142,6 +142,42 @@ fn real_streets_expand_every_walking_leg() {
     }
     assert_eq!(walks, 3, "access, transfer, and egress");
     assert_json_snapshot!("real_streets_walking", &response);
+}
+
+/// The first walk starts, and the last ends, where the origin and destination meet the street,
+/// as a walk at a stop does at the stop's snapped point: Thor draws a leg from its locations'
+/// points, and the places themselves, off the street, drew a straight line through the block.
+#[test]
+fn walks_start_and_end_on_the_street() {
+    let planner = planner();
+    let request = request(TravelMode::Walking);
+    let response = plan(&planner, &request);
+    let legs = &response.journeys[0].legs;
+    let shape = |leg: &JourneyLeg| match leg {
+        JourneyLeg::Access(leg) | JourneyLeg::Egress(leg) => {
+            polyline6(&leg.walk.as_ref().expect("a path").shape)
+        }
+        _ => panic!("not a walk to or from a stop: {leg:?}"),
+    };
+    let first = shape(&legs[0])[0];
+    let last = *shape(legs.last().expect("legs")).last().expect("points");
+    let origin = micro(request.origin.lat, request.origin.lon);
+    let destination = micro(request.destination.lat, request.destination.lon);
+    assert_ne!(
+        first, origin,
+        "the access walk starts at the origin, off the street"
+    );
+    assert_ne!(
+        last, destination,
+        "the egress walk ends at the destination, off the street"
+    );
+    // On the street nearest each: within a block, in millionths of a degree.
+    for (on_street, place) in [(first, origin), (last, destination)] {
+        assert!(
+            (on_street.0 - place.0).abs() < 1000 && (on_street.1 - place.1).abs() < 1000,
+            "{on_street:?} is far from {place:?}"
+        );
+    }
 }
 
 #[test]
