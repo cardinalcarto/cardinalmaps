@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import os
 
 /// The phone's screen: the app's engine (`AppDelegate.engine`) in a window of its own.
 ///
@@ -8,21 +9,30 @@ import UIKit
 /// this scene. A root `FlutterViewController` made with the engine is how Flutter ties
 /// the engine to the scene for plugins' scene events, so it's made before `super`.
 class SceneDelegate: FlutterSceneDelegate {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "Scene")
+
   override func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     if let windowScene = scene as? UIWindowScene {
       let engine = AppDelegate.engine
-      // One view per engine: the app has one phone window (`UIApplicationSupportsMultipleScenes`
-      // is off), and a scene made while the last one's view is still the engine's gets none.
-      if engine.viewController == nil {
-        let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = FlutterViewController(
-          engine: engine, nibName: nil, bundle: nil)
-        self.window = window
-        window.makeKeyAndVisible()
+      // The app has one phone window (`UIApplicationSupportsMultipleScenes` is off), so
+      // a view the engine still has is of one gone, not yet let go of: this one takes
+      // the engine, rather than opening blank.
+      if let gone = engine.viewController {
+        Self.log.notice("The phone's window takes the engine from one that's gone")
+        engine.viewController = nil
+        // Let go of the old view too: alive, it would still follow the app's comings
+        // and goings, and make and drop the engine's surface for a view not shown
+        // (`surfaceUpdated:` isn't kept to the engine's own view).
+        gone.viewIfLoaded?.window?.rootViewController = nil
       }
+      let window = UIWindow(windowScene: windowScene)
+      window.rootViewController = FlutterViewController(
+        engine: engine, nibName: nil, bundle: nil)
+      self.window = window
+      window.makeKeyAndVisible()
     }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
   }
