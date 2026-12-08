@@ -57,6 +57,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     interface = interfaceController
     self.window = window
 
+    // The app's engine sends the map and the trip: started here if the phone's scene
+    // hasn't started it, as when CarPlay launches the app by itself. Its `CarLink` asks
+    // whether a car is connected as it starts (`hello`).
+    _ = AppDelegate.engine
     let engine = FlutterEngine(name: "cardinal.carplay")
     engine.run(withEntrypoint: "carMain")
     bridge.attachScreen(messenger: engine.binaryMessenger)
@@ -66,6 +70,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     let template = CPMapTemplate()
     template.automaticallyHidesNavigationBar = false
+    // Neutral, as the phone's maneuver banner is: with none set, CarPlay picks a color
+    // of its own, a pure red, glaring at night. CarPlay picks the text's color for it.
+    template.guidanceBackgroundColor = UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
     self.template = template
     interfaceController.setRootTemplate(template, animated: false, completion: nil)
 
@@ -343,8 +350,9 @@ enum ManeuverGlyph {
 
   private static var images: [UInt32: UIImage] = [:]
 
-  /// The font's icon at `codePoint`, as a template image for CarPlay to tint; nil if
-  /// the font has none.
+  /// The font's icon at `codePoint`, in white for the guidance panel's dark gray
+  /// (`guidanceBackgroundColor`); nil if the font has none. Not a template image:
+  /// CarPlay tinted that black, on the dark panel.
   static func image(codePoint: UInt32) -> UIImage? {
     if let image = images[codePoint] { return image }
     guard let font = font, let scalar = Unicode.Scalar(codePoint) else { return nil }
@@ -367,9 +375,9 @@ enum ManeuverGlyph {
         y: (side - box.height * scale) / 2 - box.minY * scale)
       cg.scaleBy(x: scale, y: scale)
       cg.addPath(path)
-      cg.setFillColor(UIColor.black.cgColor)
+      cg.setFillColor(UIColor.white.cgColor)
       cg.fillPath()
-    }.withRenderingMode(.alwaysTemplate)
+    }.withRenderingMode(.alwaysOriginal)
     images[codePoint] = image
     return image
   }
