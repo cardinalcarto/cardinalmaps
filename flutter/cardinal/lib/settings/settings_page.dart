@@ -102,7 +102,9 @@ class _SubscriptionSectionState extends State<_SubscriptionSection> {
     String? message;
     try {
       final info = await entitlements.restore();
-      if (!info.active) message = PaywallController.notFound;
+      if (!info.active) {
+        message = PaywallController.notFoundIn(entitlements.service.store);
+      }
     } on PurchaseFailure catch (e) {
       debugPrint('premium: restore: $e');
       message = PaywallController.failureMessage(e.kind);

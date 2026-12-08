@@ -77,12 +77,14 @@ class Entitlements extends ChangeNotifier {
   EntitlementStatus get status => _status;
 
   StreamSubscription<PremiumInfo>? _updates;
-  bool _started = false;
+  Future<void>? _starting;
 
-  /// Starts the store and asks it once. Safe to call again; it starts only once.
-  Future<void> start() async {
-    if (_started || service.store == null) return;
-    _started = true;
+  /// Starts the store and asks it once. Safe to call again; it starts only once, and
+  /// every call waits for that.
+  Future<void> start() => _starting ??= _start();
+
+  Future<void> _start() async {
+    if (service.store == null) return;
     try {
       await service.start();
     } on Object catch (e) {

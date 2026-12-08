@@ -50,7 +50,9 @@ import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
 import 'place/wikimedia.dart';
 import 'premium/entitlements.dart';
+import 'premium/redemption.dart';
 import 'premium/revenuecat.dart';
+import 'premium/sideload.dart';
 import 'routes.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
@@ -88,8 +90,14 @@ void main() {
   final map = SparkleMapController();
   final offline = OfflineAreas.open();
   // The store this build buys from, if any, which answers from its cache at once.
-  final entitlements = Entitlements(purchasesForThisBuild());
+  final purchases = purchasesForThisBuild(store.settings);
+  final entitlements = Entitlements(purchases);
   unawaited(entitlements.start());
+  // The sideload flavor's store asks again when the app comes back to the front, as
+  // RevenueCat's SDK does for the others.
+  if (purchases is SideloadPurchases) {
+    AppLifecycleListener(onResume: () => unawaited(purchases.resumed()));
+  }
   // Migrated from search's old Offline/Online choice first, then followed.
   final offlineMode = OfflineMode(store.settings);
   // Online while offline mode is off, from the hosted router; on the device while it's
@@ -257,6 +265,14 @@ void main() {
   );
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
+  // The sideload flavor's purchases arrive as links, whatever the app is showing.
+  unawaited(
+    RedemptionLinks(
+      entitlements: entitlements,
+      scheme: revenueCatSideloadScheme,
+      say: toastOver(router.routerDelegate.navigatorKey),
+    ).start(),
+  );
   // What Wikipedia and Wikidata say of places, kept for the session.
   final wikimedia = HttpWikimedia();
   // A tap on go mode's iOS Live Activity, which opens the app with go mode's link.

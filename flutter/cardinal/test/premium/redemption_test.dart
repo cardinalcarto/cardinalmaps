@@ -1,0 +1,149 @@
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
+import 'package:cardinal/premium/redemption.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../fakes/fake_purchases.dart';
+
+const scheme = 'rc-test';
+
+void main() {
+  group('what a link asks', () {
+    test('a redemption link gives its token', () {
+      expect(
+        redemptionIn(
+          Uri.parse('rc-test://redeem_web_purchase?redemption_token=abc.def'),
+          scheme,
+        ),
+        (token: 'abc.def'),
+      );
+    });
+
+    test('checkout\'s return link gives the one it carries', () {
+      final inner = Uri.encodeComponent(
+        'rc-test://redeem_web_purchase?redemption_token=abc',
+      );
+      expect(
+        redemptionIn(
+          Uri.parse('rc-test://purchased?app_user_id=x&redeem_url=$inner'),
+          scheme,
+        ),
+        (token: 'abc'),
+      );
+      // Without one, it only asks again.
+      expect(redemptionIn(Uri.parse('rc-test://purchased'), scheme), (
+        token: null,
+      ));
+    });
+
+    test('other links are none of its business', () {
+      expect(
+        redemptionIn(
+          Uri.parse('rc-other://redeem_web_purchase?redemption_token=abc'),
+          scheme,
+        ),
+        isNull,
+      );
+      expect(redemptionIn(Uri.parse('https://example.org/'), scheme), isNull);
+      expect(redemptionIn(Uri.parse('rc-test://purchased'), ''), isNull);
+    });
+  });
+
+  group('a link arriving', () {
+    Future<(RedemptionLinks, FakeWebPurchases, Entitlements, List<String>)>
+    open() async {
+      final store = FakeWebPurchases();
+      final entitlements = Entitlements(store);
+      addTearDown(entitlements.dispose);
+      final said = <String>[];
+      return (
+        RedemptionLinks(
+          entitlements: entitlements,
+          scheme: scheme,
+          say: said.add,
+        ),
+        store,
+        entitlements,
+        said,
+      );
+    }
+
+    const link = 'rc-test://redeem_web_purchase?redemption_token=abc';
+
+    test('redeems, unlocking, even before the store had started', () async {
+      final (links, store, entitlements, said) = await open();
+      await links.handle(link);
+      expect(store.starts, 1);
+      expect(store.redeemed, ['abc']);
+      expect(entitlements.status.unlocked, isTrue);
+      expect(said, [
+        'Unlocking Cardinal Premium…',
+        'Cardinal Premium unlocked.',
+      ]);
+    });
+
+    test('for a lapsed subscription says it has ended', () async {
+      final (links, store, entitlements, said) = await open();
+      store.redeems = const PremiumInfo(active: false);
+      await links.handle(link);
+      expect(entitlements.status.unlocked, isFalse);
+      expect(said.last, 'That subscription has ended.');
+    });
+
+    test('says what each failure needs', () async {
+      Future<String> saidFor(RedemptionFailure failure) async {
+        final (links, store, entitlements, said) = await open();
+        store.redeems = failure;
+        await links.handle(link);
+        expect(entitlements.status.unlocked, isFalse);
+        return said.last;
+      }
+
+      expect(
+        await saidFor(
+          const RedemptionFailure(
+            RedemptionFailureKind.expired,
+            email: 't•••@e•••.com',
+          ),
+        ),
+        'That link has expired. A new one is on its way to t•••@e•••.com.',
+      );
+      expect(
+        await saidFor(const RedemptionFailure(RedemptionFailureKind.expired)),
+        'That link has expired. A new one is on its way to your email.',
+      );
+      expect(
+        await saidFor(
+          const RedemptionFailure(RedemptionFailureKind.alreadyRedeemed),
+        ),
+        'That link has been used. Check your email for a new one.',
+      );
+      expect(
+        await saidFor(const RedemptionFailure(RedemptionFailureKind.invalid)),
+        "That link didn't work. Use the newest one in your email.",
+      );
+      expect(
+        await saidFor(const RedemptionFailure(RedemptionFailureKind.network)),
+        "Couldn't reach the store. Tap the link again when you're online.",
+      );
+    });
+
+    test('checkout\'s return link without a purchase asks again', () async {
+      final (links, store, _, said) = await open();
+      final handled = links.handle('rc-test://purchased');
+      await pumpEventQueue();
+      expect(store.restores, 1);
+      store.restoreFinds(const PremiumInfo(active: true));
+      await handled;
+      expect(store.redeemed, isEmpty);
+      expect(said, isEmpty);
+    });
+
+    test('a link that isn\'t the store\'s is left alone', () async {
+      final (links, store, _, said) = await open();
+      await links.handle('https://example.org/');
+      expect(store.starts, 0);
+      expect(said, isEmpty);
+    });
+  });
+}

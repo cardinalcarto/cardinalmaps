@@ -38,17 +38,14 @@ enum PremiumStore {
   googlePlay('Google Play'),
   appStore('the App Store'),
 
-  /// Stripe through RevenueCat Web Billing, for sideloaded APKs. Buying through it is
-  /// not built yet ([canPurchase]); its entitlement is read like the others.
-  webBilling('your web account');
+  /// Stripe through RevenueCat Web Billing, for sideloaded APKs: bought in the browser
+  /// and redeemed into the install by a link (`sideload.dart`, [WebCheckout]).
+  webBilling('your browser');
 
   const PremiumStore(this.label);
 
   /// How the paywall's renewal note names it.
   final String label;
-
-  /// Whether the paywall can buy through it.
-  bool get canPurchase => this != webBilling;
 }
 
 /// What the store says of the customer.
@@ -168,6 +165,48 @@ abstract interface class PurchasesService {
 
   /// Asks the store for purchases this customer already made.
   Future<PremiumInfo> restore();
+}
+
+/// A store whose purchases are made in the browser and reach the install as
+/// redemption links: the sideload flavor's. See `docs/premium.md`.
+abstract interface class WebCheckout implements PurchasesService {
+  /// Opens checkout in the browser. Throws [PurchaseFailure] if nothing opened it.
+  Future<void> openCheckout();
+
+  /// Redeems the purchase [token] stands for into this install. Throws
+  /// [RedemptionFailure] if it can't.
+  Future<PremiumInfo> redeem(String token);
+}
+
+/// Why a redemption link didn't redeem.
+enum RedemptionFailureKind {
+  /// Older than its 60 minutes, or used: the store emails a new one.
+  expired,
+
+  /// Used, with no new one said to be coming.
+  alreadyRedeemed,
+
+  /// Not a link the store knows.
+  invalid,
+
+  /// The store couldn't be reached, or anything else.
+  network,
+}
+
+class RedemptionFailure implements Exception {
+  const RedemptionFailure(this.kind, {this.email, this.detail});
+
+  final RedemptionFailureKind kind;
+
+  /// Where the new link was sent, as the store masks it, when [kind] is
+  /// [RedemptionFailureKind.expired] and it said.
+  final String? email;
+
+  /// The store's own words, for logs.
+  final String? detail;
+
+  @override
+  String toString() => 'RedemptionFailure(${kind.name}: $detail)';
 }
 
 /// The service of a build without a store.

@@ -45,7 +45,13 @@ Names the app relies on:
       the `CARDINAL_DART_DEFINES` secret):
   - [ ] `CARDINAL_REVENUECAT_ANDROID_KEY`: the Play app's `goog_…` key, or the Test Store's
         `test_…` key for Test Store builds.
-  - [ ] `CARDINAL_REVENUECAT_SIDELOAD_KEY`: the sideload app's key.
+  - [ ] `CARDINAL_REVENUECAT_SIDELOAD_KEY`: the Web Billing config's public key
+        (`strp_…`; `strp_sb_…` for the sandbox).
+  - [ ] `CARDINAL_REVENUECAT_SIDELOAD_PURCHASE_LINK`: the Web Purchase Link, with no
+        customer on it (Funnels → Purchase Links → Share URL; the Sandbox URL for sandbox
+        builds). Kept out of git, as the keys are.
+  - [ ] `CARDINAL_REVENUECAT_SIDELOAD_SCHEME`: the redemption links' scheme (`rc-…`).
+        The sideload flavor's manifest takes it from here too.
   - [ ] `CARDINAL_REVENUECAT_IOS_KEY`: the App Store app's `appl_…` key, or the Test Store's.
   - A build without its key has no store: features stay locked and the paywall says
     subscriptions aren't available.
@@ -53,8 +59,14 @@ Names the app relies on:
       (the redemption deep link has to open `com.cardinalcarto.cardinal.direct`, not the
       Play app).
 - [ ] Web Billing → Redemption Links: set **Enable only for Sandbox** first. Note the
-      custom scheme it shows (`rc-…`). The sideload flavor needs it in its manifest once
-      redemption is built (it's a stub for now).
+      custom scheme it shows (`rc-…`): `CARDINAL_REVENUECAT_SIDELOAD_SCHEME`. Every
+      sideload purchase is anonymous and redeemed by link, so the app can't sell without
+      this; enable it for production before a production build ships. Leave the emails
+      that replace an expired or spent link on: they're how a new install restores.
+- [ ] A Web Purchase Link (Funnels → Purchase Links) for the current offering, the one
+      whose monthly package the app prices itself from.
+- [ ] A Stripe Customer Portal URL in the Stripe config, or Manage subscription has
+      nowhere to go (`management_url` is empty without one).
 
 ## 2. Google Play Console
 
@@ -128,9 +140,11 @@ Names the app relies on:
 
 - [ ] Stripe account connected in RevenueCat (section 1); RevenueCat creates the Stripe
       products and prices from the Web Billing products.
-- [ ] Sandbox purchase through a Web Purchase Link on a phone with the sideload build, once
-      redemption is built. Until then the sideload paywall says subscriptions aren't
-      available.
+- [ ] Sandbox purchase from the sideload build's paywall on a phone: checkout in the
+      browser, then its last page's button back into the app, which unlocks.
+- [ ] Restore on a second install (or after clearing the app's data): open the link in
+      the receipt email, which is spent; a new one arrives by email; opening that
+      unlocks, and the first install stays unlocked.
 
 ## 5. Stadia Maps (Satellite imagery)
 

@@ -142,73 +142,82 @@ keeps and a toast for "No subscription found." or a failure.
 
 ## The sideload flavor (Web Billing)
 
-Status: **proposed** (2026-12-05), not built. 0.4.0's sideload build configured the SDK
-with the `strp_` key, which the SDK refused ("The specified API Key is not recognized"),
-and its paywall said subscriptions weren't available, as designed then.
+Status: built on `premium/sideload-web-billing` (2026-12-07), checked against the
+sandbox and on a phone: checkout from the paywall, and a restore onto a cleared install
+by the link in the email. An earlier proposal bought with the install's own ID in
+the purchase link: RevenueCat makes redemption links only for purchases made without an
+app user ID, so that left a new install with nothing to restore from.
 
-The sideload flavor talks to RevenueCat itself: `SideloadPurchases`, a `PurchasesService`
-over RevenueCat's REST API with the Web Billing app's `strp_` key. `purchases_flutter` is
+The sideload flavor talks to RevenueCat itself: `SideloadPurchases`
+(`lib/premium/sideload.dart`), a `PurchasesService` over RevenueCat's REST API with the
+Web Billing app's `strp_` key. It needs three defines: `CARDINAL_REVENUECAT_SIDELOAD_KEY`,
+`CARDINAL_REVENUECAT_SIDELOAD_PURCHASE_LINK` and `CARDINAL_REVENUECAT_SIDELOAD_SCHEME`;
+without any one of them the build has no store. `purchases_flutter` is
 still compiled into the APK (plugins can't be left out per flavor), but nothing calls it,
 so Play Billing never starts.
 
-| What | How |
-| --- | --- |
-| Customer | A random UUID made on first launch and kept in SharedPreferences: anonymous, but RevenueCat sees it as an ordinary app user ID (not `$RCAnonymousID:…`), so Web Purchase Links take it and redemption follows the project's restore behaviour (below). Android's backup (Seedvault on de-Googled phones) keeps it with the app's data; `allowBackup` stays at its default. |
-| Entitlement | `GET /v1/subscribers/{id}`: `premium` is active if its `expires_date` is null or after the response's `request_date`. Management URL from `management_url`. |
-| Cache | The last answer (active, management URL, when) in SharedPreferences, read at start before asking: the cache answers `info()` as RevenueCat's disk cache does for the other stores, and it's trusted offline, as theirs is. |
-| Asking again | At start; when the app comes back to the front, if the last answer is over 5 minutes old; always on return from checkout and after a link. |
-| Price | The current offering's metadata (`GET /v1/subscribers/{id}/offerings`), `price` and `trial` keys set in the dashboard: Offerings carry no Stripe prices. |
-| Buying | The Web Purchase Link, `CARDINAL_REVENUECAT_SIDELOAD_PURCHASE_LINK` + `/` + the customer, in the browser. The purchase lands on this install's customer: no redemption needed. The link's success redirect is the app's link (below), so finishing checkout comes back to the app. |
-| Restoring | RevenueCat's redemption links, from the receipt email: `rc-…://redeem_web_purchase?redemption_link=…`, the scheme from `CARDINAL_REVENUECAT_SIDELOAD_SCHEME`, declared in the sideload flavor's manifest only. Redeemed with `POST /v1/subscribers/redeem_purchase`, the endpoint the SDK uses: undocumented. |
+Every purchase is made anonymously on the web and then redeemed into an install by a
+redemption link. Buying and restoring are the same step: a first purchase redeems the
+link checkout hands back; a new install redeems one from the customer's email.
+
+| What | How | Checked in the sandbox (2026-12-07) |
+| --- | --- | --- |
+| Customer | `$RCAnonymousID:` + a random UUID's 32 hex digits, made on first launch and kept in the settings store, which Android's backup (Seedvault on de-Googled phones) keeps with the app's data. An anonymous ID is what makes redemption alias the purchase to the install, not transfer it: every install that redeems keeps the subscription. | `GET` made the customer: 201 |
+| Entitlement | `GET /v1/subscribers/{id}`: `premium` is active if its `expires_date` is null or after the response's `request_date`; an answer over 3 days old is held to the device's clock instead, as RevenueCat's SDKs hold theirs. Management URL from `subscriber.management_url` (an empty string is none). | yes |
+| Cache | The last answer (active, management URL, when) in the settings store, read at start before asking: it answers `info()` as RevenueCat's disk cache does for the other stores, and it's trusted offline, as theirs is. | |
+| Asking again | At start and when the app comes back to the front, if the last answer is over 5 minutes old (the kept answer is used meanwhile, and the new one arrives as an update); on coming back with the paywall in `checkout`; on Restore purchases. In offline mode too, as the other stores' checks are. | |
+| Price | The current offering's monthly package (`GET /v1/subscribers/{id}/offerings`), then its product (`GET /rcbilling/v1/subscribers/{id}/products?id=…`): `base.price` in the device's locale's format, `trial.period_duration` as the trial. | yes: $2.99, `P2W` |
+| Buying | The Web Purchase Link with no customer on it (`CARDINAL_REVENUECAT_SIDELOAD_PURCHASE_LINK`), in the browser. Checkout ends on RevenueCat's page, whose button opens the redemption link, or, with a custom success redirect set to `<scheme>://purchased`, comes straight back with the redemption link in `redeem_url`. The app takes either. | a purchase made, and its link redeemed: 200, `premium` active, in its trial |
+| Redeeming | `<scheme>://redeem_web_purchase?redemption_token=…`, the scheme from `CARDINAL_REVENUECAT_SIDELOAD_SCHEME`, which Gradle reads from the build's Dart defines for the sideload flavor's manifest (`android/app/src/sideload`), the only one that declares it. `MainActivity` takes the link off the intent before Flutter's router sees it (`RedemptionLinks.kt`, `lib/premium/redemption.dart`). Redeemed with `POST /v1/subscribers/redeem_purchase` (`redemption_token`, `app_user_id`), the endpoint the SDKs use: undocumented. Its answer is the subscriber, as `GET` gives it. | the key is accepted unsigned: a made-up token answers 400, code 7849 |
+| Restoring | The link in the customer's receipt email, opened on the new install. Links work once and for 60 minutes; RevenueCat emails a new one when a spent or expired one is tried. | a spent link tried from a second customer: 403, code 7853, "A new one will be sent to the customer email." On a phone: a cleared install opened a spent link, the new email came, and its link unlocked |
+
+`strp_sb_…` keys are the sandbox's, and send `X-Is-Sandbox: true`.
 
 ### Paywall, sideload flavor
 
-The states above stay; the sideload flavor changes what `ready` says and adds `checkout`.
-`purchasing` isn't used: the browser is the purchase sheet.
+The states above stay; the sideload flavor adds `checkout` and changes what restoring
+does. `purchasing` isn't used: the browser is the purchase sheet.
 
 | State | Shown | Next |
 | --- | --- | --- |
-| `ready` | Price from the offering's metadata, as the others say theirs; the buy button reads Continue in browser (Start free trial / Subscribe as the sub-label); Restore purchases; Manage subscription if there's a management URL | `checkout` / `restoreHelp` |
-| `checkout` | "Finish subscribing in your browser." in the message slot; the buy button reads Open checkout again; a Check again button where Restore was | `checking` on return to the app or Check again; `done` if the entitlement turns active |
-| `checking` | Check again holds a spinner; every button is disabled | `done` / `checkout` + "No subscription yet." / `checkout` + "Couldn't reach the store." |
-| `restoreHelp` | In the message slot: "Open the link in your Cardinal receipt email on this phone. If it's expired, you'll be emailed a new one."; Restore purchases reads Done | `ready` |
+| `ready` | Price as the others say theirs; Start free trial (or Subscribe); Restore purchases; Manage subscription if there's a management URL. The renewal note reads "Checkout opens in your browser. Renews monthly until you cancel." | `checkout` / `restoring` |
+| `checkout` | The browser opens. Behind it, in the message slot, in the muted colour: "Finish in your browser, then come back to Cardinal."; the buy button reads Open checkout again; Restore purchases stays. Coming back to the app asks the store again, quietly. A browser that won't open leaves `ready` + "Couldn't open your browser." | `done` when a link is redeemed or the entitlement turns active; `restoring`; else stays |
+| `restoring` | The restore button holds a spinner; every button is disabled; the entitlement is asked again (a restored backup's ID may already have it) | `done` / the state it came from + "To restore, open the link in your Cardinal receipt email on this phone." (muted) / the same + "Couldn't reach the store." |
 | `done` | The sheet closes, answering true | — |
 
 `checkout` lasts until the sheet closes: leaving the browser to read a 3-D Secure code
-and coming back shouldn't reset it. Closing the sheet mid-checkout is fine; a purchase
-finished later arrives as an update the next time the app asks.
+and coming back shouldn't reset it. Closing the sheet mid-checkout is fine; the
+redemption link unlocks whenever it arrives.
 
 ### Redemption links, sideload flavor
 
-A link arrives whether or not a sheet is open, and is handled before go_router. Results
-are toasts; the entitlement's own transitions do the rest (an open paywall closes on
-`active`).
+A link arrives whether or not a sheet is open, at launch or while running, and is
+handled before go_router. Results are toasts; the entitlement's own transitions do the
+rest (an open paywall closes on `active`).
 
 | From | Event | To |
 | --- | --- | --- |
-| any | link arrives | redeeming: toast "Restoring your subscription…" |
-| redeeming | redeemed, `premium` active | entitlement `active`; toast "Cardinal Premium restored." |
+| any | link arrives (alone, or as the return link's `redeem_url`) | redeeming: toast "Unlocking Cardinal Premium…" |
+| redeeming | redeemed, `premium` active | entitlement `active`; toast "Cardinal Premium unlocked." |
 | redeeming | redeemed, `premium` not active (lapsed) | entitlement `inactive`; toast "That subscription has ended." |
-| redeeming | expired | toast "That link has expired. A new one is on its way to your email." |
-| redeeming | invalid or already used | toast "That link has already been used. Tap the newest one in your email." |
-| redeeming | belongs to another customer | toast "That subscription belongs to another install." (only if the project's restore behaviour isn't Transfer) |
-| redeeming | network | toast "Couldn't reach the store. Tap the link again when you're online." |
-| any | the app's own return link (checkout's success redirect) | ask again; an open paywall in `checkout` goes to `checking` |
+| redeeming | expired (403, code 7853) | toast "That link has expired. A new one is on its way to t\*\*\*@e\*\*\*.com." (the address as RevenueCat masks it; without one, "…to your email.") |
+| redeeming | already redeemed (403, code 7852) | toast "That link has been used. Check your email for a new one." |
+| redeeming | invalid (400, code 7849) | toast "That link didn't work. Use the newest one in your email." |
+| redeeming | network, or anything else | toast "Couldn't reach the store. Tap the link again when you're online." |
+| any | the return link without a `redeem_url` | the entitlement is asked again |
 
-Settings' rows are as for the other stores; Restore purchases there shows the
-`restoreHelp` text as a toast.
+Settings' rows are as for the other stores. Restore purchases there asks again, as the
+paywall's does, and toasts the same line if nothing's found. Manage subscription needs a
+Stripe Customer Portal URL configured in RevenueCat: with a `strp_` key
+`management_url` is null without one, and the row then says it couldn't open.
 
-### To find out in the sandbox before building
+### Still to check
 
-1. That a Web Purchase Link takes a plain UUID path segment, and whether the success
-   redirect may be a custom scheme (if not: ask again on return to the front only).
-2. Whether the receipt for a purchase made with an app user ID still carries a
-   redemption link (if not, restoring needs another way, such as support transferring
-   by order number).
-3. The `redeem_purchase` request and each result's response, and whether an expired
-   one says which email (the SDK's `obfuscatedEmail`).
-4. That the project's restore behaviour is Transfer, so a reinstall's new UUID takes
-   the subscription over.
+1. That a custom success redirect to `<scheme>://purchased` comes straight back to the
+   app from the phone's browser. The default success page's button, the way back
+   today, works.
+2. Manage subscription against a real purchase: the Stripe Customer Portal link
+   configured is the live one, which doesn't know sandbox customers.
 
 ## Seams left for later
 

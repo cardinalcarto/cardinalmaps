@@ -1,0 +1,429 @@
+/// The sideload flavor's store: RevenueCat Web Billing (Stripe) over RevenueCat's REST
+/// API, for phones without Google Play, where RevenueCat's SDK has nothing to run on.
+/// Purchases are made in the browser, with no customer on them, and redeemed into the
+/// install by a link, which is also how a new install restores one. See
+/// `docs/premium.md` (The sideload flavor).
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../store/store.dart';
+import 'purchases.dart';
+
+/// This install's RevenueCat customer: `$RCAnonymousID:` and 32 hex digits, made once.
+/// An anonymous ID is what makes a redemption alias the purchase to the install, so
+/// every install that redeems it keeps it. It's in the settings store, which Android's
+/// backup keeps with the app's data.
+final sideloadCustomer = Setting<String?>(
+  'premium.sideload.customer',
+  null,
+  encode: (value) => value,
+  decode: (json) => json is String && json.isNotEmpty ? json : null,
+);
+
+/// What RevenueCat last said of the customer, trusted while it can't be asked.
+final sideloadAnswer = Setting<SideloadAnswer?>(
+  'premium.sideload.answer',
+  null,
+  encode: (value) => value?.toJson(),
+  decode: SideloadAnswer.fromJson,
+);
+
+/// RevenueCat's answer about a customer, as much of it as the app uses.
+@immutable
+class SideloadAnswer {
+  const SideloadAnswer({
+    required this.asked,
+    required this.entitled,
+    this.expires,
+    this.manageUrl,
+  });
+
+  /// When RevenueCat answered, by its clock (`request_date`).
+  final DateTime asked;
+
+  /// Whether the customer has [premiumEntitlement] at all, expired or not.
+  final bool entitled;
+
+  /// When it expires; null if it doesn't.
+  final DateTime? expires;
+
+  final Uri? manageUrl;
+
+  /// The answer in a subscriber response ([body], decoded), as `GET
+  /// /v1/subscribers/{id}` and a redemption give it; null if it isn't one.
+  static SideloadAnswer? fromResponse(Object? body) {
+    if (body is! Map) return null;
+    final subscriber = body['subscriber'];
+    final asked = DateTime.tryParse('${body['request_date']}');
+    if (subscriber is! Map || asked == null) return null;
+    final entitlements = subscriber['entitlements'];
+    final premium = entitlements is Map
+        ? entitlements[premiumEntitlement]
+        : null;
+    final manage = subscriber['management_url'];
+    return SideloadAnswer(
+      asked: asked,
+      entitled: premium is Map,
+      expires: premium is Map && premium['expires_date'] is String
+          ? DateTime.tryParse(premium['expires_date'] as String)
+          : null,
+      // RevenueCat gives an empty string when there's nowhere to manage it.
+      manageUrl: manage is String && manage.isNotEmpty
+          ? Uri.tryParse(manage)
+          : null,
+    );
+  }
+
+  static SideloadAnswer? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final asked = DateTime.tryParse('${json['asked']}');
+    if (asked == null) return null;
+    final expires = json['expires'];
+    final manage = json['manage'];
+    return SideloadAnswer(
+      asked: asked,
+      entitled: json['entitled'] == true,
+      expires: expires is String ? DateTime.tryParse(expires) : null,
+      manageUrl: manage is String ? Uri.tryParse(manage) : null,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'asked': asked.toUtc().toIso8601String(),
+    'entitled': entitled,
+    'expires': expires?.toUtc().toIso8601String(),
+    'manage': manageUrl?.toString(),
+  };
+
+  /// How long an answer is taken at RevenueCat's clock, not the device's, as
+  /// RevenueCat's SDKs take theirs.
+  static const _trustsItsClock = Duration(days: 3);
+
+  /// Whether `premium` is active at [now]: it expires after the answer's own time
+  /// while the answer is recent, and after the device's once it's old.
+  bool activeAt(DateTime now) {
+    if (!entitled) return false;
+    final expires = this.expires;
+    if (expires == null) return true;
+    final recent = now.difference(asked).abs() < _trustsItsClock;
+    return expires.isAfter(recent || now.isBefore(asked) ? asked : now);
+  }
+
+  PremiumInfo infoAt(DateTime now) =>
+      PremiumInfo(active: activeAt(now), manageUrl: manageUrl);
+}
+
+/// A period as RevenueCat writes a trial's (`P2W`, `P7D`), or null if it isn't one
+/// unit's worth.
+TrialPeriod? trialPeriod(Object? iso) {
+  if (iso is! String) return null;
+  final match = RegExp(r'^P(\d+)([DWMY])$').firstMatch(iso);
+  if (match == null) return null;
+  final count = int.parse(match[1]!);
+  if (count < 1) return null;
+  return TrialPeriod(count, switch (match[2]!) {
+    'D' => TrialUnit.day,
+    'W' => TrialUnit.week,
+    'M' => TrialUnit.month,
+    _ => TrialUnit.year,
+  });
+}
+
+/// [micros] millionths of [currency] as [locale] writes prices: "$2.99".
+String formatPrice(int micros, String currency, String locale) {
+  NumberFormat format;
+  try {
+    format = NumberFormat.simpleCurrency(locale: locale, name: currency);
+  } on Object {
+    format = NumberFormat.simpleCurrency(locale: 'en_US', name: currency);
+  }
+  return format.format(micros / 1e6);
+}
+
+class SideloadPurchases implements WebCheckout {
+  SideloadPurchases({
+    required this.apiKey,
+    required this.purchaseLink,
+    required this.settings,
+    required this.client,
+    Future<bool> Function(Uri url)? launch,
+    DateTime Function()? now,
+    String Function()? locale,
+    Uri? api,
+  }) : _launch = launch ?? _launchInBrowser,
+       _now = now ?? DateTime.now,
+       _locale = locale ?? _deviceLocale,
+       _api = api ?? Uri.https('api.revenuecat.com');
+
+  final String apiKey;
+
+  /// The Web Purchase Link, with no customer on it.
+  final Uri purchaseLink;
+  final SettingsStore settings;
+
+  final http.Client client;
+  final Future<bool> Function(Uri url) _launch;
+  final DateTime Function() _now;
+  final String Function() _locale;
+  final Uri _api;
+
+  static Future<bool> _launchInBrowser(Uri url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
+
+  static String _deviceLocale() =>
+      PlatformDispatcher.instance.locale.toLanguageTag();
+
+  /// How old an answer may be before the app asks again when it starts or comes back
+  /// to the front.
+  static const fresh = Duration(minutes: 5);
+  static const _timeout = Duration(seconds: 15);
+
+  @override
+  PremiumStore get store => PremiumStore.webBilling;
+
+  final _updates = StreamController<PremiumInfo>.broadcast();
+
+  @override
+  Stream<PremiumInfo> get updates => _updates.stream;
+
+  String? _customer;
+  SideloadAnswer? _answer;
+  Future<void>? _asking;
+
+  @override
+  Future<void> start() async {
+    _customer = await settings.get(sideloadCustomer);
+    if (_customer == null) {
+      final random = Random.secure();
+      final hex = [
+        for (var i = 0; i < 16; i++)
+          random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ].join();
+      _customer = '\$RCAnonymousID:$hex';
+      await settings.set(sideloadCustomer, _customer);
+    }
+    _answer = await settings.get(sideloadAnswer);
+  }
+
+  /// The last answer if there is one, asking again behind it if it's old; else asked.
+  @override
+  Future<PremiumInfo> info() async {
+    final answer = _answer;
+    if (answer == null) return restore();
+    unawaited(resumed());
+    return answer.infoAt(_now());
+  }
+
+  /// Asks again if the last answer is old, telling [updates]; for when the app comes
+  /// back to the front. A failure leaves the last answer standing.
+  Future<void> resumed() async {
+    final answer = _answer;
+    if (answer != null && _now().difference(answer.asked).abs() < fresh) return;
+    return _asking ??= () async {
+      try {
+        _updates.add(await restore());
+      } on PurchaseFailure catch (e) {
+        debugPrint('premium: asking again: $e');
+      } finally {
+        _asking = null;
+      }
+    }();
+  }
+
+  /// Asks RevenueCat now. A backup's restored customer, or one a link was redeemed
+  /// into, has its subscription here.
+  @override
+  Future<PremiumInfo> restore() async {
+    final body = await _get(_subscriber());
+    return _take(body);
+  }
+
+  @override
+  Future<PremiumOffer?> offer() async {
+    final offerings = await _get(_subscriber('/offerings'));
+    final product = _monthlyProduct(offerings);
+    if (product == null) return null;
+    final products = await _get(
+      _api.replace(
+        path: '/rcbilling/v1/subscribers/${_encodedCustomer()}/products',
+        queryParameters: {'id': product},
+      ),
+    );
+    return _offer(products);
+  }
+
+  /// The product of the current offering's monthly package, or of its first package.
+  static String? _monthlyProduct(Object? body) {
+    if (body is! Map || body['offerings'] is! List) return null;
+    final current = (body['offerings'] as List).whereType<Map>().where(
+      (offering) => offering['identifier'] == body['current_offering_id'],
+    );
+    if (current.isEmpty || current.first['packages'] is! List) return null;
+    final packages = (current.first['packages'] as List).whereType<Map>();
+    if (packages.isEmpty) return null;
+    final package = packages.firstWhere(
+      (package) => package['identifier'] == r'$rc_monthly',
+      orElse: () => packages.first,
+    );
+    final product = package['platform_product_identifier'];
+    return product is String ? product : null;
+  }
+
+  PremiumOffer? _offer(Object? body) {
+    if (body is! Map || body['product_details'] is! List) return null;
+    final details = (body['product_details'] as List).whereType<Map>();
+    if (details.isEmpty) return null;
+    final options = details.first['purchase_options'];
+    final option = options is Map
+        ? options[details.first['default_purchase_option_id']]
+        : null;
+    if (option is! Map) return null;
+    final base = option['base'];
+    final price = base is Map ? base['price'] : null;
+    if (price is! Map ||
+        price['amount_micros'] is! int ||
+        price['currency'] is! String) {
+      return null;
+    }
+    final trial = option['trial'];
+    return PremiumOffer(
+      price: formatPrice(
+        price['amount_micros'] as int,
+        price['currency'] as String,
+        _locale(),
+      ),
+      trial: trial is Map ? trialPeriod(trial['period_duration']) : null,
+    );
+  }
+
+  /// Not how this store buys: see [openCheckout].
+  @override
+  Future<PremiumInfo> purchase(PremiumOffer offer) =>
+      throw const PurchaseFailure(PurchaseFailureKind.other, 'web checkout');
+
+  @override
+  Future<void> openCheckout() async {
+    var opened = false;
+    try {
+      opened = await _launch(purchaseLink);
+    } on Object catch (e) {
+      throw PurchaseFailure(PurchaseFailureKind.other, '$e');
+    }
+    if (!opened) {
+      throw const PurchaseFailure(PurchaseFailureKind.other, 'no browser');
+    }
+  }
+
+  @override
+  Future<PremiumInfo> redeem(String token) async {
+    final http.Response response;
+    try {
+      response = await client
+          .post(
+            _api.replace(path: '/v1/subscribers/redeem_purchase'),
+            headers: _headers(json: true),
+            body: jsonEncode({
+              'redemption_token': token,
+              'app_user_id': _customer,
+            }),
+          )
+          .timeout(_timeout);
+    } on Object catch (e) {
+      throw RedemptionFailure(RedemptionFailureKind.network, detail: '$e');
+    }
+    Object? body;
+    try {
+      body = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      body = null;
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      try {
+        return await _take(body);
+      } on PurchaseFailure catch (e) {
+        throw RedemptionFailure(RedemptionFailureKind.network, detail: '$e');
+      }
+    }
+    final code = body is Map ? body['code'] : null;
+    final detail =
+        '${response.statusCode}: ${body is Map ? body['message'] : ''}';
+    final info = body is Map ? body['purchase_redemption_error_info'] : null;
+    final email = info is Map ? info['obfuscated_email'] : null;
+    throw switch (code) {
+      7853 => RedemptionFailure(
+        RedemptionFailureKind.expired,
+        email: email is String && email.isNotEmpty ? email : null,
+        detail: detail,
+      ),
+      7852 => RedemptionFailure(
+        RedemptionFailureKind.alreadyRedeemed,
+        detail: detail,
+      ),
+      7849 => RedemptionFailure(RedemptionFailureKind.invalid, detail: detail),
+      _ => RedemptionFailure(RedemptionFailureKind.network, detail: detail),
+    };
+  }
+
+  /// Keeps the answer in [body], a subscriber response, and says what it comes to.
+  Future<PremiumInfo> _take(Object? body) async {
+    final answer = SideloadAnswer.fromResponse(body);
+    if (answer == null) {
+      throw const PurchaseFailure(
+        PurchaseFailureKind.other,
+        'not a subscriber',
+      );
+    }
+    _answer = answer;
+    await settings.set(sideloadAnswer, answer);
+    return answer.infoAt(_now());
+  }
+
+  String _encodedCustomer() => Uri.encodeComponent(_customer!);
+
+  Uri _subscriber([String rest = '']) =>
+      _api.replace(path: '/v1/subscribers/${_encodedCustomer()}$rest');
+
+  Map<String, String> _headers({bool json = false}) => {
+    'Authorization': 'Bearer $apiKey',
+    'Accept': 'application/json',
+    if (json) 'Content-Type': 'application/json',
+    // As RevenueCat's web SDK says it, which Web Billing's endpoints expect.
+    'X-Platform': 'web',
+    'X-Is-Sandbox': '${apiKey.contains('_sb_')}',
+  };
+
+  /// The decoded answer to a GET of [url]. Throws [PurchaseFailure].
+  Future<Object?> _get(Uri url) async {
+    final http.Response response;
+    try {
+      response = await client.get(url, headers: _headers()).timeout(_timeout);
+    } on Object catch (e) {
+      throw PurchaseFailure(PurchaseFailureKind.network, '$e');
+    }
+    if (response.statusCode >= 500 || response.statusCode == 429) {
+      throw PurchaseFailure(
+        PurchaseFailureKind.network,
+        '${response.statusCode}',
+      );
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw PurchaseFailure(
+        PurchaseFailureKind.other,
+        '${response.statusCode}',
+      );
+    }
+    try {
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException catch (e) {
+      throw PurchaseFailure(PurchaseFailureKind.other, '$e');
+    }
+  }
+}

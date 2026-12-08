@@ -26,12 +26,87 @@ void main() {
       expect(controller.phase, PaywallPhase.unavailable);
     });
 
-    test('is unavailable where buying isn\'t built (Web Billing)', () async {
-      final (controller, store, _) = await open(
-        service: FakePurchases(store: PremiumStore.webBilling),
-      );
-      expect(controller.phase, PaywallPhase.unavailable);
-      expect(store.offers, 0);
+    group('where checkout is in the browser (Web Billing)', () {
+      Future<(PaywallController, FakeWebPurchases, Entitlements)>
+      openWeb() async {
+        final store = FakeWebPurchases();
+        final entitlements = await fakeEntitlements(store);
+        final controller = PaywallController(entitlements);
+        await pumpEventQueue();
+        addTearDown(controller.dispose);
+        return (controller, store, entitlements);
+      }
+
+      test('buying opens checkout and waits there', () async {
+        final (controller, store, _) = await openWeb();
+        expect(controller.phase, PaywallPhase.ready);
+        await controller.purchase();
+        expect(store.checkouts, 1);
+        expect(store.purchases, isEmpty);
+        expect(controller.phase, PaywallPhase.checkout);
+        expect(
+          controller.message,
+          'Finish in your browser, then come back to Cardinal.',
+        );
+        expect(controller.messageIsHint, isTrue);
+        // Open checkout again.
+        await controller.purchase();
+        expect(store.checkouts, 2);
+        expect(controller.phase, PaywallPhase.checkout);
+      });
+
+      test('a browser that won\'t open leaves it ready, saying so', () async {
+        final (controller, store, _) = await openWeb();
+        store.opens = false;
+        await controller.purchase();
+        expect(controller.phase, PaywallPhase.ready);
+        expect(controller.message, "Couldn't open your browser.");
+        expect(controller.messageIsHint, isFalse);
+      });
+
+      test('a redeemed link closes it from checkout', () async {
+        final (controller, store, entitlements) = await openWeb();
+        await controller.purchase();
+        entitlements.apply(await store.redeem('token'));
+        expect(controller.phase, PaywallPhase.done);
+      });
+
+      test('coming back to the app in checkout asks again', () async {
+        final (controller, store, _) = await openWeb();
+        await controller.resumed();
+        expect(store.restores, 0);
+        await controller.purchase();
+        final asked = controller.resumed();
+        expect(store.restores, 1);
+        // Nothing yet: it stays in checkout, saying what it said.
+        store.restoreFinds(const PremiumInfo(active: false));
+        await asked;
+        expect(controller.phase, PaywallPhase.checkout);
+        expect(controller.messageIsHint, isTrue);
+        final again = controller.resumed();
+        store.restoreFinds(const PremiumInfo(active: true));
+        await again;
+        expect(controller.phase, PaywallPhase.done);
+      });
+
+      test('restoring that finds nothing says where the link is', () async {
+        final (controller, store, _) = await openWeb();
+        final restoring = controller.restore();
+        expect(controller.phase, PaywallPhase.restoring);
+        store.restoreFinds(const PremiumInfo(active: false));
+        await restoring;
+        expect(controller.phase, PaywallPhase.ready);
+        expect(controller.message, PaywallController.restoreFromEmail);
+        expect(controller.messageIsHint, isTrue);
+      });
+
+      test('restoring finds a restored backup\'s subscription', () async {
+        final (controller, store, _) = await openWeb();
+        final restoring = controller.restore();
+        store.restoreFinds(const PremiumInfo(active: true));
+        await restoring;
+        expect(controller.phase, PaywallPhase.done);
+      });
     });
 
     test('loading to ready, with the offer', () async {
@@ -371,6 +446,37 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       expect(await closed, isFalse);
+    });
+
+    testWidgets('with checkout in the browser: it opens, waits, and a redeemed '
+        'link closes it, with nothing moving', (tester) async {
+      final store = FakeWebPurchases();
+      final entitlements = await fakeEntitlements(store);
+      final closed = await pumpSheet(tester, entitlements);
+      expect(
+        find.text(
+          'Checkout opens in your browser. Renews monthly until you cancel.',
+        ),
+        findsOneWidget,
+      );
+      final buy = tester.getRect(find.text('Start free trial'));
+      final restore = tester.getRect(find.text('Restore purchases'));
+      await tester.tap(find.text('Start free trial'));
+      await tester.pumpAndSettle();
+      expect(store.checkouts, 1);
+      expect(
+        find.text('Finish in your browser, then come back to Cardinal.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getRect(find.text('Open checkout again')).center,
+        buy.center,
+      );
+      expect(tester.getRect(find.text('Restore purchases')), restore);
+      // The link checkout ends on, redeemed.
+      entitlements.apply(await store.redeem('token'));
+      await tester.pumpAndSettle();
+      expect(await closed, isTrue);
     });
 
     testWidgets('on iOS, it names the App Store', (tester) async {

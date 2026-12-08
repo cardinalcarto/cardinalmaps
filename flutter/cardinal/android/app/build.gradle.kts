@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 import java.io.FileInputStream
 
@@ -15,6 +16,15 @@ plugins {
 // installs as com.cardinalcarto.cardinal.offlinetest (the sideload flavor's
 // as com.cardinalcarto.cardinal.offlinetest.direct). Without it, the build is unchanged.
 val appIdSuffix = (project.findProperty("cardinalAppIdSuffix") as String?) ?: ""
+
+// The build's Dart defines (`--dart-define-from-file=dart_defines.json`), as Flutter
+// hands them to Gradle: base64, comma-separated `NAME=value`s.
+val dartDefines: Map<String, String> =
+    ((project.findProperty("dart-defines") as String?) ?: "")
+        .split(",")
+        .filter { it.isNotEmpty() }
+        .map { String(Base64.getDecoder().decode(it)) }
+        .associate { it.substringBefore("=") to it.substringAfter("=", "") }
 
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
@@ -72,10 +82,14 @@ android {
         create("play") { dimension = "store" }
         // APKs installed directly (GitHub releases, Obtainium), as
         // com.cardinalcarto.cardinal.direct: Stripe through RevenueCat Web Billing, by
-        // redemption link (not built yet; see docs/premium.md).
+        // redemption link (docs/premium.md). Its manifest takes the links' scheme
+        // from the same define Dart reads; without one, a scheme nothing links to.
         create("sideload") {
             dimension = "store"
             applicationIdSuffix = ".direct"
+            manifestPlaceholders["redemptionScheme"] =
+                dartDefines["CARDINAL_REVENUECAT_SIDELOAD_SCHEME"]
+                    ?.takeIf { it.isNotEmpty() } ?: "cardinal-no-redemption"
         }
     }
 
