@@ -573,7 +573,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
     /// the list of stops it reached, and the pages of the per-stop arrays it wrote.
     ///
     /// Keeps what doesn't depend on a search: the bound stops (their attachments, and the
-    /// per-stop arrays' address ranges) and the graph's dense numbering. The next search
+    /// per-stop arrays' lengths) and the graph's dense numbering. The next search
     /// allocates again what it needs, rather than reusing the room the last one left, and
     /// finds the same walks. The last search's legs and reached stops can't be read after this.
     pub fn release_search(&mut self) {

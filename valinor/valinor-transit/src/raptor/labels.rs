@@ -199,7 +199,7 @@ impl<P: Copy> Labels<P> {
 
     /// Gives the labels' memory back: the arrays' pages to the system, and the small lists.
     ///
-    /// The arrays keep their address ranges, and read as zeros, which are stale stamps:
+    /// The arrays keep their lengths, and read as zeros, which are stale stamps:
     /// the next search costs only the pages it writes, as any search does.
     /// The last search's labels are gone; the next search's are the same.
     pub(crate) fn release(&mut self) {
