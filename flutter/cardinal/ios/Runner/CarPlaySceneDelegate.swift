@@ -82,8 +82,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let engine = FlutterEngine(name: "cardinal.carplay")
     engine.run(withEntrypoint: "carMain")
     bridge.attachScreen(messenger: engine.binaryMessenger)
-    window.rootViewController = CarFlutterViewController(
-      engine: engine, nibName: nil, bundle: nil)
+    let controller = CarFlutterViewController(engine: engine, nibName: nil, bundle: nil)
+    controller.follow(templateApplicationScene)
+    bridge.onDrawn = { [weak controller] in controller?.drawn() }
+    window.rootViewController = controller
     self.engine = engine
 
     let template = CPMapTemplate()
@@ -108,6 +110,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     from window: CPWindow
   ) {
     bridge.onTrip = nil
+    bridge.onDrawn = nil
     bridge.onPlaces = nil
     bridge.onDirections = nil
     stopFinding()
@@ -523,11 +526,117 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 /// answers in its place with the window's screen, the car's. `FlutterView` is private
 /// and made by the controller, so its layer's scale is set again after each of its
 /// layouts, which set it to 0: UIKit calls `viewDidLayoutSubviews` right after.
+///
+/// It also follows the car's scene in and out of the foreground, not the app. A
+/// controller in an app follows the app's notifications (`UIApplication…`), and an app
+/// whose phone scene is in the background is in the background, the car's showing or
+/// not: the controller then let go of its surface and told the engine it was paused,
+/// and the car's map froze until the app was opened on the phone. Here the app's are
+/// ignored (Flutter's handlers, answered in their place as above), and the car scene's
+/// call what they would have (`appOrScene…`, Flutter's own, private).
 final class CarFlutterViewController: FlutterViewController {
   private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
 
   @objc func flutterScreenIfViewLoaded() -> UIScreen? {
     viewIfLoaded?.window?.screen
+  }
+
+  // The app's comings and goings, which aren't the car's.
+  @objc(applicationBecameActive:) func applicationBecameActive(_ notification: Notification) {}
+  @objc(applicationWillResignActive:) func applicationWillResignActive(
+    _ notification: Notification
+  ) {}
+  @objc(applicationDidEnterBackground:) func applicationDidEnterBackground(
+    _ notification: Notification
+  ) {}
+  @objc(applicationWillEnterForeground:) func applicationWillEnterForeground(
+    _ notification: Notification
+  ) {}
+
+  private var sceneObservers: [NSObjectProtocol] = []
+
+  /// Follows the car's scene: what Flutter does as an app or scene comes and goes, as
+  /// this one does.
+  func follow(_ scene: UIScene) {
+    let center = NotificationCenter.default
+    let transitions: [(Notification.Name, String)] = [
+      (UIScene.didActivateNotification, "appOrSceneBecameActive"),
+      (UIScene.willDeactivateNotification, "appOrSceneWillResignActive"),
+      (UIScene.didEnterBackgroundNotification, "appOrSceneDidEnterBackground"),
+      (UIScene.willEnterForegroundNotification, "appOrSceneWillEnterForeground"),
+    ]
+    sceneObservers = transitions.compactMap { name, method in
+      let selector = Selector(method)
+      guard responds(to: selector) else {
+        // A Flutter that's renamed it: the car's map won't pause and resume with the car.
+        Self.log.error("Flutter has no \(method, privacy: .public)")
+        return nil
+      }
+      return center.addObserver(forName: name, object: scene, queue: .main) {
+        [weak self] _ in
+        Self.log.info("The car's scene: \(method, privacy: .public)")
+        _ = self?.perform(selector)
+      }
+    }
+  }
+
+  deinit {
+    sceneObservers.forEach(NotificationCenter.default.removeObserver)
+    watchdog?.invalidate()
+    shownObservation?.invalidate()
+  }
+
+  // MARK: Watchdog
+
+  /// When the car's map last said it drew frames, and when the picture on the car's
+  /// screen (the layer's contents, Flutter's latest frame) last changed.
+  private var lastDrawn: CFTimeInterval = 0
+  private var lastShown: CFTimeInterval = 0
+  private var shownObservation: NSKeyValueObservation?
+  private var watchdog: Timer?
+  private var stalled = false
+
+  /// The car's map drew frames (`car_screen.dart`): they should be on the car's screen
+  /// within a frame or two. A watchdog checks they are, and logs when they aren't: as
+  /// when Flutter's layer has no texture left to draw into, or the controller let go of
+  /// its surface, which it also logs.
+  func drawn() {
+    lastDrawn = CACurrentMediaTime()
+    guard watchdog == nil, let layer = viewIfLoaded?.layer else { return }
+    // Each frame Flutter shows is set as the layer's contents, on the main thread.
+    lastShown = lastDrawn
+    shownObservation = layer.observe(\.contents) { [weak self] _, _ in
+      self?.lastShown = CACurrentMediaTime()
+    }
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.check() }
+    RunLoop.main.add(timer, forMode: .common)
+    watchdog = timer
+  }
+
+  private func check() {
+    let now = CACurrentMediaTime()
+    let drawing = now - lastDrawn < 2
+    let unshown = now - lastShown
+    if drawing && unshown > 3 && !stalled {
+      stalled = true
+      let layer = viewIfLoaded?.layer
+      let size = (layer?.value(forKey: "drawableSize") as? CGSize) ?? .zero
+      let scene = (view.window as? CPWindow)?.templateApplicationScene
+      Self.log.error(
+        """
+        The car's map draws but its screen hasn't changed in \(Int(unshown), privacy: .public) s: \
+        layer \(String(describing: layer.map { type(of: $0) }), privacy: .public), \
+        drawable \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public), \
+        bounds \(String(describing: layer?.bounds.size), privacy: .public), \
+        scale \(layer?.contentsScale ?? -1, privacy: .public), \
+        app \(UIApplication.shared.applicationState.rawValue, privacy: .public), \
+        scene \(scene?.activationState.rawValue ?? -1, privacy: .public), \
+        window \(self.viewIfLoaded?.window != nil, privacy: .public)
+        """)
+    } else if stalled && unshown < 2 {
+      stalled = false
+      Self.log.info("The car's map is shown again")
+    }
   }
 
   override func viewDidLayoutSubviews() {

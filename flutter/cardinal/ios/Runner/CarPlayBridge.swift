@@ -54,6 +54,9 @@ final class CarPlayBridge {
   /// once that's past.
   var onDirections: (([String: Any]?) -> Void)?
 
+  /// Called as the car's map says it drew frames, at most every second.
+  var onDrawn: (() -> Void)?
+
   /// Listens to the phone's engine, from when it's made.
   func attachPhone(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "cardinal/car", binaryMessenger: messenger)
@@ -114,7 +117,12 @@ final class CarPlayBridge {
     let channel = FlutterMethodChannel(
       name: "cardinal/car/screen", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard let self, call.method == "ready" else { return result(FlutterMethodNotImplemented) }
+      guard let self else { return result(nil) }
+      if call.method == "drawn" {
+        self.onDrawn?()
+        return result(nil)
+      }
+      guard call.method == "ready" else { return result(FlutterMethodNotImplemented) }
       result(nil)
       self.screenReady = true
       self.sendMap()
