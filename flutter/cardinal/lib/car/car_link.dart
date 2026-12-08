@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:routing/routing.dart';
 
 import '../l10n/app_localizations.dart';
@@ -71,7 +72,8 @@ class PlatformCarChannel implements CarChannel {
 ///
 /// With [freeDrive], it's also sent `here` while there's no trip: where free drive puts
 /// you ([NavigationController.freeDrive]), as `{lat, lng, bearing, speed}`, and null
-/// when it has nowhere. Free drive takes fixes only while a car is connected.
+/// when it has nowhere. Free drive takes fixes only while a car is connected, and with
+/// [freeDriveInBackground] it takes them with the phone locked too.
 ///
 /// With [destinations], the car is offered places to get directions to
 /// ([CarDestinations]): it's sent `places` and `directions`, and says which it chose
@@ -81,12 +83,18 @@ class PlatformCarChannel implements CarChannel {
 /// before. The car's code says when one connects (`connected`), which sends it all
 /// again, and when it's gone (`disconnected`).
 ///
+/// With [endTripCarLeaves], a trip under way as the car goes ends with it, unless the
+/// phone's screen is showing the app ([phoneShown]): CarPlay's, since iOS shows nothing of
+/// a trip the car left behind but its location indicator. It ends [carGoneGrace] after,
+/// if the car hasn't come back by then, as wireless CarPlay does after a moment's
+/// dropout, nor the phone shown it. Android Auto's carries on, in
+/// the navigation notification, with its End.
+///
 /// The car's End ends the trip ([NavigationController.end]) and its mute button sets
 /// [NavigationController.setMuted], as the phone's do, so both screens show the same.
 ///
-/// [freeDrive] and [destinations] are for the car code that shows them: Android Auto's
-/// for now. CarPlay's would take them by handling `here`, `places` and `directions`,
-/// and sending `go`.
+/// [freeDrive] and [destinations] are for the car code that shows them, which handles
+/// `here`, `places` and `directions`, and sends `go`: Android Auto's and CarPlay's.
 class CarLink {
   CarLink({
     required this.controller,
@@ -95,16 +103,44 @@ class CarLink {
     required this.view,
     this.offlineMode,
     this.freeDrive = false,
+    this.freeDriveInBackground = false,
+    this.endTripCarLeaves = false,
     this.destinations,
+    bool Function()? phoneShown,
     CarChannel? channel,
     AppLocalizations Function()? words,
-  }) : _channel = channel ?? PlatformCarChannel(),
+  }) : _phoneShown = phoneShown ?? _appResumed,
+       _channel = channel ?? PlatformCarChannel(),
        _words = words ?? deviceLocalizations;
 
   final NavigationController controller;
 
   /// Whether the car is shown where you are with no trip (see `here` above).
   final bool freeDrive;
+
+  /// Whether free drive's fixes are asked for with the screen off: CarPlay's, since
+  /// whether iOS counts the CarPlay scene as foreground for location isn't known.
+  /// Android Auto's needn't be: Android counts the car's host as foreground.
+  final bool freeDriveInBackground;
+
+  /// Whether a trip under way ends as the car goes, if the phone isn't showing it.
+  final bool endTripCarLeaves;
+
+  /// How long a car that went has to come back before the trip ends with it
+  /// ([endTripCarLeaves]).
+  static const carGoneGrace = Duration(seconds: 15);
+
+  /// Ends the trip once [carGoneGrace] is up, while the car's gone.
+  Timer? _carGone;
+
+  /// Whether the phone's screen is showing the app.
+  final bool Function() _phoneShown;
+
+  /// Showing the app, if only behind Control Center or a call's banner (inactive).
+  static bool _appResumed() => switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+    _ => false,
+  };
 
   /// What the car offers to get directions to, if it offers any.
   final CarDestinations? destinations;
@@ -113,7 +149,8 @@ class CarLink {
   /// Where the map's tiles come from.
   final Future<MapTiles> Function() tiles;
 
-  /// Where the phone's map is looking, or was when the app last closed.
+  /// Where the car's map opens: where you are as last known, or where the phone's
+  /// map is looking, or was when the app last closed.
   final Future<MapViewport> Function() view;
 
   /// Offline mode, which the car's map follows as the phone's does; off without it.
@@ -156,6 +193,7 @@ class CarLink {
 
   void dispose() {
     _channel.onCall = null;
+    _carGone?.cancel();
     controller.removeListener(_changed);
     offlineMode?.removeListener(_offlineModeChanged);
     unawaited(_watchUnits?.cancel());
@@ -166,9 +204,15 @@ class CarLink {
   void _called(String method, Object? arguments) {
     switch (method) {
       case 'connected':
+        _carGone?.cancel();
+        _carGone = null;
         _connect();
       case 'disconnected':
         _disconnect();
+        if (endTripCarLeaves && controller.state != NavigationState.idle) {
+          _carGone?.cancel();
+          _carGone = Timer(carGoneGrace, _carStayedGone);
+        }
       case 'go':
         unawaited(destinations?.go(arguments));
       case 'end':
@@ -177,6 +221,17 @@ class CarLink {
       case 'setMuted':
         if (arguments case final bool muted) controller.setMuted(muted);
     }
+  }
+
+  void _carStayedGone() {
+    _carGone = null;
+    if (_connected ||
+        controller.state == NavigationState.idle ||
+        _phoneShown()) {
+      return;
+    }
+    debugPrint('car: the car went mid-trip, with the phone not showing it');
+    unawaited(controller.end());
   }
 
   /// Sends everything again: the car's screen starts knowing nothing.
@@ -195,7 +250,7 @@ class CarLink {
     if (freeDrive) {
       _sendHere();
       // Fixes from now until the car goes.
-      controller.setFreeDrive(true);
+      controller.setFreeDrive(true, background: freeDriveInBackground);
     }
   }
 
@@ -262,6 +317,11 @@ class CarLink {
   }
 
   void _changed({bool force = false}) {
+    // The trip the car left behind is over: a later one isn't ended for it.
+    if (controller.state == NavigationState.idle) {
+      _carGone?.cancel();
+      _carGone = null;
+    }
     if (!_connected) return;
     final route = controller.route;
     if (route == null) {

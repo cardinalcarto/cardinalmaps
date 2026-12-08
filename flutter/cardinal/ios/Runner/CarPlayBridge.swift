@@ -5,10 +5,15 @@ import Foundation
 /// buttons back.
 ///
 /// The phone's engine (`car_link.dart`, on `cardinal/car`) sends where the map's
-/// tiles come from (`map`), the trip's line (`route`) and where the trip stands
-/// (`trip`, null with no trip). The latest of each is kept and passed on to:
+/// tiles come from (`map`), the trip's line (`route`), where the trip stands
+/// (`trip`, null with no trip), where free drive puts you with no trip (`here`), the
+/// places to get directions to (`places`) and why the last one chosen couldn't be got
+/// to (`directions`, `car_destinations.dart`). The latest of each is kept and passed on
+/// to:
 ///
-/// - `CarPlaySceneDelegate`, which shows the trip in CarPlay's templates (`onTrip`);
+/// - `CarPlaySceneDelegate`, which shows the trip and the places in CarPlay's
+///   templates (`onTrip`, `onPlaces`, `onDirections`), and says which place was chosen
+///   (`go`);
 /// - the engine that draws the car's map (`car_screen.dart`, on
 ///   `cardinal/car/screen`), once it says it's `ready`, since it starts after the
 ///   car connects and may start in the middle of a trip. Its `map` message also says
@@ -29,6 +34,7 @@ final class CarPlayBridge {
 
   private var map: [String: Any]?
   private var route: Any?
+  private var here: Any?
 
   /// Where the trip stands, as the phone last said; nil with no trip.
   private(set) var trip: [String: Any]?
@@ -36,11 +42,29 @@ final class CarPlayBridge {
   /// Called with `trip` as it changes, while a car is connected.
   var onTrip: (([String: Any]?) -> Void)?
 
+  /// What the car offers to get directions to, as the phone last said: `{title,
+  /// recent, saved: {title, pinned, lists, places}}`, each list in it `{id, name, places,
+  /// lists}`, each place `{id, name, detail}`.
+  private(set) var places: [String: Any]?
+
+  /// Called with `places` as it changes.
+  var onPlaces: (([String: Any]?) -> Void)?
+
+  /// Called with why the last place chosen couldn't be got to (`{status}`), and nil
+  /// once that's past.
+  var onDirections: (([String: Any]?) -> Void)?
+
+  /// Called as the car's map says it drew frames, at most every second.
+  var onDrawn: (() -> Void)?
+
   /// Listens to the phone's engine, from when it's made.
   func attachPhone(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "cardinal/car", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { return result(nil) }
+      // What's sent is of a car, and comes only while one's connected; one sent as the
+      // car went, already on its way, isn't kept for the next.
+      guard call.method == "hello" || self.connected else { return result(nil) }
       switch call.method {
       case "hello":
         result(self.connected)
@@ -56,6 +80,17 @@ final class CarPlayBridge {
         self.trip = call.arguments as? [String: Any]
         if self.screenReady { self.screen?.invokeMethod("trip", arguments: self.trip) }
         self.onTrip?(self.trip)
+        result(nil)
+      case "here":
+        self.here = call.arguments
+        if self.screenReady { self.screen?.invokeMethod("here", arguments: self.here) }
+        result(nil)
+      case "places":
+        self.places = call.arguments as? [String: Any]
+        self.onPlaces?(self.places)
+        result(nil)
+      case "directions":
+        self.onDirections?(call.arguments as? [String: Any])
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -73,6 +108,8 @@ final class CarPlayBridge {
       map = nil
       route = nil
       trip = nil
+      here = nil
+      places = nil
     }
     phone?.invokeMethod(connected ? "connected" : "disconnected", arguments: nil)
   }
@@ -83,12 +120,18 @@ final class CarPlayBridge {
     let channel = FlutterMethodChannel(
       name: "cardinal/car/screen", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard let self, call.method == "ready" else { return result(FlutterMethodNotImplemented) }
+      guard let self else { return result(nil) }
+      if call.method == "drawn" {
+        self.onDrawn?()
+        return result(nil)
+      }
+      guard call.method == "ready" else { return result(FlutterMethodNotImplemented) }
       result(nil)
       self.screenReady = true
       self.sendMap()
       if let route = self.route { channel.invokeMethod("route", arguments: route) }
       channel.invokeMethod("trip", arguments: self.trip)
+      channel.invokeMethod("here", arguments: self.here)
     }
     screen = channel
   }
@@ -109,6 +152,12 @@ final class CarPlayBridge {
   /// The car's End button.
   func endTrip() {
     phone?.invokeMethod("end", arguments: nil)
+  }
+
+  /// A place chosen on the car's screen, by the ID `places` gave it: the phone gets
+  /// directions there and navigates them.
+  func go(_ id: String) {
+    phone?.invokeMethod("go", arguments: id)
   }
 
   /// The car's mute button.

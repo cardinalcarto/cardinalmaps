@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sparkle/sparkle.dart';
@@ -64,9 +66,29 @@ class _CarScreenState extends State<CarScreen> {
   /// (Android Auto, whose map has no safe area of its own).
   EdgeInsets _covered = EdgeInsets.zero;
 
+  /// Frames drawn since the car's code was last told (`drawn`), at most every second:
+  /// it checks that what's drawn is shown (`CarFlutterViewController`'s watchdog).
+  int _drawn = 0;
+  Timer? _tellDrawn;
+
+  void _timings(List<FrameTiming> timings) {
+    // Only CarPlay's code watches for it.
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    _drawn += timings.length;
+    _tellDrawn ??= Timer(const Duration(seconds: 1), () {
+      _tellDrawn = null;
+      final drawn = _drawn;
+      _drawn = 0;
+      unawaited(
+        _channel.invokeMethod<void>('drawn', drawn).catchError((Object _) {}),
+      );
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    SchedulerBinding.instance.addTimingsCallback(_timings);
     _channel.setMethodCallHandler(_called);
     // Now that there's someone to hear it, the car's code sends what it has.
     unawaited(
@@ -99,6 +121,8 @@ class _CarScreenState extends State<CarScreen> {
 
   @override
   void dispose() {
+    SchedulerBinding.instance.removeTimingsCallback(_timings);
+    _tellDrawn?.cancel();
     _channel.setMethodCallHandler(null);
     super.dispose();
   }

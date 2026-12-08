@@ -32,6 +32,32 @@ abstract class SpeechFocus {
   Future<void> abandon();
 }
 
+/// [SpeechFocus] on iOS: the audio session, through the app's native code on
+/// `cardinal/navigation/speech` (`SpeechSession.swift`), which activates and lets go of
+/// it off the main thread. Letting go takes a good half second, as iOS lets the audio
+/// turned down under it come back up, and `flutter_tts`'s own, as each announcement
+/// finishes, did it on the main thread: both of the app's screens, the phone's and a
+/// car's, stopped for it.
+class IosSpeechFocus implements SpeechFocus {
+  const IosSpeechFocus();
+
+  static const channel = MethodChannel('cardinal/navigation/speech');
+
+  @override
+  Future<void> request() => _quietly('activate');
+
+  @override
+  Future<void> abandon() => _quietly('deactivate');
+
+  static Future<void> _quietly(String method) async {
+    try {
+      await channel.invokeMethod<Object?>(method);
+    } on Object catch (e) {
+      debugPrint('navigation: speech session: $e');
+    }
+  }
+}
+
 /// [SpeechFocus] on Android, through the app's native code on `cardinal/navigation`
 /// (`SpeechFocus.kt`), which holds one focus request, tagged as navigation guidance.
 class AndroidSpeechFocus implements SpeechFocus {
@@ -75,7 +101,9 @@ const speechFocusTimeout = Duration(seconds: 30);
 /// announcement gives back the request made for the one said after it. Here focus is taken
 /// as the first of a batch of announcements is queued, held while any is queued or being
 /// said, and given back as the last finishes, on [stop], or after [speechFocusTimeout]
-/// without word from the engine.
+/// without word from the engine. On iOS the audio session is held the same way
+/// ([IosSpeechFocus]), rather than let go by `flutter_tts` on the main thread as each
+/// announcement finishes.
 class PlatformSpeaker implements Speaker {
   PlatformSpeaker({
     FlutterTts? tts,
@@ -84,11 +112,13 @@ class PlatformSpeaker implements Speaker {
   }) : _given = tts,
        _focus =
            focus ??
-           (defaultTargetPlatform == TargetPlatform.android
-               ? const AndroidSpeechFocus()
-               : null);
+           switch (defaultTargetPlatform) {
+             TargetPlatform.android => const AndroidSpeechFocus(),
+             TargetPlatform.iOS => const IosSpeechFocus(),
+             _ => null,
+           };
 
-  /// Told of each speech engine event a [PlatformSpeaker] hears, on Android, as `start`,
+  /// Told of each speech engine event a [PlatformSpeaker] hears, on Android and iOS, as `start`,
   /// `complete`, `cancel` or `error: <message>`: for development tools that watch the
   /// engine, which can't watch it through a `FlutterTts` of their own, as only the one
   /// made last hears its events.
@@ -123,7 +153,8 @@ class PlatformSpeaker implements Speaker {
       ..setCancelHandler(() => heard('cancel'));
   }
 
-  /// Audio focus while speaking, on Android; null where `flutter_tts` sees to it.
+  /// Audio focus while speaking (the audio session on iOS); null where `flutter_tts`
+  /// sees to it.
   final SpeechFocus? _focus;
 
   /// How long focus is held without word from the speech engine: [speechFocusTimeout].
@@ -179,10 +210,11 @@ class PlatformSpeaker implements Speaker {
         // Playback keeps speaking with the screen locked (with the `audio` background
         // mode); ducking turns other audio down rather than stopping it, and spoken audio
         // such as a podcast pauses instead, so no words are lost under the voice. The
-        // session is let go after each announcement that finishes (flutter_tts's
-        // default), which brings the other audio back up. One cut off by [stop] doesn't
-        // let it go: flutter_tts only does as an announcement finishes, so other audio
-        // stays down until the next one does.
+        // session is held and let go as Android's focus is ([IosSpeechFocus]), not by
+        // flutter_tts, which let go on the main thread as each announcement finished:
+        // letting go brings the other audio back up, after the last of a batch, or on
+        // [stop].
+        await _tts.autoStopSharedSession(false);
         await _tts.setIosAudioCategory(
           IosTextToSpeechAudioCategory.playback,
           const [

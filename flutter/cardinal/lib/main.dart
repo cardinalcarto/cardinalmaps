@@ -166,31 +166,40 @@ void main() {
     );
   }
   // A car's screen shows the trip too, when one's connected: CarPlay or Android Auto.
-  // Android Auto also shows where you are with no trip, and starts trips to saved and
-  // recent places; CarPlay's code doesn't yet. All of it runs here, not in the
-  // widgets: a car can start this engine without the phone's screen.
+  // With no trip it shows where you are, and starts trips to saved and recent places.
+  // All of it runs here, not in the widgets: a car can start this engine without the
+  // phone's screen.
   if (defaultTargetPlatform == TargetPlatform.iOS ||
       defaultTargetPlatform == TargetPlatform.android) {
-    final android = defaultTargetPlatform == TargetPlatform.android;
     CarLink(
       controller: navigation,
       settings: store.settings,
       tiles: offline.tiles,
       offlineMode: offlineMode,
+      // Where you are, as last known: free drive moves it from there once it has a
+      // fix. Without one, where the phone's map is, or was.
       view: () async =>
+          switch (await const GeolocatorSource().lastKnown()) {
+            final here? => MapViewport(
+              lng: here.lng,
+              lat: here.lat,
+              zoom: carOpeningMaxZoom,
+            ),
+            null => null,
+          } ??
           MapViewport.of(map) ??
           openingView(await store.settings.get(savedViewport)),
-      freeDrive: android,
-      destinations: android
-          ? CarDestinations(
-              controller: navigation,
-              saved: store.saved,
-              recents: store.recentSearches,
-              routes: routes,
-              location: const GeolocatorSource(),
-              words: deviceLocalizations,
-            )
-          : null,
+      freeDrive: true,
+      freeDriveInBackground: defaultTargetPlatform == TargetPlatform.iOS,
+      endTripCarLeaves: defaultTargetPlatform == TargetPlatform.iOS,
+      destinations: CarDestinations(
+        controller: navigation,
+        saved: store.saved,
+        recents: store.recentSearches,
+        routes: routes,
+        location: const GeolocatorSource(),
+        words: deviceLocalizations,
+      ),
     ).start();
   }
   // Directions, go mode and nearby transit share each area's real-time messages,

@@ -15,22 +15,27 @@ import androidx.lifecycle.LifecycleOwner
 
 /**
  * The saved places the phone offers to get directions to ([CarBridge.places]), opened
- * from the Destinations panel ([CarTripScreen]), each with its name and the line under
- * it, in a list on the left over the car's map. As many show as the car allows, which is
- * fewer while driving. Only on cars of API 7 and later, as Destinations is.
+ * from the Destinations panel ([CarTripScreen]), in a list on the left over the car's
+ * map: the top of Saved, or one of its lists ([listId], as the phone sent it), as Saved
+ * has them (`car_destinations.dart`). At the top the pinned places come first; then the
+ * lists, each opening a screen of its own; then the places, each with its name and the
+ * line under it. As many show
+ * as the car allows, which is fewer while driving. Only on cars of API 7 and later, as
+ * Destinations is.
  *
- * Choosing one asks the phone for directions there ([CarBridge.go]); the list shows the
- * car's own loading indicator until the trip starts, or the phone says why it couldn't,
- * and [CarTripScreen] comes back to show either. The list follows what the phone sends,
- * and closes if it's emptied.
+ * Choosing a place asks the phone for directions there ([CarBridge.go]); the list shows
+ * the car's own loading indicator until the trip starts, or the phone says why it
+ * couldn't, and [CarTripScreen] comes back to show either. The list follows what the
+ * phone sends, and closes if it's emptied or gone.
  */
-class CarPlacesScreen(carContext: CarContext) : Screen(carContext) {
+class CarPlacesScreen(carContext: CarContext, private val listId: String? = null) :
+    Screen(carContext) {
     /** The ID of the place chosen, while the phone finds directions to it. */
     private var chosen: String? = null
 
     private val changed: () -> Unit = {
-        val places = places()
-        if (places.isEmpty()) {
+        val places = pinned() + places()
+        if (places.isEmpty() && lists().isEmpty()) {
             screenManager.remove(this)
         } else {
             if (places.none { it["id"] == chosen }) chosen = null
@@ -49,13 +54,36 @@ class CarPlacesScreen(carContext: CarContext) : Screen(carContext) {
         )
     }
 
-    private fun section(): Map<*, *>? = CarBridge.places?.get("saved") as? Map<*, *>
+    /** The saved places at the top, or the list shown. */
+    private fun section(): Map<*, *>? {
+        val saved = CarBridge.places?.get("saved") as? Map<*, *> ?: return null
+        return if (listId == null) saved else find(saved, listId)
+    }
 
-    private fun places(): List<Map<*, *>> =
-        (section()?.get("places") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
+    private fun find(list: Map<*, *>, id: String): Map<*, *>? {
+        for (child in children(list)) {
+            if (child["id"] == id) return child
+            find(child, id)?.let { return it }
+        }
+        return null
+    }
+
+    private fun children(list: Map<*, *>?): List<Map<*, *>> =
+        (list?.get("lists") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
+
+    private fun lists(): List<Map<*, *>> = children(section())
+
+    private fun places(): List<Map<*, *>> = rows("places")
+
+    /** The pinned places, which the top of Saved has before its lists. */
+    private fun pinned(): List<Map<*, *>> = if (listId == null) rows("pinned") else emptyList()
+
+    private fun rows(key: String): List<Map<*, *>> =
+        (section()?.get(key) as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
 
     override fun onGetTemplate(): Template {
-        val title = (section()?.get("title") as? String).orEmpty()
+        val section = section()
+        val title = (section?.get(if (listId == null) "title" else "name") as? String).orEmpty()
         val list = if (chosen == null) itemList() else null
         val content = ListTemplate.Builder()
             .setHeader(Header.Builder().setTitle(title).setStartHeaderAction(Action.BACK).build())
@@ -64,19 +92,36 @@ class CarPlacesScreen(carContext: CarContext) : Screen(carContext) {
     }
 
     private fun itemList(): ItemList {
-        val limit = carListLimit(carContext)
+        var room = carListLimit(carContext)
         val list = ItemList.Builder()
-        for (place in places().take(limit)) {
-            val id = place["id"] as? String ?: continue
-            val name = (place["name"] as? String)?.takeIf { it.isNotEmpty() } ?: continue
-            val row = Row.Builder().setTitle(name).setOnClickListener {
-                chosen = id
-                invalidate()
-                CarBridge.go(id)
+        fun addPlaces(places: List<Map<*, *>>) {
+            for (place in places) {
+                if (room <= 0) return
+                val id = place["id"] as? String ?: continue
+                val name = (place["name"] as? String)?.takeIf { it.isNotEmpty() } ?: continue
+                val row = Row.Builder().setTitle(name).setOnClickListener {
+                    chosen = id
+                    invalidate()
+                    CarBridge.go(id)
+                }
+                (place["detail"] as? String)?.takeIf { it.isNotEmpty() }?.let(row::addText)
+                list.addItem(row.build())
+                room--
             }
-            (place["detail"] as? String)?.takeIf { it.isNotEmpty() }?.let(row::addText)
-            list.addItem(row.build())
         }
+        addPlaces(pinned())
+        val lists = lists().filter { it["id"] is String }.take(room.coerceAtLeast(0))
+        room -= lists.size
+        for (child in lists) {
+            val id = child["id"] as String
+            list.addItem(
+                Row.Builder().setTitle((child["name"] as? String).orEmpty()).setBrowsable(true)
+                    .setOnClickListener {
+                        screenManager.push(CarPlacesScreen(carContext, id))
+                    }.build(),
+            )
+        }
+        addPlaces(places())
         return list.build()
     }
 }

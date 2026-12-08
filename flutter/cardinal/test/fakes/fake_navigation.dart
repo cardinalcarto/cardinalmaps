@@ -293,7 +293,13 @@ class FakeNavigationLocation extends NavigationLocationSource {
   final activities = <LocationActivity>[];
   int cancelled = 0;
 
+  /// Whether fixes are needed with the screen off, as last told.
+  bool background = false;
+
   bool get listening => _controller != null;
+
+  @override
+  void keepInBackground(bool needed) => background = needed;
 
   @override
   Stream<NavLocation> fixes(LocationActivity activity) {

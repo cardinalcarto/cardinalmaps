@@ -49,11 +49,19 @@ class FakeCarChannel implements CarChannel {
 final words = lookupAppLocalizations(const Locale('en'));
 
 class Harness {
-  Harness({bool connected = false, bool freeDrive = false}) {
+  Harness({
+    bool connected = false,
+    bool freeDrive = false,
+    bool freeDriveInBackground = false,
+    bool endTripCarLeaves = false,
+  }) {
     channel.connected = connected;
     link = CarLink(
       controller: controller,
       freeDrive: freeDrive,
+      freeDriveInBackground: freeDriveInBackground,
+      endTripCarLeaves: endTripCarLeaves,
+      phoneShown: () => phoneShown,
       destinations: CarDestinations(
         controller: controller,
         saved: FakeSavedStore(FakePlaceStore()),
@@ -76,6 +84,7 @@ class Harness {
   }
 
   final channel = FakeCarChannel();
+  bool phoneShown = false;
   final offlineMode = OfflineMode.fixed(false);
   final location = FakeNavigationLocation();
   final sessions = FakeSessions();
@@ -126,9 +135,16 @@ void run(
   void Function(FakeAsync async, Harness h) body, {
   bool connected = false,
   bool freeDrive = false,
+  bool freeDriveInBackground = false,
+  bool endTripCarLeaves = false,
 }) {
   FakeAsync().run((async) {
-    final h = Harness(connected: connected, freeDrive: freeDrive);
+    final h = Harness(
+      connected: connected,
+      freeDrive: freeDrive,
+      freeDriveInBackground: freeDriveInBackground,
+      endTripCarLeaves: endTripCarLeaves,
+    );
     async.flushMicrotasks();
     body(async, h);
     unawaited(h.controller.end());
@@ -286,6 +302,72 @@ void main() {
       unawaited(h.controller.end());
       async.flushMicrotasks();
       expect(h.location.listening, isFalse);
+    });
+  });
+
+  test("free drive's fixes are kept with the phone locked only if asked", () {
+    run(freeDrive: true, (async, h) {
+      h.car(async, 'connected');
+      expect(h.location.background, isFalse);
+    });
+    run(freeDrive: true, freeDriveInBackground: true, (async, h) {
+      h.car(async, 'connected');
+      expect(h.location.background, isTrue);
+      h.car(async, 'disconnected');
+      async.flushMicrotasks();
+      expect(h.location.background, isFalse);
+    });
+  });
+
+  test(
+    'a trip the car leaves ends, if asked and the phone is not showing it',
+    () {
+      run(endTripCarLeaves: true, (async, h) {
+        h.car(async, 'connected');
+        h.start(async);
+        h.phoneShown = true;
+        h.car(async, 'disconnected');
+        async.elapse(CarLink.carGoneGrace);
+        expect(h.controller.state, isNot(NavigationState.idle));
+        h.car(async, 'connected');
+        h.phoneShown = false;
+        h.car(async, 'disconnected');
+        // Not at once: the car may be back in a moment.
+        async.elapse(CarLink.carGoneGrace - const Duration(seconds: 1));
+        expect(h.controller.state, isNot(NavigationState.idle));
+        async.elapse(const Duration(seconds: 1));
+        expect(h.controller.state, NavigationState.idle);
+      });
+      run((async, h) {
+        h.car(async, 'connected');
+        h.start(async);
+        h.car(async, 'disconnected');
+        expect(h.controller.state, isNot(NavigationState.idle));
+      });
+    },
+  );
+
+  test('a trip goes on if the car comes back within the grace', () {
+    run(endTripCarLeaves: true, (async, h) {
+      h.car(async, 'connected');
+      h.start(async);
+      h.car(async, 'disconnected');
+      async.elapse(const Duration(seconds: 3));
+      h.car(async, 'connected');
+      async.elapse(CarLink.carGoneGrace * 2);
+      expect(h.controller.state, isNot(NavigationState.idle));
+    });
+  });
+
+  test('a trip goes on if the phone shows it before the grace is up', () {
+    run(endTripCarLeaves: true, (async, h) {
+      h.car(async, 'connected');
+      h.start(async);
+      h.car(async, 'disconnected');
+      async.elapse(const Duration(seconds: 3));
+      h.phoneShown = true;
+      async.elapse(CarLink.carGoneGrace);
+      expect(h.controller.state, isNot(NavigationState.idle));
     });
   });
 

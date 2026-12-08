@@ -35,9 +35,9 @@ import 'navigation_location.dart';
 /// screen off: a turn-by-turn trip, or go mode from Go until it ends. Free drive for
 /// Android Auto isn't: the car's host is bound to the app, which Android counts as
 /// foreground with the phone locked (`uidState: BTOP` on the Desktop Head Unit,
-/// `docs/android-auto.md`). CarPlay has no free drive yet; when it does, it should ask
-/// for `background` while the car is connected, since whether iOS counts the CarPlay
-/// scene as foreground for location isn't known. [background] says whether any
+/// `docs/android-auto.md`). CarPlay's free drive is: whether iOS counts the CarPlay
+/// scene as foreground for location isn't known, so it asks for `background` while the
+/// car is connected (`CarLink.freeDriveInBackground`). [background] says whether any
 /// such stream is listened to, which is what keeps the platform's foreground service
 /// running on Android (`TripNotification`), and what the source is told
 /// ([NavigationLocationSource.keepInBackground]), which on iOS allows background

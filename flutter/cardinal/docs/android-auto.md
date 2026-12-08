@@ -74,8 +74,12 @@ on the left titled Destinations: first a row that opens the saved places
 (`CarPlacesScreen`), then the recent searches, newest first, as many as the car's list
 holds (`ConstraintManager`'s list limit, the saved places' row counted; the rest are cut
 off). The row scrolls away with the recents: a list has no fixed rows. The saved places
-list goes pinned first, then in Saved's order, each place once, cut off at the same
-limit. With neither saved places nor recents, or on a car older than API 7, the car
+keep Saved's lists: at the top the pinned places first, then the lists, then the places
+in none that aren't pinned; in a list, its lists, then its places, each place once. Each list opens a
+`CarPlacesScreen` of its own. Two levels of lists show under the saved places' row
+(`carSavedDepth`, for CarPlay's five-template limit); what's deeper shows in the second
+level's list, opened in Saved's order. Each list is cut off at the same limit, its lists
+first; a list with no places in it isn't shown. With neither saved places nor recents, or on a car older than API 7, the car
 shows the bare map with the app's icon, as before.
 
 Choosing a place gets driving directions from where you are, as the phone's directions
@@ -88,11 +92,11 @@ a toast says why in the trip screen's status words: "Location is turned off for
 Cardinal", "Location is off", "Your location stopped updating", "No route from here",
 "Outside the offline area", "No offline area to route in", or "Couldn't find a route".
 
-Messages: phone to car `places` (`{title, saved: {title, places}, recent: [...]}`, each
-place `{id, name, detail?}`), `directions` (`{status}` or null) and `here`; car to phone
-`go` (a place's `id`). They're CarPlay's to take too: `CarLink(freeDrive:,
-destinations:)` are on for Android only, and CarPlay's code would handle the same
-messages.
+Messages: phone to car `places` (`{title, saved: {title, pinned, lists, places},
+recent: [...]}`, shown in that order, each list `{id, name, lists, places}`, each place
+`{id, name, detail?}`, a saved place's ID being of where it's shown),
+`directions` (`{status}` or null) and `here`; car to phone `go` (a place's `id`).
+CarPlay's code takes the same messages (`docs/ios-native/carplay.md`).
 
 ## The app's engine
 

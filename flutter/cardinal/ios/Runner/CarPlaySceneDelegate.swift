@@ -3,6 +3,7 @@ import CoreText
 import Flutter
 import MapKit
 import UIKit
+import os
 
 /// A car's screen: the trip the phone is navigating, in CarPlay's map template, over
 /// the app's own map.
@@ -25,7 +26,12 @@ import UIKit
 /// - End in the navigation bar, and map buttons to mute and to show the rest of the
 ///   trip or follow again.
 ///
-/// With no trip there's only the map: a trip is started on the phone.
+/// With no trip the map follows where you are (free drive, drawn by the car's map from
+/// `here`), and the navigation bar has Destinations, when the phone offers any places
+/// (`car_destinations.dart`): a list of the recent searches, under a row that opens the
+/// saved places, in the lists Saved has them in. A place chosen shows CarPlay's spinner while the phone finds
+/// directions; the trip then shows as any does, or why there's none shows under the
+/// place.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
   private let bridge = CarPlayBridge.shared
   private var interface: CPInterfaceController?
@@ -48,6 +54,36 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// Whether the map shows the rest of the trip rather than following.
   private var overview = false
 
+  /// Destinations, and the lists of saved places opened from it, each by the ID of
+  /// the list it shows (nil for the top), while pushed (or until made again).
+  private var placesList: CPListTemplate?
+  private var savedLists: [(id: String?, template: CPListTemplate)] = []
+
+  /// The place chosen, while the phone finds directions to it, with what stops its
+  /// row's spinner.
+  private var finding: (id: String, done: () -> Void)?
+
+  /// Whether the lists changed while directions were being found: they're filled again
+  /// once they're found, or not.
+  private var listsChanged = false
+
+  /// Whether a list is being pushed: a second tap meanwhile, before the first's list is
+  /// on top, would push it again, and one more level past CarPlay's five templates,
+  /// which it throws for.
+  private var pushing = false
+
+  private func push(_ list: CPListTemplate) {
+    guard let interface else { return }
+    pushing = true
+    interface.pushTemplate(list, animated: true) { [weak self] _, _ in
+      self?.pushing = false
+    }
+  }
+
+  /// The place last chosen, and why it couldn't be got to, shown under its name.
+  private var chosen: String?
+  private var failed: String?
+
   func templateApplicationScene(
     _ templateApplicationScene: CPTemplateApplicationScene,
     didConnect interfaceController: CPInterfaceController,
@@ -56,20 +92,58 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     interface = interfaceController
     self.window = window
 
-    let engine = FlutterEngine(name: "cardinal.carplay")
-    engine.run(withEntrypoint: "carMain")
+    // The app's engine sends the map and the trip: started here if the phone's scene
+    // hasn't started it, as when CarPlay launches the app by itself. Its `CarLink` asks
+    // whether a car is connected as it starts (`hello`).
+    _ = AppDelegate.engine
+    let engine = CarFlutterEngine(name: "cardinal.carplay")
+    engine.follow(templateApplicationScene)
+    // The engine's frame clock and its view's are made as they start: on the car's
+    // screen, they tick while the phone's is off.
+    let controller = CarDisplayLinks.tied(to: window.screen) {
+      engine.run(withEntrypoint: "carMain")
+      let controller = CarFlutterViewController(engine: engine, nibName: nil, bundle: nil)
+      controller.loadViewIfNeeded()
+      return controller
+    }
     bridge.attachScreen(messenger: engine.binaryMessenger)
-    window.rootViewController = FlutterViewController(
-      engine: engine, nibName: nil, bundle: nil)
+    controller.follow(templateApplicationScene)
+    bridge.onDrawn = { [weak controller] in controller?.drawn() }
+    window.rootViewController = controller
     self.engine = engine
 
     let template = CPMapTemplate()
     template.automaticallyHidesNavigationBar = false
+    var style = UIUserInterfaceStyle.dark
+    if #available(iOS 15.4, *) { style = templateApplicationScene.contentStyle }
+    template.guidanceBackgroundColor = Self.guidanceColor(style)
     self.template = template
     interfaceController.setRootTemplate(template, animated: false, completion: nil)
 
     bridge.onTrip = { [weak self] trip in self?.show(trip) }
+    bridge.onPlaces = { [weak self] _ in self?.placesChanged() }
+    bridge.onDirections = { [weak self] directions in
+      self?.directionsFailed(directions?["status"] as? String)
+    }
     bridge.setConnected(true)
+  }
+
+  /// The maneuver panel's color, light or dark as the car is, as the phone's maneuver
+  /// banner is: with none set, CarPlay picks one of its own, a pure red, glaring at
+  /// night. Light, it's what CarPlay's own glass (End, the trip's estimates) shows over
+  /// the light driving style's background (`cardinal-driving.json`, rgb 241 239 231),
+  /// sampled from the car's screen. CarPlay picks the text's color, and the icon's
+  /// variant, for it.
+  private static func guidanceColor(_ style: UIUserInterfaceStyle) -> UIColor {
+    style == .light
+      ? UIColor(red: 245 / 255, green: 243 / 255, blue: 236 / 255, alpha: 1)
+      : UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
+  }
+
+  /// The car went light or dark, as by the time of day or its headlights.
+  @available(iOS 15.4, *)
+  func contentStyleDidChange(_ contentStyle: UIUserInterfaceStyle) {
+    template?.guidanceBackgroundColor = Self.guidanceColor(contentStyle)
   }
 
   func templateApplicationScene(
@@ -78,6 +152,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     from window: CPWindow
   ) {
     bridge.onTrip = nil
+    bridge.onDrawn = nil
+    bridge.onPlaces = nil
+    bridge.onDirections = nil
+    listsChanged = false
+    pushing = false
+    stopFinding()
+    placesList = nil
+    savedLists = []
+    chosen = nil
+    failed = nil
+    // Of the template that's gone: the next one's buttons are set anew.
+    buttonsKey = nil
     bridge.setConnected(false)
     bridge.detachScreen()
     forgetSession()
@@ -114,7 +200,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       showButtons(nil)
       return
     }
-    if session == nil { begin(trip, in: template) }
+    if session == nil {
+      // Started from Destinations, or on the phone while it was open: back to the
+      // map to show it.
+      stopFinding()
+      chosen = nil
+      failed = nil
+      if (interface?.templates.count ?? 0) > 1 {
+        interface?.popToRootTemplate(animated: true, completion: nil)
+      }
+      begin(trip, in: template)
+    }
     showButtons(trip)
     if let instruction = trip["instruction"] as? String {
       guide(trip, instruction: instruction)
@@ -219,15 +315,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   // MARK: Buttons
 
-  /// End while there's a trip, with the mute and overview buttons; nothing otherwise.
+  /// End while there's a trip, with the mute and overview buttons; Destinations
+  /// otherwise, if there are places to offer.
   private func showButtons(_ trip: [String: Any]?) {
     guard let template else { return }
     guard let trip else {
-      if buttonsKey != nil {
-        template.leadingNavigationBarButtons = []
-        template.mapButtons = []
-        buttonsKey = nil
-      }
+      let title = hasPlaces ? bridge.places?["title"] as? String : nil
+      let key = title.map { "places|\($0)" }
+      guard key != buttonsKey else { return }
+      buttonsKey = key
+      template.mapButtons = []
+      template.leadingNavigationBarButtons =
+        title.map { title in
+          [CPBarButton(title: title) { [weak self] _ in self?.openPlaces() }]
+        } ?? []
       return
     }
     let muted = trip["muted"] as? Bool ?? false
@@ -259,6 +360,193 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     template.mapButtons = arrived ? [mute] : [mute, camera]
   }
 
+  // MARK: Destinations
+
+  private var recentPlaces: [[String: Any]] {
+    (bridge.places?["recent"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+  }
+
+  /// The saved places, if there are any: `{title, pinned, lists, places}`, each of its lists
+  /// `{id, name, places, lists}`, as Saved has them (`car_destinations.dart`).
+  private var savedPlaces: [String: Any]? {
+    guard let saved = bridge.places?["saved"] as? [String: Any],
+      !rows(saved, "pinned").isEmpty || !rows(saved, "places").isEmpty
+        || !rows(saved, "lists").isEmpty
+    else { return nil }
+    return saved
+  }
+
+  private var hasPlaces: Bool { !recentPlaces.isEmpty || savedPlaces != nil }
+
+  private func rows(_ list: [String: Any]?, _ key: String) -> [[String: Any]] {
+    (list?[key] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+  }
+
+  /// The saved places' top (nil), or the list of theirs with this ID.
+  private func savedList(_ id: String?) -> [String: Any]? {
+    guard let saved = savedPlaces else { return nil }
+    guard let id else { return saved }
+    func find(_ list: [String: Any]) -> [String: Any]? {
+      for child in rows(list, "lists") {
+        if child["id"] as? String == id { return child }
+        if let found = find(child) { return found }
+      }
+      return nil
+    }
+    return find(saved)
+  }
+
+  /// Every saved place's ID, at every level.
+  private func savedIDs(_ list: [String: Any]?) -> [String] {
+    (rows(list, "pinned") + rows(list, "places")).compactMap { $0["id"] as? String }
+      + rows(list, "lists").flatMap(savedIDs)
+  }
+
+  private func openPlaces() {
+    // Once: a second tap, before the first's list is shown, would push another.
+    guard !pushing, let template, interface?.topTemplate === template else { return }
+    let list = CPListTemplate(
+      title: bridge.places?["title"] as? String, sections: placesSections())
+    placesList = list
+    savedLists = []
+    push(list)
+  }
+
+  /// Opens the saved places' top (nil), or one of their lists.
+  private func openSaved(_ id: String?) {
+    guard !pushing, let saved = savedList(id) else { return }
+    let title = (id == nil ? saved["title"] : saved["name"]) as? String
+    let list = CPListTemplate(title: title, sections: [section(saved)])
+    // Those deeper than the one it's opened from are no longer shown.
+    if let interface {
+      savedLists.removeAll { !interface.templates.contains($0.template) }
+    }
+    savedLists.append((id, list))
+    push(list)
+  }
+
+  /// Destinations: the row that opens the saved places, then the recent searches, as
+  /// many as the car shows (fewer while driving is CarPlay's own doing).
+  private func placesSections() -> [CPListSection] {
+    var items: [CPListItem] = []
+    if let saved = savedPlaces {
+      items.append(listRow(title: saved["title"] as? String ?? "", id: nil))
+    }
+    items += recentPlaces.compactMap(item)
+    return [CPListSection(items: Array(items.prefix(CPListTemplate.maximumItemCount)))]
+  }
+
+  /// A list of saved places: the pinned places (at the top only), the lists in it, then
+  /// its places.
+  private func section(_ list: [String: Any]) -> CPListSection {
+    // Only the top has pinned places, which come first.
+    let pinned = rows(list, "pinned").compactMap(item)
+    let lists = rows(list, "lists").compactMap { child -> CPListItem? in
+      guard let id = child["id"] as? String else { return nil }
+      return listRow(title: child["name"] as? String ?? "", id: id)
+    }
+    let places = rows(list, "places").compactMap(item)
+    return CPListSection(
+      items: Array((pinned + lists + places).prefix(CPListTemplate.maximumItemCount)))
+  }
+
+  /// A row that opens a list of saved places.
+  private func listRow(title: String, id: String?) -> CPListItem {
+    let row = CPListItem(text: title, detailText: nil)
+    row.accessoryType = .disclosureIndicator
+    row.handler = { [weak self] _, done in
+      self?.openSaved(id)
+      done()
+    }
+    return row
+  }
+
+  /// A place's row: its name, and the line under it, or why it couldn't be got to.
+  private func item(_ place: [String: Any]) -> CPListItem? {
+    guard let id = place["id"] as? String, let name = place["name"] as? String,
+      !name.isEmpty
+    else { return nil }
+    let detail = id == chosen && failed != nil ? failed : place["detail"] as? String
+    let item = CPListItem(text: name, detailText: detail)
+    item.handler = { [weak self] _, done in self?.choose(id, done: done) }
+    return item
+  }
+
+  /// Asks the phone for directions to the place; its row's spinner shows until the
+  /// trip starts or the phone says why not.
+  private func choose(_ id: String, done: @escaping () -> Void) {
+    guard finding == nil, bridge.trip == nil else { return done() }
+    // Why the last place couldn't be got to goes from under it, once this one's found
+    // (or not): filling the lists now would take this row's spinner.
+    let wasFailed = failed != nil
+    chosen = id
+    failed = nil
+    finding = (id, done)
+    if wasFailed { listsChanged = true }
+    bridge.go(id)
+  }
+
+  private func stopFinding() {
+    finding?.done()
+    finding = nil
+    if listsChanged { updateLists() }
+  }
+
+  /// Why the place chosen couldn't be got to, shown under its name; nil once past.
+  private func directionsFailed(_ status: String?) {
+    guard let status, !status.isEmpty else { return }
+    stopFinding()
+    failed = status
+    updateLists()
+  }
+
+  /// The phone's places changed: the lists follow, and close if they're emptied or
+  /// gone.
+  private func placesChanged() {
+    if let chosen,
+      !(recentPlaces.compactMap { $0["id"] as? String } + savedIDs(savedPlaces)).contains(
+        chosen)
+    {
+      self.chosen = nil
+      failed = nil
+    }
+    if bridge.trip == nil { showButtons(nil) }
+    guard let interface else { return }
+    if !hasPlaces {
+      if interface.templates.count > 1 {
+        interface.popToRootTemplate(animated: true, completion: nil)
+      }
+    } else if let gone = savedLists.firstIndex(where: {
+      interface.templates.contains($0.template) && savedList($0.id) == nil
+    }) {
+      // Back to the list it was opened from.
+      let back = gone == 0 ? placesList : savedLists[gone - 1].template
+      if let back, interface.templates.contains(back) {
+        interface.pop(to: back, animated: true, completion: nil)
+      } else {
+        interface.popToRootTemplate(animated: true, completion: nil)
+      }
+      savedLists.removeSubrange(gone...)
+    }
+    updateLists()
+  }
+
+  /// Fills the lists again from what's kept; not while the phone finds directions, as
+  /// the chosen row's spinner would go with it, but once it's done (`stopFinding`).
+  /// Other places can't be chosen meanwhile (`choose`): the phone would ignore them and
+  /// go on to the first.
+  private func updateLists() {
+    guard finding == nil else {
+      listsChanged = true
+      return
+    }
+    listsChanged = false
+    placesList?.updateSections(placesSections())
+    for (id, template) in savedLists {
+      if let list = savedList(id) { template.updateSections([section(list)]) }
+    }
+  }
+
   // MARK: Reading the trip
 
   private func number(_ value: Any?) -> Double? {
@@ -283,6 +571,258 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 }
 
+/// The car's Flutter engine, its GPU on while the car's screen shows it.
+///
+/// An engine in an app turns its GPU off as the app goes into the background, and
+/// starts with it off in an app that's in the background (`isGpuDisabled`, Flutter
+/// 3.47.9). The app is in the
+/// background whenever its phone scene is, as with the phone locked or CarPlay
+/// launching the app by itself, the car's screen showing or not: the car's map froze,
+/// or never showed, until the phone was unlocked. Here the GPU follows the car's scene
+/// instead.
+final class CarFlutterEngine: FlutterEngine {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
+
+  private weak var carScene: UIScene?
+  private var sceneObservers: [NSObjectProtocol] = []
+
+  /// Follows the car's scene: called before the engine runs, which sets the GPU.
+  func follow(_ scene: UIScene) {
+    carScene = scene
+    let center = NotificationCenter.default
+    sceneObservers = [
+      center.addObserver(
+        forName: UIScene.didEnterBackgroundNotification, object: scene, queue: .main
+      ) { [weak self] _ in self?.setGpu(disabled: true, for: "the car's screen went") },
+      center.addObserver(
+        forName: UIScene.willEnterForegroundNotification, object: scene, queue: .main
+      ) { [weak self] _ in self?.setGpu(disabled: false, for: "the car's screen came") },
+    ]
+  }
+
+  deinit {
+    sceneObservers.forEach(NotificationCenter.default.removeObserver)
+  }
+
+  /// Set by Flutter as the app comes and goes, and as the engine starts: the GPU stays
+  /// on while the car's scene isn't in the background.
+  override var isGpuDisabled: Bool {
+    get { super.isGpuDisabled }
+    set {
+      let carShown = carScene.map { $0.activationState != .background } ?? false
+      if newValue && carShown {
+        Self.log.notice("The app went to the background, but the car's map draws on")
+      }
+      super.isGpuDisabled = newValue && !carShown
+    }
+  }
+
+  private func setGpu(disabled: Bool, for change: String) {
+    Self.log.notice("\(change, privacy: .public): GPU \(disabled ? "off" : "on", privacy: .public)")
+    super.isGpuDisabled = disabled
+  }
+}
+
+/// Display links that tick with the car's screen.
+///
+/// Flutter makes its frame clock (`VSyncClient`) and its Metal layer's with
+/// `CADisplayLink(target:selector:)`, which ticks with the phone's screen: with the
+/// phone locked its screen is off, it stops, and so did the car's map. Flutter has no
+/// way to be given another, so while the car's engine and view start, that call is
+/// answered with the car screen's display link instead (`UIScreen.displayLink`), and
+/// put back after. Everything here is on the main thread, where Flutter starts an
+/// engine and makes its view.
+enum CarDisplayLinks {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
+
+  static func tied<T>(to screen: UIScreen, _ body: () -> T) -> T {
+    let selector = NSSelectorFromString("displayLinkWithTarget:selector:")
+    guard let method = class_getClassMethod(CADisplayLink.self, selector) else {
+      log.error("No CADisplayLink factory: the car's map stops with the phone's screen")
+      return body()
+    }
+    typealias Make = @convention(c) (AnyClass, Selector, AnyObject, Selector) -> CADisplayLink
+    let original = method_getImplementation(method)
+    let make = unsafeBitCast(original, to: Make.self)
+    var inside = false
+    var tied = 0
+    let replacement: @convention(block) (AnyClass, AnyObject, Selector) -> CADisplayLink = {
+      type, target, action in
+      // UIScreen's own may make its link this way.
+      if inside { return make(type, selector, target, action) }
+      inside = true
+      defer { inside = false }
+      guard let link = screen.displayLink(withTarget: target, selector: action) else {
+        return make(type, selector, target, action)
+      }
+      tied += 1
+      return link
+    }
+    let block = imp_implementationWithBlock(replacement)
+    method_setImplementation(method, block)
+    let result = body()
+    method_setImplementation(method, original)
+    imp_removeBlock(block)
+    if tied == 0 {
+      log.error("No display link was made for the car: its map stops with the phone's screen")
+    } else {
+      log.notice("\(tied, privacy: .public) display links tick with the car's screen")
+    }
+    return result
+  }
+}
+
+/// The car's Flutter view, told which screen it's on.
+///
+/// Flutter takes the screen, and from it the pixel scale, from the window's
+/// `windowScene`, in two places: the view controller, for the size it tells the
+/// engine, and the view (`-[FlutterView screen]`), for its Metal layer's
+/// `contentsScale`. A `CPWindow` has no `windowScene`: its scene is a
+/// `CPTemplateApplicationScene`, a `UIScene` but not a `UIWindowScene`. So both scales
+/// were 0. With the controller's at 0 the engine measured the car 0 by 0 pixels and
+/// made no surface; with the layer's at 0 the frames it then drew showed nothing. Both
+/// left CarPlay's empty glass.
+///
+/// `flutterScreenIfViewLoaded` is Flutter's own (a private category on
+/// `UIViewController`, Flutter 3.47.9), called through Objective-C, so this one
+/// answers in its place with the window's screen, the car's. `FlutterView` is private
+/// and made by the controller, so its layer's scale is set again after each of its
+/// layouts, which set it to 0: UIKit calls `viewDidLayoutSubviews` right after.
+///
+/// It also follows the car's scene in and out of the foreground, not the app. A
+/// controller in an app follows the app's notifications (`UIApplication…`), and an app
+/// whose phone scene is in the background is in the background, the car's showing or
+/// not: the controller then let go of its surface and told the engine it was paused,
+/// and the car's map froze until the app was opened on the phone. Here the app's are
+/// ignored (Flutter's handlers, answered in their place as above), and the car scene's
+/// call what they would have (`appOrScene…`, Flutter's own, private).
+final class CarFlutterViewController: FlutterViewController {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
+
+  @objc func flutterScreenIfViewLoaded() -> UIScreen? {
+    viewIfLoaded?.window?.screen
+  }
+
+  // The app's comings and goings, which aren't the car's.
+  @objc(applicationBecameActive:) func applicationBecameActive(_ notification: Notification) {}
+  @objc(applicationWillResignActive:) func applicationWillResignActive(
+    _ notification: Notification
+  ) {}
+  @objc(applicationDidEnterBackground:) func applicationDidEnterBackground(
+    _ notification: Notification
+  ) {}
+  @objc(applicationWillEnterForeground:) func applicationWillEnterForeground(
+    _ notification: Notification
+  ) {}
+
+  private var sceneObservers: [NSObjectProtocol] = []
+
+  /// Follows the car's scene: what Flutter does as an app or scene comes and goes, as
+  /// this one does.
+  func follow(_ scene: UIScene) {
+    let center = NotificationCenter.default
+    let transitions: [(Notification.Name, String)] = [
+      (UIScene.didActivateNotification, "appOrSceneBecameActive"),
+      (UIScene.willDeactivateNotification, "appOrSceneWillResignActive"),
+      (UIScene.didEnterBackgroundNotification, "appOrSceneDidEnterBackground"),
+      (UIScene.willEnterForegroundNotification, "appOrSceneWillEnterForeground"),
+    ]
+    sceneObservers = transitions.compactMap { name, method in
+      let selector = Selector(method)
+      guard responds(to: selector) else {
+        // A Flutter that's renamed it: the car's map won't pause and resume with the car.
+        Self.log.error("Flutter has no \(method, privacy: .public)")
+        return nil
+      }
+      return center.addObserver(forName: name, object: scene, queue: .main) {
+        [weak self] _ in
+        Self.log.info("The car's scene: \(method, privacy: .public)")
+        _ = self?.perform(selector)
+      }
+    }
+  }
+
+  deinit {
+    sceneObservers.forEach(NotificationCenter.default.removeObserver)
+    watchdog?.invalidate()
+    shownObservation?.invalidate()
+  }
+
+  // MARK: Watchdog
+
+  /// When the car's map last said it drew frames, and when the picture on the car's
+  /// screen (the layer's contents, Flutter's latest frame) last changed.
+  private var lastDrawn: CFTimeInterval = 0
+  private var lastShown: CFTimeInterval = 0
+  private var shownObservation: NSKeyValueObservation?
+  private var watchdog: Timer?
+  private var stalled = false
+
+  /// The car's map drew frames (`car_screen.dart`): they should be on the car's screen
+  /// within a frame or two. A watchdog checks they are, and logs when they aren't: as
+  /// when Flutter's layer has no texture left to draw into, or the controller let go of
+  /// its surface, which it also logs.
+  func drawn() {
+    lastDrawn = CACurrentMediaTime()
+    // Only Flutter's own layer sets its contents to each frame; a plain CAMetalLayer,
+    // which Flutter can be told to use (`FLTUseFlutterMetalLayer`), presents them
+    // without, and would seem never to show one.
+    guard watchdog == nil, let layer = viewIfLoaded?.layer,
+      NSStringFromClass(type(of: layer)) == "FlutterMetalLayer"
+    else { return }
+    // Each frame Flutter shows is set as the layer's contents, on the main thread.
+    lastShown = lastDrawn
+    shownObservation = layer.observe(\.contents) { [weak self] _, _ in
+      self?.lastShown = CACurrentMediaTime()
+    }
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.check() }
+    RunLoop.main.add(timer, forMode: .common)
+    watchdog = timer
+  }
+
+  private func check() {
+    let now = CACurrentMediaTime()
+    let drawing = now - lastDrawn < 2
+    let unshown = now - lastShown
+    if drawing && unshown > 3 && !stalled {
+      stalled = true
+      let layer = viewIfLoaded?.layer
+      let size = (layer?.value(forKey: "drawableSize") as? CGSize) ?? .zero
+      let scene = (view.window as? CPWindow)?.templateApplicationScene
+      Self.log.error(
+        """
+        The car's map draws but its screen hasn't changed in \(Int(unshown), privacy: .public) s: \
+        layer \(String(describing: layer.map { type(of: $0) }), privacy: .public), \
+        drawable \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public), \
+        bounds \(String(describing: layer?.bounds.size), privacy: .public), \
+        scale \(layer?.contentsScale ?? -1, privacy: .public), \
+        app \(UIApplication.shared.applicationState.rawValue, privacy: .public), \
+        scene \(scene?.activationState.rawValue ?? -1, privacy: .public), \
+        window \(self.viewIfLoaded?.window != nil, privacy: .public)
+        """)
+    } else if stalled && unshown < 2 {
+      stalled = false
+      Self.log.info("The car's map is shown again")
+    }
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    // Laid out before it's in the car's window: nothing to tell yet.
+    guard viewIfLoaded?.window != nil else { return }
+    guard let scale = flutterScreenIfViewLoaded()?.scale, scale > 0 else {
+      // The map would draw nothing: see above.
+      Self.log.error("The car's screen has no scale: its map can't be shown")
+      return
+    }
+    let layer = view.layer
+    if layer.contentsScale != scale {
+      layer.contentsScale = scale
+      layer.rasterizationScale = scale
+    }
+  }
+}
+
 /// Maneuver icons for CarPlay, drawn from the app's icon font (`CardinalIcons.ttf`,
 /// among Flutter's assets), so the car shows the icons the phone does.
 enum ManeuverGlyph {
@@ -304,10 +844,31 @@ enum ManeuverGlyph {
 
   private static var images: [UInt32: UIImage] = [:]
 
-  /// The font's icon at `codePoint`, as a template image for CarPlay to tint; nil if
-  /// the font has none.
+  /// Each icon's light and dark variants, kept: an image doesn't keep an asset made in
+  /// code, and without it the image is only its dark (white) variant.
+  private static var assets: [UInt32: UIImageAsset] = [:]
+
+  /// The font's icon at `codePoint`, white on dark and black on light; nil if the font
+  /// has none. CarPlay shows a maneuver's icon on the guidance panel, dark or light
+  /// as the car is (`guidanceBackgroundColor`), and on banners, the dashboard and
+  /// instrument clusters, which can be light: it picks the variant for each. Not a
+  /// template image: CarPlay tinted that black, even on the dark panel.
   static func image(codePoint: UInt32) -> UIImage? {
     if let image = images[codePoint] { return image }
+    guard let white = glyph(codePoint, color: .white),
+      let black = glyph(codePoint, color: .black)
+    else { return nil }
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    let asset = UIImageAsset()
+    asset.register(black, with: UITraitCollection(userInterfaceStyle: .light))
+    asset.register(white, with: dark)
+    let image = asset.image(with: dark)
+    assets[codePoint] = asset
+    images[codePoint] = image
+    return image
+  }
+
+  private static func glyph(_ codePoint: UInt32, color: UIColor) -> UIImage? {
     guard let font = font, let scalar = Unicode.Scalar(codePoint) else { return nil }
     let characters = Array(String(Character(scalar)).utf16)
     var glyphs = [CGGlyph](repeating: 0, count: characters.count)
@@ -328,10 +889,9 @@ enum ManeuverGlyph {
         y: (side - box.height * scale) / 2 - box.minY * scale)
       cg.scaleBy(x: scale, y: scale)
       cg.addPath(path)
-      cg.setFillColor(UIColor.black.cgColor)
+      cg.setFillColor(color.cgColor)
       cg.fillPath()
-    }.withRenderingMode(.alwaysTemplate)
-    images[codePoint] = image
-    return image
+    }
+    return image.withRenderingMode(.alwaysOriginal)
   }
 }

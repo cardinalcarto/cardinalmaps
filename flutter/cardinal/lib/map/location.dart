@@ -197,6 +197,18 @@ class GeolocatorSource implements LocationSource {
     }
   }
 
+  /// The last position the platform has, however old, without waiting for a new one;
+  /// null without one, or without permission (never asked for).
+  Future<Fix?> lastKnown() async {
+    try {
+      if (!locationAllowed(await checkPermission())) return null;
+    } on Object {
+      return null;
+    }
+    final last = await _lastKnown();
+    return last == null ? null : _fix(last);
+  }
+
   static Future<Position?> _lastKnown() async {
     try {
       return await Geolocator.getLastKnownPosition(
