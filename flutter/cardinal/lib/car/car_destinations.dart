@@ -29,20 +29,27 @@ const carPlacesMost = 50;
 /// as many screens, and has fewer under them.
 const carSavedDepth = 2;
 
-/// A list of saved places as the car shows it: the lists in it, then its places.
+/// A list of saved places as the car shows it: the pinned places (at the top only),
+/// then the lists in it, then its places.
 class CarSavedList {
-  const CarSavedList(this.list, {required this.lists, required this.places});
+  const CarSavedList(
+    this.list, {
+    this.pinned = const [],
+    required this.lists,
+    required this.places,
+  });
 
   /// The list in Saved; null for the top level.
   final SavedList? list;
+  final List<SavedPlace> pinned;
   final List<CarSavedList> lists;
   final List<SavedPlace> places;
 }
 
 /// The saved places the car offers, in lists as Saved has them ([carSavedDepth] levels
 /// deep), in Saved's order: at the top the pinned ones first, then the lists, then the
-/// places in none. Each place shows once in a list, by its first copy there; a list
-/// with no places in it, at any level, isn't shown.
+/// places in none that aren't pinned. Each place shows once in a list, by its first copy
+/// there; a list with no places in it, at any level, isn't shown.
 CarSavedList carSavedPlaces(SavedTree tree) {
   List<SavedPlace> once(Iterable<SavedPlace> copies) {
     final seen = <String>{};
@@ -67,8 +74,14 @@ CarSavedList carSavedPlaces(SavedTree tree) {
     return _bounded(list, lists, places);
   }
 
-  final lists = _folders(tree, null, 1, folder);
-  return _bounded(null, lists, once([...tree.pinned, ...tree.placesIn(null)]));
+  final pinned = once(tree.pinned);
+  final pinnedIds = {for (final copy in pinned) copy.id};
+  return _bounded(
+    null,
+    _folders(tree, null, 1, folder),
+    once(tree.placesIn(null).where((copy) => !pinnedIds.contains(copy.id))),
+    pinned: pinned,
+  );
 }
 
 List<CarSavedList> _folders(
@@ -85,17 +98,21 @@ List<SavedPlace> _opened(SavedTree tree, int id) => [
   ...tree.placesIn(id),
 ];
 
-/// A list of no more than [carPlacesMost] rows, its lists first.
+/// A list of no more than [carPlacesMost] rows, in the order the car shows them: the
+/// pinned places, the lists, the places.
 CarSavedList _bounded(
   SavedList? list,
   List<CarSavedList> lists,
-  List<SavedPlace> places,
-) {
-  final shown = lists.take(carPlacesMost).toList();
+  List<SavedPlace> places, {
+  List<SavedPlace> pinned = const [],
+}) {
+  final first = pinned.take(carPlacesMost).toList();
+  final shown = lists.take(carPlacesMost - first.length).toList();
   return CarSavedList(
     list,
+    pinned: first,
     lists: shown,
-    places: places.take(carPlacesMost - shown.length).toList(),
+    places: places.take(carPlacesMost - first.length - shown.length).toList(),
   );
 }
 
@@ -107,9 +124,10 @@ CarSavedList _bounded(
 /// - `places`, now and whenever Saved or the recent searches change: what the car's
 ///   Destinations panel shows, under its `title`: the saved places
 ///   ([carSavedPlaces]), under the title of the row that opens them (`saved`:
-///   `{title, places, lists}`), each list in it `{id, name, places, lists}`, and the
-///   recent searches, newest first (`recent`). Each place has an ID, its name and a
-///   line under it.
+///   `{title, pinned, lists, places}`, shown in that order), each list in it `{id,
+///   name, lists, places}`, and the recent searches, newest first (`recent`). Each
+///   place has an ID, its name and a line under it; a saved place's ID is of where it's
+///   shown, as the same copy can be both pinned and in a list.
 /// - `directions`, when a place chosen ([go]) couldn't be got to, with the status the
 ///   trip screen shows for why (`{status}`), and null once that's no longer so: when
 ///   another place is chosen, or a trip starts.
@@ -210,15 +228,20 @@ class CarDestinations {
     }
 
     // Each copy under its own ID: a place in two lists may have a name in each.
+    Map<String, Object?> savedRow(String where, SavedPlace copy) => row(
+      'saved/$where/${copy.entryId}',
+      savedName(copy),
+      savedSubtitle(copy),
+      copy.place.center,
+    );
     Map<String, Object?> savedList(CarSavedList shown) => {
+      if (shown.list == null)
+        CarKeys.pinned: [
+          for (final copy in shown.pinned) savedRow('pinned', copy),
+        ],
       CarKeys.places: [
         for (final copy in shown.places)
-          row(
-            'saved/${copy.entryId}',
-            savedName(copy),
-            savedSubtitle(copy),
-            copy.place.center,
-          ),
+          savedRow('${shown.list?.id ?? 'top'}', copy),
       ],
       CarKeys.lists: [
         for (final child in shown.lists)

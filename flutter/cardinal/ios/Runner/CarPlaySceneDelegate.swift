@@ -63,6 +63,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// row's spinner.
   private var finding: (id: String, done: () -> Void)?
 
+  /// Whether the lists changed while directions were being found: they're filled again
+  /// once they're found, or not.
+  private var listsChanged = false
+
   /// The place last chosen, and why it couldn't be got to, shown under its name.
   private var chosen: String?
   private var failed: String?
@@ -113,6 +117,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.onDrawn = nil
     bridge.onPlaces = nil
     bridge.onDirections = nil
+    listsChanged = false
     stopFinding()
     placesList = nil
     savedLists = []
@@ -324,7 +329,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// `{id, name, places, lists}`, as Saved has them (`car_destinations.dart`).
   private var savedPlaces: [String: Any]? {
     guard let saved = bridge.places?["saved"] as? [String: Any],
-      !rows(saved, "places").isEmpty || !rows(saved, "lists").isEmpty
+      !rows(saved, "pinned").isEmpty || !rows(saved, "places").isEmpty
+        || !rows(saved, "lists").isEmpty
     else { return nil }
     return saved
   }
@@ -351,7 +357,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   /// Every saved place's ID, at every level.
   private func savedIDs(_ list: [String: Any]?) -> [String] {
-    rows(list, "places").compactMap { $0["id"] as? String }
+    (rows(list, "pinned") + rows(list, "places")).compactMap { $0["id"] as? String }
       + rows(list, "lists").flatMap(savedIDs)
   }
 
@@ -389,13 +395,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   /// A list of saved places: the lists in it, then its places.
   private func section(_ list: [String: Any]) -> CPListSection {
+    // Only the top has pinned places, which come first.
+    let pinned = rows(list, "pinned").compactMap(item)
     let lists = rows(list, "lists").compactMap { child -> CPListItem? in
       guard let id = child["id"] as? String else { return nil }
       return listRow(title: child["name"] as? String ?? "", id: id)
     }
     let places = rows(list, "places").compactMap(item)
     return CPListSection(
-      items: Array((lists + places).prefix(CPListTemplate.maximumItemCount)))
+      items: Array((pinned + lists + places).prefix(CPListTemplate.maximumItemCount)))
   }
 
   /// A row that opens a list of saved places.
@@ -424,18 +432,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// trip starts or the phone says why not.
   private func choose(_ id: String, done: @escaping () -> Void) {
     guard finding == nil, bridge.trip == nil else { return done() }
-    // Why the last place couldn't be got to goes from under it.
+    // Why the last place couldn't be got to goes from under it, once this one's found
+    // (or not): filling the lists now would take this row's spinner.
     let wasFailed = failed != nil
     chosen = id
     failed = nil
-    if wasFailed { updateLists() }
     finding = (id, done)
+    if wasFailed { listsChanged = true }
     bridge.go(id)
   }
 
   private func stopFinding() {
     finding?.done()
     finding = nil
+    if listsChanged { updateLists() }
   }
 
   /// Why the place chosen couldn't be got to, shown under its name; nil once past.
@@ -477,9 +487,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     updateLists()
   }
 
-  /// Fills the lists again from what's kept. A spinner showing goes with its row.
+  /// Fills the lists again from what's kept; not while the phone finds directions, as
+  /// the chosen row's spinner would go with it, but once it's done (`stopFinding`).
+  /// Other places can't be chosen meanwhile (`choose`): the phone would ignore them and
+  /// go on to the first.
   private func updateLists() {
-    if finding != nil, placesList != nil || !savedLists.isEmpty { stopFinding() }
+    guard finding == nil else {
+      listsChanged = true
+      return
+    }
+    listsChanged = false
     placesList?.updateSections(placesSections())
     for (id, template) in savedLists {
       if let list = savedList(id) { template.updateSections([section(list)]) }

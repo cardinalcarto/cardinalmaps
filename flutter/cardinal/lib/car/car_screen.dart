@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -71,6 +72,8 @@ class _CarScreenState extends State<CarScreen> {
   Timer? _tellDrawn;
 
   void _timings(List<FrameTiming> timings) {
+    // Only CarPlay's code watches for it.
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
     _drawn += timings.length;
     _tellDrawn ??= Timer(const Duration(seconds: 1), () {
       _tellDrawn = null;

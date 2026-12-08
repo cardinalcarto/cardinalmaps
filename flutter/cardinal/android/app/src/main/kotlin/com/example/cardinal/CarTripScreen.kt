@@ -318,6 +318,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
     private fun savedTitle(): String? {
         val section = CarBridge.places?.get("saved") as? Map<*, *> ?: return null
         if ((section["places"] as? List<*>).isNullOrEmpty() &&
+            (section["pinned"] as? List<*>).isNullOrEmpty() &&
             (section["lists"] as? List<*>).isNullOrEmpty()
         ) {
             return null

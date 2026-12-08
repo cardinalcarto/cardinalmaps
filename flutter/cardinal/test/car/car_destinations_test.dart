@@ -96,6 +96,8 @@ void main() {
 
   /// What [carSavedPlaces] shows, by entry IDs and list names.
   Object shape(CarSavedList shown) => {
+    if (shown.pinned.isNotEmpty)
+      'pinned': [for (final p in shown.pinned) p.entryId],
     'places': [for (final p in shown.places) p.entryId],
     for (final child in shown.lists) child.list!.name: shape(child),
   };
@@ -118,10 +120,35 @@ void main() {
     // Each place once in a list; the pinned one isn't again among the top's places;
     // the empty list isn't shown.
     expect(shape(carSavedPlaces(tree)), {
-      'places': [3, 2, 4],
+      'pinned': [3],
+      'places': [2, 4],
       'Food': {
         'places': [1],
       },
+    });
+  });
+
+  test('a pinned place in a list is sent in both, under an ID for each', () {
+    run((async, h) {
+      unawaited(() async {
+        final food = await h.saved.createList('Food');
+        await h.places.put(place('s1', name: 'Saved one'));
+        await h.saved.setLocations('s1', {food});
+        final copy = (await h.saved.watch().first).allPlaces.single;
+        await h.saved.setPinned([copy.entryId], true);
+      }());
+      async.flushMicrotasks();
+      h.start();
+      async.flushMicrotasks();
+      final saved = (h.of('places').last! as Map)['saved'] as Map;
+      final pinned = ((saved['pinned'] as List).single as Map)['id'];
+      final food = (saved['lists'] as List).single as Map;
+      final inFood = ((food['places'] as List).single as Map)['id'];
+      expect(pinned, isNot(inFood));
+      // Both can be driven to.
+      unawaited(h.destinations.go(inFood));
+      async.flushMicrotasks();
+      expect(h.routes.asked, hasLength(1));
     });
   });
 
