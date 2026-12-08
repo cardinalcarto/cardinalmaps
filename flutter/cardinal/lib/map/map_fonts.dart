@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// The fonts the bundled styles name, in `assets/map/fonts`. Sparkle finds fonts by the
@@ -32,4 +33,17 @@ Future<String> copyMapFonts(String support) async {
     await partial.rename(file.path);
   }
   return dir.path;
+}
+
+/// Puts the bundled map fonts' licenses on the licenses page, read when it opens.
+void registerMapFontLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    for (final (font, file) in const [
+      ('Noto Sans', 'NotoSans-OFL.txt'),
+      ('Overpass', 'Overpass-OFL.txt'),
+    ]) {
+      final text = await rootBundle.loadString('assets/map/fonts/$file');
+      yield LicenseEntryWithLineBreaks([font], text);
+    }
+  });
 }

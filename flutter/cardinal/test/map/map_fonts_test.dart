@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cardinal/map/map_fonts.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -28,6 +29,16 @@ void main() {
     await copyMapFonts(support.path);
     for (final font in fonts) {
       expect(font.lastModifiedSync(), written[font.path]);
+    }
+  });
+
+  test('puts the fonts\' licenses on the licenses page', () async {
+    registerMapFontLicenses();
+    final entries = await LicenseRegistry.licenses.toList();
+    for (final font in ['Noto Sans', 'Overpass']) {
+      final entry = entries.singleWhere((e) => e.packages.contains(font));
+      final text = entry.paragraphs.map((p) => p.text).join('\n');
+      expect(text, contains('SIL Open Font License'), reason: font);
     }
   });
 }
