@@ -53,12 +53,15 @@ class Harness {
     bool connected = false,
     bool freeDrive = false,
     bool freeDriveInBackground = false,
+    bool endTripCarLeaves = false,
   }) {
     channel.connected = connected;
     link = CarLink(
       controller: controller,
       freeDrive: freeDrive,
       freeDriveInBackground: freeDriveInBackground,
+      endTripCarLeaves: endTripCarLeaves,
+      phoneShown: () => phoneShown,
       destinations: CarDestinations(
         controller: controller,
         saved: FakeSavedStore(FakePlaceStore()),
@@ -81,6 +84,7 @@ class Harness {
   }
 
   final channel = FakeCarChannel();
+  bool phoneShown = false;
   final offlineMode = OfflineMode.fixed(false);
   final location = FakeNavigationLocation();
   final sessions = FakeSessions();
@@ -132,12 +136,14 @@ void run(
   bool connected = false,
   bool freeDrive = false,
   bool freeDriveInBackground = false,
+  bool endTripCarLeaves = false,
 }) {
   FakeAsync().run((async) {
     final h = Harness(
       connected: connected,
       freeDrive: freeDrive,
       freeDriveInBackground: freeDriveInBackground,
+      endTripCarLeaves: endTripCarLeaves,
     );
     async.flushMicrotasks();
     body(async, h);
@@ -312,6 +318,29 @@ void main() {
       expect(h.location.background, isFalse);
     });
   });
+
+  test(
+    'a trip the car leaves ends, if asked and the phone is not showing it',
+    () {
+      run(endTripCarLeaves: true, (async, h) {
+        h.car(async, 'connected');
+        h.start(async);
+        h.phoneShown = true;
+        h.car(async, 'disconnected');
+        expect(h.controller.state, isNot(NavigationState.idle));
+        h.car(async, 'connected');
+        h.phoneShown = false;
+        h.car(async, 'disconnected');
+        expect(h.controller.state, NavigationState.idle);
+      });
+      run((async, h) {
+        h.car(async, 'connected');
+        h.start(async);
+        h.car(async, 'disconnected');
+        expect(h.controller.state, isNot(NavigationState.idle));
+      });
+    },
+  );
 
   test('without free drive, no fixes are taken for the car', () {
     run((async, h) {

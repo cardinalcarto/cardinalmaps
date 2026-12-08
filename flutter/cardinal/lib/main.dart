@@ -183,6 +183,7 @@ void main() {
           openingView(await store.settings.get(savedViewport)),
       freeDrive: true,
       freeDriveInBackground: defaultTargetPlatform == TargetPlatform.iOS,
+      endTripCarLeaves: defaultTargetPlatform == TargetPlatform.iOS,
       destinations: CarDestinations(
         controller: navigation,
         saved: store.saved,

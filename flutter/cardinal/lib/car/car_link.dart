@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:routing/routing.dart';
 
 import '../l10n/app_localizations.dart';
@@ -82,6 +83,11 @@ class PlatformCarChannel implements CarChannel {
 /// before. The car's code says when one connects (`connected`), which sends it all
 /// again, and when it's gone (`disconnected`).
 ///
+/// With [endTripCarLeaves], a trip under way as the car goes ends with it, unless the
+/// phone's screen is showing the app ([phoneShown]): CarPlay's, since iOS shows nothing of
+/// a trip the car left behind but its location indicator. Android Auto's carries on, in
+/// the navigation notification, with its End.
+///
 /// The car's End ends the trip ([NavigationController.end]) and its mute button sets
 /// [NavigationController.setMuted], as the phone's do, so both screens show the same.
 ///
@@ -96,10 +102,13 @@ class CarLink {
     this.offlineMode,
     this.freeDrive = false,
     this.freeDriveInBackground = false,
+    this.endTripCarLeaves = false,
     this.destinations,
+    bool Function()? phoneShown,
     CarChannel? channel,
     AppLocalizations Function()? words,
-  }) : _channel = channel ?? PlatformCarChannel(),
+  }) : _phoneShown = phoneShown ?? _appResumed,
+       _channel = channel ?? PlatformCarChannel(),
        _words = words ?? deviceLocalizations;
 
   final NavigationController controller;
@@ -111,6 +120,15 @@ class CarLink {
   /// whether iOS counts the CarPlay scene as foreground for location isn't known.
   /// Android Auto's needn't be: Android counts the car's host as foreground.
   final bool freeDriveInBackground;
+
+  /// Whether a trip under way ends as the car goes, if the phone isn't showing it.
+  final bool endTripCarLeaves;
+
+  /// Whether the phone's screen is showing the app.
+  final bool Function() _phoneShown;
+
+  static bool _appResumed() =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   /// What the car offers to get directions to, if it offers any.
   final CarDestinations? destinations;
@@ -176,6 +194,14 @@ class CarLink {
         _connect();
       case 'disconnected':
         _disconnect();
+        if (endTripCarLeaves &&
+            controller.state != NavigationState.idle &&
+            !_phoneShown()) {
+          debugPrint(
+            'car: the car went mid-trip, with the phone not showing it',
+          );
+          unawaited(controller.end());
+        }
       case 'go':
         unawaited(destinations?.go(arguments));
       case 'end':
