@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../directions/transit_details.dart' show riderColor;
 import '../directions/transit_sheet.dart' show liveColor;
+import '../directions/transit_timeline.dart' show routeTextColor;
 
 /// What go mode's bar shows.
 @immutable
@@ -289,7 +290,7 @@ class _TrackPainter extends CustomPainter {
           package: icon.fontPackage,
           fontSize: 13,
           height: 1,
-          color: color.computeLuminance() > 0.4 ? Colors.black : Colors.white,
+          color: routeTextColor(null, color),
         ),
       ),
       textDirection: TextDirection.ltr,

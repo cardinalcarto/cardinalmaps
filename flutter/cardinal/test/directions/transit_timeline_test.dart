@@ -363,4 +363,15 @@ void timelineEases() {
     expect(mid.labelT, inExclusiveRange(0, 1));
     expect(after.fromRoute, isNull);
   });
+
+  test("routeTextColor: white where it reads, else black", () {
+    expect(
+      routeTextColor(null, const Color(0xfff0b840)),
+      const Color(0xff000000),
+    );
+    expect(
+      routeTextColor(null, const Color(0xff005daa)),
+      const Color(0xffffffff),
+    );
+  });
 }
