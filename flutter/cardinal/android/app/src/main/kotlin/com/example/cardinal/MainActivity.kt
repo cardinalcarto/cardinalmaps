@@ -17,6 +17,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         creating = true
+        // Before Flutter reads the intent for a page to open. Not when recreated.
+        if (savedInstanceState == null) RedemptionLinks.take(this, intent)
         super.onCreate(savedInstanceState)
         creating = false
         AppEngine.markRestored()
@@ -25,6 +27,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        RedemptionLinks.take(this, intent)
         super.onNewIntent(intent)
         takeOpen(intent)
     }

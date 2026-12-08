@@ -44,7 +44,7 @@ Future<bool> showPaywall(BuildContext context, PremiumFeature feature) async {
 }
 
 enum PaywallPhase {
-  /// This build can't buy: no store, or one whose purchases aren't built (Web Billing).
+  /// This build can't buy: it has no store.
   unavailable,
 
   /// Asking the store for the offer.
@@ -55,6 +55,10 @@ enum PaywallPhase {
 
   ready,
   purchasing,
+
+  /// Checkout is open in the browser ([WebCheckout]); the purchase comes back as a
+  /// redemption link, whenever it does.
+  checkout,
   restoring,
 
   /// `premium` is active: the sheet closes.
@@ -68,7 +72,7 @@ class PaywallController extends ChangeNotifier {
     final store = entitlements.service.store;
     if (entitlements.status.unlocked) {
       _phase = PaywallPhase.done;
-    } else if (store == null || !store.canPurchase) {
+    } else if (store == null) {
       _phase = PaywallPhase.unavailable;
     } else {
       unawaited(load());
@@ -91,7 +95,14 @@ class PaywallController extends ChangeNotifier {
   /// What the last purchase or restore came to, if it needs saying.
   String? get message => _message;
 
+  /// Whether [message] says what to do next, not what went wrong.
+  bool get messageIsHint =>
+      _message == _finishInBrowser || _message == restoreFromEmail;
+
   bool _disposed = false;
+
+  /// Whether the browser is being opened: taps wait for it.
+  bool _opening = false;
 
   void _set(PaywallPhase phase, {String? message}) {
     if (_disposed || _phase == PaywallPhase.done) return;
@@ -122,8 +133,29 @@ class PaywallController extends ChangeNotifier {
     }
   }
 
+  /// Buys the offer: through the store's own sheet, or, from a [WebCheckout], by
+  /// opening checkout in the browser, again if it's open already.
   Future<void> purchase() async {
     final offer = _offer;
+    final service = _service;
+    if (service is WebCheckout) {
+      if (_opening ||
+          offer == null ||
+          (_phase != PaywallPhase.ready && _phase != PaywallPhase.checkout)) {
+        return;
+      }
+      _opening = true;
+      try {
+        await service.openCheckout();
+        _set(PaywallPhase.checkout, message: _finishInBrowser);
+      } on Object catch (e) {
+        debugPrint('premium: checkout: $e');
+        _set(_phase, message: "Couldn't open your browser.");
+      } finally {
+        _opening = false;
+      }
+      return;
+    }
     if (offer == null || _phase != PaywallPhase.ready) return;
     _set(PaywallPhase.purchasing);
     try {
@@ -142,24 +174,53 @@ class PaywallController extends ChangeNotifier {
   }
 
   Future<void> restore() async {
-    if (_phase != PaywallPhase.ready && _phase != PaywallPhase.offerFailed) {
+    if (_opening) return;
+    if (_phase != PaywallPhase.ready &&
+        _phase != PaywallPhase.offerFailed &&
+        _phase != PaywallPhase.checkout) {
       return;
     }
     final before = _phase;
     _set(PaywallPhase.restoring);
     try {
       final info = await entitlements.restore();
-      if (!info.active) _set(before, message: notFound);
-    } on PurchaseFailure catch (e) {
+      if (!info.active) _set(before, message: notFoundIn(_service.store));
+    } on Object catch (e) {
       debugPrint('premium: restore: $e');
-      _set(before, message: failureMessage(e.kind));
+      _set(before, message: failureMessage(failureKind(e)));
     }
   }
 
+  /// The app is back in front. With checkout open, the store is asked again, quietly:
+  /// a purchase that got here some other way closes the sheet.
+  Future<void> resumed() async {
+    if (_phase != PaywallPhase.checkout) return;
+    try {
+      await entitlements.restore();
+    } on Object catch (e) {
+      debugPrint('premium: asking after checkout: $e');
+    }
+  }
+
+  /// The kind of failure [error] is; anything a store didn't name is
+  /// [PurchaseFailureKind.other].
+  static PurchaseFailureKind failureKind(Object error) =>
+      error is PurchaseFailure ? error.kind : PurchaseFailureKind.other;
+
   static const _didntGoThrough = "The purchase didn't go through.";
+  static const _finishInBrowser =
+      'Finish in your browser, then come back to Cardinal.';
 
   /// What a restore that found nothing says.
   static const notFound = 'No subscription found.';
+
+  /// What a restore that found nothing says where purchases are restored by a link.
+  static const restoreFromEmail =
+      'To restore, open the link in your Cardinal receipt email on this phone.';
+
+  /// What a restore that found nothing says, for [store].
+  static String notFoundIn(PremiumStore? store) =>
+      store == PremiumStore.webBilling ? restoreFromEmail : notFound;
 
   /// What a failed purchase or restore says, if anything (a cancel says nothing).
   static String? failureMessage(PurchaseFailureKind kind) => switch (kind) {
@@ -208,9 +269,14 @@ class _PaywallSheetState extends State<PaywallSheet> {
 
   bool _closing = false;
 
+  late final _lifecycle = AppLifecycleListener(
+    onResume: () => unawaited(_controller.resumed()),
+  );
+
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     _changed();
   }
 
@@ -229,6 +295,7 @@ class _PaywallSheetState extends State<PaywallSheet> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -275,7 +342,6 @@ class _PaywallSheetState extends State<PaywallSheet> {
         null => '${offer.price}/month.',
       },
     };
-    final retry = phase == PaywallPhase.offerFailed;
     return _frame([
       ...header,
       _Reserved(
@@ -291,12 +357,14 @@ class _PaywallSheetState extends State<PaywallSheet> {
       ),
       const SizedBox(height: 8),
       AppButton(
-        label: retry
-            ? 'Try again'
-            : (offer?.trial != null ? 'Start free trial' : 'Subscribe'),
+        label: switch (phase) {
+          PaywallPhase.offerFailed => 'Try again',
+          PaywallPhase.checkout => 'Open checkout again',
+          _ => offer?.trial != null ? 'Start free trial' : 'Subscribe',
+        },
         busy: phase == PaywallPhase.purchasing,
         onPressed: switch (phase) {
-          PaywallPhase.ready => controller.purchase,
+          PaywallPhase.ready || PaywallPhase.checkout => controller.purchase,
           PaywallPhase.offerFailed => controller.load,
           _ => null,
         },
@@ -312,7 +380,8 @@ class _PaywallSheetState extends State<PaywallSheet> {
             onPressed:
                 !busy &&
                     (phase == PaywallPhase.ready ||
-                        phase == PaywallPhase.offerFailed)
+                        phase == PaywallPhase.offerFailed ||
+                        phase == PaywallPhase.checkout)
                 ? controller.restore
                 : null,
           ),
@@ -335,12 +404,18 @@ class _PaywallSheetState extends State<PaywallSheet> {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(color: colors.error),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: controller.messageIsHint
+                ? colors.onSurfaceVariant
+                : colors.error,
+          ),
         ),
       ),
       if (store != null)
         Text(
-          'Renews monthly until you cancel. Cancel anytime in ${store.label}.',
+          store == PremiumStore.webBilling
+              ? 'Checkout opens in your browser. Renews monthly until you cancel.'
+              : 'Renews monthly until you cancel. Cancel anytime in ${store.label}.',
           textAlign: TextAlign.center,
           style: small,
         ),

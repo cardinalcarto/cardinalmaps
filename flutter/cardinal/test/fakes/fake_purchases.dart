@@ -92,6 +92,54 @@ class FakePurchases implements PurchasesService {
   void restoreFinds(PremiumInfo info) => _restore!.complete(current = info);
   void restoreFails(PurchaseFailureKind kind) =>
       _restore!.completeError(PurchaseFailure(kind));
+  void restoreThrows(Object error) => _restore!.completeError(error);
+}
+
+/// A store whose checkout is in the browser and whose purchases come as links.
+class FakeWebPurchases extends FakePurchases implements WebCheckout {
+  FakeWebPurchases({super.current}) : super(store: PremiumStore.webBilling);
+
+  int checkouts = 0;
+
+  /// Whether a browser opens.
+  bool opens = true;
+
+  /// What redeeming answers, or the failure it throws.
+  Object redeems = const PremiumInfo(active: true);
+  final redeemed = <String>[];
+
+  /// What [restore] answers at once, if set; else it waits, as [FakePurchases]' does.
+  PremiumInfo? restoreAnswers;
+
+  @override
+  Future<PremiumInfo> restore() {
+    final answer = restoreAnswers;
+    if (answer == null) return super.restore();
+    restores++;
+    return Future.value(current = answer);
+  }
+
+  /// What opening the browser waits for, if anything.
+  Completer<void>? opening;
+
+  @override
+  Future<void> openCheckout() async {
+    await opening?.future;
+    if (!opens) throw const PurchaseFailure(PurchaseFailureKind.other);
+    checkouts++;
+  }
+
+  /// What redeeming waits for, if anything.
+  Completer<void>? redeeming;
+
+  @override
+  Future<PremiumInfo> redeem(String token) async {
+    redeemed.add(token);
+    await redeeming?.future;
+    final redeems = this.redeems;
+    if (redeems is PremiumInfo) return current = redeems;
+    throw redeems;
+  }
 }
 
 const fakeOffer = PremiumOffer(

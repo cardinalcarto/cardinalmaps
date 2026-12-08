@@ -54,6 +54,7 @@ object AppEngine {
         navigation = NavigationChannels(app, messenger)
         // A car's screen is told of the trip from this engine (see `CarBridge`).
         CarBridge.attachPhone(messenger)
+        RedemptionLinks.attach(messenger)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         return engine
     }
@@ -104,6 +105,7 @@ object AppEngine {
         navigation?.dispose()
         navigation = null
         CarBridge.detachPhone()
+        RedemptionLinks.detach()
         engine.destroy()
     }
 }

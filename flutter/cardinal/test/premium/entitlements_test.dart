@@ -1,6 +1,7 @@
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/premium/revenuecat.dart';
+import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,19 +169,61 @@ void main() {
     });
   });
 
+  test(
+    'a store that starts badly is still listened to, and started again',
+    () async {
+      final store = _BadStart();
+      final entitlements = Entitlements(store);
+      addTearDown(entitlements.dispose);
+      await entitlements.start();
+      expect(entitlements.status.state, EntitlementState.inactive);
+      expect(entitlements.status.offline, isTrue);
+      // What it says on its own still counts.
+      store.update(const PremiumInfo(active: true));
+      await pumpEventQueue();
+      expect(entitlements.status.unlocked, isTrue);
+      // Starting badly again doesn't take that away.
+      await entitlements.start();
+      expect(entitlements.status.unlocked, isTrue);
+      expect(entitlements.status.offline, isTrue);
+      // And the next start tries again.
+      store.bad = false;
+      await entitlements.start();
+      expect(store.starts, 1);
+    },
+  );
+
+  test(
+    'a store that fails to start before it has begun is started again',
+    () async {
+      final store = _BadStart(sync: true);
+      final entitlements = Entitlements(store);
+      addTearDown(entitlements.dispose);
+      await entitlements.start();
+      expect(entitlements.status.offline, isTrue);
+      store.bad = false;
+      await entitlements.start();
+      expect(store.starts, 1);
+    },
+  );
+
   group('the store a build buys from', () {
     PremiumStore? store(
       TargetPlatform platform, {
       String? flavor,
       String android = 'goog_play',
-      String sideload = 'goog_direct',
+      String sideload = 'strp_direct',
       String ios = 'appl_x',
+      String link = 'https://pay.example/link',
+      String scheme = 'rc-test',
     }) => storeFor(
       platform: platform,
       flavor: flavor,
       androidKey: android,
       sideloadKey: sideload,
       iosKey: ios,
+      sideloadPurchaseLink: link,
+      sideloadScheme: scheme,
     )?.store;
 
     test('Android takes it, and its key, from the flavor', () {
@@ -201,15 +244,35 @@ void main() {
         store(TargetPlatform.android, flavor: 'sideload', sideload: ''),
         isNull,
       );
+      // The sideload flavor buys through its link, and is unlocked by links of its
+      // scheme: without either it has no store.
+      expect(
+        store(TargetPlatform.android, flavor: 'sideload', link: ''),
+        isNull,
+      );
+      expect(
+        store(TargetPlatform.android, flavor: 'sideload', scheme: ''),
+        isNull,
+      );
+      // A link that isn't a web address is as good as none.
+      for (final link in ['pay.example/link', 'https:///link', 'ftp://x/y']) {
+        expect(
+          store(TargetPlatform.android, flavor: 'sideload', link: link),
+          isNull,
+          reason: link,
+        );
+      }
       ({PremiumStore store, String key})? keyed(String flavor) => storeFor(
         platform: TargetPlatform.android,
         flavor: flavor,
         androidKey: 'goog_play',
-        sideloadKey: 'goog_direct',
+        sideloadKey: 'strp_direct',
         iosKey: '',
+        sideloadPurchaseLink: 'https://pay.example/link',
+        sideloadScheme: 'rc-test',
       );
       expect(keyed('play')?.key, 'goog_play');
-      expect(keyed('sideload')?.key, 'goog_direct');
+      expect(keyed('sideload')?.key, 'strp_direct');
     });
 
     test('iOS has the App Store, with its key', () {
@@ -227,15 +290,9 @@ void main() {
       }
     });
 
-    test('Web Billing can be read but not bought from yet', () {
-      expect(PremiumStore.webBilling.canPurchase, isFalse);
-      expect(PremiumStore.googlePlay.canPurchase, isTrue);
-      expect(PremiumStore.appStore.canPurchase, isTrue);
-    });
-
     test('a test build has no store', () {
       // `flutter test` builds with no keys.
-      expect(purchasesForThisBuild().store, isNull);
+      expect(purchasesForThisBuild(SettingsStore.inMemory()).store, isNull);
     });
   });
 
@@ -255,5 +312,21 @@ class _CountingNoPurchases extends NoPurchases {
   Future<PremiumInfo> info() async {
     calls++;
     return const PremiumInfo(active: false);
+  }
+}
+
+/// A store whose start fails until it's told not to: as a failed future, or, with
+/// [sync], by throwing before it returns one.
+class _BadStart extends FakePurchases {
+  _BadStart({this.sync = false});
+
+  final bool sync;
+  bool bad = true;
+
+  @override
+  Future<void> start() {
+    if (bad && sync) throw StateError('settings');
+    if (bad) return Future.error(StateError('settings'));
+    return super.start();
   }
 }

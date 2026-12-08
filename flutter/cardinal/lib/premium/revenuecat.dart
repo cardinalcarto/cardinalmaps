@@ -1,4 +1,5 @@
-/// The store through RevenueCat (`purchases_flutter`), with anonymous app user IDs.
+/// The store through RevenueCat (`purchases_flutter`), with anonymous app user IDs, and
+/// which store a build has. The sideload flavor's is `sideload.dart`.
 library;
 
 import 'dart:async';
@@ -7,7 +8,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 
+import '../store/store.dart';
+import '../user_agent.dart';
 import 'purchases.dart';
+import 'sideload.dart';
 
 /// RevenueCat's public SDK key for the Play flavor's app (com.cardinalcarto.cardinal):
 /// Google Play's (`goog_…`), or the Test Store's (`test_…`) for profile builds against
@@ -16,11 +20,23 @@ const revenueCatAndroidKey = String.fromEnvironment(
   'CARDINAL_REVENUECAT_ANDROID_KEY',
 );
 
-/// RevenueCat's public SDK key for the sideload flavor's app
-/// (com.cardinalcarto.cardinal.direct), its own app in the RevenueCat project: its
-/// purchases are Web Billing's, redeemed into it. Empty means no store in this build.
+/// RevenueCat's public key for the sideload flavor's Web Billing app (`strp_…`, or the
+/// sandbox's `strp_sb_…`). Empty means no store in this build.
 const revenueCatSideloadKey = String.fromEnvironment(
   'CARDINAL_REVENUECAT_SIDELOAD_KEY',
+);
+
+/// The sideload flavor's Web Purchase Link, with no customer on it
+/// (`https://pay.rev.cat/…`): where its checkout opens. Empty means no store in this
+/// build.
+const revenueCatSideloadPurchaseLink = String.fromEnvironment(
+  'CARDINAL_REVENUECAT_SIDELOAD_PURCHASE_LINK',
+);
+
+/// The scheme of the sideload flavor's redemption links (`rc-…`), which
+/// `android/app/build.gradle.kts` reads too, for the manifest.
+const revenueCatSideloadScheme = String.fromEnvironment(
+  'CARDINAL_REVENUECAT_SIDELOAD_SCHEME',
 );
 
 /// RevenueCat's public SDK key for the iOS app: the App Store's (`appl_…`), or the Test
@@ -33,13 +49,16 @@ const sideloadFlavor = 'sideload';
 
 /// Where a build on [platform], of [flavor], buys, with the key it buys with; null if
 /// it has no store. Android takes its store and key from the flavor; iOS has the App
-/// Store; desktops have none for now.
+/// Store; desktops have none for now. The sideload flavor needs its purchase link and
+/// its links' scheme as well as its key.
 ({PremiumStore store, String key})? storeFor({
   required TargetPlatform platform,
   required String? flavor,
   required String androidKey,
   required String sideloadKey,
   required String iosKey,
+  String sideloadPurchaseLink = '',
+  String sideloadScheme = '',
 }) {
   final (store, key) = switch ((platform, flavor)) {
     (TargetPlatform.android, playFlavor) => (
@@ -48,7 +67,9 @@ const sideloadFlavor = 'sideload';
     ),
     (TargetPlatform.android, sideloadFlavor) => (
       PremiumStore.webBilling,
-      sideloadKey,
+      purchaseLinkOf(sideloadPurchaseLink) == null || sideloadScheme.isEmpty
+          ? ''
+          : sideloadKey,
     ),
     (TargetPlatform.iOS, _) => (PremiumStore.appStore, iosKey),
     _ => (null, ''),
@@ -57,8 +78,17 @@ const sideloadFlavor = 'sideload';
   return (store: store, key: key);
 }
 
-/// This build's store: RevenueCat if it has a key for this platform, else none.
-PurchasesService purchasesForThisBuild() {
+/// [link] as a Web Purchase Link, or null if it isn't a web address: a define that's
+/// empty or mistyped leaves the build without a store, not unable to start.
+Uri? purchaseLinkOf(String link) {
+  final uri = Uri.tryParse(link.trim());
+  if (uri == null || !uri.isScheme('https') || uri.host.isEmpty) return null;
+  return uri;
+}
+
+/// This build's store: RevenueCat if it has a key for this platform, else none. The
+/// sideload flavor's keeps its customer and its last answer in [settings].
+PurchasesService purchasesForThisBuild(SettingsStore settings) {
   if (kIsWeb) return const NoPurchases();
   final found = storeFor(
     platform: defaultTargetPlatform,
@@ -66,11 +96,22 @@ PurchasesService purchasesForThisBuild() {
     androidKey: revenueCatAndroidKey,
     sideloadKey: revenueCatSideloadKey,
     iosKey: revenueCatIosKey,
+    sideloadPurchaseLink: revenueCatSideloadPurchaseLink,
+    sideloadScheme: revenueCatSideloadScheme,
   );
   if (found == null) return const NoPurchases();
+  if (found.store == PremiumStore.webBilling) {
+    return SideloadPurchases(
+      apiKey: found.key,
+      purchaseLink: purchaseLinkOf(revenueCatSideloadPurchaseLink)!,
+      settings: settings,
+      client: cardinalHttpClient(),
+    );
+  }
   return RevenueCatPurchases(store: found.store, apiKey: found.key);
 }
 
+/// The Play and App Store flavors' store.
 class RevenueCatPurchases implements PurchasesService {
   RevenueCatPurchases({required this.store, required this.apiKey});
 
@@ -149,10 +190,6 @@ class RevenueCatPurchases implements PurchasesService {
 
   @override
   Future<PremiumInfo> purchase(PremiumOffer offer) => _guard(() async {
-    if (!store.canPurchase) {
-      // Web Billing: the redemption-link flow isn't built yet (docs/premium.md).
-      throw const PurchaseFailure(PurchaseFailureKind.notAllowed);
-    }
     final result = await Purchases.purchase(
       PurchaseParams.package(offer.handle! as Package),
     );
