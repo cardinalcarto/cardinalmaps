@@ -83,10 +83,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // hasn't started it, as when CarPlay launches the app by itself. Its `CarLink` asks
     // whether a car is connected as it starts (`hello`).
     _ = AppDelegate.engine
-    let engine = FlutterEngine(name: "cardinal.carplay")
-    engine.run(withEntrypoint: "carMain")
+    let engine = CarFlutterEngine(name: "cardinal.carplay")
+    engine.follow(templateApplicationScene)
+    // The engine's frame clock and its view's are made as they start: on the car's
+    // screen, they tick while the phone's is off.
+    let controller = CarDisplayLinks.tied(to: window.screen) {
+      engine.run(withEntrypoint: "carMain")
+      let controller = CarFlutterViewController(engine: engine, nibName: nil, bundle: nil)
+      controller.loadViewIfNeeded()
+      return controller
+    }
     bridge.attachScreen(messenger: engine.binaryMessenger)
-    let controller = CarFlutterViewController(engine: engine, nibName: nil, bundle: nil)
     controller.follow(templateApplicationScene)
     bridge.onDrawn = { [weak controller] in controller?.drawn() }
     window.rootViewController = controller
@@ -526,6 +533,107 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     return CPTravelEstimates(
       distanceRemaining: Measurement(value: value, unit: unit),
       timeRemaining: number(seconds) ?? 0)
+  }
+}
+
+/// The car's Flutter engine, its GPU on while the car's screen shows it.
+///
+/// An engine in an app turns its GPU off as the app goes into the background, and
+/// starts with it off in an app that's in the background (`isGpuDisabled`, Flutter
+/// 3.47.9). The app is in the
+/// background whenever its phone scene is, as with the phone locked or CarPlay
+/// launching the app by itself, the car's screen showing or not: the car's map froze,
+/// or never showed, until the phone was unlocked. Here the GPU follows the car's scene
+/// instead.
+final class CarFlutterEngine: FlutterEngine {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
+
+  private weak var carScene: UIScene?
+  private var sceneObservers: [NSObjectProtocol] = []
+
+  /// Follows the car's scene: called before the engine runs, which sets the GPU.
+  func follow(_ scene: UIScene) {
+    carScene = scene
+    let center = NotificationCenter.default
+    sceneObservers = [
+      center.addObserver(
+        forName: UIScene.didEnterBackgroundNotification, object: scene, queue: .main
+      ) { [weak self] _ in self?.setGpu(disabled: true, for: "the car's screen went") },
+      center.addObserver(
+        forName: UIScene.willEnterForegroundNotification, object: scene, queue: .main
+      ) { [weak self] _ in self?.setGpu(disabled: false, for: "the car's screen came") },
+    ]
+  }
+
+  deinit {
+    sceneObservers.forEach(NotificationCenter.default.removeObserver)
+  }
+
+  /// Set by Flutter as the app comes and goes, and as the engine starts: the GPU stays
+  /// on while the car's scene isn't in the background.
+  override var isGpuDisabled: Bool {
+    get { super.isGpuDisabled }
+    set {
+      let carShown = carScene.map { $0.activationState != .background } ?? false
+      if newValue && carShown {
+        Self.log.notice("The app went to the background, but the car's map draws on")
+      }
+      super.isGpuDisabled = newValue && !carShown
+    }
+  }
+
+  private func setGpu(disabled: Bool, for change: String) {
+    Self.log.notice("\(change, privacy: .public): GPU \(disabled ? "off" : "on", privacy: .public)")
+    super.isGpuDisabled = disabled
+  }
+}
+
+/// Display links that tick with the car's screen.
+///
+/// Flutter makes its frame clock (`VSyncClient`) and its Metal layer's with
+/// `CADisplayLink(target:selector:)`, which ticks with the phone's screen: with the
+/// phone locked its screen is off, it stops, and so did the car's map. Flutter has no
+/// way to be given another, so while the car's engine and view start, that call is
+/// answered with the car screen's display link instead (`UIScreen.displayLink`), and
+/// put back after. Everything here is on the main thread, where Flutter starts an
+/// engine and makes its view.
+enum CarDisplayLinks {
+  private static let log = Logger(subsystem: "com.cardinalcarto.cardinal", category: "CarPlay")
+
+  static func tied<T>(to screen: UIScreen, _ body: () -> T) -> T {
+    let selector = NSSelectorFromString("displayLinkWithTarget:selector:")
+    guard let method = class_getClassMethod(CADisplayLink.self, selector) else {
+      log.error("No CADisplayLink factory: the car's map stops with the phone's screen")
+      return body()
+    }
+    typealias Make = @convention(c) (AnyClass, Selector, AnyObject, Selector) -> CADisplayLink
+    let original = method_getImplementation(method)
+    let make = unsafeBitCast(original, to: Make.self)
+    var inside = false
+    var tied = 0
+    let replacement: @convention(block) (AnyClass, AnyObject, Selector) -> CADisplayLink = {
+      type, target, action in
+      // UIScreen's own may make its link this way.
+      if inside { return make(type, selector, target, action) }
+      inside = true
+      defer { inside = false }
+      guard let link = screen.displayLink(withTarget: target, selector: action) else {
+        return make(type, selector, target, action)
+      }
+      tied += 1
+      return link
+    }
+    let block = imp_implementationWithBlock(replacement)
+    method_setImplementation(method, block)
+    let result = body()
+    method_setImplementation(method, original)
+    imp_removeBlock(block)
+    if tied == 0 {
+      log.error("No display link was made for the car: its map stops with the phone's screen")
+    } else {
+      log.notice("\(tied, privacy: .public) display links tick with the car's screen")
+    }
+    return result
   }
 }
 
