@@ -904,7 +904,8 @@ class _DirectionsPageState extends State<DirectionsPage>
     final transit = DirectionsScope.of(context).transit;
     try {
       await transit.refreshRealtime();
-      if (!mounted) return;
+      // Left meanwhile: planned again when it's showing again.
+      if (!mounted || !_transitShowing) return;
       _refreshTimer?.cancel();
       await _refresh();
     } finally {
