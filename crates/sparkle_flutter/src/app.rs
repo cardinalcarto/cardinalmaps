@@ -183,6 +183,10 @@ impl MapView {
         if args.headless {
             bail!("--headless is for sparkle_harness; the Flutter map always has a window");
         }
+        // The file's time before it's read: a rewrite while the map is set up then
+        // shows as a change at the first poll. Taken after, it would match the
+        // rewritten file and the map would keep the style read here.
+        let style_mtime = args.style.as_deref().and_then(modified);
         let style = Arc::new(load_style(args.style.as_deref(), &args)?);
         let (configs, map_sources, metadata) = sources(&args, &style)?;
         if let Some(fonts) = &args.fonts {
@@ -226,7 +230,7 @@ impl MapView {
             Puck::new(pose, Instant::now())
         });
         Ok(Self {
-            style_mtime: args.style.as_deref().and_then(modified),
+            style_mtime,
             shown: (*style).clone(),
             args,
             style,
