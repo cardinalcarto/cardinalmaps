@@ -140,8 +140,9 @@ impl FontLibrary {
             .filter(|n| !n.is_empty())
             .filter_map(|name| resolve(index, name))
             .collect();
+        let first = fontstack.split(',').next().unwrap_or_default().trim();
         if keys.is_empty()
-            && let Some(key) = default_font(index)
+            && let Some(key) = default_font(index, first)
         {
             keys.push(key);
         }
@@ -665,12 +666,16 @@ fn resolve(index: &[FaceEntry], name: &str) -> Option<FontKey> {
             });
         }
     }
-    // The closest style of the family.
     let (family, weight, italic) = parse_style(name);
+    closest_style(index, &family, weight, italic)
+}
+
+/// The face of the normalized `family` closest to `weight` and `italic`.
+fn closest_style(index: &[FaceEntry], family: &str, weight: f32, italic: bool) -> Option<FontKey> {
     let entry = index
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.families.contains(&family))
+        .filter(|(_, e)| e.families.iter().any(|f| f == family))
         .min_by_key(|(_, e)| {
             let distance = match e.wght {
                 Some([min, max]) => (weight.clamp(min, max) - weight).abs(),
@@ -686,27 +691,38 @@ fn resolve(index: &[FaceEntry], name: &str) -> Option<FontKey> {
     Some(FontKey { entry, coords })
 }
 
-/// A font for fontstacks none of whose fonts exist.
-fn default_font(index: &[FaceEntry]) -> Option<FontKey> {
-    [
-        "Noto Sans Regular",
-        "DejaVu Sans",
-        "Liberation Sans Regular",
-        "Arial",
-    ]
-    .into_iter()
-    .find_map(|name| resolve(index, name))
-    .or_else(|| {
-        let entry = index
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, e)| (e.priority, e.italic, (e.weight - 400.0).abs() as u32))?
-            .0;
-        Some(FontKey {
-            entry,
-            coords: Vec::new(),
+/// Sans families that platforms ship, most wanted first: the stand-ins for fonts a
+/// style names that aren't installed (Android has neither Noto Sans for Latin nor
+/// Overpass, but has Roboto).
+const DEFAULT_FAMILIES: &[&str] = &[
+    "Noto Sans",
+    "Roboto",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Arial",
+    "Helvetica Neue",
+    "Helvetica",
+];
+
+/// A font for fontstacks none of whose fonts exist: a common sans in the weight and slant
+/// `name` asks for, so that "Overpass Heavy" stays heavy. Only without any of those, the
+/// regular face found first, which may be anything (on Android, a clock font of digits).
+fn default_font(index: &[FaceEntry], name: &str) -> Option<FontKey> {
+    let (_, weight, italic) = parse_style(name);
+    DEFAULT_FAMILIES
+        .iter()
+        .find_map(|family| closest_style(index, &normalize(family), weight, italic))
+        .or_else(|| {
+            let entry = index
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, e)| (e.priority, e.italic, (e.weight - 400.0).abs() as u32))?
+                .0;
+            Some(FontKey {
+                entry,
+                coords: Vec::new(),
+            })
         })
-    })
 }
 
 #[cfg(test)]
@@ -773,6 +789,26 @@ mod tests {
         lib.shape("Noto Sans CJK SC Regular", "中", false, &mut out);
         let glyph = lib.glyph(out[0].key).unwrap();
         assert!(glyph.pixels.iter().any(|&v| v > 192), "strokes are drawn");
+    }
+
+    #[test]
+    fn missing_families_fall_back_in_the_weight_asked_for() {
+        let Some(lib) = library(&[NOTO_DIR]) else {
+            return;
+        };
+        let index = lib.index();
+        let heavy = default_font(index, "Overpass Heavy").unwrap();
+        assert!(index[heavy.entry].path.ends_with("NotoSans[wght].ttf"));
+        // As heavy as the font goes, not regular.
+        assert_eq!(heavy, resolve(index, "Noto Sans Black").unwrap());
+        assert_ne!(heavy, resolve(index, "Noto Sans Regular").unwrap());
+        let italic = default_font(index, "No Such Font Italic").unwrap();
+        assert!(index[italic.entry].italic);
+        // Through the stack, which has nothing of its own.
+        let mut out = Vec::new();
+        lib.shape("Overpass Heavy", "405", false, &mut out);
+        let font = lib.state.read().unwrap().by_key.get(&heavy).copied();
+        assert!(out.len() == 3 && out.iter().all(|g| Some(g.key.font) == font));
     }
 
     #[test]
