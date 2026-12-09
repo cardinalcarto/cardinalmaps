@@ -1,0 +1,111 @@
+---
+source: valinor-live-traffic/src/providers/odot.rs
+expression: parsed.document
+---
+{
+  "format": "valinor_live_traffic",
+  "version": 1,
+  "provider": "odot",
+  "feed": "detectors",
+  "fetched_at": 1800000000,
+  "readings": [
+    {
+      "id": "6",
+      "name": "Alder (9R101) to NB OR900 MP3.85",
+      "station_class": "MAINLINE",
+      "location": {
+        "road": "OR-900",
+        "direction": "northbound",
+        "milepost": 3.85,
+        "lat": 45.451,
+        "lon": -122.781,
+        "description": "Alder (9R101) to NB OR900 MP3.85"
+      },
+      "observed_at": 1799999980,
+      "level": null,
+      "speed_kph": 41.8
+    },
+    {
+      "id": "23",
+      "name": "Birch (9DS010) @ SB I-900 MP302.51",
+      "station_class": "MAINLINE",
+      "location": {
+        "road": "I-900",
+        "direction": "southbound",
+        "milepost": 302.51,
+        "lat": 45.531,
+        "lon": -122.661,
+        "description": "Birch (9DS010) @ SB I-900 MP302.51"
+      },
+      "observed_at": 1799999980,
+      "level": null,
+      "speed_kph": 98.2
+    },
+    {
+      "id": "40",
+      "name": "WB US 900 (9DS045) to SB OR 900 MP69.1",
+      "station_class": "MAINLINE",
+      "location": {
+        "road": "DS",
+        "direction": "westbound",
+        "milepost": null,
+        "lat": 45.501,
+        "lon": -122.771,
+        "description": "WB US 900 (9DS045) to SB OR 900 MP69.1"
+      },
+      "observed_at": 1799999980,
+      "level": null,
+      "speed_kph": null
+    },
+    {
+      "id": "300",
+      "name": "A Near Side",
+      "station_class": "MAINLINE",
+      "location": {
+        "road": "Construction",
+        "direction": "unknown",
+        "milepost": null,
+        "lat": null,
+        "lon": null,
+        "description": "A Near Side"
+      },
+      "observed_at": null,
+      "level": null,
+      "speed_kph": null
+    },
+    {
+      "id": "410",
+      "name": "US900 @ Cedar Rd EB",
+      "station_class": "MAINLINE",
+      "location": {
+        "road": "R9 Example Hwy",
+        "direction": "unknown",
+        "milepost": 45.79,
+        "lat": 45.671,
+        "lon": -123.181,
+        "description": "US900 @ Cedar Rd EB"
+      },
+      "observed_at": 1799999960,
+      "level": null,
+      "speed_kph": 86.9
+    },
+    {
+      "id": "500",
+      "name": "Dogwood (9DS003) @ EB I-901 MP7.6",
+      "station_class": "HOV",
+      "location": {
+        "road": "I-901",
+        "direction": "eastbound",
+        "milepost": 7.6,
+        "lat": 45.351,
+        "lon": -122.621,
+        "description": "Dogwood (9DS003) @ EB I-901 MP7.6"
+      },
+      "observed_at": 1799999980,
+      "level": null,
+      "speed_kph": 106.2
+    }
+  ],
+  "corridors": [],
+  "events": []
+}

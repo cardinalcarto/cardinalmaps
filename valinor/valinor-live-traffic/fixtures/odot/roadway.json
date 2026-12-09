@@ -1,0 +1,20 @@
+{
+  "organization-information": {"organization-id": "us.or..dot", "organization-name": "ODOT", "last-update-time": "2027-01-15T08:00:10.2675265Z"},
+  "detector-data-items": [
+    {"detector-list": {"detector-data-detail": {"station-id": 6, "detector-id": 100034, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 10, "vehicle-occupancy": 12, "detector-reliability": 100, "vehicle-speed": 22}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 6, "detector-id": 100035, "lane": 2, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 8, "vehicle-occupancy": 11, "detector-reliability": 100, "vehicle-speed": 31}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 23, "detector-id": 100176, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 7, "vehicle-occupancy": 6, "detector-reliability": 100, "vehicle-speed": 61}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 23, "detector-id": 100176, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:20-08:00", "vehicle-count": 9, "vehicle-occupancy": 8, "detector-reliability": 100, "vehicle-speed": 40}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 23, "detector-id": 100176, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 7, "vehicle-occupancy": 6, "detector-reliability": 100, "vehicle-speed": 61}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 23, "detector-id": 100177, "lane": 2, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 0, "vehicle-occupancy": 0, "detector-reliability": 100, "vehicle-speed": 116}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 23, "detector-id": 100178, "lane": 9, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 3, "vehicle-occupancy": 3, "detector-reliability": 100, "vehicle-speed": 35}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 40, "detector-id": 100300, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 0, "vehicle-occupancy": 0, "detector-reliability": 0, "vehicle-speed": 0}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 410, "detector-id": 101500, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:20-08:00", "vehicle-count": 2, "vehicle-occupancy": 1, "detector-reliability": 100, "vehicle-speed": 54}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 500, "detector-id": 102000, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 4, "vehicle-occupancy": 3, "detector-reliability": 100, "vehicle-speed": 66}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 500, "detector-id": 102001, "lane": 2, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 5, "vehicle-occupancy": 4, "detector-reliability": 0, "vehicle-speed": 9}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 999, "detector-id": 109999, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 4, "vehicle-occupancy": 3, "detector-reliability": 100, "vehicle-speed": 60}}},
+    {"detector-list": {"detector-data-detail": {"detector-id": 109998, "lane": 1, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": 4, "vehicle-occupancy": 3, "detector-reliability": 100, "vehicle-speed": 60}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 500, "detector-id": 102002, "lane": 3, "detection-time-stamp": "yesterday", "vehicle-count": 4, "vehicle-occupancy": 3, "detector-reliability": 100, "vehicle-speed": 60}}},
+    {"detector-list": {"detector-data-detail": {"station-id": 500, "detector-id": 102003, "lane": 4, "detection-time-stamp": "2027-01-14T23:59:40-08:00", "vehicle-count": "four", "vehicle-occupancy": 3, "detector-reliability": 100, "vehicle-speed": 60}}}
+  ]
+}

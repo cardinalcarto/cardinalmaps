@@ -1,0 +1,204 @@
+---
+source: valinor-live-traffic/src/providers/wsdot.rs
+expression: parsed.document
+---
+{
+  "format": "valinor_live_traffic",
+  "version": 1,
+  "provider": "wsdot",
+  "feed": "alerts",
+  "fetched_at": 1800000000,
+  "readings": [],
+  "corridors": [],
+  "events": [
+    {
+      "id": "500001",
+      "category": "construction",
+      "provider_category": "Construction",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Medium",
+      "start": {
+        "road": "900",
+        "direction": "northbound",
+        "milepost": 165.25,
+        "lat": 47.3,
+        "lon": -122.2,
+        "description": null
+      },
+      "end": {
+        "road": "900",
+        "direction": "northbound",
+        "milepost": 172.5,
+        "lat": 47.39,
+        "lon": -122.19,
+        "description": null
+      },
+      "starts_at": 1799950000,
+      "ends_at": 1800090000,
+      "updated_at": 1799900000,
+      "headline": "The SR 900 express lanes will be reduced to two lanes across the Example Bridge nightly.\r\n\r\nThe lanes close two hours earlier than normal.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "500002",
+      "category": "closure",
+      "provider_category": "Pass Closure",
+      "effect": "closed",
+      "closed_ramps": [],
+      "priority": "High",
+      "start": {
+        "road": "906",
+        "direction": "both",
+        "milepost": 74.5,
+        "lat": 46.91,
+        "lon": -121.43,
+        "description": null
+      },
+      "end": {
+        "road": "906",
+        "direction": "both",
+        "milepost": 57.0,
+        "lat": 46.99,
+        "lon": -121.53,
+        "description": null
+      },
+      "starts_at": 1798000000,
+      "ends_at": null,
+      "updated_at": 1799000000,
+      "headline": "SR 906 Example Pass is closed for the season due to avalanche risk.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "500003",
+      "category": "closure",
+      "provider_category": "Closure",
+      "effect": "closed_at_start",
+      "closed_ramps": [],
+      "priority": "Highest",
+      "start": {
+        "road": "907",
+        "direction": "both",
+        "milepost": 45.0,
+        "lat": 46.29,
+        "lon": -122.27,
+        "description": null
+      },
+      "end": null,
+      "starts_at": 1780000000,
+      "ends_at": null,
+      "updated_at": 1790000000,
+      "headline": "Both directions of SR 907 at milepost 45 are closed at the winter gate.",
+      "description": "Detours are signed.",
+      "geometry": null
+    },
+    {
+      "id": "500004",
+      "category": "closure",
+      "provider_category": "Closure",
+      "effect": "closed_at_start",
+      "closed_ramps": [],
+      "priority": "High",
+      "start": {
+        "road": "908",
+        "direction": "both",
+        "milepost": 14.1,
+        "lat": 47.08,
+        "lon": -122.04,
+        "description": null
+      },
+      "end": {
+        "road": "908",
+        "direction": "both",
+        "milepost": 1.0,
+        "lat": 46.93,
+        "lon": -121.93,
+        "description": null
+      },
+      "starts_at": 1744834200,
+      "ends_at": 1909166400,
+      "updated_at": 1783378266,
+      "headline": "SR 908 is closed at the Example River bridge to all vehicles until further notice.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "500005",
+      "category": "other",
+      "provider_category": "Road work",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Medium",
+      "start": {
+        "road": "909",
+        "direction": "unknown",
+        "milepost": 5.0,
+        "lat": 47.89,
+        "lon": -122.14,
+        "description": null
+      },
+      "end": null,
+      "starts_at": 1799989000,
+      "ends_at": null,
+      "updated_at": 1799990000,
+      "headline": "Eastbound and westbound traffic is alternating on SR 909 at Example Ave (MP 5) due to roadwork. The road is not closed.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "500006",
+      "category": "maintenance",
+      "provider_category": "Maintenance",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Low",
+      "start": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 0.4,
+        "lat": 45.63,
+        "lon": -122.67,
+        "description": null
+      },
+      "end": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 0.0,
+        "lat": 45.62,
+        "lon": -122.68,
+        "description": null
+      },
+      "starts_at": 1799960000,
+      "ends_at": 1800100000,
+      "updated_at": 1799970000,
+      "headline": "The right shoulder of the southbound SR 900 on-ramp will be closed for maintenance.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "500007",
+      "category": "other",
+      "provider_category": "Bridge Closed",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Low",
+      "start": {
+        "road": "901",
+        "direction": "eastbound",
+        "milepost": 13.9,
+        "lat": 47.86,
+        "lon": -122.62,
+        "description": "Example Canal"
+      },
+      "end": null,
+      "starts_at": 1799998900,
+      "ends_at": null,
+      "updated_at": 1799999000,
+      "headline": "The Example Canal bridge is closed to traffic for a marine opening.",
+      "description": null,
+      "geometry": null
+    }
+  ]
+}

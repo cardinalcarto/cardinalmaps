@@ -1,0 +1,28 @@
+{
+  "organization-information": {"organization-id": "us.or..dot", "organization-name": "ODOT", "last-update-time": "2027-01-14T11:50:09.509Z"},
+  "traffic-detector-list": [
+    {"location": {"highway-name": "OR-900", "location-name": "Alder (9R101) to NB OR900 MP3.85", "location-id": 51, "latitude": 45.451, "longitude": -122.781, "milepoint": 3.85, "highway-direction": "N"},
+     "detector-station": {"station-id": 6, "jurisdiction-id": 1, "item-code": "9BR101", "station-lanes": 2, "station-class": "MAINLINE", "controller-description": "NTCIP",
+       "roadway-detector-list": [{"detector-id": 100034, "detector-title": "DETECTOR", "lane": 1}, {"detector-id": 100035, "detector-title": "DETECTOR", "lane": 2}], "ramp-list": [{"ramp-id": 10015, "location-id": 51, "ramp-lanes": 2}]}},
+    {"location": {"highway-name": "I-900", "location-name": "Birch (9DS010) @ SB I-900 MP302.51", "location-id": 118, "latitude": 45.531, "longitude": -122.661, "milepoint": 302.51, "highway-direction": "S"},
+     "detector-station": {"station-id": 23, "jurisdiction-id": 1, "item-code": "9DS010", "station-lanes": 3, "station-class": "MAINLINE", "controller-description": "SS125",
+       "roadway-detector-list": [{"detector-id": 100176, "detector-title": "DETECTOR", "lane": 1}, {"detector-id": 100177, "detector-title": "DETECTOR", "lane": 2}, {"detector-id": 100178, "detector-title": "Aux Lane", "lane": 9}], "ramp-list": []}},
+    {"location": {"highway-name": "DS", "location-name": "WB US 900 (9DS045) to SB OR 900 MP69.1", "location-id": 167, "latitude": 45.501, "longitude": -122.771, "milepoint": 0.0, "highway-direction": "W"},
+     "detector-station": {"station-id": 40, "jurisdiction-id": 1, "item-code": "9DS045", "station-lanes": 1, "station-class": "MAINLINE", "controller-description": "SS125",
+       "roadway-detector-list": [{"detector-id": 100300, "detector-title": "DETECTOR", "lane": 1}], "ramp-list": []}},
+    {"location": {"highway-name": "Construction", "location-name": "A Near Side", "location-id": 369, "latitude": -1.0, "longitude": -1.0, "milepoint": 0.0, "highway-direction": "Z"},
+     "detector-station": {"station-id": 300, "jurisdiction-id": 1, "item-code": "", "station-lanes": 1, "station-class": "MAINLINE", "controller-description": "SS125",
+       "roadway-detector-list": [{"detector-id": 101100, "detector-title": "DETECTOR", "lane": 1}], "ramp-list": []}},
+    {"location": {"highway-name": "R9 Example Hwy", "location-name": "US900 @ Cedar Rd EB", "location-id": 402, "latitude": 45.671, "longitude": -123.181, "milepoint": 45.79, "highway-direction": "J"},
+     "detector-station": {"station-id": 410, "jurisdiction-id": 2, "item-code": "", "station-lanes": 1, "station-class": "MAINLINE", "controller-description": "NTCIP",
+       "roadway-detector-list": [{"detector-id": 101500, "detector-title": "Lane 1", "lane": 1}], "ramp-list": []}},
+    {"location": {"highway-name": "I-901", "location-name": "Dogwood (9DS003) @ EB I-901 MP7.6", "location-id": 308, "latitude": 45.351, "longitude": -122.621, "milepoint": 7.6, "highway-direction": "E"},
+     "detector-station": {"station-id": 500, "jurisdiction-id": 1, "item-code": "9DS003", "station-lanes": 2, "station-class": "HOV", "controller-description": "SS125",
+       "roadway-detector-list": [{"detector-id": 102000, "detector-title": "DETECTOR", "lane": 1}, {"detector-id": 102001, "detector-title": "DETECTOR", "lane": 2}], "ramp-list": []}},
+    {"location": {"highway-name": "I-901", "location-name": "A second station 6", "location-id": 309, "latitude": 45.36, "longitude": -122.63, "milepoint": 8.6, "highway-direction": "E"},
+     "detector-station": {"station-id": 6, "roadway-detector-list": [], "ramp-list": []}},
+    {"location": {"highway-name": "I-901", "location-name": "No station id", "location-id": 310, "latitude": 45.37, "longitude": -122.64, "milepoint": 9.6, "highway-direction": "E"},
+     "detector-station": {"jurisdiction-id": 1, "roadway-detector-list": [], "ramp-list": []}},
+    {"detector-station": {"station-id": 600, "roadway-detector-list": [], "ramp-list": []}}
+  ]
+}

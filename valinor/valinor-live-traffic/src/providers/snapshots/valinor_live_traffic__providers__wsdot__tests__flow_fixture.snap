@@ -1,0 +1,143 @@
+---
+source: valinor-live-traffic/src/providers/wsdot.rs
+expression: parsed.document
+---
+{
+  "format": "valinor_live_traffic",
+  "version": 1,
+  "provider": "wsdot",
+  "feed": "flow",
+  "fetched_at": 1800000000,
+  "readings": [
+    {
+      "id": "9001",
+      "name": "900es01025",
+      "station_class": null,
+      "location": {
+        "road": "900",
+        "direction": "northbound",
+        "milepost": 10.25,
+        "lat": 47.101,
+        "lon": -122.201,
+        "description": "Quince Rd"
+      },
+      "observed_at": 1799999880,
+      "level": "free_flow",
+      "speed_kph": null
+    },
+    {
+      "id": "9002",
+      "name": "900es01025",
+      "station_class": null,
+      "location": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 10.25,
+        "lat": 47.1012,
+        "lon": -122.2014,
+        "description": "Quince Rd"
+      },
+      "observed_at": 1799999880,
+      "level": "moderate",
+      "speed_kph": null
+    },
+    {
+      "id": "9003",
+      "name": "901es00360",
+      "station_class": null,
+      "location": {
+        "road": "901",
+        "direction": "eastbound",
+        "milepost": 3.6,
+        "lat": 47.305,
+        "lon": -122.011,
+        "description": "Medlar Ave, EB"
+      },
+      "observed_at": 1799999940,
+      "level": "heavy",
+      "speed_kph": null
+    },
+    {
+      "id": "9004",
+      "name": "901es00360",
+      "station_class": null,
+      "location": {
+        "road": "901",
+        "direction": "westbound",
+        "milepost": 3.6,
+        "lat": 47.3052,
+        "lon": -122.0113,
+        "description": "Medlar Ave, WB"
+      },
+      "observed_at": 1799999940,
+      "level": "stop_and_go",
+      "speed_kph": null
+    },
+    {
+      "id": "9005",
+      "name": "900rs16640",
+      "station_class": null,
+      "location": {
+        "road": "900RL900EXP",
+        "direction": "northbound",
+        "milepost": 166.4,
+        "lat": 47.55,
+        "lon": -122.3,
+        "description": "Sorrel St"
+      },
+      "observed_at": 1799982000,
+      "level": null,
+      "speed_kph": null
+    },
+    {
+      "id": "9006",
+      "name": "902es02474",
+      "station_class": null,
+      "location": {
+        "road": "902",
+        "direction": "eastbound",
+        "milepost": 24.74,
+        "lat": null,
+        "lon": null,
+        "description": "Tansy Interchange"
+      },
+      "observed_at": 1799999880,
+      "level": null,
+      "speed_kph": null
+    },
+    {
+      "id": "9007",
+      "name": "RTMS-I-903-EB-MM281.50",
+      "station_class": null,
+      "location": {
+        "road": "903",
+        "direction": "eastbound",
+        "milepost": 281.5,
+        "lat": 47.66,
+        "lon": -117.41,
+        "description": "Yarrow Blvd"
+      },
+      "observed_at": null,
+      "level": "free_flow",
+      "speed_kph": null
+    },
+    {
+      "id": "9008",
+      "name": "I903-MM282.10-WB-Yarrow",
+      "station_class": null,
+      "location": {
+        "road": null,
+        "direction": "unknown",
+        "milepost": null,
+        "lat": 47.67,
+        "lon": -117.42,
+        "description": null
+      },
+      "observed_at": null,
+      "level": "free_flow",
+      "speed_kph": null
+    }
+  ],
+  "corridors": [],
+  "events": []
+}

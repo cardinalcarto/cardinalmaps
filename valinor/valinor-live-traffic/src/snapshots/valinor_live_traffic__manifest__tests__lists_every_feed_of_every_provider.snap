@@ -1,0 +1,45 @@
+---
+source: valinor-live-traffic/src/manifest.rs
+expression: manifest()
+---
+{
+  "format": "valinor_live_traffic_manifest",
+  "version": 1,
+  "documents": [
+    {
+      "provider": "wsdot",
+      "feed": "flow",
+      "kind": "readings",
+      "key": "wsdot/flow.json",
+      "interval_s": 90
+    },
+    {
+      "provider": "wsdot",
+      "feed": "travel-times",
+      "kind": "corridors",
+      "key": "wsdot/travel-times.json",
+      "interval_s": 120
+    },
+    {
+      "provider": "wsdot",
+      "feed": "alerts",
+      "kind": "events",
+      "key": "wsdot/alerts.json",
+      "interval_s": 60
+    },
+    {
+      "provider": "odot",
+      "feed": "detectors",
+      "kind": "readings",
+      "key": "odot/detectors.json",
+      "interval_s": 120
+    },
+    {
+      "provider": "odot",
+      "feed": "incidents",
+      "kind": "events",
+      "key": "odot/incidents.json",
+      "interval_s": 60
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+---
+source: valinor-live-traffic/src/providers/wsdot.rs
+expression: parsed.document
+---
+{
+  "format": "valinor_live_traffic",
+  "version": 1,
+  "provider": "wsdot",
+  "feed": "travel-times",
+  "fetched_at": 1800000000,
+  "readings": [],
+  "corridors": [
+    {
+      "id": "701",
+      "name": "Northgate-Southgate",
+      "description": "Northgate to Southgate",
+      "start": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 167.0,
+        "lat": 47.37,
+        "lon": -122.19,
+        "description": "SR 900 @ Larch St in Northgate"
+      },
+      "end": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 148.5,
+        "lat": 47.11,
+        "lon": -122.21,
+        "description": "SR 900 @ Juniper St in Southgate"
+      },
+      "distance_m": 29772.864,
+      "current_s": 1860.0,
+      "typical_s": 1320.0,
+      "observed_at": 1799999700
+    },
+    {
+      "id": "702",
+      "name": "Northgate-Southgate EL",
+      "description": "Northgate to Southgate using express lanes",
+      "start": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 167.0,
+        "lat": 47.37,
+        "lon": -122.19,
+        "description": "SR 900 @ Larch St in Northgate"
+      },
+      "end": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 148.5,
+        "lat": 47.11,
+        "lon": -122.21,
+        "description": "SR 900 @ Juniper St in Southgate"
+      },
+      "distance_m": 29772.864,
+      "current_s": null,
+      "typical_s": null,
+      "observed_at": 1799999700
+    },
+    {
+      "id": "703",
+      "name": "Hazel-Northgate via 901",
+      "description": "SR 901 WB at Hazel Rd (MP 23) to SR 900 SB",
+      "start": {
+        "road": "901",
+        "direction": "westbound",
+        "milepost": 23.01,
+        "lat": null,
+        "lon": null,
+        "description": "Hazel Rd"
+      },
+      "end": {
+        "road": "900",
+        "direction": "southbound",
+        "milepost": 167.0,
+        "lat": 47.37,
+        "lon": -122.19,
+        "description": "SR 900 @ Larch St in Northgate"
+      },
+      "distance_m": 14886.432,
+      "current_s": 720.0,
+      "typical_s": 840.0,
+      "observed_at": 1799999640
+    },
+    {
+      "id": "704",
+      "name": "SR-904 EB Corridor",
+      "description": "SR-904 EB and 199th to SR-904 and SR-905 JCT",
+      "start": {
+        "road": "SR-904",
+        "direction": "eastbound",
+        "milepost": 254.5,
+        "lat": 45.69,
+        "lon": -122.93,
+        "description": "SR-904 EB and 199th in Westport"
+      },
+      "end": {
+        "road": "SR-904",
+        "direction": "eastbound",
+        "milepost": 287.46,
+        "lat": 45.71,
+        "lon": -122.41,
+        "description": "SR-904 - SR-905 JCT in Eastport"
+      },
+      "distance_m": 52979.60448,
+      "current_s": 3120.0,
+      "typical_s": 2400.0,
+      "observed_at": null
+    }
+  ],
+  "events": []
+}
