@@ -4,7 +4,9 @@
 // `synthetic_osrm_congestion.json`), read by the routing library's real adapter,
 // in light and dark, scrubbed on a slowdown; and the same with the first route's
 // traffic made heavier by hand (`-edited`), to show heavy and severe, which the answer
-// doesn't have.
+// doesn't have. Last, the rows of the same answer as our own router shapes it with its
+// legs' details (`synthetic_valinor_congestion.json`, `traffic-valinor-*`), whose runs
+// have kinds of road and take their traffic from the segments they cover.
 //
 // It also writes, for each, the map style the app would draw the routes in, with the
 // routes' GeoJSON in it, as `map-<style>[-edited].json`, and `map-view.txt`, the
@@ -41,6 +43,8 @@ import 'render.dart';
 
 const _fixture =
     '../../crates/routing_flutter/fixtures/synthetic_osrm_congestion.json';
+const _valinorFixture =
+    '../../crates/routing_flutter/fixtures/synthetic_valinor_congestion.json';
 
 /// A phone's width.
 const _width = 392.0;
@@ -179,6 +183,7 @@ void main() {
   late Map<String, Object?> answer;
   late List<DirectionsRoute> routes;
   late List<DirectionsRoute> edited;
+  late List<DirectionsRoute> valinor;
 
   setUpAll(() async {
     await loadRenderFonts();
@@ -191,6 +196,10 @@ void main() {
         jsonDecode(File(_fixture).readAsStringSync()) as Map<String, Object?>;
     routes = await _parse(answer);
     edited = await _parse(_edited(answer));
+    valinor = await _parse(
+      jsonDecode(File(_valinorFixture).readAsStringSync())
+          as Map<String, Object?>,
+    );
     Directory(screenshotsDir).createSync(recursive: true);
     for (final (file, dark, style) in [
       ('headway.json', false, 'streets'),
@@ -229,6 +238,16 @@ void main() {
         brightness,
         'traffic-edited-${brightness.name}',
         scrubAt: DirectionsCongestion.severe,
+      );
+    });
+
+    testWidgets('the rows from Valinor, ${brightness.name}', (tester) async {
+      await _rows(
+        tester,
+        valinor,
+        brightness,
+        'traffic-valinor-${brightness.name}',
+        scrubAt: DirectionsCongestion.moderate,
       );
     });
   }

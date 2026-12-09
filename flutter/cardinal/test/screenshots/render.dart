@@ -16,9 +16,17 @@ final screenshotsDir =
     Platform.environment['CARDINAL_SCREENSHOTS_DIR'] ??
     '${Directory.systemTemp.path}/cardinal-screenshots';
 
-String get _flutterRoot =>
-    Platform.environment['FLUTTER_ROOT'] ??
-    '${Platform.environment['HOME']}/src/flutter';
+/// Where the Flutter SDK keeps Material's fonts: `flutter test` puts the SDK's root in
+/// `FLUTTER_ROOT` for the tests it runs.
+String get materialFonts {
+  final root = Platform.environment['FLUTTER_ROOT'];
+  if (root == null) {
+    throw StateError(
+      'FLUTTER_ROOT is not set: run screenshots with flutter test, which sets it',
+    );
+  }
+  return '$root/bin/cache/artifacts/material_fonts';
+}
 
 /// Loads Roboto, Material's icons, Cupertino's icons and the app's own icon font, so
 /// text renders as on Android rather than as the test font's boxes.
@@ -33,7 +41,7 @@ Future<void> loadRenderFonts() async {
     await loader.load();
   }
 
-  final fonts = '$_flutterRoot/bin/cache/artifacts/material_fonts';
+  final fonts = materialFonts;
   final roboto = [
     for (final weight in ['Light', 'Regular', 'Medium', 'Bold'])
       '$fonts/Roboto-$weight.ttf',

@@ -85,5 +85,7 @@ export 'src/rust/api/transit.dart'
         TransitResponse;
 
 /// Loads the native router. Call once (it is safe to call again) before opening one.
-Future<void> initRouting() => _init ??= RustLib.init();
+/// A host test that loaded its own build of the library first keeps that one.
+Future<void> initRouting() =>
+    _init ??= RustLib.instance.initialized ? Future.value() : RustLib.init();
 Future<void>? _init;

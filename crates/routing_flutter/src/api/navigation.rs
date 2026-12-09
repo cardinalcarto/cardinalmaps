@@ -1670,6 +1670,9 @@ mod tests {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             assert_eq!(body["language"], "pt-PT");
             assert_eq!(body["units"], "miles");
+            // Departing now, with alternates' search, as a first route asks.
+            assert_eq!(body["date_time"], serde_json::json!({ "type": 0 }));
+            assert_eq!(body["prioritize_bidirectional"], true);
             body["locations"].as_array().unwrap().clone()
         };
 

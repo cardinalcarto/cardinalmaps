@@ -12,6 +12,10 @@ import 'map_control.dart';
 /// The map's credits (see [SparkleAttribution]), in the bottom start corner, riding the
 /// top of the sheet across from [MapButtons] and fading as they do. Its links open in
 /// the browser.
+///
+/// After the style's credits, it credits the Oregon Department of Transportation for
+/// live traffic, as TripCheck's terms ask, whether or not the map shows any traffic.
+/// Like the style's, it isn't shown while the style has no credits (as while it loads).
 class MapAttribution extends StatelessWidget {
   const MapAttribution({super.key});
 
@@ -25,6 +29,7 @@ class MapAttribution extends StatelessWidget {
     return SheetBuilder(
       child: SparkleAttribution(
         controller: MapScope.of(context),
+        credits: [AttributionSpan(l10n.mapCreditsTraffic, link: _odotTerms)],
         onLink: (link) => launchUrl(link, mode: LaunchMode.externalApplication),
         background: scheme.surfaceContainer.withValues(alpha: 0.85),
         foreground: scheme.onSurfaceVariant,
@@ -54,3 +59,7 @@ class MapAttribution extends StatelessWidget {
     );
   }
 }
+
+/// ODOT's credit and the disclaimer its terms ask to be repeated with the data, in our
+/// terms' list of providers, as for the app's other upstream providers.
+final _odotTerms = Uri.parse('https://cardinalcarto.com/terms.html#odot');

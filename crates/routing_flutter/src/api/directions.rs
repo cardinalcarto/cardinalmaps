@@ -7,8 +7,9 @@
 
 use super::navigation::{ManeuverModifier, ManeuverType};
 use crate::route_details::{
-    LegElevation, ProfileIntersection, ProfileLeg, RoadClasses, RouterRun, StepRoad, WayShares,
-    polyline_points, road_name, route_elevation, route_names, router_profile, speed_profile,
+    LegElevation, LegTraffic, ProfileIntersection, ProfileLeg, RoadClasses, RouterLeg, RouterRun,
+    StepRoad, WayShares, polyline_points, road_name, route_elevation, route_names, router_profile,
+    speed_profile,
 };
 use ferrostar::models::{
     GeographicCoordinate, ManeuverModifier as FerrostarModifier,
@@ -43,6 +44,18 @@ const BICYCLE: &str = "bicycle";
 /// draws as many as it has room for. The climb is added up from all of them, so it
 /// doesn't depend on how wide the profile is drawn.
 const ELEVATION_INTERVAL: u32 = 30;
+
+/// The shape attributes every request asks the router to annotate each leg with: the
+/// four that Ferrostar's Valhalla adapter asks for in its own `filters` (in
+/// `ferrostar::routing_adapters::valhalla`), which the request's options replace whole,
+/// and the congestion, which Valinor gives only when it's asked for.
+const SHAPE_ATTRIBUTES: [&str; 5] = [
+    "shape_attributes.speed",
+    "shape_attributes.speed_limit",
+    "shape_attributes.time",
+    "shape_attributes.length",
+    "shape_attributes.congestion",
+];
 
 /// A point on the ground, in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,9 +150,9 @@ pub enum DirectionsRunKind {
 }
 
 /// How heavy the traffic is on a segment of a route's line, as a router that reports
-/// congestion says (OSRM's `annotation.congestion`; our own, once Valinor has GTFS-RT
-/// traffic). A router that doesn't know says nothing at all, which is no data rather
-/// than any of these.
+/// congestion says (OSRM's `annotation.congestion`, in words, or in Valhalla's numbers as
+/// Valinor gives it). A router that doesn't know says nothing at all, which is no data
+/// rather than any of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectionsCongestion {
     /// The router has traffic data for the route but not for this segment.
@@ -151,6 +164,26 @@ pub enum DirectionsCongestion {
     Severe,
 }
 
+/// Where each level begins on Valhalla's scale of congestion, which Valinor's OSRM
+/// `annotation.congestion` is in (as mainline's is): a whole number for each segment, 0
+/// where the router has no live traffic, and 1 (none) to 63 (the most) where it has. Each
+/// level runs up to where the next begins; [`Severe`] runs up to 63.
+///
+/// Provisional: they match what our traffic conflator writes, which is 1 for free flow,
+/// 17 for moderate, 32 for heavy, and 51 for stop-and-go, and they'll want revisiting if
+/// another source fills in the scale between those.
+///
+/// [`Severe`]: DirectionsCongestion::Severe
+const CONGESTION_LEVELS: [(u64, DirectionsCongestion); 4] = [
+    (1, DirectionsCongestion::Low),
+    (16, DirectionsCongestion::Moderate),
+    (32, DirectionsCongestion::Heavy),
+    (48, DirectionsCongestion::Severe),
+];
+
+/// The most congestion there is on Valhalla's scale ([`CONGESTION_LEVELS`]).
+const MOST_CONGESTION: u64 = 63;
+
 impl DirectionsCongestion {
     /// The word an answer gives it in; any word this doesn't know is [`Unknown`].
     ///
@@ -161,6 +194,37 @@ impl DirectionsCongestion {
             "moderate" => Self::Moderate,
             "heavy" => Self::Heavy,
             "severe" => Self::Severe,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Its level for a number on Valhalla's scale ([`CONGESTION_LEVELS`]): [`Unknown`] for
+    /// 0, which is no live traffic, and for any number past the scale.
+    ///
+    /// [`Unknown`]: DirectionsCongestion::Unknown
+    fn of_number(number: u64) -> Self {
+        if number > MOST_CONGESTION {
+            return Self::Unknown;
+        }
+        CONGESTION_LEVELS
+            .iter()
+            .rev()
+            .find(|(start, _)| number >= *start)
+            .map_or(Self::Unknown, |(_, level)| *level)
+    }
+
+    /// Its level for a value of an answer's `annotation.congestion`: a word ([`of`]) or a
+    /// whole number ([`of_number`]). Anything else is [`Unknown`].
+    ///
+    /// [`of`]: DirectionsCongestion::of
+    /// [`of_number`]: DirectionsCongestion::of_number
+    /// [`Unknown`]: DirectionsCongestion::Unknown
+    fn of_value(value: &serde_json::Value) -> Self {
+        match value {
+            serde_json::Value::String(word) => Self::of(word),
+            serde_json::Value::Number(number) => {
+                number.as_u64().map_or(Self::Unknown, Self::of_number)
+            }
             _ => Self::Unknown,
         }
     }
@@ -344,10 +408,12 @@ struct OsrmAnnotation {
     /// Meters.
     #[serde(default)]
     distance: Vec<f64>,
-    /// `unknown`, `low`, `moderate`, `heavy` or `severe`, from a router that reports
-    /// congestion (our own, once Valinor has GTFS-RT traffic); none from one that
-    /// doesn't (Valhalla's, and Valinor's today).
-    congestion: Option<Vec<String>>,
+    /// A level for each segment, from a router that reports congestion: OSRM's words
+    /// (`unknown`, `low`, `moderate`, `heavy` or `severe`), or Valhalla's numbers, as
+    /// Valinor gives them when asked (see [`DirectionsCongestion::of_value`]). None from
+    /// one that doesn't. Read as any JSON at all, so that congestion this can't read
+    /// leaves the rest of the answer read.
+    congestion: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -451,15 +517,12 @@ impl OsrmLeg {
         })
     }
 
-    /// The leg's congestion, one for each of its segments, if it has some for each.
+    /// The leg's congestion, one for each of its segments, if it has a list of them with
+    /// one for each.
     fn congestion(&self) -> Option<Vec<DirectionsCongestion>> {
-        let words = self.annotation.as_ref()?.congestion.as_ref()?;
-        (words.len() == self.segments()).then(|| {
-            words
-                .iter()
-                .map(|word| DirectionsCongestion::of(word))
-                .collect()
-        })
+        let levels = self.annotation.as_ref()?.congestion.as_ref()?.as_array()?;
+        (levels.len() == self.segments())
+            .then(|| levels.iter().map(DirectionsCongestion::of_value).collect())
     }
 
     /// The leg as its speed profile needs it, with `congestion` for each segment of its
@@ -504,15 +567,24 @@ impl OsrmLeg {
 impl OsrmRoute {
     /// The route's congestion, one for each segment of its line, from its start to its
     /// end: each leg's, and [`Unknown`] all along a leg that has none or doesn't have one
-    /// for each of its segments, if any leg has some. Empty if none has, or if they
-    /// don't add up to a value for each segment of the route's line, so they can't be
-    /// placed on it.
+    /// for each of its segments, if any leg has some. Empty if none has, or if all of it
+    /// is [`Unknown`], or if they don't add up to a value for each segment of the route's
+    /// line, so they can't be placed on it.
+    ///
+    /// Congestion that's all unknown is none: Valinor answers with 0 all along a route
+    /// it has no live traffic for, as it does for every free route, and such a route is
+    /// to look and read exactly as one from a router that says nothing.
     ///
     /// [`Unknown`]: DirectionsCongestion::Unknown
     fn congestion(&self) -> Vec<DirectionsCongestion> {
         let legs: Vec<Option<Vec<DirectionsCongestion>>> =
             self.legs.iter().map(OsrmLeg::congestion).collect();
-        if legs.iter().all(Option::is_none) {
+        let known = |levels: &Vec<DirectionsCongestion>| {
+            levels
+                .iter()
+                .any(|&level| level != DirectionsCongestion::Unknown)
+        };
+        if !legs.iter().flatten().any(known) {
             return Vec::new();
         }
         let congestion: Vec<DirectionsCongestion> = legs
@@ -528,36 +600,66 @@ impl OsrmRoute {
         congestion
     }
 
+    /// Each leg's part of the route's `congestion` ([`OsrmRoute::congestion`]): the next
+    /// of it for each of the leg's segments, in order. None for every leg if the route has
+    /// none.
+    fn leg_congestion<'c>(
+        &self,
+        congestion: &'c [DirectionsCongestion],
+    ) -> Vec<Option<&'c [DirectionsCongestion]>> {
+        if congestion.is_empty() {
+            return vec![None; self.legs.len()];
+        }
+        let mut rest = congestion;
+        self.legs
+            .iter()
+            .map(|leg| {
+                let (this, after) = rest.split_at(leg.segments().min(rest.len()));
+                rest = after;
+                Some(this)
+            })
+            .collect()
+    }
+
     /// The route's speed profile: from Valinor's own runs if every leg has them, else
     /// from the legs' annotations and their intersections' classes, as for a router that
-    /// has no such runs, split where the traffic changes if the route has `congestion`
-    /// (see [`OsrmRoute::congestion`]).
+    /// has no such runs. Either way the runs are split where the traffic changes if the
+    /// route has `congestion` (see [`OsrmRoute::congestion`]): Valinor's are placed on
+    /// the segments the congestion is for ([`router_profile`]).
     fn runs(&self, congestion: &[DirectionsCongestion]) -> Vec<DirectionsRun> {
         let details: Option<Vec<&OsrmLegDetails>> = self
             .legs
             .iter()
             .map(|leg| leg.valinor_details.as_ref())
             .collect();
+        let congestion = self.leg_congestion(congestion);
         match details {
-            Some(details) if !details.is_empty() => router_profile(
-                details
+            Some(details) if !details.is_empty() => {
+                let legs: Vec<RouterLeg> = self
+                    .legs
                     .iter()
-                    .flat_map(|details| &details.runs)
-                    .map(RouterRun::from),
-            ),
+                    .zip(details)
+                    .zip(congestion)
+                    .map(|((leg, details), congestion)| RouterLeg {
+                        runs: details.runs.iter().map(RouterRun::from).collect(),
+                        traffic: congestion.map(|congestion| {
+                            let annotation = leg.annotation.as_ref();
+                            LegTraffic {
+                                congestion,
+                                durations: annotation.map_or(&[], |a| &a.duration),
+                                distances: annotation.map_or(&[], |a| &a.distance),
+                            }
+                        }),
+                    })
+                    .collect();
+                router_profile(&legs)
+            }
             _ => {
-                let mut rest = congestion;
                 let legs: Vec<ProfileLeg> = self
                     .legs
                     .iter()
-                    .map(|leg| {
-                        if congestion.is_empty() {
-                            return leg.profile(Vec::new());
-                        }
-                        let (this, after) = rest.split_at(leg.segments().min(rest.len()));
-                        rest = after;
-                        leg.profile(this.to_vec())
-                    })
+                    .zip(congestion)
+                    .map(|(leg, congestion)| leg.profile(congestion.unwrap_or_default().to_vec()))
                     .collect();
                 speed_profile(&legs)
             }
@@ -898,6 +1000,14 @@ impl DirectionsAdapter {
     /// 30 m ([`ELEVATION_INTERVAL`]): a drive's row draws its speeds, not its hills. A
     /// router that has no such details ignores the one and answers the other with
     /// nothing, and the routes are read as they were before there were any.
+    ///
+    /// Every request departs now (`"date_time": {"type": 0}`), which the router takes as
+    /// the moment it gets the request, so an adapter kept for later never sends a stale
+    /// time: with a time the router uses its speeds for that time of day (historical, and
+    /// live with `auto_traffic`), which it doesn't without one. And every request sets
+    /// `prioritize_bidirectional`, so a timed request keeps the bidirectional search and
+    /// its alternates rather than a time-dependent search's single route. Ferrostar sets
+    /// neither; a reroute ([`Self::request_through`]) carries both, as any request does.
     #[frb(sync)]
     pub fn valhalla(
         endpoint_url: String,
@@ -914,6 +1024,10 @@ impl DirectionsAdapter {
             "language": language,
             "units": units.valhalla(),
             "valinor_leg_details": true,
+            // Depart now, as the router reckons it when the request arrives.
+            "date_time": { "type": 0 },
+            // Alternates for a timed request too.
+            "prioritize_bidirectional": true,
         });
         if costing == BICYCLE || costing == PEDESTRIAN {
             options["elevation_interval"] = json!(ELEVATION_INTERVAL);
@@ -926,6 +1040,8 @@ impl DirectionsAdapter {
             }
             options["costing_options"] = json!({ (PEDESTRIAN): { "type": "wheelchair" } });
         }
+        // Ferrostar's filter, with the congestion too ([`SHAPE_ATTRIBUTES`]).
+        options["filters"] = json!({ "action": "include", "attributes": SHAPE_ATTRIBUTES });
         let adapter =
             RouteAdapter::from_well_known_route_provider(WellKnownRouteProvider::Valhalla {
                 endpoint_url,
@@ -1072,6 +1188,56 @@ mod tests {
     }
 
     #[test]
+    fn the_request_asks_for_ferrostars_annotation_and_the_congestion() {
+        // Ferrostar's own filter, as it asks without options.
+        let bare = RouteAdapter::from_well_known_route_provider(WellKnownRouteProvider::Valhalla {
+            endpoint_url: "http://router/route".into(),
+            profile: "auto".into(),
+            options_json: None,
+        })
+        .unwrap();
+        let start = UserLocation {
+            coordinates: FROM.into(),
+            horizontal_accuracy: START_ACCURACY,
+            course_over_ground: None,
+            timestamp: SystemTime::now(),
+            speed: None,
+        };
+        let end = Waypoint {
+            coordinate: TO.into(),
+            kind: WaypointKind::Break,
+            properties: None,
+        };
+        let RouteRequest::HttpPost {
+            body: bare_body, ..
+        } = bare.generate_request(start, vec![end]).unwrap()
+        else {
+            panic!("expected a POST");
+        };
+        let ferrostars: serde_json::Value = serde_json::from_slice(&bare_body).unwrap();
+        // Ours is the same, with the congestion added: if Ferrostar's changes, so must
+        // ours.
+        let mut expected = ferrostars["filters"].clone();
+        expected["attributes"]
+            .as_array_mut()
+            .unwrap()
+            .push("shape_attributes.congestion".into());
+        for costing in ["auto", "bicycle", "pedestrian"] {
+            let adapter = DirectionsAdapter::valhalla(
+                "http://router/route".into(),
+                costing.into(),
+                1,
+                "en-US".into(),
+                DistanceUnits::Kilometers,
+                false,
+            )
+            .unwrap();
+            assert_eq!(body(adapter)["filters"], expected, "{costing}");
+        }
+        assert_eq!(body(walking(true).unwrap())["filters"], expected);
+    }
+
+    #[test]
     fn a_language_falls_back_to_its_nearest_locale() {
         for (tag, expected) in [
             ("es-MX", "es-ES"),
@@ -1105,6 +1271,52 @@ mod tests {
         let body = body(walking(false).unwrap());
         assert_eq!(body["costing"], "pedestrian");
         assert!(body["costing_options"].is_null());
+    }
+
+    #[test]
+    fn every_request_departs_now_with_alternates_search() {
+        for (costing, wheelchair) in [
+            ("auto", false),
+            ("auto_traffic", false),
+            ("bicycle", false),
+            ("pedestrian", false),
+            ("pedestrian", true),
+        ] {
+            for alternates in [0, 3] {
+                let adapter = DirectionsAdapter::valhalla(
+                    "http://router/route".into(),
+                    costing.into(),
+                    alternates,
+                    "en-US".into(),
+                    DistanceUnits::Kilometers,
+                    wheelchair,
+                )
+                .unwrap();
+                let first = adapter.request(FROM, TO).unwrap().body;
+                // A reroute's: from a fix, through the stops left.
+                let start = UserLocation {
+                    coordinates: FROM.into(),
+                    horizontal_accuracy: 10.0,
+                    course_over_ground: None,
+                    timestamp: SystemTime::now(),
+                    speed: None,
+                };
+                let end = Waypoint {
+                    coordinate: TO.into(),
+                    kind: WaypointKind::Break,
+                    properties: None,
+                };
+                let reroute = adapter.request_through(start, vec![end]).unwrap().body;
+                for made in [first, reroute] {
+                    let body: serde_json::Value = serde_json::from_slice(&made).unwrap();
+                    let what = format!("{costing} {wheelchair} {alternates}");
+                    assert_eq!(body["date_time"], json!({ "type": 0 }), "{what}");
+                    assert_eq!(body["prioritize_bidirectional"], true, "{what}");
+                    assert_eq!(body["costing"], costing, "{what}");
+                    assert_eq!(body["alternates"], alternates, "{what}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1495,6 +1707,485 @@ mod tests {
         body["routes"][0]["legs"][0]["annotation"]["congestion"][0] = json!("gridlock");
         let routes = parse(&body);
         assert_eq!(routes[0].congestion[0], DirectionsCongestion::Unknown);
+    }
+
+    /// [`OSRM_CONGESTION`] as Valinor answers when asked for its legs' details: each leg
+    /// with `valinor_details.runs`, one a street, but Cedar Street's two, its class
+    /// changing inside its moderate stretch. The runs measure the streets 0.3% longer
+    /// than the line, as the router's graph might. `make_synthetic_osrm_congestion.py
+    /// --valinor` writes it.
+    const VALINOR_CONGESTION: &str = "fixtures/synthetic_valinor_congestion.json";
+
+    /// A run as its kind and its traffic.
+    fn kinds_and_traffic(
+        runs: &[DirectionsRun],
+    ) -> Vec<(Option<DirectionsRunKind>, Option<DirectionsCongestion>)> {
+        runs.iter().map(|run| (run.kind, run.congestion)).collect()
+    }
+
+    #[test]
+    fn valinors_runs_carry_the_congestion_of_the_segments_they_cover() {
+        use DirectionsCongestion::{Low, Moderate, Unknown};
+        use DirectionsRunKind::{MainRoad, Street};
+        let body = fixture(VALINOR_CONGESTION);
+        let routes = parse(&body);
+        assert_eq!(routes.len(), 2);
+        for (index, route) in routes.iter().enumerate() {
+            // The congestion along the line is as without the details.
+            let words = congestion_words(&body, index);
+            assert_eq!(route.congestion.len(), words.len());
+            // The runs are Valinor's, and cover the route as Valinor's do.
+            check_valinors_runs_cover(route);
+            assert!(route.runs.iter().all(|run| run.kind.is_some()));
+            assert!(route.runs.iter().all(|run| run.congestion.is_some()));
+            // The moderate runs are the moderate segments: their time exactly, as the
+            // runs' times are the annotation's, and their length as the router measures
+            // it, to within the rounding of the runs' lengths.
+            let leg = &body["routes"][index]["legs"][0];
+            let moderate = |key: &str| -> f64 {
+                words
+                    .iter()
+                    .zip(leg["annotation"][key].as_array().unwrap())
+                    .filter(|(word, _)| *word == "moderate")
+                    .map(|(_, value)| value.as_f64().unwrap())
+                    .sum()
+            };
+            let slowed = route
+                .runs
+                .iter()
+                .filter(|run| run.congestion == Some(Moderate));
+            let duration: f64 = slowed.clone().map(|run| run.duration).sum();
+            let distance: f64 = slowed.map(|run| run.distance).sum();
+            assert!(
+                (duration - moderate("duration")).abs() < 0.005,
+                "{duration}"
+            );
+            assert!(
+                (distance - moderate("distance") * 1.003).abs() < 0.2,
+                "{distance}"
+            );
+        }
+        // The first route: Alder Street, unknown at its start, joins Birch Avenue's low
+        // as unknown, as any light runs that aren't all low do. Cedar Street's class
+        // changes inside its moderate stretch, which is split between its two runs,
+        // and Dogwood Lane's run is split around its moderate stretch, its light ends
+        // joining the low streets on either side.
+        assert_eq!(
+            kinds_and_traffic(&routes[0].runs),
+            [
+                (Some(Street), Some(Unknown)),
+                (Some(MainRoad), Some(Low)),
+                (Some(MainRoad), Some(Moderate)),
+                (Some(Street), Some(Moderate)),
+                (Some(Street), Some(Low)),
+                (Some(Street), Some(Moderate)),
+                (Some(Street), Some(Low)),
+            ]
+        );
+        // The parts of a split run take their times from their segments', so a part
+        // the annotation has slower is drawn slower.
+        let cedar = &routes[0].runs[1..=2];
+        assert!((cedar[0].speed - 11.0 * 1.003).abs() < 0.05, "{cedar:?}");
+        assert!((cedar[1].speed - 4.5 * 1.003).abs() < 0.05, "{cedar:?}");
+    }
+
+    /// `body` with its congestion in Valhalla's numbers, as Valinor writes it: the
+    /// numbers the conflator writes for each word.
+    fn in_numbers(mut body: serde_json::Value) -> serde_json::Value {
+        for route in body["routes"].as_array_mut().unwrap() {
+            for leg in route["legs"].as_array_mut().unwrap() {
+                for level in leg["annotation"]["congestion"].as_array_mut().unwrap() {
+                    *level = json!(match level.as_str().unwrap() {
+                        "low" => 1,
+                        "moderate" => 17,
+                        "heavy" => 32,
+                        "severe" => 51,
+                        _ => 0,
+                    });
+                }
+            }
+        }
+        body
+    }
+
+    #[test]
+    fn congestion_in_valhallas_numbers_is_read_as_in_words() {
+        for path in [OSRM_CONGESTION, VALINOR_CONGESTION] {
+            let words = parse_fixture(path);
+            let numbers = parse(&in_numbers(fixture(path)));
+            assert_eq!(numbers.len(), words.len(), "{path}");
+            for (numbers, words) in numbers.iter().zip(&words) {
+                assert_eq!(numbers.congestion, words.congestion, "{path}");
+                assert_eq!(numbers.runs, words.runs, "{path}");
+                // The rest of the answer is read as well.
+                assert_eq!(numbers.road_names, words.road_names, "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn congestion_all_unknown_is_none() {
+        // As Valinor answers for a route it has no live traffic for: 0 all along, or
+        // `unknown` in words. Such a route reads exactly as one without congestion.
+        for path in [OSRM_CONGESTION, VALINOR_CONGESTION] {
+            let mut without = fixture(path);
+            let mut zeros = fixture(path);
+            let mut words = fixture(path);
+            for route in 0..2 {
+                let segments = |body: &serde_json::Value| {
+                    body["routes"][route]["legs"][0]["annotation"]["congestion"]
+                        .as_array()
+                        .unwrap()
+                        .len()
+                };
+                let n = segments(&without);
+                let annotation = format!("/routes/{route}/legs/0/annotation");
+                without
+                    .pointer_mut(&annotation)
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("congestion");
+                zeros.pointer_mut(&annotation).unwrap()["congestion"] = json!(vec![0; n]);
+                words.pointer_mut(&annotation).unwrap()["congestion"] = json!(vec!["unknown"; n]);
+            }
+            let without = parse(&without);
+            for unknown in [parse(&zeros), parse(&words)] {
+                for (unknown, without) in unknown.iter().zip(&without) {
+                    assert!(unknown.congestion.is_empty(), "{path}");
+                    assert_eq!(unknown.runs, without.runs, "{path}");
+                    assert!(unknown.runs.iter().all(|run| run.congestion.is_none()));
+                }
+            }
+        }
+        // But a leg all unknown beside one that knows is unknown, as its runs are.
+        let quiet = (
+            vec![(100.0, 10.0, "residential")],
+            vec![(50.0, 5.0, Some("unknown")), (50.0, 5.0, Some("unknown"))],
+        );
+        let busy = (
+            vec![(100.0, 10.0, "primary")],
+            vec![(50.0, 5.0, Some("low")), (50.0, 5.0, Some("low"))],
+        );
+        let body = valinor_answer(&[quiet, busy]);
+        assert_eq!(
+            kinds_and_traffic(&runs_of(&body)),
+            [
+                (
+                    Some(DirectionsRunKind::Street),
+                    Some(DirectionsCongestion::Unknown)
+                ),
+                (
+                    Some(DirectionsRunKind::MainRoad),
+                    Some(DirectionsCongestion::Low)
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn congestion_is_read_whatever_each_value_is() {
+        use DirectionsCongestion::{Heavy, Low, Moderate, Severe, Unknown};
+        let mut body = fixture(OSRM_CONGESTION);
+        let levels = body["routes"][0]["legs"][0]["annotation"]["congestion"]
+            .as_array_mut()
+            .unwrap();
+        let read = [
+            (json!(0), Unknown),
+            (json!(1), Low),
+            (json!(15), Low),
+            (json!(16), Moderate),
+            (json!(31), Moderate),
+            (json!(32), Heavy),
+            (json!(47), Heavy),
+            (json!(48), Severe),
+            (json!(63), Severe),
+            // Past Valhalla's scale, or not a whole number: nothing it knows.
+            (json!(64), Unknown),
+            (json!(1000), Unknown),
+            (json!(-1), Unknown),
+            (json!(17.5), Unknown),
+            (json!(null), Unknown),
+            (json!(true), Unknown),
+            (json!({"level": 17}), Unknown),
+            (json!("heavy"), Heavy),
+            (json!("17"), Unknown),
+        ];
+        for (k, (value, _)) in read.iter().enumerate() {
+            levels[k] = value.clone();
+        }
+        let routes = parse(&body);
+        let expected: Vec<DirectionsCongestion> = read.iter().map(|(_, level)| *level).collect();
+        assert_eq!(routes[0].congestion[..read.len()], expected);
+        // Congestion that isn't a list is none, and the rest of the answer is read.
+        // (Ferrostar refuses such an answer whole, so this reads it as the app's own
+        // reading does, without Ferrostar.)
+        body["routes"][0]["legs"][0]["annotation"]["congestion"] = json!({"low": 3});
+        let details = route_details(&serde_json::to_vec(&body).unwrap());
+        assert!(details[0].congestion.is_empty());
+        assert_eq!(details[0].road_names[0], "Cedar Street");
+        assert!(!details[0].runs.is_empty());
+    }
+
+    /// A leg of [`valinor_answer`]: its runs, as `(meters, seconds, road class)`, and its
+    /// annotation's segments, as `(meters, seconds, congestion)`.
+    type MadeUpLeg<'a> = (Vec<(f64, f64, &'a str)>, Vec<(f64, f64, Option<&'a str>)>);
+
+    /// A made-up answer from Valinor of one route of `legs` ([`MadeUpLeg`]), with no
+    /// congestion in a leg's annotation if none of its segments has any. Its line has a
+    /// point at each segment's ends (all in one place: only how many there are is read).
+    fn valinor_answer(legs: &[MadeUpLeg]) -> serde_json::Value {
+        let segments: usize = legs.iter().map(|(_, segments)| segments.len()).sum();
+        let legs: Vec<serde_json::Value> = legs
+            .iter()
+            .map(|(runs, segments)| {
+                let runs: Vec<serde_json::Value> = runs
+                    .iter()
+                    .map(|&(distance, duration, road_class)| {
+                        json!({
+                            "duration": duration,
+                            "distance": distance,
+                            "travel_mode": "drive",
+                            "road_class": road_class,
+                            "use": "road",
+                        })
+                    })
+                    .collect();
+                let mut annotation = json!({
+                    "distance": segments.iter().map(|s| s.0).collect::<Vec<_>>(),
+                    "duration": segments.iter().map(|s| s.1).collect::<Vec<_>>(),
+                });
+                if segments.iter().any(|s| s.2.is_some()) {
+                    annotation["congestion"] =
+                        json!(segments.iter().map(|s| s.2).collect::<Vec<_>>());
+                }
+                json!({
+                    "steps": [],
+                    "annotation": annotation,
+                    "valinor_details": { "runs": runs },
+                })
+            })
+            .collect();
+        // A point at 0, 0 is two zeros, each `?`.
+        json!({ "routes": [{ "geometry": "??".repeat(segments + 1), "legs": legs }] })
+    }
+
+    /// The runs of the route in `body`, as [`route_details`] reads them.
+    fn runs_of(body: &serde_json::Value) -> Vec<DirectionsRun> {
+        route_details(&serde_json::to_vec(body).unwrap())
+            .remove(0)
+            .runs
+    }
+
+    /// A run as `(seconds, meters, kind, traffic)`, to the millisecond and the
+    /// millimeter.
+    fn timed(
+        runs: &[DirectionsRun],
+    ) -> Vec<(
+        f64,
+        f64,
+        Option<DirectionsRunKind>,
+        Option<DirectionsCongestion>,
+    )> {
+        let round = |value: f64| (value * 1000.0).round() / 1000.0;
+        runs.iter()
+            .map(|run| {
+                (
+                    round(run.duration),
+                    round(run.distance),
+                    run.kind,
+                    run.congestion,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_valinor_run_spanning_a_change_of_traffic_is_split_where_it_changes() {
+        use DirectionsCongestion::{Heavy, Low};
+        use DirectionsRunKind::{MainRoad, Street};
+        // Two runs of two segments each, measured a little longer than the line, the
+        // heavy traffic across the change of class between them.
+        let segments = vec![
+            (50.0, 4.0, Some("low")),
+            (50.0, 6.0, Some("heavy")),
+            (50.0, 6.0, Some("heavy")),
+            (50.0, 4.0, Some("low")),
+        ];
+        let runs = vec![(101.0, 10.0, "primary"), (101.0, 10.0, "residential")];
+        let body = valinor_answer(&[(runs, segments)]);
+        // Each part takes its segments' share of its run's time and length.
+        assert_eq!(
+            timed(&runs_of(&body)),
+            [
+                (4.0, 50.5, Some(MainRoad), Some(Low)),
+                (6.0, 50.5, Some(MainRoad), Some(Heavy)),
+                (6.0, 50.5, Some(Street), Some(Heavy)),
+                (4.0, 50.5, Some(Street), Some(Low)),
+            ]
+        );
+
+        // Light segments of different levels don't split a run: it's low only if all
+        // of it is known to be.
+        let segments = vec![
+            (50.0, 5.0, Some("low")),
+            (50.0, 5.0, Some("unknown")),
+            (50.0, 5.0, Some("low")),
+            (50.0, 5.0, Some("low")),
+        ];
+        let runs = vec![(100.0, 10.0, "primary"), (100.0, 10.0, "residential")];
+        let body = valinor_answer(&[(runs, segments)]);
+        assert_eq!(
+            timed(&runs_of(&body)),
+            [
+                (
+                    10.0,
+                    100.0,
+                    Some(MainRoad),
+                    Some(DirectionsCongestion::Unknown)
+                ),
+                (10.0, 100.0, Some(Street), Some(Low)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slowdown_whose_time_rounds_to_nothing_keeps_its_part_of_a_valinor_run() {
+        use DirectionsCongestion::{Heavy, Low};
+        use DirectionsRunKind::MainRoad;
+        // The heavy segment has a length and no time. Its part, with a share of the run's
+        // length and none of its time, would have no speed, and be lost in the run before
+        // it: both are shared by the segments' lengths, so its slowdown stays.
+        let segments = vec![
+            (40.0, 4.0, Some("low")),
+            (20.0, 0.0, Some("heavy")),
+            (40.0, 4.0, Some("low")),
+        ];
+        let runs = vec![(100.0, 10.0, "primary")];
+        let body = valinor_answer(&[(runs, segments)]);
+        assert_eq!(
+            timed(&runs_of(&body)),
+            [
+                (4.0, 40.0, Some(MainRoad), Some(Low)),
+                (2.0, 20.0, Some(MainRoad), Some(Heavy)),
+                (4.0, 40.0, Some(MainRoad), Some(Low)),
+            ]
+        );
+        // So too at the run's end.
+        let segments = vec![(50.0, 4.0, Some("low")), (50.0, 0.0, Some("heavy"))];
+        let runs = vec![(100.0, 10.0, "primary")];
+        let body = valinor_answer(&[(runs, segments)]);
+        assert_eq!(
+            timed(&runs_of(&body)),
+            [
+                (5.0, 50.0, Some(MainRoad), Some(Low)),
+                (5.0, 50.0, Some(MainRoad), Some(Heavy)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_valinor_run_too_short_for_a_segment_takes_the_traffic_where_it_is() {
+        use DirectionsCongestion::{Heavy, Low};
+        use DirectionsRunKind::{MainRoad, Street};
+        // A short street on the first segment, which is heavy, past its middle: no
+        // segment's middle is in it. It's no shorter than a hundredth of the route, so
+        // it stays a run of its own.
+        let segments = vec![(1000.0, 200.0, Some("heavy")), (1000.0, 100.0, Some("low"))];
+        let runs = vec![
+            (900.0, 180.0, "primary"),
+            (50.0, 10.0, "residential"),
+            (1050.0, 105.0, "primary"),
+        ];
+        let body = valinor_answer(&[(runs, segments)]);
+        assert_eq!(
+            timed(&runs_of(&body)),
+            [
+                (180.0, 900.0, Some(MainRoad), Some(Heavy)),
+                (10.0, 50.0, Some(Street), Some(Heavy)),
+                // The low segment's middle is in the last run, and the heavy one's isn't.
+                (105.0, 1050.0, Some(MainRoad), Some(Low)),
+            ]
+        );
+        // But not where the run is all on the low segment.
+        let segments = vec![(1000.0, 200.0, Some("heavy")), (1000.0, 100.0, Some("low"))];
+        let runs = vec![
+            (1100.0, 220.0, "primary"),
+            (100.0, 10.0, "residential"),
+            (800.0, 80.0, "primary"),
+        ];
+        let body = valinor_answer(&[(runs, segments)]);
+        assert_eq!(
+            kinds_and_traffic(&runs_of(&body)),
+            [
+                (Some(MainRoad), Some(Heavy)),
+                (Some(Street), Some(Low)),
+                (Some(MainRoad), Some(Low)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_valinor_leg_without_congestion_beside_one_with_it_is_unknown() {
+        use DirectionsCongestion::{Moderate, Unknown};
+        use DirectionsRunKind::{MainRoad, Street};
+        let quiet = (
+            vec![(100.0, 10.0, "residential")],
+            vec![(50.0, 5.0, None), (50.0, 5.0, None)],
+        );
+        let busy = (
+            vec![(100.0, 20.0, "primary")],
+            vec![
+                (50.0, 10.0, Some("moderate")),
+                (50.0, 10.0, Some("moderate")),
+            ],
+        );
+        let body = valinor_answer(&[quiet, busy]);
+        assert_eq!(
+            kinds_and_traffic(&runs_of(&body)),
+            [
+                (Some(Street), Some(Unknown)),
+                (Some(MainRoad), Some(Moderate))
+            ]
+        );
+    }
+
+    #[test]
+    fn valinors_runs_without_congestion_to_place_are_as_they_were() {
+        let runs = || vec![(100.0, 10.0, "primary"), (100.0, 10.0, "residential")];
+        let segments = |congestion: [Option<&'static str>; 4]| {
+            congestion
+                .into_iter()
+                .map(|congestion| (50.0, 5.0, congestion))
+                .collect::<Vec<_>>()
+        };
+        // As they are without an annotation at all, which Valinor's runs don't need.
+        let mut bare = valinor_answer(&[(runs(), segments([None; 4]))]);
+        bare["routes"][0]["legs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("annotation");
+        let unplaced = runs_of(&bare);
+        assert_eq!(unplaced.len(), 2);
+        assert!(unplaced.iter().all(|run| run.congestion.is_none()));
+
+        // No congestion at all.
+        let body = valinor_answer(&[(runs(), segments([None; 4]))]);
+        assert_eq!(runs_of(&body), unplaced);
+
+        // Congestion one short of the leg's segments, which can't be placed.
+        let heavy = Some("heavy");
+        let mut body = valinor_answer(&[(runs(), segments([heavy; 4]))]);
+        body["routes"][0]["legs"][0]["annotation"]["congestion"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert_eq!(runs_of(&body), unplaced);
+
+        // Congestion for each of the leg's segments, but not for each of the line's.
+        let mut body = valinor_answer(&[(runs(), segments([heavy; 4]))]);
+        body["routes"][0]["geometry"] = json!("??".repeat(6));
+        assert_eq!(runs_of(&body), unplaced);
     }
 
     #[test]

@@ -29,6 +29,82 @@ void main() {
     await RustLib.init(externalLibrary: ExternalLibrary.open(library()));
   });
 
+  // As `OfflineRouteSource` reads its router's answers for driving.
+  DirectionsAdapter driving() => DirectionsAdapter.valhalla(
+    endpointUrl: 'offline:route',
+    costing: TravelMode.driving.costing!,
+    alternates: 3,
+    language: 'en-US',
+    units: DistanceUnits.miles,
+    wheelchair: false,
+  );
+
+  test('a Valinor answer with congestion has it on its own runs', () async {
+    final file = File(
+      '../../crates/routing_flutter/fixtures/synthetic_valinor_congestion.json',
+    );
+    final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+    // In words, and in Valhalla's numbers, as Valinor writes it.
+    const numbers = {'low': 1, 'moderate': 17, 'heavy': 32, 'severe': 51};
+    final numbered = jsonDecode(jsonEncode(json)) as Map<String, Object?>;
+    for (final route in numbered['routes']! as List) {
+      for (final leg in (route as Map)['legs'] as List) {
+        final annotation = (leg as Map)['annotation'] as Map;
+        annotation['congestion'] = [
+          for (final word in annotation['congestion'] as List)
+            numbers[word] ?? 0,
+        ];
+      }
+    }
+    for (final answer in [json, numbered]) {
+      final routes = await driving().parse(
+        body: utf8.encode(jsonEncode(answer)),
+      );
+      expect(routes, hasLength(2));
+      for (final route in routes) {
+        expect(route.congestion, hasLength(route.geometry.length - 1));
+        // The runs are Valinor's, with their kinds, and say their traffic.
+        expect(route.runs, isNotEmpty);
+        expect(route.runs.every((run) => run.kind != null), isTrue);
+        expect(route.runs.every((run) => run.congestion != null), isTrue);
+        expect(
+          route.runs.where(
+            (run) => run.congestion == DirectionsCongestion.moderate,
+          ),
+          isNotEmpty,
+        );
+      }
+    }
+  });
+
+  test('an answer all unknown reads as one without congestion', () async {
+    final file = File(
+      '../../crates/routing_flutter/fixtures/synthetic_valinor_congestion.json',
+    );
+    final zeros = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+    final without = jsonDecode(jsonEncode(zeros)) as Map<String, Object?>;
+    for (final (answer, congestion) in [(zeros, true), (without, false)]) {
+      for (final route in answer['routes']! as List) {
+        for (final leg in (route as Map)['legs'] as List) {
+          final annotation = (leg as Map)['annotation'] as Map;
+          final segments = (annotation['congestion'] as List).length;
+          if (congestion) {
+            annotation['congestion'] = List.filled(segments, 0);
+          } else {
+            annotation.remove('congestion');
+          }
+        }
+      }
+    }
+    final unknown = await driving().parse(body: utf8.encode(jsonEncode(zeros)));
+    final none = await driving().parse(body: utf8.encode(jsonEncode(without)));
+    for (final (i, route) in unknown.indexed) {
+      expect(route.congestion, isEmpty);
+      expect(route.runs, none[i].runs);
+      expect(route.runs.every((run) => run.congestion == null), isTrue);
+    }
+  });
+
   test('an answer with congestion has it along each route', () async {
     final answer = File(
       '../../crates/routing_flutter/fixtures/synthetic_osrm_congestion.json',

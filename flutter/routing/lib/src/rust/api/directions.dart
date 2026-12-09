@@ -8,7 +8,7 @@ import 'navigation.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `maneuver_type`, `modifier`, `new`, `new`, `of`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `segments`, `slowdown`, `step_signs`, `valhalla_language`, `valhalla`
+// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `leg_congestion`, `maneuver_type`, `modifier`, `new`, `new`, `of_number`, `of_value`, `of`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `segments`, `slowdown`, `step_signs`, `valhalla_language`, `valhalla`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OsrmAdmin`, `OsrmAnnotation`, `OsrmAnswer`, `OsrmIntersection`, `OsrmLegDetails`, `OsrmLeg`, `OsrmManeuver`, `OsrmRoute`, `OsrmRun`, `OsrmStep`, `RouteDetails`, `StepDetails`, `StepSigns`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`, `default`
@@ -82,9 +82,9 @@ abstract class NavigableRoute implements RustOpaqueInterface {
 }
 
 /// How heavy the traffic is on a segment of a route's line, as a router that reports
-/// congestion says (OSRM's `annotation.congestion`; our own, once Valinor has GTFS-RT
-/// traffic). A router that doesn't know says nothing at all, which is no data rather
-/// than any of these.
+/// congestion says (OSRM's `annotation.congestion`, in words, or in Valhalla's numbers as
+/// Valinor gives it). A router that doesn't know says nothing at all, which is no data
+/// rather than any of these.
 enum DirectionsCongestion {
   /// The router has traffic data for the route but not for this segment.
   unknown,
