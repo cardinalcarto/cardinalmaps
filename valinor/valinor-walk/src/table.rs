@@ -36,7 +36,7 @@ use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, NodeInfo};
 use valhalla_graphtile::tile_provider::{GraphTileProvider, GraphTileProviderError};
 use valinor_sif::{
     Cost, Costing, CostingError, EdgeAccess, EdgeLabel, InternalTurn, Label, LabelState,
-    TimeContext, TravelMode,
+    TimeContext, TimeInfo, TravelMode,
 };
 use valinor_transit::zeroed::{Zeroable, ZeroedArray};
 use valinor_transit::{Seconds, StopId, StopTable};
@@ -930,7 +930,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
             seed.edge,
             Some(seed.edge),
             &tile,
-            None,
+            &TimeInfo::INVALID,
             begin,
             end,
         )?;
@@ -1205,7 +1205,8 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         if restricted {
             return Ok(false);
         }
-        let edge_cost = costing.edge_cost(traversed, traversed_id, traversed_tile, None)?;
+        let edge_cost =
+            costing.edge_cost(traversed, traversed_id, traversed_tile, &TimeInfo::INVALID)?;
         let transition = match &opposing {
             None => costing.transition_cost(
                 edge,
@@ -1306,14 +1307,14 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         let along = self
             .graph
             .costing
-            .edge_cost(edge, real_edge, tile, None)?
+            .edge_cost(edge, real_edge, tile, &TimeInfo::INVALID)?
             .cost
             .cost;
         let opposing = match self.opposite_of(real_edge, tile)? {
             Some((opp_id, opp_tile, opp_edge)) => {
                 self.graph
                     .costing
-                    .edge_cost(&opp_edge, opp_id, &opp_tile, None)?
+                    .edge_cost(&opp_edge, opp_id, &opp_tile, &TimeInfo::INVALID)?
                     .cost
                     .cost
             }
@@ -1364,7 +1365,9 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         // The label's cost includes all of `span`, so swap that for the part up to the stop.
         let costing = &self.graph.costing;
         let whole = if begin <= 0.0 && end >= 1.0 {
-            costing.edge_cost(edge, label.real_edge, &tile, None)?.cost
+            costing
+                .edge_cost(edge, label.real_edge, &tile, &TimeInfo::INVALID)?
+                .cost
         } else {
             costing
                 .partial_edge_cost(
@@ -1372,7 +1375,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                     label.real_edge,
                     Some(label.real_edge),
                     &tile,
-                    None,
+                    &TimeInfo::INVALID,
                     begin,
                     end,
                 )?
@@ -1408,7 +1411,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                     label.real_edge,
                     Some(label.real_edge),
                     &tile,
-                    None,
+                    &TimeInfo::INVALID,
                     part_begin,
                     part_end.max(part_begin),
                 )?

@@ -1,0 +1,21 @@
+{
+  "name": "first_subsegment_closed",
+  "description": "0/3015/1025: Whole edge in one segment (breakpoint1 255) with speed1 0 but overall 20 kph.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 10,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "68719460362",
+      "hex": "0x0000000fffffc00a"
+    }
+  ]
+}

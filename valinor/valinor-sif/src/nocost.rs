@@ -13,8 +13,12 @@ use valhalla_proto::Costing as CostingProto;
 use crate::Costing;
 use crate::cost::{Cost, InternalTurn, TravelMode};
 use crate::costing::{CostingError, EdgeCostResult, partial_from_full};
-use crate::dynamic::{BaseSetup, DisallowMask, DynamicCost, EdgeAccess, TimeContext};
+use crate::dynamic::{
+    BaseSetup, CURRENT_FLOW_MASK, DEFAULT_FLOW_MASK, DisallowMask, DynamicCost, EdgeAccess,
+    TimeContext,
+};
 use crate::label::Label;
+use crate::time_info::TimeInfo;
 
 /// The costing for `"costing": "none"` (mainline's `NoCost`).
 #[derive(Clone, Debug)]
@@ -26,16 +30,21 @@ impl NoCost {
     /// The costing from a request's options (mainline's `CreateNoCost`):
     /// driving, with every access mode allowed.
     pub fn new(costing: &CostingProto) -> Self {
-        Self {
-            base: DynamicCost::new(
-                costing,
-                BaseSetup {
-                    mode: TravelMode::Drive,
-                    access_mask: EnumSet::all(),
-                    penalize_uturns: false,
-                },
-            ),
-        }
+        let mut base = DynamicCost::new(
+            costing,
+            BaseSetup {
+                mode: TravelMode::Drive,
+                access_mask: EnumSet::all(),
+                penalize_uturns: false,
+            },
+        );
+        // Mainline's `NoCost` never reads the request's options (`get_base_costs`),
+        // so its flow mask stays the default whatever the request says or lacks,
+        // and with a traffic extract its locations never snap to closed edges.
+        // Here live traffic is for `auto_traffic` alone (see `docs/routing.md`),
+        // so the mask is the default without current flow: nothing is closed.
+        base.flow_mask = DEFAULT_FLOW_MASK & !CURRENT_FLOW_MASK;
+        Self { base }
     }
 }
 
@@ -77,13 +86,19 @@ impl Costing for NoCost {
         !opp_edge.is_shortcut()
     }
 
+    /// Nothing is closed to `none` costing (mainline's `NoCost::IsClosed`).
+    #[inline]
+    fn is_closed<T: GraphTile>(&self, _edge_id: GraphId, _tile: &T) -> bool {
+        false
+    }
+
     #[inline]
     fn edge_cost<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
         _edge_id: GraphId,
         _tile: &T,
-        _seconds_of_week: Option<u32>,
+        _time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
         #[expect(clippy::cast_precision_loss, reason = "edge lengths fit in 24 bits")]
         let length = edge.length() as f32;
@@ -128,6 +143,7 @@ impl Costing for NoCost {
     fn edge_filter<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
+        _edge_id: GraphId,
         _tile: &T,
         _disallow: DisallowMask,
     ) -> bool {
@@ -151,11 +167,11 @@ impl Costing for NoCost {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError> {
-        let full = self.edge_cost(edge, edge_id, tile, seconds_of_week)?;
+        let full = self.edge_cost(edge, edge_id, tile, time)?;
         Ok(partial_from_full(&self.base, full, factor_edge, start, end))
     }
 }
@@ -186,12 +202,15 @@ mod tests {
             let allowed = costing.allowed(edge, id, &tile, &pred, TimeContext::NONE, &mut access);
             assert_eq!(allowed, !edge.is_shortcut());
             assert_eq!(
-                costing.edge_filter(edge, &tile, DisallowMask::NONE),
+                costing.edge_filter(edge, id, &tile, DisallowMask::NONE),
                 !edge.is_shortcut()
             );
             #[expect(clippy::cast_precision_loss, reason = "test values are small")]
             let length = edge.length() as f32;
-            let cost = costing.edge_cost(edge, id, &tile, None).unwrap().cost;
+            let cost = costing
+                .edge_cost(edge, id, &tile, &TimeInfo::INVALID)
+                .unwrap()
+                .cost;
             assert_eq!(cost, Cost::new(length, length));
             shortcuts += usize::from(edge.is_shortcut());
         }

@@ -1,0 +1,22 @@
+{
+  "name": "partial_first_unknown",
+  "description": "0/3015/1025: First 100/255 unknown, the rest (breakpoint2 255) at 10 kph, overall 10 kph.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 5,
+      "speed1": 127,
+      "speed2": 5,
+      "speed3": 127,
+      "breakpoint1": 100,
+      "breakpoint2": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "17550576549765",
+      "hex": "0x00000ff64fe17f85"
+    }
+  ]
+}

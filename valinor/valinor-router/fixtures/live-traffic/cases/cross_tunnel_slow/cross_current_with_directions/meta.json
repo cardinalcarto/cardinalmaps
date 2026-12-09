@@ -1,0 +1,38 @@
+{
+  "scenario": "cross_tunnel_slow",
+  "case": "cross_current_with_directions",
+  "action": "route",
+  "now": 1796778274,
+  "now_after": 1796778274,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "time",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 2156.19,
+    "length": 33.211
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.4637,
+        "lon": 1.4913
+      },
+      {
+        "lat": 42.5425,
+        "lon": 1.7333
+      }
+    ],
+    "costing": "auto",
+    "date_time": {
+      "type": 0
+    }
+  }
+}

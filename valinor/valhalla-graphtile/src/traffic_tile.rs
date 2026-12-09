@@ -6,10 +6,10 @@
 //! of the matching graph tile.
 //! This is the layout in mainline's `baldr/traffictile.h` (3.9.1).
 //!
-//! Live traffic is outside the scope of routing in Valinor:
-//! [`select_speed`](crate::graph_tile::predicted_speeds::select_speed)
-//! picks speeds as mainline does with no traffic tile.
-//! This module is kept for reading and writing traffic tiles for other Valhalla systems.
+//! Routing reads these through [`GraphTile::live_speed`](crate::graph_tile::GraphTile::live_speed)
+//! (a tile provider that has a traffic extract attaches each graph tile's traffic tile),
+//! and [`select_speed_live`](crate::graph_tile::predicted_speeds::select_speed_live)
+//! blends a record into an edge's speed as mainline's `GraphTile::GetSpeed` does.
 //!
 //! ## Shared memory
 //!
@@ -44,7 +44,8 @@ use zerocopy_derive::{FromBytes, Immutable, IntoBytes, Unaligned};
 /// The bit-level representation signaling that the live speed is not known
 /// (max value of a 7-bit number)
 const UNKNOWN_TRAFFIC_SPEED_RAW: u8 = (1 << 7) - 1;
-const UNKNOWN_TRAFFIC_SPEED_KPH: u8 = UNKNOWN_TRAFFIC_SPEED_RAW << 1;
+/// The speed, in kph, that stands for an unknown speed (mainline's `UNKNOWN_TRAFFIC_SPEED_KPH`).
+pub const UNKNOWN_TRAFFIC_SPEED_KPH: u8 = UNKNOWN_TRAFFIC_SPEED_RAW << 1;
 
 /// The maximum allowed traffic speed, in kph.
 ///
@@ -88,6 +89,19 @@ pub struct TrafficTileHeader {
 }
 
 impl TrafficTileHeader {
+    /// The ID of the graph tile these speeds belong to (its raw value).
+    #[inline]
+    pub fn tile_id(&self) -> u64 {
+        self.tile_id.get()
+    }
+
+    /// When a writer last touched the tile, in seconds since the Unix epoch
+    /// (zero if no writer has stamped it).
+    #[inline]
+    pub fn last_update(&self) -> u64 {
+        self.last_update.get()
+    }
+
     #[inline]
     pub fn directed_edge_count(&self) -> u32 {
         self.directed_edge_count.get()
@@ -312,6 +326,78 @@ impl TrafficSpeed {
                 breakpoint,
             }
         }
+    }
+
+    /// The first breakpoint, in 255ths of the edge's length: where the first segment ends.
+    /// 0 marks a record with no data, and 255 a first segment that covers the whole edge.
+    ///
+    /// This is mainline's raw `breakpoint1`.
+    #[inline]
+    pub const fn first_breakpoint(&self) -> u8 {
+        self.breakpoint1()
+    }
+
+    /// The second breakpoint, in 255ths of the edge's length: where the second segment ends
+    /// (0 when there is none).
+    ///
+    /// This is mainline's raw `breakpoint2`.
+    #[inline]
+    pub const fn second_breakpoint(&self) -> u8 {
+        self.breakpoint2()
+    }
+
+    /// The raw congestion of a segment: 0 for unknown, or 1 (none) to 63 (the most).
+    ///
+    /// These are mainline's raw `congestion1` to `congestion3`.
+    #[inline]
+    pub const fn segment_congestion(&self, segment: TrafficSegment) -> u8 {
+        match segment {
+            TrafficSegment::First => self.congestion1(),
+            TrafficSegment::Second => self.congestion2(),
+            TrafficSegment::Third => self.congestion3(),
+        }
+    }
+
+    /// Whether a segment's own speed is marked unknown, whatever the rest of the record says
+    /// (mainline's `encoded_speedN == UNKNOWN_TRAFFIC_SPEED_RAW`).
+    #[inline]
+    pub const fn is_segment_speed_unknown(&self, segment: TrafficSegment) -> bool {
+        let raw = match segment {
+            TrafficSegment::First => self.encoded_speed1(),
+            TrafficSegment::Second => self.encoded_speed2(),
+            TrafficSegment::Third => self.encoded_speed3(),
+        };
+        raw == UNKNOWN_TRAFFIC_SPEED_RAW
+    }
+
+    /// The speed of a segment in kph, as mainline's `get_speed(subsegment)` gives it:
+    /// [`UNKNOWN_TRAFFIC_SPEED_KPH`] if the record has no valid speed
+    /// ([`TrafficSpeed::has_valid_speed`]), and otherwise the segment's stored speed,
+    /// which is also [`UNKNOWN_TRAFFIC_SPEED_KPH`] for a segment marked unknown.
+    #[inline]
+    pub const fn segment_speed_kph(&self, segment: TrafficSegment) -> u8 {
+        if !self.has_valid_speed() {
+            return UNKNOWN_TRAFFIC_SPEED_KPH;
+        }
+        let raw = match segment {
+            TrafficSegment::First => self.encoded_speed1(),
+            TrafficSegment::Second => self.encoded_speed2(),
+            TrafficSegment::Third => self.encoded_speed3(),
+        };
+        raw << 1
+    }
+
+    /// The overall speed in kph whether or not the record is valid
+    /// (mainline's `get_overall_speed`): 0 for a closure, and 254 for unknown.
+    #[inline]
+    pub const fn raw_overall_speed_kph(&self) -> u8 {
+        self.overall_encoded_speed() << 1
+    }
+
+    /// Whether the edge has incidents in the matching incident tile (mainline's `has_incidents`).
+    #[inline]
+    pub const fn has_incident_tile(&self) -> bool {
+        self.has_incidents() != 0
     }
 
     /// Returns true if the edge is completely closed.

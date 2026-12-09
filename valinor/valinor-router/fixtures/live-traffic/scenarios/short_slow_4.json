@@ -1,0 +1,21 @@
+{
+  "name": "short_slow_4",
+  "description": "0/3015/1025 (the short route's direction only) at 4 kph over its whole length: the route detours.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 2,
+      "speed1": 2,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "68719460610",
+      "hex": "0x0000000fffffc102"
+    }
+  ]
+}

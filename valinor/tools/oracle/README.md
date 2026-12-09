@@ -68,6 +68,41 @@ podman run --rm -v "$PWD/tools/oracle/cpp:/w:z" -v "$PWD/valhalla-graphtile/fixt
 Mainline's float results depend on the platform's `cosf`,
 so Valinor's tests compare bit for bit only on Linux with glibc, as these were made.
 
+## Live traffic references
+
+Two references cover live traffic (see "Live traffic" in `docs/routing.md`).
+
+* `valhalla-graphtile/fixtures/predicted-speeds-reference/get-speed-live.txt` is
+  `GraphTile::GetSpeed` with a traffic tile, from [`cpp/live_speed.cc`](cpp/live_speed.cc):
+  for a set of live records (valid, closed, unknown, partly covered, and malformed)
+  written to edges of `andorra-tiles-with-traffic` that have predicted, constrained,
+  and free flow speeds, the speed and flow sources for each flow mask, time of week,
+  and offset from now. `select_speed_live_matches_mainline_get_speed` reads it.
+  The helper writes records into the traffic extract it is given, so give it a copy:
+
+  ```shell
+  work=/mnt/maps/cardinal/live-traffic-targets/oracle-work/live-speed
+  mkdir -p "$work" && cp valhalla-graphtile/fixtures/andorra-traffic.tar "$work/traffic.tar"
+  podman run --rm --memory 4g -v "$PWD/tools/oracle/cpp:/w:z" \
+    valinor-valhalla-dev:3.9.1 sh /w/build-live-speed.sh
+  podman run --rm --memory 4g -v "$PWD/tools/oracle/cpp:/w:z" \
+    -v "$PWD/valhalla-graphtile/fixtures:/fx:ro,z" -v "$work:/t:z" \
+    valinor-valhalla-dev:3.9.1 /w/live_speed /fx/andorra-tiles-with-traffic /t/traffic.tar \
+    | grep -E "^(record|live) " \
+    > valhalla-graphtile/fixtures/predicted-speeds-reference/get-speed-live.txt
+  ```
+
+* `valinor-router/fixtures/live-traffic` holds mainline's whole-server answers over 26
+  traffic scenarios (routes at every kind of time, closures at origins and destinations,
+  `ignore_closures`, `exclude_closures`, `trace_attributes`, `trace_route`, and `/locate`),
+  made by [`live-traffic-corpus.py`](live-traffic-corpus.py) (the scenarios and requests),
+  [`live-traffic-write.py`](live-traffic-write.py) (the records, written as mainline lays
+  them out, without Valinor), and [`live-traffic-capture.py`](live-traffic-capture.py).
+  Its README has the layout and the commands.
+  `valinor-router`'s `live_traffic_tests` write each scenario with Valinor's own writer
+  and replay every case at the time mainline answered it,
+  with `auto_traffic` in place of `auto` (only that costing reads live traffic in Valinor).
+
 ## Modified tiles
 
 `valhalla-graphtile/fixtures/builder-modified` holds level 2 tile `2/000/763/927`

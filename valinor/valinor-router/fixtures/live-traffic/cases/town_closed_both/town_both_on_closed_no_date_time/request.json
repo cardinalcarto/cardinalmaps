@@ -1,0 +1,16 @@
+{
+  "action": "route",
+  "request": {
+    "locations": [
+      {
+        "lat": 42.507359,
+        "lon": 1.538663
+      },
+      {
+        "lat": 42.508119,
+        "lon": 1.542837
+      }
+    ],
+    "costing": "auto"
+  }
+}

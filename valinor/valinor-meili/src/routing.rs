@@ -546,7 +546,7 @@ fn is_edge_allowed<T: GraphTile>(
     tile: &T,
 ) -> (bool, u8) {
     let valid_pred = (pred.edge_id.is_none()
-        && costing.edge_filter(de, tile, DisallowMask::SHORTCUT))
+        && costing.edge_filter(de, edge_id, tile, DisallowMask::SHORTCUT))
         || Some(edge_id) == pred.edge_id;
     let mut access = EdgeAccess::new(0);
     let restricted = !costing.allowed(de, edge_id, tile, pred, TimeContext::NONE, &mut access);

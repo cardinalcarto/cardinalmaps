@@ -50,7 +50,7 @@ pub use tarball::{
     InvalidIndexBinError, InvalidTarballError, TarballTileProvider, TileIndexBinEntry,
     parse_index_bin, serialize_index_bin,
 };
-pub use traffic::TrafficTileProvider;
+pub use traffic::{TrafficTileLocation, TrafficTileProvider, TrafficTileRef};
 
 /// The most edges that [`GraphTileProvider::get_shortcut`] walks before giving up.
 ///

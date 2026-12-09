@@ -1,0 +1,34 @@
+{
+  "name": "short_closed_both",
+  "description": "0/3015/1025 and 0/3015/1147 closed: both directions of the road.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/1147",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/1147",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    }
+  ]
+}

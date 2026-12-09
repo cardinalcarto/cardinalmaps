@@ -1,0 +1,31 @@
+{
+  "action": "trace_attributes",
+  "request": {
+    "encoded_polyline": "cqhapAi`n{AvAb@nJ|Ar@FxA\\lCv@~BpAl@`@tAfAj@d@zCvC`CnC]_BCyAJ}BLeAA_BMmAq@gAkA}@qAUyAQcBg@sAq@mBwA{GiIoIeNwE{Iy@cC]}BKcCGoDEoGGsFKsDOoCg@mDcAsCqCyG{CuG_AqCo@yBkAcH[oBc@mCU_DMgDEuFFyEHqBJeCNwDtBkJr@_Bv@}BVWT[P]Nc@Hc@`BoDvAiCfDiEfKwFy@s@a@kA{@gFqFyd@sAcU|HcAREp@K",
+    "costing": "auto",
+    "shape_match": "edge_walk",
+    "date_time": {
+      "type": 1,
+      "value": "2026-12-09T02:34"
+    },
+    "filters": {
+      "action": "include",
+      "attributes": [
+        "edge.id",
+        "edge.length",
+        "edge.speed",
+        "edge.speeds_faded",
+        "edge.speeds_non_faded",
+        "edge.begin_shape_index",
+        "edge.end_shape_index",
+        "shape",
+        "shape_attributes.closure",
+        "shape_attributes.congestion",
+        "shape_attributes.time",
+        "shape_attributes.length",
+        "shape_attributes.speed",
+        "incidents"
+      ]
+    }
+  }
+}

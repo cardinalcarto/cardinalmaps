@@ -55,6 +55,7 @@ use crate::graph_tile::predicted_speeds::{
     COEFFICIENT_COUNT, PredictedSpeedCodecError, PredictedSpeeds,
 };
 use crate::spatial::DistanceApproximator;
+use crate::traffic_tile::TrafficSpeed;
 pub use crate::{
     Access,
     graph_id::{GraphId, InvalidGraphIdError},
@@ -280,6 +281,35 @@ pub trait GraphTile {
         directed_edge_index: usize,
         seconds_from_start_of_week: u32,
     ) -> Option<f32>;
+
+    /// The live traffic record of a directed edge, if the tile has live traffic
+    /// (mainline's `GraphTile::trafficspeed`).
+    ///
+    /// `None` means the edge has no record: the tile has no live traffic tile
+    /// (the default, and what every tile gives unless its provider attaches a traffic extract),
+    /// the traffic tile is one mainline ignores (another format version) or one the provider
+    /// ignores (see the provider), or the index is out of range.
+    /// Mainline answers with a record that is neither valid nor closed in the first cases,
+    /// and throws in the last.
+    ///
+    /// The record is a copy, read once: another process may update the traffic tile at any
+    /// time, so two calls for the same edge may differ.
+    ///
+    /// # Performance
+    ///
+    /// Costing calls this for every edge a search expands to when a route has a time.
+    #[inline]
+    fn live_speed(&self, directed_edge_index: u32) -> Option<TrafficSpeed> {
+        let _ = directed_edge_index;
+        None
+    }
+
+    /// Whether the tile has a live traffic tile attached (mainline's `traffic_tile()`),
+    /// whether or not it has a record for any edge.
+    #[inline]
+    fn has_live_traffic(&self) -> bool {
+        false
+    }
 
     /// Gets edge info for a directed edge.
     ///
@@ -588,6 +618,16 @@ where
     ) -> Option<f32> {
         self.deref()
             .get_predicted_speed(directed_edge_index, seconds_from_start_of_week)
+    }
+
+    #[inline]
+    fn live_speed(&self, directed_edge_index: u32) -> Option<TrafficSpeed> {
+        self.deref().live_speed(directed_edge_index)
+    }
+
+    #[inline]
+    fn has_live_traffic(&self) -> bool {
+        self.deref().has_live_traffic()
     }
 
     #[inline]

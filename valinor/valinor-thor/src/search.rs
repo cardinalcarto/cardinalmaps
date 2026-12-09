@@ -77,9 +77,7 @@ impl<P: GraphTileProvider, C: Costing> SearchContext<'_, P, C> {
         tile: &T,
         time: &TimeInfo,
     ) -> Result<EdgeCostResult, ThorError> {
-        Ok(self
-            .costing
-            .edge_cost(edge, edge_id, tile, time.seconds_of_week())?)
+        Ok(self.costing.edge_cost(edge, edge_id, tile, time)?)
     }
 
     /// The cost of part of an edge at a time, with the user's cost factors
@@ -94,15 +92,9 @@ impl<P: GraphTileProvider, C: Costing> SearchContext<'_, P, C> {
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, ThorError> {
-        Ok(self.costing.partial_edge_cost(
-            edge,
-            edge_id,
-            Some(edge_id),
-            tile,
-            time.seconds_of_week(),
-            start,
-            end,
-        )?)
+        Ok(self
+            .costing
+            .partial_edge_cost(edge, edge_id, Some(edge_id), tile, time, start, end)?)
     }
 }
 

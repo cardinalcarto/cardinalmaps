@@ -31,7 +31,7 @@
 //!   (mainline keeps them as raw bytes).
 
 use crate::front::json::JsonValue;
-use crate::front::options::from_json;
+use crate::front::options::from_json_with;
 use alloc::string::String;
 use alloc::vec::Vec;
 use http::Method;
@@ -69,6 +69,20 @@ pub struct HttpRequest<'a> {
 /// 101 for a method other than `GET` or `POST`, 103 for an undecodable PBF body,
 /// 100 for invalid JSON, and otherwise whatever [`from_json`] raises.
 pub fn parse_http_request(request: &HttpRequest<'_>, api: &mut Api) -> Result<(), ValhallaError> {
+    parse_http_request_with(request, api, false)
+}
+
+/// [`parse_http_request`], for a router that has live traffic if `live_traffic` is true
+/// (see [`from_json_with`] for what that changes: the `auto_traffic` costing).
+///
+/// # Errors
+///
+/// As for [`parse_http_request`].
+pub fn parse_http_request_with(
+    request: &HttpRequest<'_>,
+    api: &mut Api,
+    live_traffic: bool,
+) -> Result<(), ValhallaError> {
     if request.method != Method::GET && request.method != Method::POST {
         return Err(ErrorCode::WrongHttpMethod.into());
     }
@@ -87,7 +101,7 @@ pub fn parse_http_request(request: &HttpRequest<'_>, api: &mut Api) -> Result<()
         *api =
             Api::decode(request.body).map_err(|_| ValhallaError::new(ErrorCode::PbfParseFailed))?;
         let mut empty = JsonValue::empty_object();
-        return from_json(&mut empty, action, api);
+        return from_json_with(&mut empty, action, api, live_traffic);
     }
 
     let json = query
@@ -122,7 +136,7 @@ pub fn parse_http_request(request: &HttpRequest<'_>, api: &mut Api) -> Result<()
         document.add_member(key, value);
     }
 
-    from_json(&mut document, action, api)
+    from_json_with(&mut document, action, api, live_traffic)
 }
 
 /// Mainline's `Options_Action_Enum_Parse`.

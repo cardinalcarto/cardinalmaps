@@ -52,6 +52,9 @@ pub use config::{
 };
 pub use connectivity::ConnectivityMap;
 pub use graph::GraphError;
-pub use http::{HttpOutcome, HttpParseError, RawHttpRequest, handle_http_request, handle_request};
+pub use http::{
+    HttpOutcome, HttpParseError, RawHttpRequest, handle_http_request, handle_request,
+    handle_request_at,
+};
 pub use search::{SearchError, search};
 pub use worker::{Loki, LokiOutput, parse_location};

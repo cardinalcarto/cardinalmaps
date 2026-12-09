@@ -1,0 +1,25 @@
+{
+  "name": "three_segments",
+  "description": "0/3015/1025: 10, 20 and 40 kph with breakpoints 80 and 170, overall 20 kph, congestion 50, 30, 10.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 10,
+      "speed1": 5,
+      "speed2": 10,
+      "speed3": 20,
+      "breakpoint1": 80,
+      "breakpoint2": 170,
+      "congestion1": 50,
+      "congestion2": 30,
+      "congestion3": 10
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "755244250714768010",
+      "hex": "0x0a7b2aa50282828a"
+    }
+  ]
+}

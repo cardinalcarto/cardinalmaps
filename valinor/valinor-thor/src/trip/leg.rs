@@ -23,11 +23,13 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, IntersectionType};
 use valhalla_graphtile::tile_provider::GraphTileProvider;
+use valhalla_graphtile::traffic_tile::{TrafficSegment, TrafficSpeed};
 use valhalla_graphtile::{GraphId, RoadClass, RoadUse};
 use valhalla_proto::lat_lng::{HasLat, HasLng};
 use valhalla_proto::options::DateTimeType;
 use valhalla_proto::search_filter::HasLevel;
-use valhalla_proto::trip_leg::{self, PathCost};
+use valhalla_proto::trip_leg::closure::{HasBeginShapeIndex, HasEndShapeIndex};
+use valhalla_proto::trip_leg::{self, Closure, PathCost};
 use valhalla_proto::{BoundingBox, LatLng, LevelChange, Location, Options, Summary, TripLeg};
 use valinor_sif::datetime::time_zone_name;
 use valinor_sif::{
@@ -247,56 +249,177 @@ fn narrow(value: f64) -> f32 {
     narrowed
 }
 
-/// The per shape point attributes of an edge (`SetShapeAttributes`): time in milliseconds,
-/// length in decimeters, speed in decimeters per second, and the speed limit,
-/// for each point the edge added after `shape_begin`.
+/// A place where an edge's shape is cut (`cut_t`): where a live traffic sub-segment ends,
+/// with the sub-segment's congestion and whether it is closed.
+#[derive(Clone, Copy)]
+struct Cut {
+    percent_along: f64,
+    congestion: u8,
+    closed: bool,
+}
+
+/// The cuts live traffic makes in an edge's shape: one at the end of each sub-segment
+/// of its record, if it has one (a first breakpoint above 0).
 ///
-/// Without live traffic or incidents the edge has no cuts, so no points are added
-/// and the speed is the edge's average over the part used.
+/// Mainline reads the record here whatever it holds (valid or not, and however far
+/// ahead the route is), and so does this.
+fn traffic_cuts(live: Option<TrafficSpeed>) -> ([Option<Cut>; 3], usize) {
+    let mut cuts = [None; 3];
+    let mut count = 0;
+    let Some(live) = live else {
+        return (cuts, count);
+    };
+    let (first, second) = (live.first_breakpoint(), live.second_breakpoint());
+    let mut push = |percent_along: f64, segment: TrafficSegment| {
+        if let Some(cut) = cuts.get_mut(count) {
+            *cut = Some(Cut {
+                percent_along,
+                congestion: live.segment_congestion(segment),
+                closed: live.is_segment_closed(segment),
+            });
+            count += 1;
+        }
+    };
+    if first > 0 {
+        push(f64::from(first) / 255.0, TrafficSegment::First);
+        if second > 0 {
+            push(f64::from(second) / 255.0, TrafficSegment::Second);
+            if second < 255 {
+                push(1.0, TrafficSegment::Third);
+            }
+        }
+    }
+    (cuts, count)
+}
+
+/// The per shape point attributes of an edge (`SetShapeAttributes`): time in milliseconds,
+/// length in decimeters, speed in decimeters per second, congestion, and the speed limit,
+/// for each point the edge added after `shape_begin`, and the leg's closures.
+///
+/// With `cut_for_traffic` (the costing's flow mask has current flow),
+/// the shape gets a point wherever a sub-segment of the edge's live traffic record ends
+/// (`live`, the tile's record for the edge), whether or not shape attributes are wanted;
+/// each part between cuts has its sub-segment's congestion and closure.
+/// The speed is the edge's average over the part used on every part:
+/// mainline doesn't read the sub-segments' speeds here, since the record may have changed
+/// since the path was costed.
+///
+/// There are no incidents (Valinor reads no incident tiles).
 #[expect(clippy::too_many_arguments, reason = "mainline's signature")]
 fn set_shape_attributes(
     c: &AttributesController,
     edge: &DirectedEdge,
     speed_limit: u8,
-    shape: &[PointLL],
+    shape: &mut Vec<PointLL>,
     shape_begin: usize,
     leg: &mut TripLeg,
     src_pct: f64,
     tgt_pct: f64,
     edge_seconds: f64,
+    cut_for_traffic: bool,
+    live: Option<TrafficSpeed>,
 ) {
-    if !c.category_enabled(Category::ShapeAttributes) {
+    let wanted = c.category_enabled(Category::ShapeAttributes);
+    if !cut_for_traffic && !wanted {
         return;
     }
-    let attributes = leg.shape_attributes.get_or_insert_default();
+    if wanted {
+        leg.shape_attributes.get_or_insert_default();
+    }
     let speed = (f64::from(edge.length()) * (tgt_pct - src_pct)) / edge_seconds;
-    for pair in shape.get(shape_begin..).unwrap_or_default().windows(2) {
-        let [a, b] = pair else { continue };
-        let distance = b.distance(*a);
+
+    let (traffic, traffic_count) = traffic_cuts(if cut_for_traffic { live } else { None });
+    let mut cuts: Vec<Cut> = traffic
+        .iter()
+        .take(traffic_count)
+        .flatten()
+        .copied()
+        .collect();
+    // Cap the end, so that there is always a cut to use.
+    if cuts.last().is_none_or(|cut| cut.percent_along < tgt_pct) {
+        cuts.push(Cut {
+            percent_along: tgt_pct,
+            // `UNKNOWN_CONGESTION_VAL`.
+            congestion: 0,
+            closed: false,
+        });
+    }
+    // The first cut at or after where the leg starts on this edge
+    // (mainline asserts there is one; the last stands in if the part used is backwards).
+    let mut distance_total_pct = src_pct;
+    let last_cut = cuts.len().saturating_sub(1);
+    let mut cut_index = cuts
+        .iter()
+        .position(|cut| distance_total_pct <= cut.percent_along)
+        .unwrap_or(last_cut);
+
+    let closures = c.get(Attribute::ShapeAttributesClosure);
+    let mut i = shape_begin + 1;
+    while i < shape.len() {
+        let (Some(&a), Some(&b), Some(&cut)) =
+            (shape.get(i - 1), shape.get(i), cuts.get(cut_index))
+        else {
+            break;
+        };
+        let mut distance = b.distance(a);
+        let distance_pct = distance / f64::from(edge.length());
+        let mut next_total = distance_total_pct + distance_pct;
+        let mut shift = 0;
+        if next_total > cut.percent_along && cut_index < last_cut {
+            // The cut lies between these two shape points: add a point there.
+            let coef = (cut.percent_along - distance_total_pct) / (next_total - distance_total_pct);
+            shape.insert(i, a.point_along_segment(b, coef));
+            next_total = cut.percent_along;
+            distance *= coef;
+            shift = 1;
+        }
+        if closures {
+            let index = u32::try_from(i - 1).unwrap_or(u32::MAX);
+            let open = leg
+                .closures
+                .last_mut()
+                .filter(|closure| closure.has_end_shape_index.is_none());
+            if cut.closed {
+                // A closure: a new one, unless the shape is still within the last.
+                if open.is_none() {
+                    leg.closures.push(Closure {
+                        has_begin_shape_index: Some(HasBeginShapeIndex::BeginShapeIndex(index)),
+                        has_end_shape_index: None,
+                    });
+                }
+            } else if let Some(closure) = open {
+                closure.has_end_shape_index = Some(HasEndShapeIndex::EndShapeIndex(index));
+            }
+        }
+        distance_total_pct = next_total;
         let mut time = distance / speed;
         if time.is_nan() {
             time = 0.0;
         }
-        if c.get(Attribute::ShapeAttributesTime) {
-            attributes.time.push(attribute_u32(time * 1000.0 + 0.5));
-        }
-        if c.get(Attribute::ShapeAttributesLength) {
-            attributes.length.push(attribute_u32(distance * 10.0 + 0.5));
-        }
-        if c.get(Attribute::ShapeAttributesCongestion) {
-            // `UNKNOWN_CONGESTION_VAL`.
-            attributes.congestion.push(0);
-        }
-        if c.get(Attribute::ShapeAttributesSpeed) {
-            let mut decimeters_sec = distance * 10.0 / time + 0.5;
-            if decimeters_sec.is_nan() || time == 0.0 {
-                decimeters_sec = 0.0;
+        if let Some(attributes) = leg.shape_attributes.as_mut().filter(|_| wanted) {
+            if c.get(Attribute::ShapeAttributesTime) {
+                attributes.time.push(attribute_u32(time * 1000.0 + 0.5));
             }
-            attributes.speed.push(attribute_u32(decimeters_sec));
+            if c.get(Attribute::ShapeAttributesLength) {
+                attributes.length.push(attribute_u32(distance * 10.0 + 0.5));
+            }
+            if c.get(Attribute::ShapeAttributesCongestion) {
+                attributes.congestion.push(u32::from(cut.congestion));
+            }
+            if c.get(Attribute::ShapeAttributesSpeed) {
+                let mut decimeters_sec = distance * 10.0 / time + 0.5;
+                if decimeters_sec.is_nan() || time == 0.0 {
+                    decimeters_sec = 0.0;
+                }
+                attributes.speed.push(attribute_u32(decimeters_sec));
+            }
+            if c.get(Attribute::ShapeAttributesSpeedLimit) {
+                attributes.speed_limit.push(u32::from(speed_limit));
+            }
         }
-        if c.get(Attribute::ShapeAttributesSpeedLimit) {
-            attributes.speed_limit.push(u32::from(speed_limit));
-        }
+        // After a cut, the next part of the shape belongs to the next cut.
+        cut_index += shift;
+        i += 1;
     }
 }
 
@@ -526,6 +649,7 @@ pub(crate) fn build_leg<P: GraphTileProvider>(
             drive_on_right: node.drive_on_right(),
             tile: &edge_tile,
             time_info: &time_info,
+            live_traffic: ctx.options.valinor_live_traffic,
             start_node_index,
             has_junction_name: node.is_named_intersection(),
             start_tile: &start_tile,
@@ -694,17 +818,32 @@ pub(crate) fn build_leg<P: GraphTileProvider>(
         if let Some(p) = prev {
             edge_seconds -= p.elapsed_cost.secs;
         }
+        // The shape is cut where live traffic's sub-segments end whenever the costing's flow
+        // mask has current flow, whatever the record holds and whatever the time.
+        let cut_for_traffic = costing.base().uses_current_flow();
+        let live = if cut_for_traffic {
+            u32::try_from(path_edge.edge_id.feature_index())
+                .ok()
+                .and_then(|index| edge_tile.live_speed(index))
+        } else {
+            None
+        };
         set_shape_attributes(
             c,
             &edge,
             edge_info.speed_limit(),
-            &shape,
+            &mut shape,
             begin_index,
             &mut trip,
             f64::from(trim_start_pct),
             f64::from(trim_end_pct),
             f64::from(edge_seconds),
+            cut_for_traffic,
+            live,
         );
+        // The cuts added points, so the edge ends later in the shape than it did above
+        // (mainline's level changes and intermediate locations keep the index from before).
+        let last_index = shape.len().saturating_sub(1);
 
         if c.get(Attribute::EdgeBeginShapeIndex) {
             trip_edge.begin_shape_index = u32::try_from(begin_index).unwrap_or(u32::MAX);

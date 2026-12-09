@@ -22,6 +22,7 @@ use valhalla_proto::Costing as CostingProto;
 use crate::costing_options::{parse_costing, parse_costing_name};
 use crate::datetime::{ConditionalTime, is_conditional_active_in};
 use crate::json::JsonValue;
+use crate::time_info::TimeInfo;
 use crate::{
     AnyCosting, Costing, DisallowMask, EdgeAccess, EdgeLabel, InternalTurn, LabelState, TimeContext,
 };
@@ -242,7 +243,7 @@ fn check_costing_dump(dump: &str, tile_dir: &Path) -> Report {
                 let id = parse_id(f[1]);
                 let (tile, edge) = tiles.edge(id);
                 let sow = (f[2] != "-").then(|| f[2].parse::<u32>().expect("second of week"));
-                let actual = match cost.edge_cost(&edge, id, &*tile, sow) {
+                let actual = match cost.edge_cost(&edge, id, &*tile, &TimeInfo::of_week(sow)) {
                     Ok(r) => format!(
                         "{}\t{}\t{}",
                         hex(r.cost.cost),
@@ -257,7 +258,7 @@ fn check_costing_dump(dump: &str, tile_dir: &Path) -> Report {
                 let id = parse_id(f[1]);
                 let (tile, edge) = tiles.edge(id);
                 let mask = DisallowMask::from_bits(f[2].parse().expect("mask"));
-                let actual = u8::from(cost.edge_filter(&edge, &*tile, mask)).to_string();
+                let actual = u8::from(cost.edge_filter(&edge, id, &*tile, mask)).to_string();
                 report.record(name, "F", line, f[3], &actual);
             }
             "G" => {

@@ -18,6 +18,7 @@ use crate::dynamic::{
     turn_type,
 };
 use crate::label::Label;
+use crate::time_info::TimeInfo;
 
 // Turn costs, modified by the stop impact (`kTC*` in bicyclecost.cc).
 const TC_STRAIGHT: f32 = 0.15;
@@ -620,15 +621,22 @@ impl Costing for BicycleCost {
         )
     }
 
+    /// Bicycles are never closed out of a road by live traffic
+    /// (mainline's `BicycleCost::IsClosed`).
+    #[inline]
+    fn is_closed<T: GraphTile>(&self, _edge_id: GraphId, _tile: &T) -> bool {
+        false
+    }
+
     #[inline]
     fn edge_cost<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
         edge_id: GraphId,
         _tile: &T,
-        _seconds_of_week: Option<u32>,
+        _time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
-        // Bicycle costs don't depend on time.
+        // Bicycle costs don't depend on time (or on live traffic).
         Ok(self.edge_cost_inner(edge, Some(edge_id)))
     }
 
@@ -639,7 +647,7 @@ impl Costing for BicycleCost {
         _edge_id: GraphId,
         factor_edge: Option<GraphId>,
         _tile: &T,
-        _seconds_of_week: Option<u32>,
+        _time: &TimeInfo,
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError> {
@@ -694,6 +702,7 @@ impl Costing for BicycleCost {
     fn edge_filter<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
+        _edge_id: GraphId,
         _tile: &T,
         disallow: DisallowMask,
     ) -> bool {

@@ -1,0 +1,48 @@
+{
+  "scenario": "short_closed_both",
+  "case": "short_destination_on_closed_allow_closures_both_current",
+  "action": "route",
+  "now": 1796778272,
+  "now_after": 1796778272,
+  "status": 400,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*"
+  ],
+  "log": [
+    "[ERROR] Route failed after iterations = 9192",
+    "[ERROR] Route failed after iterations = 15062",
+    "[WARN] 400::No path could be found for input request_id=448"
+  ],
+  "differs_from_no_traffic": "error",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 25.846,
+    "length": 0.138
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.505,
+        "lon": 1.515,
+        "search_filter": {
+          "exclude_closures": false
+        }
+      },
+      {
+        "lat": 42.50461,
+        "lon": 1.515088,
+        "search_filter": {
+          "exclude_closures": false
+        }
+      }
+    ],
+    "costing": "auto",
+    "date_time": {
+      "type": 0
+    }
+  }
+}

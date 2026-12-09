@@ -362,6 +362,21 @@ impl<const MUT: bool, const CACHE: bool> TarballTileProvider<MUT, CACHE> {
         self.tile_index.contains_key(&graph_id.tile_base_id())
     }
 
+    /// The memory map.
+    #[inline]
+    pub(crate) fn mmap(&self) -> &MmapRaw {
+        &self.mmap
+    }
+
+    /// Where the tile containing `graph_id` lies in the memory map
+    /// (`None` if the archive has no such tile).
+    ///
+    /// The range is guaranteed to lie within the memory map.
+    #[inline]
+    pub(crate) fn tile_offsets(&self, graph_id: GraphId) -> Option<TileOffset> {
+        self.tile_index.get(&graph_id.tile_base_id()).copied()
+    }
+
     /// Gets a pointer for the tile containing this graph ID.
     ///
     /// The pointer is guaranteed to lie within the memory map.

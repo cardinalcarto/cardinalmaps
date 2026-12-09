@@ -19,6 +19,7 @@
 )]
 
 use core::f64::consts::PI;
+use valhalla_graphtile::midgard;
 
 /// Valhalla's meters per degree of latitude (`kMetersPerDegreeLat`).
 const METERS_PER_DEGREE_LAT: f64 = 110_567.0;
@@ -63,6 +64,15 @@ impl PointLL {
         let h = if h < 0.0 { 0.0 } else { h };
         let h = if 1.0 < h { 1.0 } else { h };
         RAD_EARTH_METERS_D * (2.0 * h.sqrt().asin())
+    }
+
+    /// The point a fraction of the way along the great circle to `p`
+    /// (`GeoPoint::PointAlongSegment`).
+    #[inline]
+    pub(crate) fn point_along_segment(self, p: Self, fraction: f64) -> Self {
+        let point = midgard::PointLL::new(self.lng, self.lat)
+            .point_along_segment(midgard::PointLL::new(p.lng, p.lat), fraction);
+        Self::new(point.lng, point.lat)
     }
 }
 

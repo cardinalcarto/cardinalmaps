@@ -1,0 +1,30 @@
+{
+  "action": "route",
+  "request": {
+    "locations": [
+      {
+        "lat": 42.505,
+        "lon": 1.515,
+        "search_filter": {
+          "exclude_closures": false
+        }
+      },
+      {
+        "lat": 42.505,
+        "lon": 1.52,
+        "search_filter": {
+          "exclude_closures": false
+        }
+      }
+    ],
+    "costing": "auto",
+    "costing_options": {
+      "auto": {
+        "closure_factor": 10
+      }
+    },
+    "date_time": {
+      "type": 0
+    }
+  }
+}

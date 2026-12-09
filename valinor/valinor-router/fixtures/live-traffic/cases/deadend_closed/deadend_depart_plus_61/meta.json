@@ -1,0 +1,43 @@
+{
+  "scenario": "deadend_closed",
+  "case": "deadend_depart_plus_61",
+  "action": "route",
+  "now": 1796778273,
+  "now_after": 1796778273,
+  "status": 400,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*"
+  ],
+  "log": [
+    "[ERROR] Route failed after iterations = 7997",
+    "[ERROR] Route failed after iterations = 14622",
+    "[WARN] 400::No path could be found for input request_id=606"
+  ],
+  "differs_from_no_traffic": "error",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 657.902,
+    "length": 10.521
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.5078,
+        "lon": 1.5211
+      },
+      {
+        "lat": 42.572,
+        "lon": 1.4842
+      }
+    ],
+    "costing": "auto",
+    "date_time": {
+      "type": 1,
+      "value": "@local+61"
+    }
+  }
+}

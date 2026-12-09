@@ -24,13 +24,17 @@ use crate::cost::{
     Cost, DENSITY_FACTOR, DISABLE_FIXED_SPEED, InternalTurn, MAX_HIGHWAY_BIAS_FACTOR,
     TRANS_DENSITY_FACTOR, TravelMode, speed_factor,
 };
-use crate::costing::{CostingError, EdgeCostResult, edge_speed, partial_from_full};
+use crate::costing::{
+    CostingError, EdgeCostResult, edge_speed, edge_speed_without_live, partial_from_full,
+};
 use crate::dynamic::{
-    BaseSetup, DEFAULT_FLOW_MASK, DisallowMask, DynamicCost, EdgeAccess, LabelPred, TimeContext,
-    TransitionPred, get, has_bit, options_of, road_use, stop_impact, turn_type,
+    BaseSetup, CURRENT_FLOW_MASK, DEFAULT_FLOW_MASK, DisallowMask, DynamicCost, EdgeAccess,
+    LabelPred, TimeContext, TransitionPred, get, has_bit, options_of, road_use, stop_impact,
+    tile_is_closed, turn_type,
 };
 use crate::label::Label;
 use crate::speed_profile::SpeedProfile;
+use crate::time_info::TimeInfo;
 
 // Turn costs (`kTC*` in autocost.cc).
 const TC_STRAIGHT: f32 = 0.5;
@@ -228,11 +232,13 @@ impl AutoCost {
 
     /// The access checks before restrictions, shared by both directions.
     #[inline]
-    fn rejects<L: Label>(
+    #[expect(clippy::too_many_arguments, reason = "mainline's inputs")]
+    fn rejects<T: GraphTile, L: Label>(
         &self,
         forward: bool,
         edge: &DirectedEdge,
         edge_id: GraphId,
+        tile: &T,
         pred: &L,
         restricted_turn: bool,
         uturn: bool,
@@ -244,7 +250,7 @@ impl AutoCost {
             || edge.surface() == Surface::Impassable
             || b.is_user_avoid_edge(edge_id)
             || (!b.allow_destination_only && !pred.destonly() && edge.dest_only())
-            || (pred.closure_pruning() && b.is_closed(edge))
+            || (pred.closure_pruning() && b.is_closed(edge_id, tile))
             || (b.exclude_unpaved && !pred.unpaved() && edge.is_unpaved())
             || !self.is_hov_allowed(edge)
             || b.check_exclusions(forward, edge, pred)
@@ -257,9 +263,10 @@ impl AutoCost {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
         let b = &self.base;
+        let seconds_of_week = time.seconds_of_week();
         let (edge_speed, flow_sources) = if b.fixed_speed == DISABLE_FIXED_SPEED {
             edge_speed(
                 tile,
@@ -267,6 +274,7 @@ impl AutoCost {
                 edge_id,
                 b.flow_mask,
                 seconds_of_week,
+                time.live_fade_seconds(),
                 false,
                 self.speed_profile.as_deref(),
             )?
@@ -285,6 +293,21 @@ impl AutoCost {
             });
         }
 
+        // The speed penalty judges a live speed by the edge's speed without live traffic
+        // (`GetSpeed` again, without the current flow, the truck flag, or the fade).
+        let average_edge_speed = if b.penalizes_speed_without_live(flow_sources) {
+            edge_speed_without_live(
+                tile,
+                edge,
+                edge_id,
+                b.flow_mask,
+                seconds_of_week,
+                self.speed_profile.as_deref(),
+            )?
+        } else {
+            edge_speed
+        };
+
         let edge_use = road_use(edge);
         let mut factor = match edge_use {
             RoadUse::Ferry => b.ferry_factor,
@@ -294,7 +317,7 @@ impl AutoCost {
         factor += self.highway_factor
             * HIGHWAY_FACTOR[edge.classification().discriminant() as usize]
             + self.surface_factor * SURFACE_FACTOR[edge.surface() as usize]
-            + b.speed_penalty(edge_speed)
+            + b.speed_penalty(average_edge_speed)
             + f32::from(u8::from(edge.toll())) * self.toll_factor;
 
         match edge_use {
@@ -318,7 +341,8 @@ impl AutoCost {
         {
             factor = (f64::from(factor) * b.edge_factor(factor_edge)) as f32;
         }
-        if b.is_closed(edge) {
+        if b.is_closed(edge_id, tile) {
+            // A penalty for traversing a closed edge (where a search starts or ends on one).
             factor *= b.closure_factor;
         }
 
@@ -464,6 +488,7 @@ impl Costing for AutoCost {
             true,
             edge,
             edge_id,
+            tile,
             pred,
             has_bit(pred.restrictions(), local),
             pred.opp_local_idx() == local,
@@ -498,6 +523,7 @@ impl Costing for AutoCost {
             false,
             opp_edge,
             opp_edge_id,
+            tile,
             pred,
             opp_edge.restrictions().contains(pred.opp_local_idx()),
             pred.opp_local_idx() == edge.local_edge_index(),
@@ -523,9 +549,9 @@ impl Costing for AutoCost {
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
-        self.edge_cost_inner(edge, edge_id, Some(edge_id), tile, seconds_of_week)
+        self.edge_cost_inner(edge, edge_id, Some(edge_id), tile, time)
     }
 
     #[inline]
@@ -535,11 +561,11 @@ impl Costing for AutoCost {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError> {
-        let full = self.edge_cost_inner(edge, edge_id, None, tile, seconds_of_week)?;
+        let full = self.edge_cost_inner(edge, edge_id, None, tile, time)?;
         Ok(partial_from_full(&self.base, full, factor_edge, start, end))
     }
 
@@ -709,12 +735,20 @@ impl Costing for AutoCost {
     fn edge_filter<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
-        _tile: &T,
+        edge_id: GraphId,
+        tile: &T,
         disallow: DisallowMask,
     ) -> bool {
-        // Closures come from live traffic, which Valinor doesn't have, so none are filtered.
-        self.base.base_edge_filter(edge, disallow)
+        let b = &self.base;
+        // Closed edges are let through when the request filters closures per location instead
+        // (or ignores them) and the caller doesn't rule them out, or when the costing doesn't
+        // use the current flow at all. This asks the tile, not `is_closed`:
+        // `filter_closures` already says whether the costing ignores closures.
+        let allow_closures = (!b.filter_closures && !disallow.contains(DisallowMask::CLOSURE))
+            || (b.flow_mask & CURRENT_FLOW_MASK) == 0;
+        b.base_edge_filter(edge, disallow)
             && !edge.has_bss_connection()
+            && (allow_closures || !tile_is_closed(tile, edge_id))
             && self.is_hov_allowed(edge)
     }
 

@@ -1,0 +1,21 @@
+{
+  "name": "closed_partial_breakpoint",
+  "description": "0/3015/1025: Overall speed 0 with breakpoint1 100: closed, whatever the breakpoint, as long as it is not 0.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 100
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "27111964672",
+      "hex": "0x000000064fffc000"
+    }
+  ]
+}

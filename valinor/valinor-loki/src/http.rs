@@ -13,11 +13,17 @@
 
 use crate::Loki;
 use http::Method;
+use jiff::Timestamp;
+use valhalla_graphtile::GraphId;
+use valhalla_graphtile::graph_reader::{GraphReader, edge as get_edge, node as get_node};
 use valhalla_graphtile::tile_provider::GraphTileProvider;
-use valhalla_proto::Api;
-use valhalla_proto::options::Format;
+use valhalla_proto::costing::HasOptions;
+use valhalla_proto::costing::options::HasFlowMask;
+use valhalla_proto::options::{DateTimeType, Format};
+use valhalla_proto::{Api, Location, Options};
 use valhalla_response::{ErrorCode, ValhallaError};
-use valinor_tyr::front::{HttpRequest, parse_http_request};
+use valinor_sif::TimeInfo;
+use valinor_tyr::front::{HttpRequest, parse_http_request_with};
 use valinor_tyr::tyr::{GPX_CONTENT_TYPE, JSON_CONTENT_TYPE, PBF_CONTENT_TYPE};
 
 /// A raw HTTP/1.x request, split into the parts the front reads.
@@ -172,14 +178,47 @@ pub fn handle_request<P: GraphTileProvider>(
     loki: &Loki<P>,
     request: &HttpRequest<'_>,
 ) -> HttpOutcome {
+    handle_request_at(loki, request, Timestamp::now())
+}
+
+/// [`handle_request`] with `now` as the current time, which decides whether
+/// live closures apply to the request (see [`LIVE_CLOSURE_WINDOW`]).
+///
+/// A request for live traffic whose time is farther than the window from now,
+/// either way, sees no closures: it loses current flow from its flow masks
+/// (so it is exactly a request without it), and Loki runs again without them.
+/// Loki runs first because the request's time is local to its location,
+/// whose time zone comes from its candidate edges.
+///
+/// [`LIVE_CLOSURE_WINDOW`]: valinor_sif::LIVE_CLOSURE_WINDOW
+pub fn handle_request_at<P: GraphTileProvider>(
+    loki: &Loki<P>,
+    request: &HttpRequest<'_>,
+    now: Timestamp,
+) -> HttpOutcome {
     let mut api = Api::default();
-    if let Err(error) = parse_http_request(request, &mut api) {
+    if let Err(error) = parse_http_request_with(request, &mut api, loki.live_traffic()) {
         return HttpOutcome::Error {
             error,
             api: Box::new(api),
         };
     }
-    match loki.handle(&mut api) {
+    // Only a request for live traffic with a date of its own can be outside the window.
+    let dated = api.options.as_ref().is_some_and(|options| {
+        options.valinor_live_traffic
+            && request_time(options).is_some_and(|l| l.date_time != "current")
+    });
+    let uncorrelated = dated.then(|| api.clone());
+    let mut result = loki.handle(&mut api);
+    if let Some(mut uncorrelated) = uncorrelated
+        && let Some(options) = uncorrelated.options.as_mut()
+        && !within_live_closure_window(loki.provider(), api.options.as_ref(), now)
+    {
+        remove_current_flow(options);
+        api = uncorrelated;
+        result = loki.handle(&mut api);
+    }
+    match result {
         Ok(crate::LokiOutput::Forward) => HttpOutcome::Forward(Box::new(api)),
         Ok(crate::LokiOutput::Respond(body)) => {
             let format = api.options.as_ref().map_or(0, |o| o.format);
@@ -199,6 +238,70 @@ pub fn handle_request<P: GraphTileProvider>(
             error,
             api: Box::new(api),
         },
+    }
+}
+
+/// The location whose `date_time` is the request's time:
+/// the last one with a time for an arrive-by request, and the first one otherwise
+/// (the origin of a departure, or the first location with a time of its own),
+/// among the locations, or the shape if no location has a time (a trace before Loki).
+/// `None` for a request with no `date_time` anywhere (whose time is now).
+fn request_time(options: &Options) -> Option<&Location> {
+    let arrive_by = options.date_time_type == i32::from(DateTimeType::ArriveBy);
+    [&options.locations, &options.shape]
+        .into_iter()
+        .find_map(|list| {
+            let mut timed = list.iter().filter(|l| !l.date_time.is_empty());
+            if arrive_by {
+                timed.next_back()
+            } else {
+                timed.next()
+            }
+        })
+}
+
+/// Whether a correlated request's time is within the live closure window of `now`:
+/// its `date_time` in the time zone Thor will read it in
+/// (the end node of the location's first candidate edge that has one, or UTC).
+fn within_live_closure_window<P: GraphTileProvider>(
+    provider: &P,
+    options: Option<&Options>,
+    now: Timestamp,
+) -> bool {
+    let Some(location) = options.and_then(request_time) else {
+        return true;
+    };
+    let graph = GraphReader::new(provider);
+    let time_zone = location
+        .correlation
+        .iter()
+        .flat_map(|c| &c.edges)
+        .find_map(|candidate| {
+            let id = GraphId::try_from_id(candidate.graph_id).ok()?;
+            let tile = graph.tile(id).ok()??;
+            let end = get_edge(&tile, id).ok()?.end_node_id();
+            let end_tile = graph.tile_from(end, &tile).ok()??;
+            let index = get_node(&end_tile, end).ok()?.time_zone_index()?;
+            Some(u32::from(index.get()))
+        })
+        .unwrap_or(0);
+    TimeInfo::make(&location.date_time, time_zone, now).within_live_closure_window()
+}
+
+/// Removes current flow from the flow masks of a request's costings and recostings,
+/// as the front does for a request that isn't for live traffic.
+fn remove_current_flow(options: &mut Options) {
+    for costing in options
+        .costings
+        .values_mut()
+        .chain(options.recostings.iter_mut())
+    {
+        if let Some(HasOptions::Options(costing_options)) = costing.has_options.as_mut()
+            && let Some(HasFlowMask::FlowMask(mask)) = costing_options.has_flow_mask.as_mut()
+        {
+            // `kCurrentFlowMask`
+            *mask &= !8;
+        }
     }
 }
 

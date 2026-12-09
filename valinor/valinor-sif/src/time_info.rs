@@ -17,6 +17,7 @@
 //! both for timed restrictions and for predicted speed buckets.
 //! This reproduces that, so that time-dependent costs match mainline's.
 
+use core::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::{AmbiguousOffset, TimeZone};
@@ -80,6 +81,13 @@ fn leap_seconds_before(sys: i64) -> i64 {
     count
 }
 
+/// How far from now a request's time may be, either way, for live closures to apply to it
+/// (a Valinor extension: mainline applies today's closures to a trip at any time).
+///
+/// The test is on the request's time, not on each edge's: a trip that leaves inside
+/// the window keeps closures for its whole length (see [`TimeInfo::within_live_closure_window`]).
+pub const LIVE_CLOSURE_WINDOW: Duration = Duration::from_hours(24);
+
 /// The time at a point along a route (mainline's `baldr::TimeInfo`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TimeInfo {
@@ -91,7 +99,8 @@ pub struct TimeInfo {
     pub local_time: u64,
     /// Seconds since Sunday 00:00, local time ([`INVALID_SECONDS_OF_WEEK`] without a time).
     pub second_of_week: u32,
-    /// Seconds from now (negative for the past); only live traffic reads it.
+    /// Seconds from now (negative for the past); only live traffic reads it
+    /// (through [`TimeInfo::live_fade_seconds`]).
     pub seconds_from_now: i64,
 }
 
@@ -242,6 +251,43 @@ impl TimeInfo {
         }
     }
 
+    /// A time of week alone (`None` for no time), which is now as far as live traffic goes:
+    /// what mainline's `GetSpeed` gets from callers that pass a second of the week
+    /// and leave `seconds_from_now` at its default of 0.
+    #[must_use]
+    pub const fn of_week(second_of_week: Option<u32>) -> Self {
+        match second_of_week {
+            Some(second_of_week) => Self {
+                valid: true,
+                timezone_index: 0,
+                local_time: 0,
+                second_of_week: second_of_week & INVALID_SECONDS_OF_WEEK,
+                seconds_from_now: 0,
+            },
+            None => Self::INVALID,
+        }
+    }
+
+    /// How far from now this time is, in seconds, whichever way:
+    /// what fades live traffic out of an edge's speed.
+    ///
+    /// Mainline keeps the distance and its sign apart and passes `GetSpeed` the distance,
+    /// so a time in the past fades live traffic exactly as the same time ahead does.
+    #[inline]
+    pub const fn live_fade_seconds(&self) -> u64 {
+        self.seconds_from_now.unsigned_abs()
+    }
+
+    /// Whether this time, as a request's time, is within [`LIVE_CLOSURE_WINDOW`] of now
+    /// (inclusive, and the same for the past as for the future).
+    ///
+    /// The distance is that of [`TimeInfo::make`]: between the two local times, to the minute.
+    /// No time at all is now, as it is for live speeds.
+    #[inline]
+    pub const fn within_live_closure_window(&self) -> bool {
+        !self.valid || self.seconds_from_now.unsigned_abs() <= LIVE_CLOSURE_WINDOW.as_secs()
+    }
+
     /// The time of week to look speeds up at (`None` without a time).
     #[inline]
     pub fn seconds_of_week(&self) -> Option<u32> {
@@ -355,6 +401,36 @@ fn second_of_week(epoch_time: u64, tz: &TimeZone) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_closure_window() {
+        assert_eq!(LIVE_CLOSURE_WINDOW.as_secs(), 86_400);
+        // 2026-11-08T12:00:30 UTC; time zone 0 is UTC, and now is cut to the minute.
+        let now = Timestamp::from_second(1_794_139_230).expect("now");
+        for (date_time, within) in [
+            ("current", true),
+            ("2026-11-08T12:00", true),
+            ("2026-11-09T11:00", true),
+            ("2026-11-07T13:00", true),
+            ("2026-11-09T12:00", true),
+            ("2026-11-07T12:00", true),
+            ("2026-11-09T12:01", false),
+            ("2026-11-07T11:59", false),
+            ("2027-07-15T12:00", false),
+            ("2020-01-01T00:00", false),
+        ] {
+            let time = TimeInfo::make(date_time, 0, now);
+            assert!(time.valid, "{date_time}");
+            assert_eq!(time.within_live_closure_window(), within, "{date_time}");
+            // The request's time decides, not how far along the route an edge is.
+            assert_eq!(
+                time.forward(7200.0, 0).seconds_from_now - time.seconds_from_now,
+                7200
+            );
+        }
+        // No time is now.
+        assert!(TimeInfo::INVALID.within_live_closure_window());
+    }
 
     /// Mainline's values from `sif timeinfo 2026-11-09T08:00 293 100.5 293 3600 94 -50 293`.
     #[test]

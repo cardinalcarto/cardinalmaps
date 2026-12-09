@@ -61,9 +61,11 @@ use valhalla_proto::location::{
     Type as LocationType,
 };
 use valhalla_proto::path_edge::BoundingCircle;
-use valhalla_proto::search_filter::{HasLevel, HasMaxRoadClass, HasMinRoadClass};
+use valhalla_proto::search_filter::{
+    HasExcludeClosures, HasLevel, HasMaxRoadClass, HasMinRoadClass,
+};
 use valhalla_proto::{Correlation, LatLng, Location, PathEdge, SearchFilter};
-use valinor_sif::{Costing, DisallowMask};
+use valinor_sif::{Costing, DisallowMask, tile_is_closed};
 
 /// How much bounding circles are grown before deciding that an edge is too far
 /// (see the [module docs](self)).
@@ -106,6 +108,7 @@ struct Filter {
     exclude_toll: bool,
     exclude_ramp: bool,
     exclude_ferry: bool,
+    exclude_closures: bool,
     level: f32,
 }
 
@@ -127,6 +130,11 @@ impl Filter {
             exclude_toll: filter.exclude_toll,
             exclude_ramp: filter.exclude_ramp,
             exclude_ferry: filter.exclude_ferry,
+            // Mainline's accessor default; the request front always sets it.
+            exclude_closures: match filter.has_exclude_closures {
+                Some(HasExcludeClosures::ExcludeClosures(exclude)) => exclude,
+                None => false,
+            },
             level: match filter.has_level {
                 Some(HasLevel::Level(level)) => level,
                 None => 0.0,
@@ -136,9 +144,17 @@ impl Filter {
 
     /// Whether the filter rules the edge out (`search_filter`).
     ///
-    /// Closures come from live traffic, which Valinor doesn't have,
-    /// so `exclude_closures` never rules anything out.
-    fn excludes<T: GraphTile>(&self, edge: &DirectedEdge, tile: &T) -> Result<bool, GraphError> {
+    /// A closed edge is ruled out when the filter excludes closures
+    /// and the costing's flow mask has current flow.
+    /// This asks the tile, not the costing,
+    /// so it also holds for the costings that route through closures.
+    fn excludes<T: GraphTile, C: Costing>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        costing: &C,
+    ) -> Result<bool, GraphError> {
         let road_class = u32::from(edge.classification().discriminant());
         let road_use = edge.road_use().ok();
         if road_class > self.min_road_class
@@ -148,6 +164,9 @@ impl Filter {
             || (self.exclude_toll && edge.toll())
             || (self.exclude_ramp && road_use == Some(RoadUse::Ramp))
             || (self.exclude_ferry && matches!(road_use, Some(RoadUse::Ferry | RoadUse::RailFerry)))
+            || (self.exclude_closures
+                && costing.base().uses_current_flow()
+                && tile_is_closed(tile, edge_id))
         {
             return Ok(true);
         }
@@ -616,7 +635,7 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
             let opp = get_edge(&end_tile, opp_id)?;
             if self
                 .costing
-                .edge_filter(opp, &end_tile, DisallowMask::SHORTCUT)
+                .edge_filter(opp, opp_id, &end_tile, DisallowMask::SHORTCUT)
             {
                 self.directed_reaches.insert(opp_id, reach);
             }
@@ -713,7 +732,7 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
             // If the edge isn't allowed, try its opposing edge instead.
             if !self
                 .costing
-                .edge_filter(&edge, &tile, DisallowMask::SHORTCUT)
+                .edge_filter(&edge, edge_id, &tile, DisallowMask::SHORTCUT)
             {
                 let Some((opp_id, opp_tile)) = self.graph.opposing(edge_id, &tile)? else {
                     continue;
@@ -721,7 +740,7 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
                 let opp = get_edge(&opp_tile, opp_id)?.clone();
                 if !self
                     .costing
-                    .edge_filter(&opp, &opp_tile, DisallowMask::SHORTCUT)
+                    .edge_filter(&opp, opp_id, &opp_tile, DisallowMask::SHORTCUT)
                 {
                     continue;
                 }
@@ -738,11 +757,12 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
                 candidate.sq_distance = f64::MAX;
                 candidate.distance = f64::MAX;
                 if !candidate.prefiltered
-                    && filter.excludes(&edge, &tile)?
+                    && filter.excludes(&edge, edge_id, &tile, self.costing)?
                     && let Some((opp_id, opp_tile)) = self.graph.opposing(edge_id, &tile)?
                 {
                     let opp = get_edge(&opp_tile, opp_id)?;
-                    candidate.prefiltered = filter.excludes(opp, &opp_tile)?;
+                    candidate.prefiltered =
+                        filter.excludes(opp, opp_id, &opp_tile, self.costing)?;
                 }
                 all_prefiltered = all_prefiltered && self.bin_candidates[k].prefiltered;
             }
@@ -792,8 +812,10 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
                     let opp = get_edge(&opp_tile, opp_id)?.clone();
                     if self
                         .costing
-                        .edge_filter(&opp, &opp_tile, DisallowMask::SHORTCUT)
-                        && !params.filter.excludes(&opp, &opp_tile)?
+                        .edge_filter(&opp, opp_id, &opp_tile, DisallowMask::SHORTCUT)
+                        && !params
+                            .filter
+                            .excludes(&opp, opp_id, &opp_tile, self.costing)?
                     {
                         let opp_reach =
                             self.check_reachability(begin, end, &opp_tile, &opp, opp_id)?;
@@ -1040,8 +1062,10 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
                 forward,
             );
             let layer = info.layer()?;
-            if self.costing.edge_filter(edge, tile, DisallowMask::SHORTCUT)
-                && !params.filter.excludes(edge, tile)?
+            if self
+                .costing
+                .edge_filter(edge, id, tile, DisallowMask::SHORTCUT)
+                && !params.filter.excludes(edge, id, tile, self.costing)?
             {
                 let reach = self.get_reach(id, edge)?;
                 let path_edge = PathEdge {
@@ -1067,8 +1091,10 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
             let other = get_edge(&other_tile, other_id)?.clone();
             if self
                 .costing
-                .edge_filter(&other, &other_tile, DisallowMask::SHORTCUT)
-                && !params.filter.excludes(&other, &other_tile)?
+                .edge_filter(&other, other_id, &other_tile, DisallowMask::SHORTCUT)
+                && !params
+                    .filter
+                    .excludes(&other, other_id, &other_tile, self.costing)?
             {
                 let opp_angle = (angle + 180.0) % 360.0;
                 let reach = self.get_reach(other_id, &other)?;
@@ -1190,7 +1216,9 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
             ..PathEdge::default()
         };
 
-        let hard_filtered = params.filter.excludes(edge, tile)?;
+        let hard_filtered = params
+            .filter
+            .excludes(edge, candidate.edge_id, tile, self.costing)?;
         if !hard_filtered
             && (self.side_excludes(params, &path_edge)?
                 || params.heading_excludes(angle)
@@ -1206,8 +1234,10 @@ impl<P: GraphTileProvider, C: Costing> Handler<'_, P, C> {
             let opp = get_edge(&opp_tile, opp_id)?.clone();
             if self
                 .costing
-                .edge_filter(&opp, &opp_tile, DisallowMask::SHORTCUT)
-                && !params.filter.excludes(&opp, &opp_tile)?
+                .edge_filter(&opp, opp_id, &opp_tile, DisallowMask::SHORTCUT)
+                && !params
+                    .filter
+                    .excludes(&opp, opp_id, &opp_tile, self.costing)?
             {
                 let opp_angle = (angle + 180.0) % 360.0;
                 let reach = self.get_reach(opp_id, &opp)?;

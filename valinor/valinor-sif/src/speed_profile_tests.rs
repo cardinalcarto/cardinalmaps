@@ -19,6 +19,7 @@ use zerocopy::{FromBytes, IntoBytes};
 use crate::costing::edge_speed;
 use crate::costing_options::parse_costing;
 use crate::json::JsonValue;
+use crate::time_info::TimeInfo;
 use valinor_trace_report::{
     Cell, CellSize, ClassGroup, CurveRegion, HourOfWeek, RoadClass as TraceClass, TileId,
 };
@@ -135,7 +136,7 @@ fn speed(
     TILES
         .with_tile_containing(id, |tile| {
             let edge = tile.get_directed_edge(id).expect("edge");
-            edge_speed(tile, edge, id, mask.as_repr(), seconds, false, profile)
+            edge_speed(tile, edge, id, mask.as_repr(), seconds, 0, false, profile)
         })
         .expect("tile")
         .expect("speed")
@@ -313,8 +314,11 @@ fn auto_costing_times_edges_at_the_profile_speed() {
         let (with, without) = provider
             .with_tile_containing(id, |tile| {
                 (
-                    auto.edge_cost(edge, id, tile, Some(PEAK)).expect("cost"),
-                    plain.edge_cost(edge, id, tile, Some(PEAK)).expect("cost"),
+                    auto.edge_cost(edge, id, tile, &TimeInfo::of_week(Some(PEAK)))
+                        .expect("cost"),
+                    plain
+                        .edge_cost(edge, id, tile, &TimeInfo::of_week(Some(PEAK)))
+                        .expect("cost"),
                 )
             })
             .expect("tile");
@@ -345,8 +349,11 @@ fn only_auto_costing_takes_the_profile() {
             let (a, b) = provider
                 .with_tile_containing(id, |tile| {
                     (
-                        with.edge_cost(edge, id, tile, Some(PEAK)).ok(),
-                        without.edge_cost(edge, id, tile, Some(PEAK)).ok(),
+                        with.edge_cost(edge, id, tile, &TimeInfo::of_week(Some(PEAK)))
+                            .ok(),
+                        without
+                            .edge_cost(edge, id, tile, &TimeInfo::of_week(Some(PEAK)))
+                            .ok(),
                     )
                 })
                 .expect("tile");
@@ -468,7 +475,7 @@ fn speed_profile_timings() {
             for (id, edge) in &edges {
                 black_box(
                     costing
-                        .edge_cost(edge, *id, &**tile, Some(PEAK + r * 61))
+                        .edge_cost(edge, *id, &**tile, &TimeInfo::of_week(Some(PEAK + r * 61)))
                         .ok(),
                 );
             }
@@ -538,6 +545,7 @@ fn version_2_gives_motorway_ramps_their_own_row() {
                         id,
                         DEFAULT_FLOW_MASK.as_repr(),
                         Some(PEAK),
+                        0,
                         false,
                         profile,
                     )
@@ -778,6 +786,7 @@ fn a_grid_fills_what_edges_lack_and_tiles_still_win() {
                         id,
                         DEFAULT_FLOW_MASK.as_repr(),
                         Some(PEAK),
+                        0,
                         false,
                         p,
                     )

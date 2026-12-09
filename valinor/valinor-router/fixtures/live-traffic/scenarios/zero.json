@@ -1,0 +1,6 @@
+{
+  "name": "zero",
+  "description": "Every record zero: a traffic extract is loaded but holds no data.",
+  "edges": [],
+  "records": []
+}

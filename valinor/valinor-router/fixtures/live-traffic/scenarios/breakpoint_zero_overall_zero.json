@@ -1,0 +1,22 @@
+{
+  "name": "breakpoint_zero_overall_zero",
+  "description": "0/3015/1025: breakpoint1 0 with overall speed 0: not a closure, since the record is not valid.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 0,
+      "speed3": 0,
+      "breakpoint1": 0,
+      "breakpoint2": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "17523466567680",
+      "hex": "0x00000ff000000000"
+    }
+  ]
+}

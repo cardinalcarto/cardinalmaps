@@ -18,8 +18,9 @@
 //!   or `None` at the origin (mainline's `kInvalidLabel`).
 //! - [`Label::mode`]: the travel mode the edge was reached with.
 //! - [`Label::path_distance`]: meters from the origin, including this edge.
-//! - [`Label::closure_pruning`]: whether the search still avoids closed edges
-//!   (always false here, since there is no live traffic).
+//! - [`Label::closure_pruning`]: whether the search still avoids edges closed by live traffic.
+//!   It is off while a path that started on a closed edge is still on closed edges,
+//!   and on from the first open edge (see [`Costing::is_closed`](crate::Costing::is_closed)).
 //! - [`Label::has_measured_speed`]: whether the edge's speed came from measurements
 //!   (any flow source but the edge's default speed; see
 //!   [`EdgeCostResult::flow_sources`](crate::EdgeCostResult)).

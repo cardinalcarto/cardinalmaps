@@ -127,6 +127,8 @@ pub struct Loki<P> {
     /// so a request reads one map throughout.
     connectivity: RwLock<Option<Arc<ConnectivityMap>>>,
     tileset_last_modified: u32,
+    /// Whether the tiles have live traffic, which the `auto_traffic` costing may then read.
+    live_traffic: bool,
 }
 
 /// The ll of a location as a point (`to_ll`).
@@ -327,6 +329,7 @@ impl<P: GraphTileProvider> Loki<P> {
             provider,
             connectivity: RwLock::new(connectivity),
             tileset_last_modified: 0,
+            live_traffic: false,
         }
     }
 
@@ -350,6 +353,22 @@ impl<P: GraphTileProvider> Loki<P> {
     pub fn with_tileset_last_modified(mut self, seconds: u32) -> Self {
         self.tileset_last_modified = seconds;
         self
+    }
+
+    /// Says whether the tiles have live traffic (a traffic extract is attached).
+    /// If so, [`handle_request`](crate::handle_request) lets requests with the `auto_traffic`
+    /// costing read it (see `valinor_tyr::front::from_json_with`);
+    /// otherwise `auto_traffic` is `auto`.
+    #[must_use]
+    pub fn with_live_traffic(mut self, live_traffic: bool) -> Self {
+        self.live_traffic = live_traffic;
+        self
+    }
+
+    /// Whether the tiles have live traffic ([`Loki::with_live_traffic`]).
+    #[inline]
+    pub fn live_traffic(&self) -> bool {
+        self.live_traffic
     }
 
     /// The configuration.

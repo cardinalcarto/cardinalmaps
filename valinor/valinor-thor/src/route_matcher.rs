@@ -547,7 +547,7 @@ impl<P: GraphTileProvider> Walk<'_, P> {
                                 &de,
                                 edge_id,
                                 &frame.tile,
-                                offset_time_info.seconds_of_week(),
+                                &offset_time_info,
                             )?;
                             let cost = transition_cost + edge_cost.cost;
                             *elapsed += cost;
@@ -764,7 +764,7 @@ pub(crate) fn form_path<P: GraphTileProvider>(
                     begin_id,
                     Some(begin_id),
                     &begin_tile,
-                    offset_time_info.seconds_of_week(),
+                    &offset_time_info,
                     percent_along,
                     1.0,
                 )?;
@@ -847,7 +847,7 @@ pub(crate) fn form_path<P: GraphTileProvider>(
                         end_id,
                         Some(end_id),
                         &end_tile,
-                        offset_time_info.seconds_of_week(),
+                        &offset_time_info,
                         0.0,
                         end_pct,
                     )?;
@@ -893,7 +893,7 @@ pub(crate) fn form_path<P: GraphTileProvider>(
                 begin_id,
                 Some(begin_id),
                 &begin_tile,
-                time_info.seconds_of_week(),
+                &time_info,
                 percent_along,
                 end_pct,
             )?;

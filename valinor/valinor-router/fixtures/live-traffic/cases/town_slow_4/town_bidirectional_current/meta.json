@@ -1,0 +1,39 @@
+{
+  "scenario": "town_slow_4",
+  "case": "town_bidirectional_current",
+  "action": "route",
+  "now": 1796778272,
+  "now_after": 1796778272,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "bidirectional_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "path",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 567.975,
+    "length": 8.072
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.5078,
+        "lon": 1.5211
+      },
+      {
+        "lat": 42.5355,
+        "lon": 1.583
+      }
+    ],
+    "costing": "auto",
+    "prioritize_bidirectional": true,
+    "date_time": {
+      "type": 0
+    }
+  }
+}

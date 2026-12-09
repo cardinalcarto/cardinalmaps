@@ -1,0 +1,21 @@
+{
+  "name": "town_slow_10",
+  "description": "0/3015/2586 at 10 kph: the town route keeps its path and takes longer.",
+  "edges": [
+    {
+      "edge": "0/3015/2586",
+      "overall": 5,
+      "speed1": 5,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/2586",
+      "value": "68719460997",
+      "hex": "0x0000000fffffc285"
+    }
+  ]
+}

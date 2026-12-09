@@ -1,0 +1,6 @@
+{
+  "action": "status",
+  "request": {
+    "verbose": true
+  }
+}

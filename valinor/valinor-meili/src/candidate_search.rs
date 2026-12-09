@@ -191,7 +191,7 @@ impl CandidateGrids {
                     end_node: dist == 1.0,
                 });
             };
-            if in_range && costing.edge_filter(de, &tile, DisallowMask::SHORTCUT) {
+            if in_range && costing.edge_filter(de, edge_id, &tile, DisallowMask::SHORTCUT) {
                 add(
                     edge_id,
                     de.edge_info_is_forward(),
@@ -199,7 +199,7 @@ impl CandidateGrids {
                     opp.end_node_id(),
                 );
             }
-            if in_range && costing.edge_filter(opp, &opp_tile, DisallowMask::SHORTCUT) {
+            if in_range && costing.edge_filter(opp, opp_id, &opp_tile, DisallowMask::SHORTCUT) {
                 add(
                     opp_id,
                     opp.edge_info_is_forward(),

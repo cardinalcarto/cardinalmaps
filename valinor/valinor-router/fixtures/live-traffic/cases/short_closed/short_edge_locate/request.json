@@ -1,0 +1,12 @@
+{
+  "action": "locate",
+  "request": {
+    "locations": [
+      {
+        "lat": 42.50461,
+        "lon": 1.515088
+      }
+    ],
+    "verbose": true
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "congestion_63_subsegment",
+  "description": "0/3015/1025: Three segments at 20 kph with congestion 63 on the middle one (which mainline reads as closed).",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 10,
+      "speed1": 10,
+      "speed2": 10,
+      "speed3": 10,
+      "breakpoint1": 100,
+      "breakpoint2": 200,
+      "congestion1": 1,
+      "congestion2": 63,
+      "congestion3": 1
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "143020651115087114",
+      "hex": "0x01fc1c864142850a"
+    }
+  ]
+}

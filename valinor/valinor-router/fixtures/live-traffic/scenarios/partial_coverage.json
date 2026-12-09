@@ -1,0 +1,21 @@
+{
+  "name": "partial_coverage",
+  "description": "0/3015/1025: First 128/255 of the edge at 10 kph, the rest unknown: the live speed is blended with the edge's speed.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 5,
+      "speed1": 5,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 128
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "34628158085",
+      "hex": "0x000000080fffc285"
+    }
+  ]
+}

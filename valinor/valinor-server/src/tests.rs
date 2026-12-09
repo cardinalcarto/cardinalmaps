@@ -1809,3 +1809,46 @@ fn takes_control_scales_from_the_command_line_and_checks_them_against_the_tiles(
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn takes_the_traffic_extract_from_the_command_line_or_the_config() {
+    let dir = std::env::temp_dir().join(format!("valinor-server-traffic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let json = dir.join("valhalla.json");
+    std::fs::write(
+        &json,
+        r#"{"mjolnir": {"traffic_extract": "traffic.tar", "valinor_traffic_max_age_secs": 90}}"#,
+    )
+    .unwrap();
+    let tiles = fixtures().join("andorra-tiles.tar");
+    let traffic = fixtures().join("andorra-traffic.tar");
+    let start = |more: &[&str]| {
+        let mut args = vec![
+            "--config",
+            json.to_str().unwrap(),
+            "--tiles",
+            tiles.to_str().unwrap(),
+        ];
+        args.extend_from_slice(more);
+        open(&cli(&args)).map(|(router, ..)| router.tiles().has_live_traffic())
+    };
+
+    // The config names an extract that isn't there, as mainline's own configs do:
+    // no live traffic, and no error.
+    assert!(!start(&[]).unwrap());
+    // Once it is there, it is opened.
+    std::fs::copy(&traffic, dir.join("traffic.tar")).unwrap();
+    assert!(start(&[]).unwrap());
+    // The flag wins, and an extract it names must open.
+    assert!(start(&["--traffic-extract", traffic.to_str().unwrap()]).unwrap());
+    let missing = dir.join("missing.tar");
+    let error = start(&["--traffic-extract", missing.to_str().unwrap()]).expect_err("an error");
+    assert!(format!("{error:#}").contains("open the tiles"), "{error:#}");
+
+    let config =
+        RouterConfig::from_valhalla_json(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    assert_eq!(config.traffic_max_age_secs, Some(90));
+    let given = cli(&["--config", "c.json", "--traffic-max-age-secs", "30"]);
+    assert_eq!(given.traffic_max_age_secs, Some(30));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

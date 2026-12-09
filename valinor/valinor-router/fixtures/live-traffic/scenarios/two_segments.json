@@ -1,0 +1,24 @@
+{
+  "name": "two_segments",
+  "description": "0/3015/1025: 8 kph up to 100/255 and 24 kph from there to the end (breakpoint2 255), overall 16 kph.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 8,
+      "speed1": 4,
+      "speed2": 12,
+      "speed3": 127,
+      "breakpoint1": 100,
+      "breakpoint2": 255,
+      "congestion1": 40,
+      "congestion2": 5
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "6350737552638472",
+      "hex": "0x00168ff64fe30208"
+    }
+  ]
+}

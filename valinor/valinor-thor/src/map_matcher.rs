@@ -342,7 +342,7 @@ pub(crate) fn form_path<P: GraphTileProvider>(
             edge_id,
             Some(edge_id),
             &tile,
-            offset_time_info.seconds_of_week(),
+            &offset_time_info,
             segment.source as f32,
             segment.target as f32,
         )?;

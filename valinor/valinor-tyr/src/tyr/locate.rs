@@ -60,11 +60,15 @@ pub(super) fn lat_lng(ll: Option<&LatLng>) -> (f64, f64) {
 pub fn serialize_locate<P: GraphTileProvider>(api: &Api, provider: &P) -> String {
     let options = api.options.clone().unwrap_or_default();
     let verbose = matches!(options.has_verbose, Some(HasVerbose::Verbose(true)));
+    let detail = Detail {
+        verbose,
+        live_traffic: options.valinor_live_traffic,
+    };
     let mut writer = JsonWriter::with_capacity(4096);
     writer.start_array();
     for location in &options.locations {
         let mut one = JsonWriter::new();
-        if serialize_location(&mut one, location, provider, verbose).is_ok() {
+        if serialize_location(&mut one, location, provider, detail).is_ok() {
             writer.raw(&one.finish());
         } else {
             let (lat, lng) = lat_lng(location.ll.as_ref());
@@ -85,12 +89,22 @@ pub fn serialize_locate<P: GraphTileProvider>(api: &Api, provider: &P) -> String
     writer.finish()
 }
 
+/// How much to write about each edge and node.
+#[derive(Clone, Copy)]
+struct Detail {
+    /// Everything the tiles say (`verbose`).
+    verbose: bool,
+    /// Whether the request may see live traffic (`options.valinor_live_traffic`).
+    live_traffic: bool,
+}
+
 fn serialize_location<P: GraphTileProvider>(
     writer: &mut JsonWriter,
     location: &Location,
     provider: &P,
-    verbose: bool,
+    detail: Detail,
 ) -> Result<(), LocateError> {
+    let verbose = detail.verbose;
     let (lat, lng) = lat_lng(location.ll.as_ref());
     writer.start_object();
     writer.set_precision(COORDINATE_PRECISION);
@@ -101,13 +115,13 @@ fn serialize_location<P: GraphTileProvider>(
     let correlation = location.correlation.clone().unwrap_or_default();
     writer.key("edges").start_array();
     for edge in &correlation.edges {
-        serialize_edge(writer, location, edge, provider, verbose);
+        serialize_edge(writer, location, edge, provider, detail);
     }
     writer.end_array();
     if !correlation.filtered_edges.is_empty() {
         writer.key("filtered_edges").start_array();
         for edge in &correlation.filtered_edges {
-            serialize_edge(writer, location, edge, provider, verbose);
+            serialize_edge(writer, location, edge, provider, detail);
         }
         writer.end_array();
     }
@@ -163,7 +177,7 @@ fn serialize_edge<P: GraphTileProvider>(
     location: &Location,
     edge: &PathEdge,
     provider: &P,
-    verbose: bool,
+    detail: Detail,
 ) {
     writer.start_object();
     let _ = (|| -> Result<(), LocateError> {
@@ -171,8 +185,16 @@ fn serialize_edge<P: GraphTileProvider>(
         let tile = provider.get_handle_for_tile_containing(id)?;
         let directed = tile.get_directed_edge(id).map_err(data)?;
         let info = tile.get_edge_info(directed).map_err(data)?;
-        if verbose {
-            return edge_verbose(writer, location, edge, &tile, id, directed, &info);
+        if detail.verbose {
+            // Only a request that may read live traffic sees the edge's live record.
+            let live = if detail.live_traffic {
+                u32::try_from(id.feature_index())
+                    .ok()
+                    .and_then(|index| tile.live_speed(index))
+            } else {
+                None
+            };
+            return edge_verbose(writer, location, edge, &tile, id, directed, &info, live);
         }
         let (lat, lng) = lat_lng(edge.ll.as_ref());
         writer.key("way_id").u64(info.way_id());

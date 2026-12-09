@@ -32,7 +32,7 @@
 //! follows mainline exactly.
 //!
 //! Not here (yet): `optimized_route`, isochrones, matrices,
-//! expansion, multimodal and transit routing, live traffic, and landmarks.
+//! expansion, multimodal and transit routing, incidents, and landmarks.
 
 #![expect(
     clippy::similar_names,

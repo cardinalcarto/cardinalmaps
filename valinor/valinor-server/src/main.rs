@@ -62,6 +62,20 @@ struct Cli {
     #[arg(long, num_args = 1..)]
     tiles: Vec<PathBuf>,
 
+    /// A live traffic extract (mainline's `traffic.tar`, made for these tiles and updated in
+    /// place by another process), for live speeds and closures.
+    /// Without one, the config's `mjolnir.traffic_extract`, relative to the config file's
+    /// directory, if that file exists (as mainline, which goes without one it can't load);
+    /// otherwise there is no live traffic.
+    #[arg(env, long)]
+    traffic_extract: Option<PathBuf>,
+
+    /// Ignore a traffic tile last updated more than this many seconds ago
+    /// (a Valinor extension; mainline uses a traffic tile however old it is).
+    /// Without it, the config's `mjolnir.valinor_traffic_max_age_secs`, or no limit.
+    #[arg(env, long)]
+    traffic_max_age_secs: Option<u64>,
+
     /// A regional speed profile (`valinor_sif::speed_profile`'s JSON), for auto costing to take
     /// the speeds tiles lack from, by road class and time of week, and where a region carries
     /// them, the control delays of `valinor_control_delays` (a Valinor extension).
@@ -198,6 +212,28 @@ fn tile_sets(cli: &Cli, config: &RouterConfig) -> anyhow::Result<Vec<PathBuf>> {
             "no tiles: pass --tiles, or name mjolnir.tile_extract in {}",
             cli.config.display()
         ),
+    }
+}
+
+/// The live traffic extract: `--traffic-extract`, or the config's `mjolnir.traffic_extract`
+/// (relative to the config file's directory) if that file exists.
+///
+/// Mainline's configs name a traffic extract whether or not there is one, and mainline goes
+/// without one it can't load, so a config's extract that doesn't exist is only logged.
+fn traffic_extract(cli: &Cli, config: &RouterConfig) -> Option<PathBuf> {
+    if let Some(path) = &cli.traffic_extract {
+        return Some(path.clone());
+    }
+    let directory = cli.config.parent().unwrap_or(Path::new("."));
+    let path = config.traffic_extract_in(directory)?;
+    if path.is_file() {
+        Some(path)
+    } else {
+        warn!(
+            "the config's mjolnir.traffic_extract ({}) doesn't exist: no live traffic",
+            path.display()
+        );
+        None
     }
 }
 
@@ -351,7 +387,25 @@ fn open(cli: &Cli) -> anyhow::Result<Opened> {
         None => None,
     };
     let tiles = tile_sets(cli, &config)?;
-    let router = Router::open(config, &tiles).context("open the tiles")?;
+    if cli.traffic_max_age_secs.is_some() {
+        config.traffic_max_age_secs = cli.traffic_max_age_secs;
+    }
+    let traffic_max_age = config.traffic_max_age_secs;
+    let traffic = traffic_extract(cli, &config);
+    let router = Router::open_with_traffic(config, &tiles, None, traffic.as_deref())
+        .context("open the tiles")?;
+    if let Some(path) = &traffic {
+        info!(
+            "live traffic from {} ({})",
+            path.display(),
+            match traffic_max_age {
+                Some(seconds) => format!("ignoring tiles updated more than {seconds} s ago"),
+                None => "however old its tiles are".to_owned(),
+            }
+        );
+    } else {
+        info!("no live traffic");
+    }
     if let Some(scales) = scales {
         let started = std::time::Instant::now();
         scales

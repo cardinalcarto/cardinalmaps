@@ -1,0 +1,23 @@
+{
+  "name": "overall_unknown",
+  "description": "0/3015/1025: Overall speed unknown (127) with all three segments at 10 kph: the record is not valid.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 127,
+      "speed1": 5,
+      "speed2": 5,
+      "speed3": 5,
+      "breakpoint1": 100,
+      "breakpoint2": 200,
+      "congestion1": 63
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "1122078470259455",
+      "hex": "0x0003fc8640a142ff"
+    }
+  ]
+}

@@ -23,6 +23,7 @@ use crate::dynamic::{
     UNLIMITED_TRANSITIONS, flag, float_to_u32, get, node_type, options_of, road_use, stop_impact,
 };
 use crate::label::Label;
+use crate::time_info::TimeInfo;
 
 /// Crossing penalties by stop impact (`kCrossingCosts`).
 const CROSSING_COSTS: [u8; 8] = [0, 0, 1, 1, 2, 3, 5, 15];
@@ -342,7 +343,7 @@ impl PedestrianCost {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
         let b = &self.base;
         #[expect(clippy::cast_precision_loss, reason = "edge lengths fit in 24 bits")]
@@ -356,7 +357,9 @@ impl PedestrianCost {
                 edge,
                 edge_id,
                 b.flow_mask,
-                seconds_of_week,
+                time.seconds_of_week(),
+                // Mainline doesn't pass the time from now here, so live traffic never fades.
+                0,
                 false,
                 None,
             )?;
@@ -557,15 +560,22 @@ impl Costing for PedestrianCost {
         )
     }
 
+    /// Pedestrians are never closed out of a road by live traffic
+    /// (mainline's `PedestrianCost::IsClosed`).
+    #[inline]
+    fn is_closed<T: GraphTile>(&self, _edge_id: GraphId, _tile: &T) -> bool {
+        false
+    }
+
     #[inline]
     fn edge_cost<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
-        self.edge_cost_inner(edge, edge_id, Some(edge_id), tile, seconds_of_week)
+        self.edge_cost_inner(edge, edge_id, Some(edge_id), tile, time)
     }
 
     #[inline]
@@ -575,11 +585,11 @@ impl Costing for PedestrianCost {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError> {
-        let full = self.edge_cost_inner(edge, edge_id, None, tile, seconds_of_week)?;
+        let full = self.edge_cost_inner(edge, edge_id, None, tile, time)?;
         Ok(partial_from_full(&self.base, full, factor_edge, start, end))
     }
 
@@ -643,6 +653,7 @@ impl Costing for PedestrianCost {
     fn edge_filter<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
+        _edge_id: GraphId,
         _tile: &T,
         disallow: DisallowMask,
     ) -> bool {

@@ -19,6 +19,7 @@ use valhalla_proto::costing::Type as CostingType;
 
 use crate::costing_options::parse_costing;
 use crate::json::JsonValue;
+use crate::time_info::TimeInfo;
 use crate::{AnyCosting, Costing, EdgeAccess, EdgeLabel, LabelState, TimeContext};
 
 /// One transition: the predecessor's label, the edge, and the node between them.
@@ -113,7 +114,7 @@ fn costing_hot_paths() {
             for p in &pairs {
                 black_box(
                     costing
-                        .edge_cost(&p.edge, p.edge_id, &tile, Some(30_000))
+                        .edge_cost(&p.edge, p.edge_id, &tile, &TimeInfo::of_week(Some(30_000)))
                         .expect("cost"),
                 );
             }

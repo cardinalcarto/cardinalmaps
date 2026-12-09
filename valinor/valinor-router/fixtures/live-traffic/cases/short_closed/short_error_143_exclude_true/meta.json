@@ -1,0 +1,43 @@
+{
+  "scenario": "short_closed",
+  "case": "short_error_143_exclude_true",
+  "action": "route",
+  "now": 1796778272,
+  "now_after": 1796778272,
+  "status": 400,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [],
+  "log": [
+    "[WARN] 400::ignore_closures in costing and exclude_closures in search_filter cannot both be specified request_id=336"
+  ],
+  "differs_from_no_traffic": "none",
+  "no_traffic": {
+    "status": 400,
+    "error_code": 143,
+    "time": null,
+    "length": null
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.505,
+        "lon": 1.515
+      },
+      {
+        "lat": 42.505,
+        "lon": 1.52,
+        "search_filter": {
+          "exclude_closures": true
+        }
+      }
+    ],
+    "costing": "auto",
+    "costing_options": {
+      "auto": {
+        "ignore_closures": true
+      }
+    }
+  }
+}

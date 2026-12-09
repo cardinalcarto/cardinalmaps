@@ -12,7 +12,7 @@ use valhalla_graphtile::tile_provider::GraphTileProviderError;
 use valhalla_proto::Api;
 use valhalla_proto::options::Action;
 use valhalla_response::{ERROR_CONTENT_TYPE, ErrorCode, ValhallaError};
-use valinor_loki::{ConnectivityMap, HttpOutcome, Loki, handle_request};
+use valinor_loki::{ConnectivityMap, HttpOutcome, Loki, handle_request_at};
 use valinor_meili::Workspace as MeiliWorkspace;
 use valinor_thor::Thor;
 use valinor_tyr::front::HttpRequest;
@@ -97,7 +97,6 @@ impl Router {
     /// which serve as one tile set (any of them can supply a tile).
     ///
     /// The sets must come from one build; see [`crate::tiles`] for the check.
-    ///
     /// # Errors
     ///
     /// See [`OpenError`].
@@ -116,14 +115,38 @@ impl Router {
         tile_sets: &[P],
         build: Option<BuildId>,
     ) -> Result<Self, OpenError> {
-        let sets = TileSets::open_for_build(tile_sets, build)?;
+        Self::open_with_traffic(config, tile_sets, build, None)
+    }
+
+    /// [`Router::open_for_build`], with a live traffic extract (if one is given)
+    /// for live speeds and closures: a mainline traffic extract made for these tiles,
+    /// which another process updates in place (see [`TileSets::with_traffic`]).
+    /// [`RouterConfig::traffic_max_age_secs`] applies to it.
+    ///
+    /// Without an extract nothing reads live traffic, whatever the config names.
+    ///
+    /// # Errors
+    ///
+    /// See [`OpenError`].
+    pub fn open_with_traffic<P: AsRef<Path>>(
+        config: RouterConfig,
+        tile_sets: &[P],
+        build: Option<BuildId>,
+        traffic_extract: Option<&Path>,
+    ) -> Result<Self, OpenError> {
+        let mut sets = TileSets::open_for_build(tile_sets, build)?;
+        if let Some(traffic) = traffic_extract {
+            sets = sets.with_traffic(traffic, config.traffic_max_age_secs)?;
+        }
         let connectivity = ConnectivityMap::new(sets.tile_ids());
         let last_modified = sets.last_modified();
+        let live_traffic = sets.has_live_traffic();
         let retention = config.thor.retention;
         let (loki, thor) = (config.loki, config.thor);
         let chain = Chain::new(sets, |sets| Stages {
             loki: Loki::new(loki, sets, Some(connectivity))
-                .with_tileset_last_modified(last_modified),
+                .with_tileset_last_modified(last_modified)
+                .with_live_traffic(live_traffic),
             thor: Thor::new(thor, sets),
         });
         Ok(Self {
@@ -223,8 +246,22 @@ impl Router {
         request: &HttpRequest<'_>,
         interrupt: &dyn Fn() -> bool,
     ) -> Result<HttpResponse, Interrupted> {
-        match handle_request(&self.chain.borrow_dependent().loki, request) {
-            HttpOutcome::Forward(mut api) => self.thor_and_odin(&mut api, interrupt),
+        self.handle_at(request, interrupt, jiff::Timestamp::now())
+    }
+
+    /// [`Router::handle_interruptible`] at a time: what "now" is for the request's times,
+    /// for live traffic's fading, and for the age of traffic tiles.
+    pub(crate) fn handle_at(
+        &self,
+        request: &HttpRequest<'_>,
+        interrupt: &dyn Fn() -> bool,
+        now: jiff::Timestamp,
+    ) -> Result<HttpResponse, Interrupted> {
+        // Traffic tiles' ages are measured from the request's start (if a maximum age is set).
+        self.tiles()
+            .set_now(u64::try_from(now.as_second()).unwrap_or(0));
+        match handle_request_at(&self.chain.borrow_dependent().loki, request, now) {
+            HttpOutcome::Forward(mut api) => self.thor_and_odin(&mut api, interrupt, now),
             HttpOutcome::Respond {
                 content_type, body, ..
             } => Ok(HttpResponse::ok(Response { content_type, body })),
@@ -237,6 +274,7 @@ impl Router {
         &self,
         api: &mut Api,
         interrupt: &dyn Fn() -> bool,
+        now: jiff::Timestamp,
     ) -> Result<HttpResponse, Interrupted> {
         if interrupt() {
             return Err(Interrupted);
@@ -244,7 +282,7 @@ impl Router {
         let action = api.options.as_ref().map_or(0, |o| o.action);
         match Action::try_from(action) {
             Ok(Action::Route) => {
-                if let Err(error) = self.path_and_trip(api, interrupt) {
+                if let Err(error) = self.path_and_trip(api, interrupt, now) {
                     if interrupt() {
                         return Err(Interrupted);
                     }
@@ -265,12 +303,7 @@ impl Router {
                     self.chain
                         .borrow_dependent()
                         .thor
-                        .trace_route_interruptible(
-                            workspace.get(),
-                            api,
-                            jiff::Timestamp::now(),
-                            interrupt,
-                        )
+                        .trace_route_interruptible(workspace.get(), api, now, interrupt)
                 };
                 if let Err(error) = result {
                     if interrupt() {
@@ -294,12 +327,7 @@ impl Router {
                     self.chain
                         .borrow_dependent()
                         .thor
-                        .trace_attributes_interruptible(
-                            workspace.get(),
-                            api,
-                            jiff::Timestamp::now(),
-                            interrupt,
-                        )
+                        .trace_attributes_interruptible(workspace.get(), api, now, interrupt)
                 };
                 match result {
                     Ok(response) => Ok(HttpResponse::ok(response)),
@@ -334,9 +362,9 @@ impl Router {
         &self,
         api: &mut Api,
         interrupt: &dyn Fn() -> bool,
+        now: jiff::Timestamp,
     ) -> Result<(), ValhallaError> {
         let thor = &self.chain.borrow_dependent().thor;
-        let now = jiff::Timestamp::now();
         let paths = {
             let mut workspace = self.workspaces.take();
             thor.route_interruptible(workspace.get(), api, now, interrupt)?

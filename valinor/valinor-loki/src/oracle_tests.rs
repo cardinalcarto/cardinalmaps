@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 use valhalla_graphtile::tile_provider::{
     CachingTileProvider, DirectoryGraphTileProvider, GraphTileProvider, TarballTileProvider,
 };
+use valhalla_proto::costing::HasOptions;
+use valhalla_proto::costing::options::HasFlowMask;
 use valhalla_proto::options::Action;
 use valhalla_proto::prost::Message;
 use valhalla_proto::{Api, Location, PathEdge};
@@ -253,6 +255,15 @@ fn api_differences(expected: &Api, actual: &Api) -> Vec<String> {
         o.sources.clear();
         o.targets.clear();
         o.exclude_locations.clear();
+    }
+    // Mainline's flow masks keep current flow for any request with a time;
+    // Valinor's only for `auto_traffic` on a router with live traffic.
+    for costing in eo.costings.values_mut().chain(eo.recostings.iter_mut()) {
+        if let Some(HasOptions::Options(options)) = costing.has_options.as_mut()
+            && let Some(HasFlowMask::FlowMask(mask)) = options.has_flow_mask.as_mut()
+        {
+            *mask &= !8;
+        }
     }
     if eo != ao {
         for (key, ec) in &eo.costings {
