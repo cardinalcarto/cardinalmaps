@@ -386,7 +386,8 @@ the functions the app calls.
   the build ID in each tile header's `checksum` must be the same in every tile read,
   which is every tile of a set of up to 4096 tiles (any region) and 4096 spread across a
   larger one (a planet), reading only headers. Opening a tarball maps it and reads its index.
-- **Tile handles.** Tarball tiles are validated on first use and kept as references into the
+- **Tile handles.** Tarball tiles have their layout checked on first use (not their records,
+  which the extract's download hash vouches for) and are kept as references into the
   map, which the stages copy freely; an `Arc` per lookup, or a shared LRU's lock, made
   concurrent routes slower than one (see `valinor-router`'s `tiles` module).
 - **Concurrency.** `Router` is `Send` and `Sync`; requests run on the caller's threads,

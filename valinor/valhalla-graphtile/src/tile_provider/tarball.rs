@@ -164,6 +164,12 @@ impl core::fmt::Display for TarballEntry {
 /// [`TarballTileProvider::check_build_ids`] (cheap) and
 /// [`TarballTileProvider::verify_tileset`] (reads every tile).
 ///
+/// Reading a tile checks its header and layout, but not its records
+/// (see [`GraphTileView::try_from`]):
+/// the tiles of an extract are trusted, since the extract is verified once, when it is downloaded.
+/// A corrupt record gives errors or wrong answers, never undefined behavior.
+/// Tools that want to check every record call [`GraphTileView::validate`].
+///
 /// # Safety
 ///
 /// The following actions are *definitely* unsafe:
@@ -197,7 +203,8 @@ pub struct TarballTileProvider<const MUT: bool, const CACHE: bool> {
     /// - Hashmap look up by graph ID in `tile_index`
     /// - Construct a tile pointer
     /// - Create a slice to the raw bytes
-    /// - Check the validity of the bytes before transmuting the pointer
+    /// - Check the tile's header and layout before transmuting the pointer
+    ///   (its records are trusted; see [`GraphTileView::try_from`])
     ///
     /// This overhead is very small,
     /// but a strenuous workload like map matching millions of short segments
@@ -226,7 +233,7 @@ impl<const MUT: bool, const CACHE: bool> TarballTileProvider<MUT, CACHE> {
     /// This may fail if the file can't be opened or mapped,
     /// if the index is invalid or missing,
     /// or if the index lists a tile outside of the file (a truncated download).
-    /// It will also fail if `CACHE` is `true`, but a tile is malformed.
+    /// It will also fail if `CACHE` is `true`, but a tile's header or layout is malformed.
     pub(in crate::tile_provider) unsafe fn init<P: AsRef<Path>>(
         path: P,
     ) -> Result<Self, GraphTileProviderError> {
@@ -595,12 +602,12 @@ impl TarballTileProvider<false, false> {
 impl TarballTileProvider<false, true> {
     /// Creates a new tarball tile provider from an immutable extract.
     ///
-    /// Normally there is a small amount of overhead when accessing graph tiles due to validation
-    /// to ensure that the memory layout is correct (it's zero copy, but not zero cost).
+    /// Normally there is a small amount of overhead when accessing graph tiles,
+    /// to check the header and form the section slices (it's zero copy, but not zero cost).
     /// You pay this cost on every tile access for tile providers constructed with
     /// [`TarballTileProvider::new_readonly`] or [`TarballTileProvider::new_mutable`].
     ///
-    /// This constructor front-loads the validation work so that subsequent tile access
+    /// This constructor front-loads that work so that subsequent tile access
     /// is O(1).
     /// In exchange, this requires stronger guarantees, which is why it's marked unsafe.
     ///
@@ -628,8 +635,8 @@ impl TarballTileProvider<false, true> {
     /// or lists a tile that lies (partly) outside of the file,
     /// this constructor will fail.
     ///
-    /// This will also fail if any tile is obviously malformed,
-    /// or is stored under the wrong tile ID.
+    /// This will also fail if any tile's header or layout is malformed,
+    /// or a tile is stored under the wrong tile ID.
     #[inline]
     pub unsafe fn new_immutable<P: AsRef<Path>>(path: P) -> Result<Self, GraphTileProviderError> {
         // SAFETY: Immutability requirement documented in docstring

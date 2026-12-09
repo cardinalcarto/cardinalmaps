@@ -293,14 +293,14 @@ impl TransitionPred for DirectedEdge {
 }
 
 /// An edge's use, with [`RoadUse::Other`] for values Valhalla doesn't define
-/// (which a parsed tile never has).
+/// (which only a corrupt tile has: parsing a tile doesn't check them).
 #[inline]
 pub(crate) fn road_use(edge: &DirectedEdge) -> RoadUse {
     edge.road_use().unwrap_or(RoadUse::Other)
 }
 
 /// A node's type, with [`NodeType::StreetIntersection`] for values Valhalla doesn't define
-/// (which a parsed tile never has).
+/// (which only a corrupt tile has: parsing a tile doesn't check them).
 #[inline]
 pub(crate) fn node_type(node: &NodeInfo) -> NodeType {
     node.node_type().unwrap_or(NodeType::StreetIntersection)

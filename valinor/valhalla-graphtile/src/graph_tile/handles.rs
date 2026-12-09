@@ -327,13 +327,13 @@ impl MmapGraphTileHandle {
     ///
     /// # Errors
     ///
-    /// Fails if the mapped bytes are not a valid graph tile
+    /// Fails if the mapped bytes don't have the layout of a graph tile
     /// (see [`GraphTileView::try_from`]).
     ///
     /// # Performance
     ///
-    /// This does not perform any copies,
-    /// but it does validate the tile (see [`GraphTileView::try_from`]).
+    /// This does not perform any copies, and only checks the tile's layout,
+    /// not its records (see [`GraphTileView::try_from`] and [`GraphTileView::validate`]).
     pub unsafe fn try_from(tile_pointer: MmapTilePointer) -> Result<Self, GraphTileDecodingError> {
         MmapGraphTileHandle::try_new(tile_pointer, |ptr| {
             // SAFETY: The caller guarantees that the mapped memory is not mutated, truncated,

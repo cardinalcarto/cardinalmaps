@@ -5,15 +5,22 @@
 //! This module checks the references *between* sections,
 //! such as a node's range of outbound edges, or an edge's offset into the edge info.
 //!
-//! [`GraphTileView`](super::GraphTileView) runs these checks once, when it parses a tile,
-//! so that its accessors can index into the sections without any risk of panicking.
+//! Parsing a tile does *not* run these checks.
+//! Tiles come from extracts that are verified once, when they are downloaded,
+//! so tile providers trust them, as mainline Valhalla does.
+//! Tools, tile builders, and tests run the checks explicitly,
+//! with [`GraphTileView::validate`](super::GraphTileView::validate).
+//!
+//! The view's accessors don't rely on these checks to stay in bounds:
+//! on a tile that fails them, accessors return errors, empty results, or wrong answers,
+//! but never index out of bounds.
 //!
 //! # Performance
 //!
 //! These checks visit every node, directed edge, and access restriction once.
-//! Each visit is a few integer comparisons on data that parsing has just mapped,
-//! so this is cheap next to anything that reads the tile,
-//! but it is not free for very large tiles.
+//! On a planet extract, running them on every tile lookup
+//! took most of the time of a map matching search,
+//! which looks up a tile at every node it expands.
 
 use super::predicted_speeds::COEFFICIENT_COUNT;
 use super::{AccessRestriction, DirectedEdge, NodeInfo};
@@ -50,8 +57,8 @@ pub enum GraphTileDataError {
         offset: usize,
         size: usize,
     },
-    /// Raised when looking up the edge info of an edge from another tile,
-    /// since parsing rules this out for the tile's own edges.
+    /// Raised when looking up the edge info of an edge from another tile
+    /// (or of an edge from a corrupt tile, since parsing doesn't check edge info offsets).
     #[error(
         "read the edge info at offset {offset}: it is outside the {size}-byte edge info section (is the edge from another tile?)"
     )]

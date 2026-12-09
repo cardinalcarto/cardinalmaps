@@ -154,8 +154,8 @@ pub struct LabelState {
 impl EdgeLabel {
     /// A label for `edge`, as mainline's `EdgeLabel` constructor fills it in.
     ///
-    /// An edge whose use isn't one Valhalla defines (which a parsed tile never has)
-    /// gets [`RoadUse::Other`].
+    /// An edge whose use isn't one Valhalla defines (which only a corrupt tile has:
+    /// parsing a tile doesn't check them) gets [`RoadUse::Other`].
     #[inline]
     pub fn new(edge_id: GraphId, edge: &DirectedEdge, state: LabelState) -> Self {
         let mut flags = 0;
