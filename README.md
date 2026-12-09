@@ -20,7 +20,6 @@ The goal of Cardinal Maps is to be the slickest maps app you can find that doesn
 
 ## Missing features
 
-* Online routes. We're still working on deploying the routing engine globally, so currently you need to download offline maps for routing and transit information.
 * End-to-end encrypted saved place sync/backups.
 * End-to-end encrypted location sharing and social features.
 
