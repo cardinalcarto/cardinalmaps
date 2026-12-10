@@ -43,11 +43,14 @@ void main() {
         entitlements: entitlements,
         child: OfflineModeScope(
           mode: offlineMode ?? OfflineMode.fixed(false),
-          child: MaterialApp(
-            theme: platform == null
-                ? null
-                : appTheme(Brightness.light, platform: platform),
-            home: const SettingsPage(),
+          child: StoreScope(
+            store: fakeStore(),
+            child: MaterialApp(
+              theme: platform == null
+                  ? null
+                  : appTheme(Brightness.light, platform: platform),
+              home: const SettingsPage(),
+            ),
           ),
         ),
       ),
