@@ -3635,6 +3635,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "valinor-live-traffic-conflate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "valhalla-graphtile",
+ "valinor-live-traffic",
+]
+
+[[package]]
 name = "valinor-live-traffic-fetch"
 version = "0.1.0"
 dependencies = [
