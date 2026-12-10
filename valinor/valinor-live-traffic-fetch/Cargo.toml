@@ -1,0 +1,28 @@
+[package]
+name = "valinor-live-traffic-fetch"
+description = "Fetches live traffic from each provider's API on a schedule, and publishes it as provider-neutral documents to object storage."
+version = "0.1.0"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+rusty-s3 = { workspace = true }
+serde_json = { workspace = true }
+signal-hook = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+ureq = { workspace = true }
+url = { workspace = true }
+valinor-live-traffic = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

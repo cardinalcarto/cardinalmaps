@@ -1,0 +1,60 @@
+{
+  "name": "town_closed_both",
+  "description": "0/3015/2586, 0/3015/2666, 0/3015/2667 and 0/3015/2334 closed: both directions of two consecutive stretches of the town route.",
+  "edges": [
+    {
+      "edge": "0/3015/2586",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/2666",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/2667",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/2334",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/2586",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/2666",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/2667",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/2334",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    }
+  ]
+}

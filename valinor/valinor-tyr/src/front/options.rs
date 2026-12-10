@@ -152,6 +152,37 @@ pub fn from_json(
     action: Option<Action>,
     api: &mut Api,
 ) -> Result<(), ValhallaError> {
+    from_json_with(doc, action, api, false)
+}
+
+/// [`from_json`], for a router that has live traffic if `live_traffic` is true.
+///
+/// Live traffic is for the `auto_traffic` costing only (a Valinor extension):
+///
+/// - `"costing": "auto_traffic"` is auto costing. Its options are
+///   `costing_options.auto_traffic`, with auto's fields, or `costing_options.auto`
+///   if the request has no `auto_traffic` options. From here on the request is an `auto`
+///   request (`options.costing_type` is auto), and if `live_traffic` is true,
+///   `options.valinor_live_traffic` is set. A PBF request asks with that field and auto.
+/// - Such a request with no time at all (no `date_time`, no location's `date_time`,
+///   and no trace times) leaves now, as if it had said `"date_time": {"type": 0}`:
+///   live traffic only applies to a request with a time.
+/// - Every other request loses current flow from the flow masks of its costings and
+///   recostings, whatever its `speed_types` say, so that nothing reads live speeds or
+///   closures for it. Mainline lets any costing with a time read live traffic.
+///
+/// Without `live_traffic`, `auto_traffic` is `auto` and nothing else:
+/// the request is parsed exactly as if it had named `auto` (with the options above).
+///
+/// # Errors
+///
+/// As for [`from_json`].
+pub fn from_json_with(
+    doc: &mut JsonValue,
+    action: Option<Action>,
+    api: &mut Api,
+    live_traffic: bool,
+) -> Result<(), ValhallaError> {
     let pbf = match (&api.options, &*doc) {
         (Some(_), JsonValue::Object(members)) => members.is_empty(),
         // rapidjson's `ObjectEmpty` asserts that the document is an object.
@@ -176,11 +207,18 @@ pub fn from_json(
         doc,
         action,
         pbf,
+        live_traffic,
         options,
         warnings,
     }
     .parse()
 }
+
+/// Valinor's name for auto costing with live traffic (see [`from_json_with`]).
+const TRAFFIC_COSTING: &str = "auto_traffic";
+
+/// Current flow in a flow mask (`kCurrentFlowMask`): live traffic.
+const CURRENT_FLOW_MASK: u32 = 8;
 
 /// The state of one `from_json` call.
 struct Parser<'a> {
@@ -188,6 +226,8 @@ struct Parser<'a> {
     /// The action from the request path (mainline's `action` argument).
     action: Option<Action>,
     pbf: bool,
+    /// Whether the router has live traffic (see [`from_json_with`]).
+    live_traffic: bool,
     options: &'a mut Options,
     warnings: &'a mut Vec<CodedDescription>,
 }
@@ -326,6 +366,7 @@ impl Parser<'_> {
         };
         let mut costing_str: String = doc.get_or("/costing", default_costing.into());
         self.rewrite_deprecated_costing(&mut costing_str);
+        let named_traffic = self.rewrite_traffic_costing(&mut costing_str);
         let doc = &*self.doc;
         let options = &mut *self.options;
 
@@ -333,6 +374,11 @@ impl Parser<'_> {
             ValhallaError::with_detail(ErrorCode::UnknownCosting, format!("'{costing_str}'"))
         })?;
         options.costing_type = costing_type.into();
+        // Only auto costing reads live traffic, and only if the router has any
+        // (a PBF request asks with the field itself).
+        options.valinor_live_traffic = self.live_traffic
+            && costing_type == CostingType::Auto
+            && (named_traffic || options.valinor_live_traffic);
 
         parse_date_time(doc, options)?;
 
@@ -504,8 +550,22 @@ impl Parser<'_> {
             reason = "comparing against mainline's sentinel exactly"
         )]
         let untimed_shape = first_shape_time.is_none_or(|time| time == -1.0);
-        if options.date_time_type == DateTimeType::NoTime as i32 && !had_date_time && untimed_shape
-        {
+        let untimed = options.date_time_type == DateTimeType::NoTime as i32
+            && !had_date_time
+            && untimed_shape;
+        if untimed && options.valinor_live_traffic {
+            // A request for live traffic without a time leaves now (`"date_time": {"type": 0}`).
+            options.date_time_type = DateTimeType::Current.into();
+            options.has_date_time = Some(HasDateTime::DateTime("current".into()));
+            for list in [
+                LocationList::Shape,
+                LocationList::Locations,
+                LocationList::Sources,
+                LocationList::Targets,
+            ] {
+                add_date_to_locations(options, list);
+            }
+        } else if untimed {
             for costing in options.costings.values_mut() {
                 let costing_options = costing_options_mut(costing);
                 let mask = match costing_options.has_flow_mask {
@@ -516,6 +576,20 @@ impl Parser<'_> {
                 costing_options.has_flow_mask = Some(HasFlowMask::FlowMask(
                     mask & 0xFF & !TIME_DEPENDENT_FLOW_MASK,
                 ));
+            }
+        }
+        if !options.valinor_live_traffic {
+            // Live traffic is for `auto_traffic` alone: nothing else has current flow.
+            for costing in options
+                .costings
+                .values_mut()
+                .chain(options.recostings.iter_mut())
+            {
+                let costing_options = costing_options_mut(costing);
+                if let Some(HasFlowMask::FlowMask(mask)) = costing_options.has_flow_mask {
+                    costing_options.has_flow_mask =
+                        Some(HasFlowMask::FlowMask(mask & !CURRENT_FLOW_MASK));
+                }
             }
         }
 
@@ -684,6 +758,29 @@ impl Parser<'_> {
         // Mainline finally writes the language and format it used back into the document,
         // which changes nothing we keep.
         Ok(())
+    }
+
+    /// Rewrites `auto_traffic` (Valinor's name for auto costing with live traffic) into auto
+    /// costing in the document, and returns whether the request named it.
+    ///
+    /// Its options are `costing_options.auto_traffic` if the request has them
+    /// (they replace `costing_options.auto` whole; the two are not merged),
+    /// and `costing_options.auto` otherwise.
+    fn rewrite_traffic_costing(&mut self, costing_str: &mut String) -> bool {
+        if costing_str != TRAFFIC_COSTING {
+            return false;
+        }
+        *costing_str = "auto".into();
+        self.doc
+            .set_pointer("/costing", JsonValue::String("auto".into()));
+        if let Some(json_options) = self
+            .doc
+            .pointer(&format!("/costing_options/{TRAFFIC_COSTING}"))
+            .cloned()
+        {
+            self.doc.set_pointer("/costing_options/auto", json_options);
+        }
+        true
     }
 
     /// Rewrites the deprecated costings (`auto_shorter`, `hov`, and `auto_data_fix`)

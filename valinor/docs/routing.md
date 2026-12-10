@@ -22,8 +22,10 @@ so changes to it should be deliberate and discussed.
 - **No panics on decoding paths.**
   Corrupt, truncated, or unexpected tile data is an error, never a crash.
   This matters most offline, where a bad download must not take the app down.
-- **Out of scope:** live traffic.
-  Static predicted speeds are in scope.
+- **Live traffic is read, not written.**
+  The router reads a mainline traffic extract that another process keeps up to date
+  (see [Live traffic](#live-traffic)); static predicted speeds are in scope too.
+  Incidents are out of scope.
   Transit is separate from these stages; see [transit.md](transit.md).
 
 ## Stages
@@ -101,8 +103,11 @@ and the cost model that Loki and Thor call on their hot paths.
   (as Thor does for bidirectional searches).
   Mainline's times are 27 seconds late (it counts leap seconds and then reads the count
   as Unix time); `TimeInfo` reproduces that, since it shifts every time-dependent cost.
-- Live traffic is out of scope: no edge is closed, and live speeds are never used.
-  Conditional speed limits aren't costed (mainline 3.9.1 only reports them).
+- Edge costs take a `TimeInfo` (the time of week, and how far from now the edge is passed),
+  and with the edge's ID read the tile's live traffic record (`GraphTile::live_speed`):
+  see [Live traffic](#live-traffic) for the speed rule and for closures.
+  A tile without live traffic has no records, and costs are what they are without it.
+- Conditional speed limits aren't costed (mainline 3.9.1 only reports them).
 
 Results match mainline bit for bit: see `tools/oracle/README.md` for the oracles
 (a C++ helper that runs mainline's costings, and the captured trips).
@@ -206,11 +211,15 @@ the `trip`: a route per path (the best, then each alternate) and a `TripLeg` per
   the shape with the partial edges at the ends and at intermediate locations trimmed,
   level changes, admins, the bounding box, `osm_changeset`, the summary flags,
   and `recostings`.
-- Trip building asks the costing only for edge speeds and travel types;
-  edge speeds by source come from `select_speed` without live traffic,
-  so faded speeds (which need live traffic) are never written.
+- Trip building asks the costing only for edge speeds and travel types.
+  Edge speeds by source (`speeds_non_faded`, and `speeds_faded` for an edge with a time
+  and a valid live record) come from `select_speed_live`, one source at a time.
+- When the costing's flow mask has current flow, the shape gets a point wherever a
+  sub-segment of an edge's live record ends, and each part has that sub-segment's congestion
+  and closure (`shape_attributes.congestion`, and the leg's `closures`, which
+  `shape_attributes.closure` asks for); see [Live traffic](#live-traffic).
 - Not here: landmarks (Valinor's tile builds have none), transit and bike share nodes,
-  incidents, and traffic cuts of the shape (none without live traffic).
+  and incidents.
 
 Mainline's arithmetic is followed step by step where it decides a value
 (single precision trim distances and lengths, the polyline's rounding, headings),
@@ -365,6 +374,155 @@ On the oracle runs (see `tools/oracle/README.md`), every trace_attributes respon
 (182 in Andorra and 160 in Seattle, JSON and PBF) and every trace_route response
 (146 and 137) matches mainline's, given mainline's serializer input.
 
+## Live traffic
+
+Mainline reads live traffic from a traffic extract (`mjolnir.traffic_extract`):
+a tarball with a traffic tile per graph tile, each a header and one 64-bit `TrafficSpeed`
+record per directed edge, memory-mapped and updated in place by another process.
+Valinor reads the same file (`valhalla-graphtile`'s `TrafficTileProvider` and
+`TrafficTileRef`), attached to the router's tiles by `Router::open_with_traffic`
+(`valinor-server --traffic-extract`), and never writes it.
+Without an extract nothing below applies, and every response is what it was before.
+
+A record has an overall speed, up to three sub-segments (two breakpoints in 255ths of the
+edge, each sub-segment with a speed and a congestion level), and an incidents bit.
+It is valid if its first breakpoint isn't 0 and its overall speed isn't unknown,
+and it closes the edge if its first breakpoint isn't 0 and its overall speed is 0.
+
+- **Who gets it: `auto_traffic`.**
+  Live traffic is for one costing, `"costing": "auto_traffic"` (a Valinor extension),
+  which is auto costing with live traffic.
+  That name is all a client must send: nothing else in the request changes.
+  The server doesn't check that the client may ask.
+  - Its options are `costing_options.auto_traffic`, with exactly auto's fields.
+    Without that member it takes `costing_options.auto`,
+    so a client that already sends auto options changes one word.
+    With both, `auto_traffic` replaces `auto` whole (the two are not merged).
+  - The front (`from_json_with`) turns the request into an auto request with
+    `Options.valinor_live_traffic` set, so every stage after it sees auto costing,
+    and every response says `auto` wherever it names a costing
+    (the PBF response's `options.costing_type`; the JSON and OSRM formats,
+    `trace_attributes`, `/locate`, and `/status` don't name one).
+    A PBF request asks with `valinor_live_traffic` and auto costing.
+    A recosting can't be named `auto_traffic`; an `auto` recosting of an `auto_traffic`
+    request reads live traffic as the request does.
+  - Without a time (no `date_time`, no location's `date_time`, no trace times),
+    an `auto_traffic` request leaves now: it is the same request with
+    `"date_time": {"type": 0}`, in every respect.
+    So it gets the time-dependent forward search (one route, no alternates, no shortcuts)
+    up to `service_limits.max_timedep_distance` unless it sets `prioritize_bidirectional`,
+    predicted speeds and the speed profile by time of day, time-dependent restrictions
+    and access as of now, and `date_time`s in the response's locations.
+  - A router without a traffic extract (the phone's, or a server started without one)
+    takes `auto_traffic` as `auto` and nothing more: no flag, no implied departure,
+    the same response as `auto` byte for byte.
+  - **Everything else never reads live traffic**, with or without an extract:
+    `auto`, `bicycle`, `pedestrian`, `none` (`/locate`'s default), and recostings of such
+    requests. The front removes current flow from their flow masks
+    (and `none`'s is the default without it), whatever `date_time` and `speed_types` say,
+    so they have no live speeds, no closures, no closure filtering in Loki, no shape cuts
+    or closure and congestion annotations; trips write no live speeds
+    (`speeds_faded`, `speeds_non_faded.current_flow`) and verbose `/locate` no `live_speed`.
+    Their responses are those of a router without an extract.
+    Mainline lets every costing with a time read live traffic:
+    there, pedestrian and bicycle locations move off closed edges too.
+- **When a request uses it.**
+  Only a request with a time does: a `date_time` (any type, `{"type": 0}` for now),
+  a location's `date_time`, or a trace with times; an `auto_traffic` request always has one.
+  `speed_types` without `current` turns live traffic off for the request
+  (as mainline's flow mask does).
+- **Speeds** (`select_speed_live`, mainline's `GraphTile::GetSpeed`).
+  With a time and current flow, a valid record with an overall speed above 0 applies with a
+  weight: the share of the edge its known sub-segments cover (1 for a first breakpoint
+  of 255), times `1 - min(seconds from now / 3600, 1)`, the offset taken without its sign.
+  At weight 1 the speed is the live overall speed;
+  otherwise `live * weight + (1 - weight) * other`, truncated,
+  where `other` is the speed the rules without live traffic pick.
+  So live speeds fade out over an hour: a route that departs now uses less and less of them
+  along its way, one that departs (or arrives) an hour or more from now uses none,
+  and an invariant time (type 3) uses them in full on every edge.
+  When a top speed is set, the speed penalty is computed from the speed without live traffic.
+- **Closures** (`DynamicCost::is_closed`, `Costing::is_closed`).
+  An edge is closed for a costing if the request doesn't `ignore_closures`,
+  the flow mask has current flow, and the record closes it; however long the trip runs
+  (closures don't fade along a route).
+  A closed sub-segment doesn't close the edge; it only shows in the trip's closures.
+  - **Closures apply within 24 hours of now** (`LIVE_CLOSURE_WINDOW` in `valinor-sif`;
+    a Valinor extension: mainline applies today's closures to a trip next year).
+    The test is on the request's time, once, not on each edge:
+    a trip that leaves 23 hours from now keeps closures to its end.
+    The request's time is the `date_time` of its first location that has one
+    (the origin of a departure or of an invariant time, the first trace point),
+    or of its last for an arrive-by request (the destination, so the arrival time),
+    read as Thor reads it: local to the time zone of the end node of that location's
+    first candidate edge with one, else UTC. A request with no `date_time` is now.
+    It is compared with the router's clock cut to the minute, as wall-clock times in that
+    zone; a difference of up to 24 hours either way, inclusive, is inside the window.
+    An invariant time (type 3) carries a date like any other and is tested the same way.
+    Outside the window the request loses current flow from its flow masks before Loki
+    runs (`valinor-loki`'s `handle_request_at`; Loki runs once to find the time zone,
+    and again without closures), so it has no closure filtering, closed edges,
+    closure pruning, shape cuts, or closure annotations: it is routed as `auto` is.
+    Live speeds have faded out by then anyway (an hour from now).
+  - Loki doesn't snap a location to a closed edge
+    (`search_filter.exclude_closures`, true by default) unless the location sets it to false;
+    it then takes the opposite direction or another road.
+    `ignore_closures` together with any `exclude_closures` is error 143.
+    Reach counts closed edges as dead ends, except from a closed edge itself.
+  - Auto costing never allows a closed edge while the path's label has closure pruning on,
+    and multiplies the cost of one it does pass by `closure_factor`.
+    A path that starts on a closed edge (its location let closures through) has pruning off
+    until it has left the closure. The forward search doesn't find a path that must enter
+    a closure, as in mainline: on a route that departs now, a destination or through
+    location on a closed edge (with `exclude_closures: false`) is error 442,
+    though a route with both ends on one closure is found.
+  - With `ignore_closures`, closed edges are routed through at the speed without live
+    traffic.
+  - Map matching's routing never passes a closed edge; `edge_walk` does.
+- **Shortcuts.** A shortcut has a record of its own, and mainline (and so Valinor) costs
+  and closes a shortcut by that record alone, never by the edges it stands for.
+  The time-dependent searches (a route that departs at or arrives by a time, up to
+  `service_limits.max_timedep_distance`) skip shortcuts altogether;
+  the bidirectional search (no time, an invariant time, `prioritize_bidirectional`,
+  or a longer route) uses them.
+  So whatever writes the extract must write shortcuts too: close a shortcut that contains
+  a closed edge, and give it a speed that stands for the edges under it.
+- **Responses.** `shape_attributes.congestion` and `closure`, OSRM's `closures` and
+  congestion annotations, `speeds_faded` and `speeds_non_faded` in `trace_attributes`,
+  and `live_speed` in verbose `/locate` are mainline's.
+  `/status`'s `has_live_traffic` is part of verbose status, which Valinor doesn't have.
+- **Consistency.** Each read copies one record out of the shared map and decodes the copy,
+  so a record is never seen half-written (mainline reads a record's fields one at a time).
+  Nothing more is promised, as in mainline: two reads of an edge may differ,
+  path search, recosting, and trip building each read again,
+  and a route may be found on one state of the extract and timed on another.
+- **Stale tiles.** Mainline never reads a traffic tile's `last_update`,
+  so traffic whose writer died stays in force until something clears it.
+  `--traffic-max-age-secs` (see [Extensions](#extensions)) ignores a tile stamped too long
+  ago, speeds and closures alike.
+  `valinor-live-traffic-conflate` stamps, each cycle, the tiles it writes records in or clears
+  records from, and no others (a tile with no records gives the same answer either way),
+  so the newest stamp says whether it is alive.
+  With a maximum age, `valinor-server` checks the stamps every 30 s and logs when live traffic
+  goes stale and when it is fresh again, with a summary every 10 minutes.
+
+Operating the pipeline (the fetcher, the conflator, and the router), its logs, and what to
+check when traffic is missing or wrong are in the
+[live traffic runbook](live-traffic-runbook.md).
+
+`valinor-router`'s `live_traffic_tests` replay 410 of mainline's answers over 26 traffic
+scenarios (`valinor-router/fixtures/live-traffic`, made by
+`tools/oracle/live-traffic-capture.py`).
+The 377 that ask mainline for `auto` are sent as `auto_traffic`:
+the 330 with a time match mainline's answers, and the 47 without one get the answer of
+the same request leaving now. Every case as mainline got it (the same 377 as `auto`,
+and 33 with another costing or none) gets the answer of a router without an extract,
+and the `auto` cases mainline's own answers without traffic, under every scenario.
+`live_closures_apply_within_a_day_of_now` covers the closure window
+(none of the replayed cases is outside it: they replay at mainline's clock),
+and `valhalla-graphtile`'s `select_speed_live_matches_mainline_get_speed` checks the speed
+rule against mainline's `GetSpeed` on tiles with predicted, constrained, and free flow speeds.
+
 ## The router and the server
 
 `valinor-router` is mainline's whole server in one process.
@@ -386,7 +544,8 @@ the functions the app calls.
   the build ID in each tile header's `checksum` must be the same in every tile read,
   which is every tile of a set of up to 4096 tiles (any region) and 4096 spread across a
   larger one (a planet), reading only headers. Opening a tarball maps it and reads its index.
-- **Tile handles.** Tarball tiles are validated on first use and kept as references into the
+- **Tile handles.** Tarball tiles have their layout checked on first use (not their records,
+  which the extract's download hash vouches for) and are kept as references into the
   map, which the stages copy freely; an `Arc` per lookup, or a shared LRU's lock, made
   concurrent routes slower than one (see `valinor-router`'s `tiles` module).
 - **Concurrency.** `Router` is `Send` and `Sync`; requests run on the caller's threads,
@@ -399,6 +558,9 @@ the functions the app calls.
 `valinor-server` serves the router over HTTP (axum), at Valhalla's paths with GET `?json=`
 and POST: `valinor-server --config <valhalla.json> [--tiles <set>...] --listen <addr:port>`.
 Without `--tiles`, it opens `mjolnir.tile_extract` relative to the config's directory.
+`--traffic-extract` attaches a live traffic extract; without it, the config's
+`mjolnir.traffic_extract` (relative to the config's directory) if that file exists,
+since mainline's configs name one whether or not there is one.
 Routing runs on a blocking pool behind a semaphore sized to the workspaces,
 with a request timeout (504, which interrupts the search, as a client going away does)
 and a body limit (413). `/status` doesn't wait for a worker, since it is the health probe.
@@ -458,13 +620,16 @@ mainline's or OSRM's, and changes nothing in a response that doesn't ask for it.
 | `valinor_leg_details` | `valinor_details` on each leg of an OSRM-format response: what the road is like along the leg, edge by edge (road class, use, cycle lane, toll, tunnel, bridge), and with `elevation_interval`, the leg's elevation | [osrm-leg-details.md](osrm-leg-details.md) |
 | `costing_options.auto.valinor_control_delays` (experimental) | Auto costing charges traffic signals and stop signs a delay by approach and time of day, in time and cost, fitted on Seattle-area bus data. `"by_movement"` (or `true`) charges each movement (straight, right, or left) its own delay, in place of the light penalty, the turn-angle time, and the turn costs there; `"straight_through"` charges every movement the straight-through delay in place of the light penalty, and keeps the turn-angle time and turn costs (bus turns are slower than a car's). The delays are the compiled-in table everywhere, except at nodes inside a `--speed-profile` region that carries its own `control_delays` (blended with the compiled-in table across the region's taper), and at nodes in tiles where a version 3 profile's grid has multipliers (the compiled-in table times the tile's multiplier, blended across tiles) | `valinor-sif`'s `control_delay` module (and `speed_profile`'s for regional tables and multipliers) |
 
-Three extensions are the server's rather than a request's, and are off unless the server is given them:
+Four extensions are the server's rather than a request's, and are off unless the server is given them:
 
 | Setting | Changes | Where |
 |---|---|---|
 | `valinor-server --speed-profile <path or URL>` (`ThorConfig::speed_profile`; experimental) | Auto costing takes the speeds an edge's tile lacks (predicted, constrained, and free flow) from a regional speed profile: per region, a time factor by row (the eight road classes, and from version 2 motorway ramps) and hour of a weekday, Saturday, and Sunday, which relaxes to the default speed across a taper outside the region. Version 1 files interpolate speed between hour centres; version 2 files are time-preserving (each hour's mean time is the hour's own, as `write-separated --time-preserving-profiles` bakes speeds). Speeds in tiles always win. A version 2 region may also carry its own table of control delays, which `valinor_control_delays` charges at nodes in the region in place of the compiled-in table (blended across the taper; the compiled-in table everywhere else). Path search in every direction, recosting, and map matching all use both. Version 3 files (the same regions, plus a run date) may also hold a grid of priors by 0.25° tile and district (see [traffic-priors-from-traces.md](traffic-priors-from-traces.md)). Where the grid has a curve for an edge's curve region and class group, the grid's values apply and no region's do, blended over district centres (wrapping at the antimeridian) so that speed doesn't jump at a cell's border, and into what applies without the grid at the edge of the curve regions it covers; motorway ramps never take the grid. The grid's control multipliers scale the compiled-in delays, in place of a region's table. The file may be local or at an http(s) URL, and may be a pointer (`{"format": "valinor_speed_profile_pointer", "version": 1, "file": "2026-11-29.json"}`) naming a profile beside it | `valinor-sif`'s `speed_profile` module (the file format, the grid's evaluation, and pointers), and `valinor-traffic speed-profile` (a converter from the bus fit) |
 | `valinor-server --speed-profile-reload-secs <n>` (with `--speed-profile`; experimental) | Reloads the speed profile every `n` seconds. Only a profile that parses and passes every check replaces the one in service, at once for new requests; a request in flight keeps the profile it started with, through path search, trip building, recosting, and map matching. A failed load is logged and changes nothing. A pointer naming the file loaded already reads nothing more, and a profile named directly is swapped in only when its bytes change. Fetches have timeouts, a size limit (`--speed-profile-max-bytes`), and no retries | `valinor-server`'s `profile_source` module, and `valinor-thor`'s `SharedSpeedProfile` |
 | `valinor-server --control-scales <file>` (`ThorConfig::control_scales`; experimental) | With `valinor_control_delays` on, auto costing multiplies each controlled approach's table delay (the compiled-in table's, or a `--speed-profile` region's where one applies, or the compiled-in table's times the grid's multiplier where the grid has one) by the share of it the approach bears (by weekday or weekend and time slot; 1 for approaches the file doesn't list), in both modes, path search in every direction, recosting, and map matching. The file belongs to one tile build and the speeds written with it; start-up checks the build ID, the listed tiles' hashes, and every listed approach against the tiles, and fails on a mismatch. Reloading the speed profile never changes the tiles, so the check holds for every profile loaded | `valinor-sif`'s `control_scales` module (the file format), and `valinor-traffic control-scales` and `stamp-control-scales` (the estimate, and tying a file to its tiles) |
+| `"costing": "auto_traffic"` (`Options.valinor_live_traffic`, field 1001, in a PBF request; with a traffic extract) | Auto costing with live traffic: live speeds, closures, and their annotations. Options from `costing_options.auto_traffic`, else `costing_options.auto`. Without a time the request leaves now (`"date_time": {"type": 0}`). Responses name the costing `auto`. Without a traffic extract it is `auto` exactly | [Live traffic](#live-traffic) |
+| `LIVE_CLOSURE_WINDOW` (24 hours; a constant in `valinor-sif`, no option) | Live closures apply only to an `auto_traffic` request whose time (departure, or arrival for arrive-by) is within 24 hours of now, either way; the whole trip then keeps them. Outside it the request has no closures at all | [Live traffic](#live-traffic) |
+| `valinor-server --traffic-max-age-secs <n>` (`RouterConfig::traffic_max_age_secs`, or `mjolnir.valinor_traffic_max_age_secs` in the config; with a traffic extract) | A traffic tile whose header's `last_update` is more than `n` seconds before the start of the latest request is ignored whole: its edges have no live speeds and no closures, and responses are what they would be without the tile. A tile that was never stamped (`last_update` of 0) is ignored too, so the option needs a writer that stamps every tile holding records each time it writes them (a tile with no records gives the same answer stamped or not; `valinor-live-traffic-conflate` stamps the tiles it writes or clears in each cycle); a stamp ahead of the router's clock counts as fresh. The server then checks the stamps every 30 s and logs when the newest goes past the maximum age and when it comes back (`valinor-server`'s `traffic_watch` module). The stamp is read again for every record (one aligned 64-bit load), so a tile goes stale, or comes back, without a restart. Mainline never reads `last_update`: it uses a traffic tile however old it is | `valinor-router`'s `tiles` module (`TileSets::with_traffic`), tested by `live_traffic_tests` |
 
 ## Known divergences from mainline
 
@@ -483,4 +648,12 @@ Deliberate differences, each documented next to the test that covers it.
 | Candidates at a node, and their order (map matching) | Candidate search walks edges in hash order (`std::unordered_set`), keeps the first candidate it finds at each node, and numbers each column's states in that order | Graph ID order | Hash order can't be reproduced. A node is the same candidate for routing whichever edge stands for it; the edge count (OSRM's `alternatives_count`) and, with alternates, which candidates are removed as redundant can differ. Counted apart by `valinor-meili`'s `oracle_tests`, which replay mainline's candidates to check the rest exactly. |
 | A match at a node on another hierarchy level (map matching) | `FindMatchResult` reads the transitions of the route's node from whichever tile it last loaded (another tile's node at that index), and dereferences no tile when the next edge's tile is missing | Reads the node's own tile | Reading the wrong node helps no client. No oracle case reaches it; see `find_match_result` in `valinor-meili`. |
 | Route shapes the edge walk can't follow (`edge_walk`, and `walk_or_snap` before it map matches) | `RouteMatcher::FormPath` fails on many of mainline's own route shapes. Its `check_shape` wants exactly an edge's shape points between its nodes, so it fails on a shape point repeated (or a node matched at the shape point before it, within `LL_EPSILON`, which puts the next edge's check a point out) and on a point partway along an edge (where legs are joined, or at a through or via location) | Where mainline's walk finds no path, the same greedy walk runs again with a lenient `check_shape` that first leaves out repeated points and points on the edge between its shape points (within `LL_EPSILON`). A shape mainline walks gets mainline's path and costs; one off the graph still fails with 443. A third cause (`followed_edges` per shape point, not per node) stays mainline's | Of the Seattle oracle corpus's routes, mainline's walk fails on 567 of 2,552 single legs that are paths on the graph and on 323 of 349 joined multi-leg shapes; the lenient walk gives the routes' own edges for 329 and 246 of them (see `tools/oracle/README.md`). Tested by `edge_walk_tests` in `valinor-thor`; the trace oracle tests count these cases apart, and each gives map matching's edges. |
+| A traffic extract that doesn't fit the tiles | Not checked. An edge index beyond a traffic tile's edge count throws (the request fails), and a traffic tile smaller than its count says is read out of bounds | Opening compares each sampled traffic tile's edge count with its graph tile's and refuses a mismatch (`OpenError::TrafficMismatch`). After that, an edge beyond the count or the tile's size has no live record | A traffic extract made for another build would close and slow arbitrary roads; failing at startup is the readable failure. Tested by `extracts_for_other_tiles_are_refused` and `tile_refs_ignore_tiles_mainline_ignores_and_never_read_out_of_bounds`. |
+| A traffic extract that can't be loaded | Logs a warning and serves without live traffic, whatever went wrong | `valinor-server` does the same only when the config's `mjolnir.traffic_extract` doesn't exist; one that exists and can't be opened, or any failure of `--traffic-extract`, stops the server | Mainline's default config names an extract that usually isn't there, so a missing one must not fail; a broken one should not pass for "no traffic". |
+| Malformed live traffic records (a second breakpoint before the first) | The covered share of the edge wraps around in unsigned arithmetic, and the blended speed's conversion to an integer is undefined when out of range | The same wrapping share; a blend out of range saturates | Undefined behavior has no value to match. Counted apart in `select_speed_live_matches_mainline_get_speed`. |
+| Reading a live traffic record | Each field is read from the shared map when it is used, so one speed selection can mix two states of a record | The record is copied once and decoded | A torn record is never right. No response can depend on it. |
+| Who reads live traffic | Any costing, for any request with a time: live speeds, closures (motor costings), Loki's closure filtering and shape cuts (every costing, pedestrian and bicycle too), `speeds_faded` and `current_flow`, and verbose `/locate`'s `live_speed` (any request) | Only `auto_traffic` requests (see [Extensions](#extensions)). `auto` and every other costing get the responses of a router without a traffic extract | Live traffic is a paid feature. `live_traffic_tests` checks both sides: `auto_traffic` against mainline's `auto`, and everything else against a router without an extract. |
+| `none` costing near a closed edge (`/locate` without a costing) | Its flow mask is always the default, so its locations never snap to closed edges, with or without a time | Its flow mask has no current flow: closed edges are candidates like any other | As above. |
+| Live closures and the request's time | A closure applies to any request with a time and current flow, however far from now its time is | Only within 24 hours of now, either way (`LIVE_CLOSURE_WINDOW`) | Today's closure says nothing about next July; a planned trip shouldn't detour around it. |
+| Incidents | Read from incident tiles; `/locate` lists an edge's incidents when its record has the incidents bit | No incident tiles are read: trips have no incidents, and `/locate` writes an empty `incidents` list for such an edge | Out of scope. |
 | `meili.grid.size` of 0, or above 46,000 | Accepted; with 0, every match fails, reading outside a grid of no cells, and above about 46,340 cell indexes overflow (undefined behavior) | A config error | Fails at startup instead of on every request; tested in `valinor-meili`'s `config` tests. |

@@ -3,7 +3,9 @@
 //! (`DirectedEdge::json`, `EdgeInfo::json`, `NodeInfo::json`, `AccessRestriction::json`,
 //! and `GraphId::json`), plus the edge's linear reference and speeds.
 //!
-//! There is no live traffic, so `live_speed` is always empty and there are no incidents.
+//! `live_speed` is the edge's live traffic record, if the router has a traffic extract,
+//! the request may read live traffic (the `auto_traffic` costing), and the record is valid. Valinor reads no incident tiles,
+//! so an edge whose record says it has incidents gets an empty `incidents` list.
 
 use super::locate::{
     COORDINATE_PRECISION, DEFAULT_PRECISION, LocateError, data, lat_lng, side_name,
@@ -18,6 +20,7 @@ use valhalla_graphtile::graph_tile::{
     AccessRestrictionType, DirectedEdge, EdgeInfo, GraphTile, NodeInfo, TaggedValue,
     TaggedValueKind,
 };
+use valhalla_graphtile::traffic_tile::{TrafficSegment, TrafficSpeed, UNKNOWN_TRAFFIC_SPEED_KPH};
 use valhalla_graphtile::{Access, BicycleNetwork, GraphId, RoadClass, RoadUse};
 use valhalla_proto::{Location, PathEdge};
 use valinor_sif::TimeInfo;
@@ -472,7 +475,51 @@ fn linear_reference(
     .ok_or_else(|| data("an edge shape has fewer than two points"))
 }
 
+/// Writes a live traffic record (`serialize_traffic_speed`): nothing unless it is valid;
+/// otherwise the overall speed, and each sub-segment's speed in kph (null if unknown),
+/// congestion from 0 to 1 (null if unknown), and the fraction of the edge where it ends.
+fn traffic_speed_json(writer: &mut JsonWriter, live: TrafficSpeed) {
+    if !live.has_valid_speed() {
+        return;
+    }
+    writer.set_precision(2);
+    writer
+        .key("overall_speed")
+        .u64(u64::from(live.raw_overall_speed_kph()));
+    let segments = [
+        (TrafficSegment::First, Some(live.first_breakpoint())),
+        (TrafficSegment::Second, Some(live.second_breakpoint())),
+        (TrafficSegment::Third, None),
+    ];
+    for (number, (segment, breakpoint)) in segments.into_iter().enumerate() {
+        writer.key(&format!("speed_{number}"));
+        let speed = live.segment_speed_kph(segment);
+        if speed == UNKNOWN_TRAFFIC_SPEED_KPH {
+            writer.null();
+        } else {
+            writer.u64(u64::from(speed));
+        }
+        writer.key(&format!("congestion_{number}"));
+        let congestion = (f64::from(live.segment_congestion(segment)) - 1.0) / 62.0;
+        if congestion < 0.0 {
+            writer.null();
+        } else {
+            writer.double(congestion);
+        }
+        if let Some(breakpoint) = breakpoint {
+            writer
+                .key(&format!("breakpoint_{number}"))
+                .double(f64::from(breakpoint) / 255.0);
+        }
+    }
+    writer.set_precision(DEFAULT_PRECISION);
+}
+
 /// Writes a verbose edge (the `verbose` branch of `serialize_edges`).
+///
+/// `live` is the edge's live traffic record, if the request may see it:
+/// mainline shows it to every request, and Valinor only to those that may read live traffic.
+#[expect(clippy::too_many_arguments, reason = "what mainline's lambda captures")]
 pub(super) fn edge_verbose<T: GraphTile>(
     writer: &mut JsonWriter,
     location: &Location,
@@ -481,13 +528,21 @@ pub(super) fn edge_verbose<T: GraphTile>(
     id: GraphId,
     directed: &DirectedEdge,
     info: &EdgeInfo<'_>,
+    live: Option<TrafficSpeed>,
 ) -> Result<(), LocateError> {
     let edge_index = u32::try_from(id.feature_index()).map_err(data)?;
+    if live.is_some_and(|live| live.has_incident_tile()) {
+        // Mainline lists the incidents of its incident tiles here; Valinor has none.
+        writer.key("incidents").start_array();
+        writer.end_array();
+    }
     writer.key("access_restrictions").start_array();
     access_restrictions_json(writer, tile, edge_index);
     writer.end_array();
-    // No live traffic.
     writer.key("live_speed").start_object();
+    if let Some(live) = live {
+        traffic_speed_json(writer, live);
+    }
     writer.end_object();
 
     let (lat, lng) = lat_lng(edge.ll.as_ref());

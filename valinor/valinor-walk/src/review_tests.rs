@@ -14,7 +14,7 @@ use valhalla_graphtile::tile_provider::{
 };
 use valinor_sif::{
     AnyCosting, Cost, Costing, CostingError, DisallowMask, DynamicCost, EdgeAccess, EdgeCostResult,
-    InternalTurn, Label, TimeContext,
+    InternalTurn, Label, TimeContext, TimeInfo,
 };
 use valinor_transit::{
     Clock, Direction, StopId, TransferArrival, TransferOutcome, TransferRequest, TransferSearch,
@@ -181,7 +181,7 @@ impl Costing for Wrapped {
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
-        s: Option<u32>,
+        s: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
         let left = self.fail_in.get();
         if left >= 0 {
@@ -230,8 +230,14 @@ impl Costing for Wrapped {
             d,
         )
     }
-    fn edge_filter<T: GraphTile>(&self, e: &DirectedEdge, t: &T, d: DisallowMask) -> bool {
-        self.inner.edge_filter(e, t, d)
+    fn edge_filter<T: GraphTile>(
+        &self,
+        e: &DirectedEdge,
+        id: GraphId,
+        t: &T,
+        d: DisallowMask,
+    ) -> bool {
+        self.inner.edge_filter(e, id, t, d)
     }
     fn node_allowed(&self, node: &NodeInfo) -> bool {
         self.barrier != Some(node.edge_index()) && self.inner.node_allowed(node)
@@ -245,7 +251,7 @@ impl Costing for Wrapped {
         edge_id: GraphId,
         f: Option<GraphId>,
         tile: &T,
-        s: Option<u32>,
+        s: &TimeInfo,
         a: f32,
         b: f32,
     ) -> Result<EdgeCostResult, CostingError> {

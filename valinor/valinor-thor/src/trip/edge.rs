@@ -13,7 +13,7 @@
 )]
 
 use enumset::EnumSet;
-use valhalla_graphtile::graph_tile::predicted_speeds::{FlowSource, select_speed};
+use valhalla_graphtile::graph_tile::predicted_speeds::{FlowSource, select_speed_live};
 use valhalla_graphtile::graph_tile::{
     DirectedEdge, EdgeInfo, EdgeName, GraphTile, LinguisticMap, NodeInfo, SignInfo, SignType,
     TaggedValue as TileTaggedValue, TaggedValueKind,
@@ -256,6 +256,10 @@ fn access_of(mode: TravelMode) -> Access {
 }
 
 /// Everything [`add_trip_edge`] reads about an edge of the path.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the edge and the request, as mainline's arguments are"
+)]
 pub(crate) struct TripEdgeInput<'a, T: GraphTile> {
     pub(crate) controller: &'a AttributesController,
     pub(crate) edge_id: GraphId,
@@ -266,6 +270,8 @@ pub(crate) struct TripEdgeInput<'a, T: GraphTile> {
     pub(crate) drive_on_right: bool,
     pub(crate) tile: &'a T,
     pub(crate) time_info: &'a TimeInfo,
+    /// Whether the request may read live traffic (`options.valinor_live_traffic`).
+    pub(crate) live_traffic: bool,
     /// The start node's index in its tile, and whether it has a junction name.
     pub(crate) start_node_index: u32,
     pub(crate) has_junction_name: bool,
@@ -376,7 +382,7 @@ pub(crate) fn add_trip_edge<T: GraphTile>(
         } else {
             input
                 .costing
-                .edge_cost(edge, input.edge_id, tile, input.time_info.seconds_of_week())?
+                .edge_cost(edge, input.edge_id, tile, input.time_info)?
                 .cost
                 .secs
         };
@@ -396,9 +402,19 @@ pub(crate) fn add_trip_edge<T: GraphTile>(
     }
 
     if c.get(Attribute::EdgeSpeedsFaded) || c.get(Attribute::EdgeSpeedsNonFaded) {
-        // Faded speeds need live traffic (`speed_valid()`), which Valinor doesn't use.
+        // Faded speeds are written for an edge with a time and a valid live traffic record.
+        if input.time_info.valid
+            && c.get(Attribute::EdgeSpeedsFaded)
+            && input.live_traffic
+            && tile
+                .live_speed(index)
+                .is_some_and(|live| live.has_valid_speed())
+        {
+            let speeds = speeds_by_source(edge, input, index, true)?;
+            out.has_speeds_faded = Some(trip_edge::HasSpeedsFaded::SpeedsFaded(speeds));
+        }
         if c.get(Attribute::EdgeSpeedsNonFaded) {
-            let speeds = non_faded_speeds(edge, input, index)?;
+            let speeds = speeds_by_source(edge, input, index, false)?;
             out.has_speeds_non_faded = Some(trip_edge::HasSpeedsNonFaded::SpeedsNonFaded(speeds));
         }
     }
@@ -682,39 +698,70 @@ fn set_mode(
     }
 }
 
-/// The edge's speeds by source, without fading in live traffic
-/// (the `set_speeds(…, false)` lambda of `AddTripEdge`).
+/// The edge's speeds by source (the `set_speeds` lambda of `AddTripEdge`):
+/// what `GetSpeed` gives for each flow source on its own, if that source supplied the speed.
 ///
-/// Without live traffic, current flow never applies; predicted, constrained, and free flow
-/// speeds are written if the edge has them, and the speed without any flow always is.
-fn non_faded_speeds<T: GraphTile>(
+/// - Not faded: each source alone. Current flow is the live speed as it is now
+///   (whatever the route's time, and with or without one);
+///   predicted, constrained, and free flow speeds are written if the edge has them,
+///   and the speed without any flow always is.
+/// - Faded: each source with live traffic faded in by how far from now the edge is passed
+///   (current flow is faded with all of the costing's sources).
+///   A speed is written if its source took part, and always when the edge is passed now.
+///
+/// The live record is read once for all of them.
+fn speeds_by_source<T: GraphTile>(
     edge: &DirectedEdge,
     input: &TripEdgeInput<'_, T>,
     index: u32,
+    faded: bool,
 ) -> Result<trip_leg::Speeds, ThorError> {
     let second_of_week = input.time_info.seconds_of_week().map(u64::from);
     let tile = input.tile;
     let edge_index = usize::try_from(index).unwrap_or(usize::MAX);
-    // `get_speed(flow_mask, faded = false, second_of_week)`.
-    let get_speed = |flow_mask: u8, seconds: Option<u64>| -> Result<Option<f32>, ThorError> {
-        let seconds = match flow_mask {
-            CURRENT_FLOW_MASK => Some(0),
-            CONSTRAINED_FLOW_MASK => Some(CONSTRAINED_SECONDS_OF_WEEK),
-            FREE_FLOW_MASK => Some(FREE_FLOW_SECONDS_OF_WEEK),
-            _ => seconds,
-        };
-        let selected = select_speed(
+    // Mainline reads the record whatever the costing; here only a request that may read
+    // live traffic sees it, and the rest get the speeds a router without live traffic gives.
+    let live = if input.live_traffic {
+        tile.live_speed(index)
+    } else {
+        None
+    };
+    let seconds_from_now = if faded {
+        input.time_info.live_fade_seconds()
+    } else {
+        0
+    };
+    // `get_speed(flow_mask, faded, second_of_week)`.
+    let get_speed = |initial: u8, seconds: Option<u64>| -> Result<Option<f32>, ThorError> {
+        let mut flow_mask = initial;
+        let mut seconds = seconds;
+        if faded {
+            if initial == CURRENT_FLOW_MASK {
+                flow_mask = input.costing.base().flow_mask();
+            }
+            flow_mask |= CURRENT_FLOW_MASK;
+        } else if initial == CURRENT_FLOW_MASK {
+            seconds = Some(0);
+        }
+        match initial {
+            CONSTRAINED_FLOW_MASK => seconds = Some(CONSTRAINED_SECONDS_OF_WEEK),
+            FREE_FLOW_MASK => seconds = Some(FREE_FLOW_SECONDS_OF_WEEK),
+            _ => {}
+        }
+        let selected = select_speed_live(
             edge,
             EnumSet::<FlowSource>::from_repr_truncated(flow_mask),
             seconds,
             false,
+            live,
+            seconds_from_now,
             |s| {
                 tile.get_predicted_speed(edge_index, s)
                     .ok_or(ThorError::MissingSpeedProfile(input.edge_id))
             },
         )?;
         let sources = selected.flow_sources.as_repr();
-        if sources & flow_mask != 0 || flow_mask == NO_FLOW_MASK {
+        if sources & initial != 0 || initial == NO_FLOW_MASK || (faded && seconds_from_now == 0) {
             #[expect(clippy::cast_precision_loss, reason = "a speed in kph")]
             let kph = selected.kph as f32;
             Ok(Some(kph))

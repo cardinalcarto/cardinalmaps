@@ -1,0 +1,35 @@
+{
+  "scenario": "short_closed_both",
+  "case": "short_origin_on_closed_no_date_time",
+  "action": "route",
+  "now": 1796778272,
+  "now_after": 1796778272,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "bidirectional_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "none",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 57.499,
+    "length": 0.467
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.50461,
+        "lon": 1.515088
+      },
+      {
+        "lat": 42.505,
+        "lon": 1.52
+      }
+    ],
+    "costing": "auto"
+  }
+}

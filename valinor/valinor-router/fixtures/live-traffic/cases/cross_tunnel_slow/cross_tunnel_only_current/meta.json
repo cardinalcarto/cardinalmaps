@@ -1,0 +1,40 @@
+{
+  "scenario": "cross_tunnel_slow",
+  "case": "cross_tunnel_only_current",
+  "action": "route",
+  "now": 1796778274,
+  "now_after": 1796778274,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "path",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 431.725,
+    "length": 6.104
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.5395,
+        "lon": 1.6965
+      },
+      {
+        "lat": 42.5425,
+        "lon": 1.7333
+      }
+    ],
+    "costing": "auto",
+    "directions_type": "none",
+    "date_time": {
+      "type": 0
+    }
+  },
+  "note": "starts just before the tunnel, so the live speed counts in full"
+}

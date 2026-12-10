@@ -16,6 +16,7 @@
 mod base;
 mod costings;
 
+pub(crate) use base::MAX_ASSUMED_SPEED;
 pub use base::{DEFAULT_FLOW_MASK, RangedDefault, TIME_DEPENDENT_FLOW_MASK};
 pub use costings::parse_filter_action;
 

@@ -33,9 +33,11 @@ mod locations;
 mod options;
 mod values;
 
-pub use http::{HttpRequest, PBF_CONTENT_TYPE, parse_action, parse_http_request};
+pub use http::{
+    HttpRequest, PBF_CONTENT_TYPE, parse_action, parse_http_request, parse_http_request_with,
+};
 pub use json::{JsonNumber, JsonParseError, JsonValue};
-pub use options::from_json;
+pub use options::{from_json, from_json_with};
 pub use values::{LOCALES, is_iso_valid};
 
 use valhalla_proto::Api;

@@ -1,0 +1,34 @@
+{
+  "name": "cross_tunnel_closed",
+  "description": "0/3015/3915 and 0/3015/4183 closed: the tunnel, both directions; the pass road is the detour.",
+  "edges": [
+    {
+      "edge": "0/3015/3915",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/4183",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/3915",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/4183",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    }
+  ]
+}

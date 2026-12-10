@@ -2,7 +2,8 @@
 //!
 //! Providers that read tiles straight from their bytes (the uncached
 //! [`TarballTileProvider`](super::TarballTileProvider), or the directory provider)
-//! validate a tile every time a handle is made for it, which costs about 15 µs per tile.
+//! parse a tile every time a handle is made for it
+//! (they check its header and form its section slices, but don't check its records).
 //! A router asks for the same few tiles over and over (Loki's search walks bins tile by tile,
 //! and Thor's searches cross the same tiles for every edge),
 //! so [`CachingTileProvider`] keeps the handles it has made and hands out clones.

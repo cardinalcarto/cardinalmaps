@@ -1,0 +1,22 @@
+{
+  "name": "closed_subsegment",
+  "description": "0/3015/1025: Three segments with the middle one (100/255 to 200/255) at speed 0; overall 20 kph, valid and nonzero.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 10,
+      "speed1": 10,
+      "speed2": 0,
+      "speed3": 10,
+      "breakpoint1": 100,
+      "breakpoint2": 200
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "13770759865610",
+      "hex": "0x00000c864140050a"
+    }
+  ]
+}

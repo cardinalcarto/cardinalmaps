@@ -62,7 +62,7 @@ const MAX_SHARDS: usize = 16;
 /// What the cache knows about a tile.
 #[derive(Clone)]
 enum Cached {
-    /// The tile's file, mapped and validated.
+    /// The tile's file, mapped, with its header and layout checked.
     Tile(Arc<MmapGraphTileHandle>),
     /// The tile had no file in this generation (see [`DirectoryGraphTileProvider::refresh`]).
     Missing(u64),
@@ -159,7 +159,7 @@ impl DirectoryGraphTileProvider {
         Ok(())
     }
 
-    /// Maps and validates a tile's file, bypassing (and not filling) the cache.
+    /// Maps a tile's file and checks its header and layout, bypassing (and not filling) the cache.
     ///
     /// The handle keeps the file mapped until it is dropped,
     /// even if the file is renamed over or deleted.

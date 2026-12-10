@@ -1077,11 +1077,11 @@ impl BidirectionalAStar {
         }
         let (closed_edge, internal_turn) = match opp_edge {
             None => (
-                base.is_closed(meta.edge),
+                ctx.costing.is_closed(meta.edge_id, tile),
                 base.turn_type(pred.opp_local_idx(), nodeinfo, meta.edge, None),
             ),
-            Some((_, _, opp_edge)) => (
-                base.is_closed(opp_edge),
+            Some((t2, opp_id, opp_edge)) => (
+                ctx.costing.is_closed(opp_id, t2),
                 base.turn_type(
                     meta.edge.local_edge_index(),
                     nodeinfo,
@@ -1190,7 +1190,7 @@ impl BidirectionalAStar {
                     mode: self.mode,
                     transition_cost: Cost::ZERO,
                     not_thru_pruning: !directed.no_thru(),
-                    closure_pruning: !base.is_closed(directed),
+                    closure_pruning: !ctx.costing.is_closed(edge_id, &tile),
                     has_measured_speed: !partial.flow_sources.is_empty(),
                     internal_turn: InternalTurn::NoTurn,
                     restriction_idx: INVALID_RESTRICTION,
@@ -1288,7 +1288,7 @@ impl BidirectionalAStar {
                     mode: self.mode,
                     transition_cost: Cost::ZERO,
                     not_thru_pruning: !opp_dir_edge.no_thru(),
-                    closure_pruning: !base.is_closed(directed),
+                    closure_pruning: !ctx.costing.is_closed(edge_id, &tile),
                     has_measured_speed: !partial.flow_sources.is_empty(),
                     internal_turn: InternalTurn::NoTurn,
                     restriction_idx: INVALID_RESTRICTION,

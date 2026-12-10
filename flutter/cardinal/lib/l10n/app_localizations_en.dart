@@ -492,6 +492,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mapCreditsHide => 'Hide map credits';
 
   @override
+  String get mapCreditsTraffic => 'Traffic data courtesy of ODOT';
+
+  @override
   String get carDestinations => 'Destinations';
 
   @override

@@ -49,6 +49,7 @@
 //! (`predictedspeeds.cc`, `predictedspeeds.h`, and `graphtile.h`).
 //! The original code is available under the MIT license.
 use crate::graph_tile::DirectedEdge;
+use crate::traffic_tile::{TrafficSegment, TrafficSpeed};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use enumset::{EnumSet, EnumSetType};
 use std::sync::LazyLock;
@@ -465,10 +466,9 @@ pub enum FlowSource {
     Predicted,
     /// Live traffic (`kCurrentFlowMask`, 8).
     ///
-    /// Valinor doesn't read live traffic.
-    /// This flag may be in a mask (mainline's default mask has it),
-    /// but speeds are picked as mainline picks them with no live traffic tile,
-    /// so it never contributes.
+    /// [`select_speed`] and [`select_speed_from`] pick speeds as mainline does
+    /// with no live traffic tile, so there it never contributes;
+    /// [`select_speed_live`] and [`select_speed_from_live`] blend a live speed in.
     Current,
 }
 
@@ -481,7 +481,9 @@ pub const DEFAULT_FLOW_MASK: EnumSet<FlowSource> = EnumSet::all();
 pub struct SelectedSpeed {
     /// The speed, in kph.
     pub kph: u32,
-    /// Where the speed came from: one source, or none for the edge's default speed.
+    /// Where the speed came from: one source, or none for the edge's default speed;
+    /// with live traffic ([`select_speed_live`]), [`FlowSource::Current`] too
+    /// (alone when the live speed is used unblended).
     /// This is mainline's `flow_sources`.
     pub flow_sources: EnumSet<FlowSource>,
 }
@@ -516,7 +518,7 @@ pub struct SelectedSpeed {
 /// Mainline blends in live traffic first when [`FlowSource::Current`] is allowed,
 /// a time is given, and the tile has live traffic.
 /// With no live traffic, its blend reduces exactly to the rules above,
-/// which is what this implements.
+/// which is what this implements; [`select_speed_live`] is the same with live traffic.
 ///
 /// # Errors
 ///
@@ -576,7 +578,235 @@ pub fn select_speed_from<E, F: FnOnce(u32) -> Result<f32, E>>(
     flow_mask: EnumSet<FlowSource>,
     seconds_of_week: Option<u64>,
 ) -> Result<SelectedSpeed, E> {
+    select_from(speeds, flow_mask, seconds_of_week, None, 0)
+}
+
+/// How long live traffic takes to fade out of a route, in seconds from now
+/// (mainline's `LIVE_SPEED_FADE` is the reciprocal).
+pub const LIVE_SPEED_FADE_SECONDS: u32 = 3600;
+
+/// What live traffic contributes to an edge's speed:
+/// mainline's `partial_live_speed` and `partial_live_pct` in `GraphTile::GetSpeed`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct LiveBlend {
+    /// The live speed over the whole edge, in kph (never 0).
+    pub kph: u32,
+    /// The weight of the live speed against the edge's other speed:
+    /// the share of the edge the record covers, times the fade by time from now.
+    ///
+    /// 1 for a record that covers the whole edge right now.
+    /// A well-formed record gives a weight from 0 to 1;
+    /// see [`LiveBlend::of`] for records that aren't well formed.
+    pub weight: f32,
+}
+
+impl LiveBlend {
+    /// The contribution of an edge's live traffic record to its speed,
+    /// or `None` when live traffic doesn't apply:
+    ///
+    /// - there is no time (`has_time` is false; mainline's `kInvalidSecondsOfWeek`),
+    /// - `flow_mask` lacks [`FlowSource::Current`],
+    /// - the edge has no record (`live` is `None`: no traffic tile, or one that is ignored),
+    /// - the edge is passed an hour or more from now (`seconds_from_now`, an absolute offset:
+    ///   mainline fades the same way for times in the past), or
+    /// - the record's overall speed is unknown or 0 (a closure; a speed of 0 can't be costed).
+    ///
+    /// The weight is the covered share of the edge times `1 - seconds_from_now / 3600`.
+    /// A record whose first breakpoint is 255 covers the whole edge.
+    /// Otherwise the covered share adds up, in 255ths, the first breakpoint
+    /// (if the first segment's speed is known), the second breakpoint less the first
+    /// (if the second's is), and 255 less the second breakpoint (if the third's is).
+    ///
+    /// That sum is mainline's, quirks included. It is unsigned and wraps, so a record with no
+    /// second segment (a second breakpoint of 0) whose later speeds were left at 0 rather than
+    /// marked unknown still adds up to 255 (the whole edge), which is what such writers mean.
+    /// A record whose second breakpoint is below its first with the second speed known and
+    /// another unknown doesn't: its share is far outside 0 to 1, mainline's blend then converts
+    /// a float outside the range of the integer (undefined behavior), and Valinor's saturates
+    /// (0 kph, or the top speed once costing caps it). Writers must not produce such records;
+    /// they should mark the segments they have no data for as unknown.
+    #[inline]
+    pub fn of(
+        live: Option<TrafficSpeed>,
+        flow_mask: EnumSet<FlowSource>,
+        has_time: bool,
+        seconds_from_now: u64,
+    ) -> Option<Self> {
+        if !has_time || !flow_mask.contains(FlowSource::Current) {
+            return None;
+        }
+        // `1. - std::min(seconds_from_now * LIVE_SPEED_FADE, 1.)`, in doubles, stored as a float.
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "mainline converts the seconds to a double and the result to a float"
+        )]
+        let multiplier = (1.0
+            - (seconds_from_now as f64 * (1.0 / f64::from(LIVE_SPEED_FADE_SECONDS))).min(1.0))
+            as f32;
+        if multiplier == 0.0 {
+            return None;
+        }
+        let live = live?;
+        let kph = u32::from(live.overall_speed().filter(|&kph| kph > 0)?);
+
+        let (breakpoint1, breakpoint2) = (
+            u64::from(live.first_breakpoint()),
+            u64::from(live.second_breakpoint()),
+        );
+        let covered = if breakpoint1 == 255 {
+            1.0
+        } else {
+            let known = |segment| !live.is_segment_speed_unknown(segment);
+            // Mainline's bit-fields are 64 bits wide and unsigned, so the sum wraps.
+            let mut sum = 0u64;
+            if known(TrafficSegment::First) {
+                sum = sum.wrapping_add(breakpoint1);
+            }
+            if known(TrafficSegment::Second) {
+                sum = sum.wrapping_add(breakpoint2.wrapping_sub(breakpoint1));
+            }
+            if known(TrafficSegment::Third) {
+                sum = sum.wrapping_add(255 - breakpoint2);
+            }
+            // An integer over the double 255.0, stored as a float.
+            #[expect(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                reason = "mainline converts the sum to a double and stores the quotient as a float"
+            )]
+            let covered = (sum as f64 / 255.0) as f32;
+            covered
+        };
+        Some(Self {
+            kph,
+            weight: covered * multiplier,
+        })
+    }
+
+    /// The live speed blended with another of the edge's speeds:
+    /// `static_cast<uint32_t>(live * pct + (1 - pct) * other)`, in single precision.
+    #[inline]
+    fn blend(self, other: f32) -> u32 {
+        #[expect(clippy::cast_precision_loss, reason = "a live speed is at most 252")]
+        let live = self.kph as f32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "mainline truncates; a blend out of range (a malformed record) saturates"
+        )]
+        let kph = (live * self.weight + (1.0 - self.weight) * other) as u32;
+        kph
+    }
+}
+
+/// [`select_speed`] with live traffic: mainline's `GraphTile::GetSpeed` in full.
+///
+/// `live` is the edge's live traffic record
+/// ([`GraphTile::live_speed`](crate::graph_tile::GraphTile::live_speed)),
+/// and `seconds_from_now` is how far from now the edge is passed, as an absolute offset
+/// (mainline's `TimeInfo::seconds_from_now`, which drops the sign).
+///
+/// When live traffic applies (see [`LiveBlend::of`]), [`FlowSource::Current`] is among the
+/// `flow_sources`, and the speed is
+///
+/// - the live overall speed, if the record covers the whole edge now (weight 1), or
+/// - `live * weight + (1 - weight) * other`, truncated, where `other` is the speed the rules
+///   of [`select_speed`] pick (whose source is reported too; for a truck,
+///   the cap at the truck speed applies to the blend).
+///
+/// Otherwise this is [`select_speed`] exactly.
+///
+/// # Errors
+///
+/// Passes on any error from `predicted_speed`.
+#[inline]
+pub fn select_speed_live<E>(
+    edge: &DirectedEdge,
+    flow_mask: EnumSet<FlowSource>,
+    seconds_of_week: Option<u64>,
+    is_truck: bool,
+    live: Option<TrafficSpeed>,
+    seconds_from_now: u64,
+    predicted_speed: impl FnOnce(u32) -> Result<f32, E>,
+) -> Result<SelectedSpeed, E> {
+    let has_time = seconds_of_week.is_some_and(|seconds| seconds != INVALID_SECONDS_OF_WEEK);
+    let Some(live) = LiveBlend::of(live, flow_mask, has_time, seconds_from_now) else {
+        return select_speed(edge, flow_mask, seconds_of_week, is_truck, predicted_speed);
+    };
+    select_from(
+        EdgeSpeeds {
+            predicted: edge.has_predicted_speed().then_some(predicted_speed),
+            constrained_flow_kph: u32::from(edge.constrained_flow_speed()),
+            free_flow_kph: u32::from(edge.free_flow_speed()),
+            default_kph: u32::from(edge.speed()),
+        },
+        flow_mask,
+        seconds_of_week,
+        Some(live),
+        if is_truck {
+            u32::from(edge.truck_speed())
+        } else {
+            0
+        },
+    )
+}
+
+/// [`select_speed_from`] with live traffic (see [`select_speed_live`]).
+///
+/// `live` is the live contribution, if live traffic applies ([`LiveBlend::of`]).
+/// `truck_kph` caps the speed when no source applies (0 for no cap);
+/// `speeds.default_kph` is then the uncapped speed, since mainline caps the blend.
+///
+/// # Errors
+///
+/// Passes on any error from the predicted speed.
+#[inline]
+pub fn select_speed_from_live<E, F: FnOnce(u32) -> Result<f32, E>>(
+    speeds: EdgeSpeeds<F>,
+    flow_mask: EnumSet<FlowSource>,
+    seconds_of_week: Option<u64>,
+    live: Option<LiveBlend>,
+    truck_kph: u32,
+) -> Result<SelectedSpeed, E> {
+    select_from(speeds, flow_mask, seconds_of_week, live, truck_kph)
+}
+
+/// Mainline's `GraphTile::GetSpeed` after it has looked at the live traffic record.
+#[inline]
+fn select_from<E, F: FnOnce(u32) -> Result<f32, E>>(
+    speeds: EdgeSpeeds<F>,
+    flow_mask: EnumSet<FlowSource>,
+    seconds_of_week: Option<u64>,
+    live: Option<LiveBlend>,
+    truck_kph: u32,
+) -> Result<SelectedSpeed, E> {
     let time = seconds_of_week.filter(|&seconds| seconds != INVALID_SECONDS_OF_WEEK);
+    #[expect(
+        clippy::float_cmp,
+        reason = "mainline's exact test for a record that covers the whole edge now"
+    )]
+    let live_source = match live {
+        // `partial_live_pct == 1.`: the live speed alone.
+        Some(live) if live.weight == 1.0 => {
+            return Ok(SelectedSpeed {
+                kph: live.kph,
+                flow_sources: FlowSource::Current.into(),
+            });
+        }
+        Some(_) => EnumSet::only(FlowSource::Current),
+        None => EnumSet::empty(),
+    };
+    // Without live traffic the blend is the other speed, exactly
+    // (`0 * 0.f + (1 - 0.f) * speed`), so the conversion to a float and back is skipped.
+    let blend = |other: u32| match live {
+        Some(live) => {
+            #[expect(clippy::cast_precision_loss, reason = "speeds are at most 255")]
+            let other = other as f32;
+            live.blend(other)
+        }
+        None => other,
+    };
 
     if let Some(seconds) = time
         && flow_mask.contains(FlowSource::Predicted)
@@ -589,8 +819,11 @@ pub fn select_speed_from<E, F: FnOnce(u32) -> Result<f32, E>>(
         let seconds_of_week = (seconds % u64::from(SECONDS_PER_WEEK)) as u32;
         let speed = predicted_speed(seconds_of_week)?;
         return Ok(SelectedSpeed {
-            kph: round_predicted_speed(speed),
-            flow_sources: FlowSource::Predicted.into(),
+            kph: match live {
+                Some(live) => live.blend(speed.max(0.5) + 0.5),
+                None => round_predicted_speed(speed),
+            },
+            flow_sources: live_source | FlowSource::Predicted,
         });
     }
 
@@ -604,8 +837,8 @@ pub fn select_speed_from<E, F: FnOnce(u32) -> Result<f32, E>>(
         && speeds.constrained_flow_kph >= u32::from(MIN_VALID_SPEED_KPH)
     {
         return Ok(SelectedSpeed {
-            kph: speeds.constrained_flow_kph,
-            flow_sources: FlowSource::ConstrainedFlow.into(),
+            kph: blend(speeds.constrained_flow_kph),
+            flow_sources: live_source | FlowSource::ConstrainedFlow,
         });
     }
 
@@ -614,14 +847,19 @@ pub fn select_speed_from<E, F: FnOnce(u32) -> Result<f32, E>>(
         && speeds.free_flow_kph >= u32::from(MIN_VALID_SPEED_KPH)
     {
         return Ok(SelectedSpeed {
-            kph: speeds.free_flow_kph,
-            flow_sources: FlowSource::FreeFlow.into(),
+            kph: blend(speeds.free_flow_kph),
+            flow_sources: live_source | FlowSource::FreeFlow,
         });
     }
 
+    let kph = blend(speeds.default_kph);
     Ok(SelectedSpeed {
-        kph: speeds.default_kph,
-        flow_sources: EnumSet::empty(),
+        kph: if truck_kph > 0 {
+            truck_kph.min(kph)
+        } else {
+            kph
+        },
+        flow_sources: live_source,
     })
 }
 
@@ -1488,6 +1726,133 @@ mod tests {
             assert_eq!(checked, 4 * 16 * 23 * 2 + 2 * BUCKETS_PER_WEEK);
         }
 
+        /// Speed selection with live traffic matches mainline's `GraphTile::GetSpeed`
+        /// (`baldr/graphtile.h`) with a traffic tile, and the record accessors match
+        /// mainline's `TrafficSpeed` (`baldr/traffictile.h`), for well-formed records of every
+        /// kind and for arbitrary bit patterns, over flow masks, times, truck flags,
+        /// and times from now (`tools/oracle/cpp/live_speed.cc` made the reference).
+        #[test]
+        #[cfg_attr(miri, ignore = "too slow under Miri")]
+        #[expect(clippy::too_many_lines, reason = "one pass over the reference")]
+        fn select_speed_live_matches_mainline_get_speed() {
+            /// `kFromNow` in `live_speed.cc`.
+            const FROM_NOW: [u64; 7] = [0, 1, 600, 1800, 3599, 3600, 7200];
+            let reference = std::fs::read_to_string(reference_dir().join("get-speed-live.txt"))
+                .expect("read get-speed-live.txt");
+            let tile = TEST_GRAPH_TILE_WITH_FLOW.borrow_dependent();
+            let speeds = tile.predicted_speeds.as_ref().expect("predicted speeds");
+            let bits = |hex: &str| {
+                TrafficSpeed::from_bits(zerocopy::U64::new(
+                    u64::from_str_radix(hex, 16).expect("hex"),
+                ))
+            };
+            let (mut records, mut checked, mut live_used, mut blended, mut malformed) =
+                (0, 0, 0, 0, 0);
+            for line in reference.lines() {
+                let mut fields = line.split(' ');
+                let kind = fields.next().expect("kind");
+                let live = bits(fields.next().expect("bits"));
+                let numbers: Vec<&str> = fields.collect();
+                if kind == "record" {
+                    let n: Vec<u64> = numbers.iter().map(|f| f.parse().expect("number")).collect();
+                    let [valid, closed, c0, c1, c2, overall, s0, s1, s2, is_closed] = n[..] else {
+                        panic!("bad line {line}");
+                    };
+                    assert_eq!(live.has_valid_speed(), valid == 1, "{line}");
+                    assert_eq!(live.is_completely_closed(), closed == 1, "{line}");
+                    assert_eq!(live.is_completely_closed(), is_closed == 1, "{line}");
+                    assert_eq!(u64::from(live.raw_overall_speed_kph()), overall, "{line}");
+                    assert_eq!(
+                        live.overall_speed().map(u64::from),
+                        (valid == 1).then_some(overall),
+                        "{line}"
+                    );
+                    for (segment, kph) in TrafficSegment::ALL.into_iter().zip([s0, s1, s2]) {
+                        assert_eq!(u64::from(live.segment_speed_kph(segment)), kph, "{line}");
+                    }
+                    // A segment is only asked about where it exists
+                    // (see `TrafficSpeed::is_segment_closed`).
+                    assert_eq!(
+                        live.is_segment_closed(TrafficSegment::First),
+                        c0 == 1,
+                        "{line}"
+                    );
+                    if live.first_breakpoint() > 0 {
+                        assert_eq!(
+                            live.is_segment_closed(TrafficSegment::Second),
+                            c1 == 1,
+                            "{line}"
+                        );
+                    }
+                    if live.second_breakpoint() > 0 {
+                        assert_eq!(
+                            live.is_segment_closed(TrafficSegment::Third),
+                            c2 == 1,
+                            "{line}"
+                        );
+                    }
+                    records += 1;
+                    continue;
+                }
+                assert_eq!(kind, "live", "{line}");
+                let [edge, mask, seconds, truck, results @ ..] = &numbers[..] else {
+                    panic!("bad line {line}");
+                };
+                let edge: usize = edge.parse().expect("edge");
+                let mask = EnumSet::<FlowSource>::try_from_repr(mask.parse().expect("mask"))
+                    .expect("valid mask");
+                let seconds: u64 = seconds.parse().expect("seconds");
+                assert_eq!(results.len(), FROM_NOW.len(), "{line}");
+                for (result, from_now) in results.iter().zip(FROM_NOW) {
+                    let (kph, sources) = result.split_once(':').expect("kph:sources");
+                    let (kph, sources): (u64, u64) =
+                        (kph.parse().expect("kph"), sources.parse().expect("sources"));
+                    let selected = select_speed_live(
+                        &tile.directed_edges()[edge],
+                        mask,
+                        Some(seconds),
+                        *truck == "1",
+                        Some(live),
+                        from_now,
+                        |seconds| speeds.try_speed(edge, u64::from(seconds)),
+                    )
+                    .expect("speed");
+                    assert_eq!(
+                        u64::from(selected.flow_sources.as_repr()),
+                        sources,
+                        "{line} at {from_now}"
+                    );
+                    checked += 1;
+                    if selected.flow_sources.contains(FlowSource::Current) {
+                        live_used += 1;
+                        if selected.flow_sources.len() > 1 {
+                            blended += 1;
+                        }
+                    }
+                    // A record whose breakpoints are out of order has a share far outside 0 to 1,
+                    // and mainline's conversion of the blend is undefined (see `LiveBlend::of`).
+                    let out_of_order = live.first_breakpoint() != 255
+                        && live.second_breakpoint() < live.first_breakpoint();
+                    if out_of_order && (kph > 255 || selected.kph > 255 || selected.kph == 0) {
+                        malformed += 1;
+                    } else if BIT_EXACT {
+                        assert_eq!(u64::from(selected.kph), kph, "{line} at {from_now}");
+                    } else {
+                        assert!(
+                            u64::from(selected.kph).abs_diff(kph) <= 1,
+                            "{line} at {from_now}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(records, 38);
+            assert_eq!(checked, 38 * 4 * (8 * 4 + 2 * 4) * FROM_NOW.len());
+            // The reference exercises live speeds, blends, and the malformed records.
+            assert!(live_used > 5000, "{live_used}");
+            assert!(blended > 3000, "{blended}");
+            assert!(malformed > 0 && malformed < checked / 20, "{malformed}");
+        }
+
         /// No time and mainline's "invalid time" sentinel are the same thing.
         #[test]
         fn no_time_is_the_invalid_sentinel() {
@@ -1520,6 +1885,209 @@ mod tests {
             assert_eq!(EnumSet::from(FlowSource::Predicted).as_repr(), 4);
             assert_eq!(EnumSet::from(FlowSource::Current).as_repr(), 8);
             assert_eq!(DEFAULT_FLOW_MASK.as_repr(), 15);
+        }
+    }
+
+    /// The branches of mainline's live traffic blend (`GraphTile::GetSpeed`), one by one.
+    mod live {
+        use super::*;
+        use crate::traffic_tile::{SpeedValue, TrafficSpeedBuilder};
+
+        fn kph(value: u8) -> SpeedValue {
+            SpeedValue::try_new(value).expect("valid speed")
+        }
+
+        fn full(value: u8) -> TrafficSpeed {
+            TrafficSpeed::single_speed(kph(value), None)
+        }
+
+        fn speeds(default_kph: u32) -> EdgeSpeeds<fn(u32) -> Result<f32, ()>> {
+            EdgeSpeeds {
+                predicted: None,
+                constrained_flow_kph: 0,
+                free_flow_kph: 0,
+                default_kph,
+            }
+        }
+
+        #[test]
+        fn applies_only_with_a_time_the_mask_a_record_and_within_the_hour() {
+            let live = Some(full(32));
+            let all = DEFAULT_FLOW_MASK;
+            let blend = LiveBlend::of(live, all, true, 0).expect("live");
+            assert_eq!((blend.kph, blend.weight.to_bits()), (32, 1.0f32.to_bits()));
+            // No time (`invalid_time`).
+            assert_eq!(LiveBlend::of(live, all, false, 0), None);
+            // `flow_mask & kCurrentFlowMask`.
+            assert_eq!(
+                LiveBlend::of(live, all - FlowSource::Current, true, 0),
+                None
+            );
+            // No traffic tile, or no record.
+            assert_eq!(LiveBlend::of(None, all, true, 0), None);
+            assert_eq!(
+                LiveBlend::of(Some(TrafficSpeed::default()), all, true, 0),
+                None
+            );
+            // `live_traffic_multiplier != 0.`: gone from an hour on.
+            assert!(LiveBlend::of(live, all, true, 3599).is_some());
+            assert_eq!(LiveBlend::of(live, all, true, 3600), None);
+            assert_eq!(LiveBlend::of(live, all, true, u64::MAX), None);
+            // A closure has no speed to blend ("a speed of 0 makes costing values crazy").
+            assert_eq!(
+                LiveBlend::of(Some(TrafficSpeed::closed()), all, true, 0),
+                None
+            );
+        }
+
+        #[test]
+        fn fades_linearly_over_an_hour() {
+            for (from_now, weight) in [(0, 1.0), (900, 0.75), (1800, 0.5), (2700, 0.25)] {
+                let blend =
+                    LiveBlend::of(Some(full(20)), DEFAULT_FLOW_MASK, true, from_now).expect("live");
+                assert_eq!(blend.weight.to_bits(), f32::to_bits(weight), "{from_now}");
+            }
+            // Half faded: 20 * 0.5 + 0.5 * 60.
+            let selected = select_speed_from_live(
+                speeds(60),
+                DEFAULT_FLOW_MASK,
+                Some(0),
+                LiveBlend::of(Some(full(20)), DEFAULT_FLOW_MASK, true, 1800),
+                0,
+            )
+            .expect("speed");
+            assert_eq!(selected.kph, 40);
+            assert_eq!(selected.flow_sources, EnumSet::only(FlowSource::Current));
+        }
+
+        #[test]
+        fn weighs_by_the_covered_share_of_the_edge() {
+            // The first 100 m of 255 m at 10 kph, the rest unknown: 100/255 of the edge.
+            let partial = TrafficSpeedBuilder::with_edge_length(255)
+                .with_speed_segment(kph(10), None, 100)
+                .and_then(|b| b.with_unknown_segment(155))
+                .and_then(TrafficSpeedBuilder::build)
+                .expect("record");
+            let blend = LiveBlend::of(Some(partial), DEFAULT_FLOW_MASK, true, 0).expect("live");
+            assert_eq!(blend.kph, 10);
+            assert_eq!(blend.weight.to_bits(), (100.0f32 / 255.0).to_bits());
+
+            // The middle covered: breakpoint2 - breakpoint1.
+            let middle = TrafficSpeedBuilder::with_edge_length(255)
+                .with_unknown_segment(50)
+                .and_then(|b| b.with_speed_segment(kph(10), None, 150))
+                .and_then(|b| b.with_unknown_segment(55))
+                .and_then(TrafficSpeedBuilder::build)
+                .expect("record");
+            let blend = LiveBlend::of(Some(middle), DEFAULT_FLOW_MASK, true, 0).expect("live");
+            assert_eq!(blend.weight.to_bits(), (150.0f32 / 255.0).to_bits());
+
+            // Three known segments cover the whole edge, and so does one to the end.
+            let three = TrafficSpeedBuilder::with_edge_length(255)
+                .with_speed_segment(kph(10), None, 50)
+                .and_then(|b| b.with_speed_segment(kph(20), None, 150))
+                .and_then(|b| b.with_speed_segment(kph(30), None, 55))
+                .and_then(TrafficSpeedBuilder::build)
+                .expect("record");
+            let blend = LiveBlend::of(Some(three), DEFAULT_FLOW_MASK, true, 0).expect("live");
+            assert_eq!(blend.weight.to_bits(), 1.0f32.to_bits());
+        }
+
+        #[test]
+        fn blends_with_whichever_speed_the_rules_pick_and_reports_both_sources() {
+            let live = LiveBlend {
+                kph: 10,
+                weight: 0.5,
+            };
+            let all = DEFAULT_FLOW_MASK;
+            // Predicted: 10 * 0.5 + 0.5 * (max(40.2, 0.5) + 0.5) = 25.35.
+            let predicted = EdgeSpeeds {
+                predicted: Some(|_| Ok::<f32, ()>(40.2)),
+                constrained_flow_kph: 30,
+                free_flow_kph: 50,
+                default_kph: 60,
+            };
+            let selected =
+                select_speed_from_live(predicted, all, Some(43_200), Some(live), 0).expect("speed");
+            assert_eq!(selected.kph, 25);
+            assert_eq!(
+                selected.flow_sources,
+                FlowSource::Current | FlowSource::Predicted
+            );
+            // Constrained by day, free flow by night, and the default with neither.
+            let flows = EdgeSpeeds {
+                predicted: None::<fn(u32) -> Result<f32, ()>>,
+                constrained_flow_kph: 30,
+                free_flow_kph: 50,
+                default_kph: 60,
+            };
+            let day = select_speed_from_live(flows, all, Some(43_200), Some(live), 0).expect("ok");
+            assert_eq!(day.kph, 20);
+            assert_eq!(
+                day.flow_sources,
+                FlowSource::Current | FlowSource::ConstrainedFlow
+            );
+            let night = select_speed_from_live(flows, all, Some(3600), Some(live), 0).expect("ok");
+            assert_eq!(night.kph, 30);
+            assert_eq!(
+                night.flow_sources,
+                FlowSource::Current | FlowSource::FreeFlow
+            );
+            let only_live = select_speed_from_live(
+                flows,
+                FlowSource::Current.into(),
+                Some(3600),
+                Some(live),
+                0,
+            )
+            .expect("ok");
+            assert_eq!(only_live.kph, 35);
+            assert_eq!(only_live.flow_sources, EnumSet::only(FlowSource::Current));
+            // The truck cap applies to the blend.
+            let truck = select_speed_from_live(
+                flows,
+                FlowSource::Current.into(),
+                Some(3600),
+                Some(live),
+                32,
+            )
+            .expect("ok");
+            assert_eq!(truck.kph, 32);
+        }
+
+        #[test]
+        fn a_full_live_speed_wins_outright() {
+            let selected = select_speed_from_live(
+                EdgeSpeeds {
+                    predicted: Some(|_| -> Result<f32, ()> { panic!("not read") }),
+                    constrained_flow_kph: 30,
+                    free_flow_kph: 50,
+                    default_kph: 60,
+                },
+                DEFAULT_FLOW_MASK,
+                Some(43_200),
+                LiveBlend::of(Some(full(8)), DEFAULT_FLOW_MASK, true, 0),
+                0,
+            )
+            .expect("speed");
+            assert_eq!(selected.kph, 8);
+            assert_eq!(selected.flow_sources, EnumSet::only(FlowSource::Current));
+        }
+
+        #[test]
+        fn without_live_traffic_it_is_select_speed_from() {
+            for seconds in [None, Some(3600), Some(43_200)] {
+                let flows = EdgeSpeeds {
+                    predicted: Some(|_| Ok::<f32, ()>(40.2)),
+                    constrained_flow_kph: 30,
+                    free_flow_kph: 50,
+                    default_kph: 60,
+                };
+                assert_eq!(
+                    select_speed_from_live(flows, DEFAULT_FLOW_MASK, seconds, None, 0),
+                    select_speed_from(flows, DEFAULT_FLOW_MASK, seconds),
+                );
+            }
         }
     }
 

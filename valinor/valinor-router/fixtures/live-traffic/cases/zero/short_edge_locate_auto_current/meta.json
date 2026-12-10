@@ -1,0 +1,33 @@
+{
+  "scenario": "zero",
+  "case": "short_edge_locate_auto_current",
+  "action": "locate",
+  "now": 1796778271,
+  "now_after": 1796778271,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [],
+  "log": [],
+  "differs_from_no_traffic": "none",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": null,
+    "length": null
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.50461,
+        "lon": 1.515088
+      }
+    ],
+    "verbose": true,
+    "costing": "auto",
+    "date_time": {
+      "type": 0
+    }
+  }
+}

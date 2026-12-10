@@ -21,7 +21,7 @@
 //! a predicted speed profile, a constrained flow speed (daytime, and requests without a time),
 //! a free flow speed (night), and the default speed. A profile fills in only the sources the
 //! edge lacks in its tile, and mainline's selection rules then run unchanged
-//! ([`select_speed_from`]):
+//! ([`select_speed_from_live`], which also blends in live traffic where the router has it):
 //!
 //! - an edge without a predicted profile of its own gets the region's, its default speed times
 //!   its row's speed ratio at the time ([`FlowSource::Predicted`]);
@@ -268,7 +268,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use valhalla_graphtile::graph_tile::predicted_speeds::{
-    EdgeSpeeds, FlowSource, SECONDS_PER_WEEK, SelectedSpeed, select_speed_from,
+    EdgeSpeeds, FlowSource, LiveBlend, SECONDS_PER_WEEK, SelectedSpeed, select_speed_from_live,
 };
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile};
 use valhalla_graphtile::tile_hierarchy::STANDARD_LEVELS;
@@ -1757,7 +1757,8 @@ impl SpeedProfile {
     /// Picks an edge's speed as mainline's `GetSpeed` does (with no live traffic, and not for
     /// a truck), with the profile filling in the sources the edge lacks.
     ///
-    /// `predicted_speed` decodes the edge's own predicted speed, as for `select_speed`.
+    /// `predicted_speed` decodes the edge's own predicted speed, as for `select_speed`,
+    /// and `live` is what live traffic contributes, if it applies (`LiveBlend::of`).
     ///
     /// # Errors
     ///
@@ -1766,6 +1767,10 @@ impl SpeedProfile {
     /// # Performance
     ///
     /// See the module documentation: no allocation and no tile reads.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "`select_speed`'s inputs, and the edge's place"
+    )]
     #[inline]
     pub(crate) fn select_speed<'p, T: GraphTile, E>(
         &'p self,
@@ -1774,6 +1779,7 @@ impl SpeedProfile {
         edge_id: GraphId,
         flow_mask: EnumSet<FlowSource>,
         seconds_of_week: Option<u32>,
+        live: Option<LiveBlend>,
         predicted_speed: impl FnOnce(u32) -> Result<f32, E>,
     ) -> Result<SelectedSpeed, E> {
         let own_predicted = edge.has_predicted_speed();
@@ -1792,7 +1798,9 @@ impl SpeedProfile {
             free_flow_kph: filled(edge.free_flow_speed(), Fill::free_flow_ratio),
             default_kph: u32::from(edge.speed()),
         };
-        select_speed_from(speeds, flow_mask, seconds_of_week.map(u64::from))
+        // Live traffic blends into the filled speeds as into the edge's own.
+        // (No truck cap: trucks never take a profile.)
+        select_speed_from_live(speeds, flow_mask, seconds_of_week.map(u64::from), live, 0)
     }
 }
 

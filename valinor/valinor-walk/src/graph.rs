@@ -28,7 +28,7 @@ use valhalla_graphtile::GraphId;
 use valhalla_graphtile::graph_tile::{BuildId, DirectedEdge, GraphTile, NodeInfo};
 use valhalla_graphtile::tile_hierarchy::STANDARD_LEVELS;
 use valhalla_graphtile::tile_provider::{GraphTileProvider, GraphTileProviderError};
-use valinor_sif::{Costing, EdgeAccess, InternalTurn, Label, TimeContext, TravelMode};
+use valinor_sif::{Costing, EdgeAccess, InternalTurn, Label, TimeContext, TimeInfo, TravelMode};
 
 use crate::error::WalkError;
 
@@ -229,7 +229,9 @@ impl Weights {
         ) {
             return Ok(INF);
         }
-        let cost = costing.edge_cost(edge, edge_id, tile, None)?.cost;
+        let cost = costing
+            .edge_cost(edge, edge_id, tile, &TimeInfo::INVALID)?
+            .cost;
         Ok(rounded_secs(cost.secs))
     }
 }

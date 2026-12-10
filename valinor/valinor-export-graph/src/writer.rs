@@ -104,7 +104,8 @@ impl<'a> StreamingEdgeWriter<'a> {
 
         // Classification
         let pidx = self.prop_string("road_class", &format!("{:?}", edge.classification()), pidx)?;
-        // Parsed tiles only hold known uses, but stay panic-free for an unknown one.
+        // Only a corrupt tile holds an unknown use (parsing doesn't check them); stay
+        // panic-free for one.
         let road_use = match edge.road_use() {
             Ok(road_use) => format!("{road_use:?}"),
             Err(error) => format!("Unknown({})", error.value()),

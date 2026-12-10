@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4bad4b99e3d03ffc6db53ab6c91841c6d0f1cdded884533ab6945deec260b3e4 # shrinks to tile = 0, bin_x = 3, bin_y = 0, nudge_x = 0.0, nudge_y = 0.0, radius = 0.0
+cc e7521a376e54a5199b09c259374f2de92caaaa4aa723e84d87cc219a614bfafa # shrinks to lat = -89.93432604064608, lon = 0.0, bearing = 145.3038949574677, radius = 13013.2445943641, fraction = 0.6751509435358629

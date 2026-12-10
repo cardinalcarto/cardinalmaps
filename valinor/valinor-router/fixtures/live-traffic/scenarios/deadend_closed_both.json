@@ -1,0 +1,34 @@
+{
+  "name": "deadend_closed_both",
+  "description": "0/3015/4523 and 0/3015/4489 closed: the only road up the valley, both directions.",
+  "edges": [
+    {
+      "edge": "0/3015/4523",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/4489",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/4523",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/4489",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    }
+  ]
+}

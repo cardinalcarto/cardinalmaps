@@ -88,12 +88,32 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | Map style at launch, stored Satellite, build without it | Streets, stored, without waiting for the store | same | same | same |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
+| Driving routes from the hosted router (directions, Go, Android Auto and CarPlay, navigation reroutes) | `auto` | `auto`, without waiting for the answer | `auto` | `auto_traffic`: live traffic |
+| Driving routes from the device's router (offline mode on, or a build with `CARDINAL_ROUTING_URL` empty) | `auto` | `auto` | `auto` | `auto` |
+| Walking, wheelchair and cycling routes, from either router | unchanged | unchanged | unchanged | unchanged |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
 | Settings: second row | none | Subscribe, disabled | Subscribe: opens the paywall | Manage subscription: CustomerInfo's management URL, else the store's subscriptions page |
 | Settings: third row | none | Restore purchases, disabled | Restore purchases | Restore purchases |
 
 The badge fades in and out (150 ms) in a slot of fixed size beside the label, so rows
 never reflow when the answer arrives.
+
+### Driving with live traffic
+
+The hosted router's `auto_traffic` costing is `auto` with live speeds and road closures.
+Every street route request, of either router and any costing, departs now
+(`"date_time": {"type": 0}`, the moment the router gets it) with
+`prioritize_bidirectional: true` (`DirectionsAdapter.valhalla` in
+`crates/routing_flutter`): with a time, `auto` gets historical speeds and
+`auto_traffic` live ones, and the bidirectional search keeps the alternates.
+`OnlineRouteSource` (`lib/directions/online_routing.dart`) asks for it
+for driving while `premium` is active, and for `auto` otherwise (`onlineCosting`). It
+reads the status as each request is made, reroutes included, so a purchase or a lapse
+changes the next request; a request made while `loading` is `auto`, and nothing waits
+for the answer. The adapters are kept by costing, so nothing restarts. The device's
+router is always asked for `auto`: it has no live traffic. Nothing is shown for it: no
+badge, no paywall, no text. The router doesn't check the entitlement; the app's choice
+is the gate. Map matching (`trace_attributes`, on the device) stays `auto`.
 
 ### The Satellite row
 
@@ -223,10 +243,13 @@ Stripe Customer Portal URL configured in RevenueCat: with a `strp_` key
 
 ## Seams left for later
 
-- Traffic: removed for now. Every route comes from the device's router; traffic will
-  come from GTFS-RT through our own Valinor router. The route model keeps
-  congestion (`DirectionsRoute.congestion`, each run's `congestion`) and its drawing
-  (`TrafficTones` in `lib/directions/route_tones.dart`), for routes whose router reports
-  it; none does yet, so every route looks as it did before.
+- Traffic: driving routes from the hosted router use `auto_traffic` for premium (above).
+  The route model keeps congestion and draws it (`TrafficTones` in
+  `lib/directions/route_tones.dart`) for routes whose answer has each leg's
+  `annotation.congestion`: the line's (`DirectionsRoute.congestion`) on the map, and
+  each run's `congestion` in the speed profile. A Valinor answer's runs come from its
+  `valinor_details`, which say nothing of traffic: they're placed on the annotated
+  segments they cover and split where the traffic changes (`router_profile` in
+  `crates/routing_flutter/src/route_details.rs`), so they carry it as the line does.
 - Nearby from elsewhere: `NearbyOrigin` in `lib/transit/nearby_page.dart`; the origin
   picker gates on `unlockPremium(context, NearbyOrigin.elsewhere.feature!)`.

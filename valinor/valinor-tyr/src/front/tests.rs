@@ -141,9 +141,26 @@ fn strip_loki_location(reference: &mut Location, front: &Location) {
 /// adds `exclude_edges` to the costing for `exclude_locations` and `exclude_polygons`,
 /// and may turn off `disable_hierarchy_pruning` (warning 205).
 /// No capture turns off hierarchy pruning, so that is not allowed for here.
+/// Removes current flow from the flow masks of mainline's options:
+/// in Valinor only an `auto_traffic` request on a router with live traffic keeps it.
+fn strip_current_flow(reference: &mut Options) {
+    for costing in reference
+        .costings
+        .values_mut()
+        .chain(reference.recostings.iter_mut())
+    {
+        if let Some(HasOptions::Options(options)) = costing.has_options.as_mut()
+            && let Some(HasFlowMask::FlowMask(mask)) = options.has_flow_mask.as_mut()
+        {
+            *mask &= !8;
+        }
+    }
+}
+
 /// The reference may have fewer alternates than the front asked for, never more,
 /// and Loki's exclude edges come after any the front parsed (from a PBF request).
 fn strip_loki_options(reference: &mut Options, front: &Options) {
+    strip_current_flow(reference);
     for (key, costing) in &mut reference.costings {
         let fronts = match front.costings.get(key).and_then(|c| c.has_options.as_ref()) {
             Some(HasOptions::Options(options)) => options.exclude_edges.as_slice(),
@@ -853,10 +870,10 @@ fn date_times() {
     );
     assert_eq!(options.locations[0].date_time, "current");
     assert_eq!(options.locations[1].date_time, "");
-    // With a time, predicted and live speeds stay on.
+    // With a time, predicted speeds stay on (live speeds are `auto_traffic`'s).
     assert_eq!(
         auto_options(&options).has_flow_mask,
-        Some(HasFlowMask::FlowMask(15))
+        Some(HasFlowMask::FlowMask(7))
     );
 
     let options = parse_options(
@@ -1412,6 +1429,7 @@ fn trace_requests_match_mainline() {
                 .expect("options");
             // Loki replaces the locations with the shape's first and last points.
             reference.locations.clone_from(&front.locations);
+            strip_current_flow(&mut reference);
             if let (
                 Some(HasAlternates::Alternates(reference)),
                 Some(HasAlternates::Alternates(front)),
@@ -1443,4 +1461,257 @@ fn trace_requests_match_mainline() {
         "only {reached_thor} trace requests reached Thor"
     );
     assert!(front_errors >= 8, "only {front_errors} front errors");
+}
+
+/// Parses a route request for a router with live traffic.
+fn parse_live(body: &str) -> Options {
+    let mut api = Api::default();
+    parse_http_request_with(
+        &HttpRequest {
+            method: &Method::POST,
+            target: b"/route",
+            content_type: None,
+            body: body.as_bytes(),
+        },
+        &mut api,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("{body}: {e}"));
+    api.options.expect("options")
+}
+
+fn traffic_route(extra: &str) -> String {
+    route(extra).replacen(r#""costing": "auto""#, r#""costing": "auto_traffic""#, 1)
+}
+
+/// What a request for live traffic would be without it.
+fn without_live_traffic(mut options: Options) -> Options {
+    options.valinor_live_traffic = false;
+    strip_current_flow(&mut options);
+    options
+}
+
+fn flow_mask(options: &Options) -> Option<u32> {
+    auto_options(options)
+        .has_flow_mask
+        .map(|HasFlowMask::FlowMask(mask)| mask)
+}
+
+#[test]
+fn auto_traffic_is_auto_without_live_traffic() {
+    for extra in [
+        "",
+        r#""date_time": {"type": 0}"#,
+        r#""date_time": {"type": 1, "value": "2026-12-08T08:00"}"#,
+        r#""costing_options": {"auto": {"use_tolls": 0.1, "top_speed": 90}}"#,
+        r#""alternates": 2, "recostings": [{"costing": "auto", "name": "other"}]"#,
+    ] {
+        let auto = parse_options("route", &route(extra));
+        assert_eq!(
+            parse_options("route", &traffic_route(extra)),
+            auto,
+            "{extra}"
+        );
+        assert!(!auto.valinor_live_traffic);
+        assert_eq!(auto.costing_type, CostingType::Auto as i32);
+    }
+    // Other actions take the name too.
+    for (action, body) in [
+        ("locate", traffic_route("")),
+        (
+            "trace_attributes",
+            r#"{"shape": [{"lat": 42.5, "lon": 1.5}, {"lat": 42.6, "lon": 1.6}],
+                "costing": "auto_traffic"}"#
+                .into(),
+        ),
+    ] {
+        assert_eq!(
+            parse_options(action, &body),
+            parse_options(action, &body.replace("auto_traffic", "auto")),
+            "{action}"
+        );
+    }
+}
+
+#[test]
+fn auto_traffic_options() {
+    let tolls = |options: &Options| auto_options(options).has_use_tolls;
+    let asked = Some(HasUseTolls::UseTolls(0.1));
+    // Its own options, with auto's fields.
+    let own = traffic_route(r#""costing_options": {"auto_traffic": {"use_tolls": 0.1}}"#);
+    // Without them, auto's.
+    let autos = traffic_route(r#""costing_options": {"auto": {"use_tolls": 0.1}}"#);
+    // With both, its own, whole: the two are not merged.
+    let both = traffic_route(
+        r#""costing_options": {"auto": {"use_tolls": 0.9, "top_speed": 90},
+                               "auto_traffic": {"use_tolls": 0.1}}"#,
+    );
+    for live in [false, true] {
+        let parse = |body: &str| {
+            if live {
+                parse_live(body)
+            } else {
+                parse_options("route", body)
+            }
+        };
+        assert_eq!(tolls(&parse(&own)), asked);
+        assert_eq!(tolls(&parse(&autos)), asked);
+        assert_eq!(parse(&both), parse(&own));
+        // Plain auto does not read `auto_traffic`'s options.
+        assert_ne!(
+            tolls(&parse(&own.replace(
+                r#""costing": "auto_traffic""#,
+                r#""costing": "auto""#
+            ))),
+            asked
+        );
+    }
+}
+
+#[test]
+fn auto_traffic_without_a_time_leaves_now() {
+    let options = parse_live(&traffic_route(""));
+    assert!(options.valinor_live_traffic);
+    assert_eq!(options.costing_type, CostingType::Auto as i32);
+    assert_eq!(options.date_time_type, DateTimeType::Current as i32);
+    assert_eq!(
+        options.has_date_time,
+        Some(HasDateTime::DateTime("current".into()))
+    );
+    assert_eq!(options.locations[0].date_time, "current");
+    assert_eq!(flow_mask(&options), Some(15));
+    // It is the request that says so, and for live traffic nothing else.
+    let explicit = parse_live(&traffic_route(r#""date_time": {"type": 0}"#));
+    assert_eq!(options, explicit);
+    assert_eq!(
+        without_live_traffic(explicit),
+        parse_options("route", &route(r#""date_time": {"type": 0}"#))
+    );
+
+    // A request with a time keeps it.
+    let depart = r#""date_time": {"type": 1, "value": "2026-12-08T08:00"}"#;
+    let timed = parse_live(&traffic_route(depart));
+    assert!(timed.valinor_live_traffic);
+    assert_eq!(flow_mask(&timed), Some(15));
+    assert_eq!(
+        without_live_traffic(timed),
+        parse_options("route", &route(depart))
+    );
+    let located = r#"{"locations": [{"lat": 42.5, "lon": 1.5, "date_time": "2026-12-08T08:00"},
+                                    {"lat": 42.6, "lon": 1.6}], "costing": "auto_traffic"}"#;
+    let timed = parse_live(located);
+    assert!(timed.valinor_live_traffic);
+    assert_eq!(
+        without_live_traffic(timed),
+        parse_options("route", &located.replace("auto_traffic", "auto"))
+    );
+
+    // The request's own speed types still narrow the mask.
+    let options = parse_live(&traffic_route(
+        r#""costing_options": {"auto_traffic": {"speed_types": ["freeflow", "constrained"]}}"#,
+    ));
+    assert_eq!(flow_mask(&options), Some(3));
+}
+
+#[test]
+fn only_auto_traffic_reads_live_traffic() {
+    // Plain auto never has current flow, whatever it asks for,
+    // and is otherwise the request a router without live traffic parses.
+    for extra in [
+        "",
+        r#""date_time": {"type": 0}"#,
+        r#""date_time": {"type": 0}, "costing_options": {"auto": {"speed_types": ["current"]}}"#,
+        r#""date_time": {"type": 0}, "recostings": [{"costing": "auto", "name": "other"}]"#,
+    ] {
+        let options = parse_live(&route(extra));
+        assert!(!options.valinor_live_traffic, "{extra}");
+        assert_eq!(flow_mask(&options).map(|mask| mask & 8), Some(0), "{extra}");
+        for recosting in &options.recostings {
+            let Some(HasOptions::Options(recosting)) = &recosting.has_options else {
+                panic!("{extra}: a recosting without options");
+            };
+            let mask = recosting
+                .has_flow_mask
+                .map(|HasFlowMask::FlowMask(mask)| mask);
+            assert_eq!(mask.unwrap_or(0) & 8, 0, "{extra}");
+        }
+        assert_eq!(options, parse_options("route", &route(extra)), "{extra}");
+    }
+    assert_eq!(
+        flow_mask(&parse_live(&route(r#""date_time": {"type": 0}"#))),
+        Some(7)
+    );
+
+    // Nor does any other costing, and none takes the PBF field's word for it.
+    for costing in ["bicycle", "pedestrian", "none"] {
+        let body = route(r#""date_time": {"type": 0}"#).replace(
+            r#""costing": "auto""#,
+            &format!(r#""costing": "{costing}""#),
+        );
+        let options = parse_live(&body);
+        assert!(!options.valinor_live_traffic, "{costing}");
+        assert_eq!(options, parse_options("route", &body), "{costing}");
+        for costing_options in options.costings.values() {
+            let Some(HasOptions::Options(costing_options)) = &costing_options.has_options else {
+                continue;
+            };
+            let mask = costing_options
+                .has_flow_mask
+                .map(|HasFlowMask::FlowMask(mask)| mask);
+            assert_eq!(mask.unwrap_or(0) & 8, 0, "{costing}");
+        }
+    }
+}
+
+#[test]
+fn pbf_requests_ask_for_live_traffic_with_the_field() {
+    let pbf = |options: &Options, live: bool| {
+        // As in `pbf_requests_round_trip`: with `ignore_closures` set as well as the
+        // locations' `exclude_closures`, the request is refused.
+        let mut options = options.clone();
+        for costing in options.costings.values_mut() {
+            if let Some(HasOptions::Options(costing_options)) = costing.has_options.as_mut() {
+                costing_options.has_ignore_closures = None;
+            }
+        }
+        let body = Api {
+            options: Some(options),
+            ..Api::default()
+        }
+        .encode_to_vec();
+        let mut api = Api::default();
+        parse_http_request_with(
+            &HttpRequest {
+                method: &Method::POST,
+                target: b"/route",
+                content_type: Some(PBF_CONTENT_TYPE.as_bytes()),
+                body: &body,
+            },
+            &mut api,
+            live,
+        )
+        .expect("a PBF request");
+        api.options.expect("options")
+    };
+    let asked = parse_live(&traffic_route(""));
+    assert!(asked.valinor_live_traffic);
+    // A router with live traffic honors the field, and one without drops it.
+    assert_eq!(pbf(&asked, true), asked);
+    let dropped = pbf(&asked, false);
+    assert!(!dropped.valinor_live_traffic);
+    assert_eq!(flow_mask(&dropped), Some(7));
+
+    // An untimed PBF request that asks leaves now.
+    let mut untimed = parse_options("route", &route(""));
+    untimed.valinor_live_traffic = true;
+    let options = pbf(&untimed, true);
+    assert!(options.valinor_live_traffic);
+    assert_eq!(options.date_time_type, DateTimeType::Current as i32);
+    assert_eq!(options.locations[0].date_time, "current");
+
+    // The field means nothing for another costing.
+    let body = route(r#""date_time": {"type": 0}"#).replace(r#""auto""#, r#""bicycle""#);
+    let mut bicycle = parse_options("route", &body);
+    bicycle.valinor_live_traffic = true;
+    assert!(!pbf(&bicycle, true).valinor_live_traffic);
 }

@@ -1,0 +1,24 @@
+{
+  "name": "short_fast",
+  "description": "0/3015/1025 at 120 kph (faster than its 30 kph) with congestion 1, and has_incidents set although there is no incident tile.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 60,
+      "speed1": 60,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255,
+      "congestion1": 1,
+      "has_incidents": 1
+    }
+  ],
+  "last_update": 1796000000,
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "4611703679332900412",
+      "hex": "0x4000100fffffde3c"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "scenario": "partial_coverage",
+  "case": "short_locate",
+  "action": "locate",
+  "now": 1796778273,
+  "now_after": 1796778273,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [],
+  "log": [],
+  "differs_from_no_traffic": "response",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": null,
+    "length": null
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.50461,
+        "lon": 1.515088
+      }
+    ],
+    "verbose": true
+  }
+}

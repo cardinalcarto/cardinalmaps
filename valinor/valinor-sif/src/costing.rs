@@ -6,11 +6,14 @@ use alloc::sync::Arc;
 use enumset::EnumSet;
 use thiserror::Error;
 use valhalla_graphtile::GraphId;
-use valhalla_graphtile::graph_tile::predicted_speeds::{FlowSource, select_speed};
+use valhalla_graphtile::graph_tile::predicted_speeds::{
+    FlowSource, LIVE_SPEED_FADE_SECONDS, LiveBlend, select_speed_live,
+};
 use valhalla_graphtile::graph_tile::{
     DirectedEdge, GraphTile, GraphTileDecodingError, NodeInfo, SectionDecodingError,
 };
 use valhalla_graphtile::tile_provider::{GraphTileProvider, GraphTileProviderError};
+use valhalla_graphtile::traffic_tile::TrafficSpeed;
 use valhalla_proto::Costing as CostingProto;
 use valhalla_proto::costing::Type as CostingType;
 
@@ -18,11 +21,12 @@ use crate::auto::AutoCost;
 use crate::bicycle::BicycleCost;
 use crate::control_scales::ControlScales;
 use crate::cost::{Cost, InternalTurn};
-use crate::dynamic::{DisallowMask, DynamicCost, EdgeAccess, TimeContext};
+use crate::dynamic::{CURRENT_FLOW_MASK, DisallowMask, DynamicCost, EdgeAccess, TimeContext};
 use crate::label::Label;
 use crate::nocost::NoCost;
 use crate::pedestrian::PedestrianCost;
 use crate::speed_profile::SpeedProfile;
+use crate::time_info::TimeInfo;
 
 /// An error from a costing.
 #[derive(Debug, Error)]
@@ -69,10 +73,17 @@ pub struct EdgeCostResult {
 /// Implementations are monomorphized: Loki and Thor can be generic over a costing
 /// (as with [`AutoCost`]), or use [`AnyCosting`], which dispatches with a `match`.
 ///
-/// Times: `time` (for access) is a moment in a time zone, for timed restrictions;
-/// `seconds_of_week` (for edge costs) is the local time of week the edge is entered,
-/// in seconds from Sunday 00:00, for predicted speeds.
-/// Both are absent for routes without a time.
+/// Times: `time` for access (a [`TimeContext`]) is a moment in a time zone, for timed
+/// restrictions; `time` for edge costs (mainline's [`TimeInfo`]) gives the local time of week
+/// the edge is entered, for predicted speeds, and how far from now that is, which fades live
+/// traffic out of the speed; `seconds_of_week` for transitions is the time of week alone.
+/// All are absent ([`TimeInfo::INVALID`]) for routes without a time.
+///
+/// Live traffic: speeds and closures come from the tile
+/// ([`GraphTile::live_speed`]), and apply only when the costing's flow mask has the current
+/// flow (which the front removes from requests without a time) and, for speeds, the edge has
+/// a time. A record is read each time it is needed, and another process may change it between
+/// reads: the checks and costs of one request can see different states of an edge.
 pub trait Costing {
     /// The shared state (mainline's `DynamicCost` base class).
     fn base(&self) -> &DynamicCost;
@@ -134,7 +145,7 @@ pub trait Costing {
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError>;
 
     /// The cost of turning from `pred` onto `edge` at `node` (mainline's `TransitionCost`).
@@ -258,12 +269,26 @@ pub trait Costing {
 
     /// Loki's edge filter: whether a location may correlate to the edge
     /// (mainline's `Allowed(edge, tile, disallow_mask)`).
+    ///
+    /// `edge_id` is the edge's ID in `tile`, for its live traffic record:
+    /// costings that drive filter out edges closed by live traffic,
+    /// unless the request lets closures through (`filter_closures`) and `disallow` doesn't
+    /// have [`DisallowMask::CLOSURE`].
     fn edge_filter<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
+        edge_id: GraphId,
         tile: &T,
         disallow: DisallowMask,
     ) -> bool;
+
+    /// Whether the edge is closed by live traffic, as far as this costing cares
+    /// (mainline's virtual `IsClosed`): see [`DynamicCost::is_closed`].
+    /// Costings that don't drive (pedestrian, bicycle) are never closed out of a road.
+    #[inline]
+    fn is_closed<T: GraphTile>(&self, edge_id: GraphId, tile: &T) -> bool {
+        self.base().is_closed(edge_id, tile)
+    }
 
     /// Whether the node may be passed through (mainline's `Allowed(node)`), also Loki's node filter.
     #[inline]
@@ -296,7 +321,7 @@ pub trait Costing {
         edge_id: GraphId,
         tile: &T,
     ) -> Result<EdgeCostResult, CostingError> {
-        self.edge_cost(edge, edge_id, tile, None)
+        self.edge_cost(edge, edge_id, tile, &TimeInfo::INVALID)
     }
 
     /// The cost of the fraction of an edge from `start` to `end`,
@@ -316,19 +341,31 @@ pub trait Costing {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError>;
 }
 
-/// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, with no live traffic,
+/// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, live traffic included,
 /// or with a [`SpeedProfile`] filling in the speeds the edge lacks (Valinor's; auto only,
-/// so never for trucks).
+/// so never for trucks), into which live traffic blends as it does into the edge's own.
+///
+/// `seconds_from_now` is how far from now the edge is passed
+/// ([`TimeInfo::live_fade_seconds`]; 0 where mainline leaves it at its default).
 ///
 /// # Errors
 ///
 /// Fails if the edge has a predicted speed flag but the tile has no profile for it.
+///
+/// # Performance
+///
+/// The edge's live traffic record is read only when it can apply:
+/// with a time, the current flow in the mask, and less than an hour from now.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mainline's inputs, and the profile"
+)]
 #[inline]
 pub(crate) fn edge_speed<T: GraphTile>(
     tile: &T,
@@ -336,6 +373,7 @@ pub(crate) fn edge_speed<T: GraphTile>(
     edge_id: GraphId,
     flow_mask: u8,
     seconds_of_week: Option<u32>,
+    seconds_from_now: u64,
     is_truck: bool,
     profile: Option<&SpeedProfile>,
 ) -> Result<(u32, EnumSet<FlowSource>), CostingError> {
@@ -345,19 +383,70 @@ pub(crate) fn edge_speed<T: GraphTile>(
         tile.get_predicted_speed(index, seconds)
             .ok_or(CostingError::MissingSpeedProfile(edge_id))
     };
+    let live = if seconds_of_week.is_some()
+        && mask.contains(FlowSource::Current)
+        && seconds_from_now < u64::from(LIVE_SPEED_FADE_SECONDS)
+    {
+        live_record(tile, edge_id)
+    } else {
+        None
+    };
     let selected = match profile {
-        Some(profile) if !is_truck => {
-            profile.select_speed(tile, edge, edge_id, mask, seconds_of_week, predicted)?
-        }
-        _ => select_speed(
+        Some(profile) if !is_truck => profile.select_speed(
+            tile,
+            edge,
+            edge_id,
+            mask,
+            seconds_of_week,
+            LiveBlend::of(live, mask, seconds_of_week.is_some(), seconds_from_now),
+            predicted,
+        )?,
+        _ => select_speed_live(
             edge,
             mask,
             seconds_of_week.map(u64::from),
             is_truck,
+            live,
+            seconds_from_now,
             predicted,
         )?,
     };
     Ok((selected.kph, selected.flow_sources))
+}
+
+/// The edge's speed without live traffic, for mainline's `SpeedPenalty`:
+/// `GetSpeed(edge, flow_mask & ~kCurrentFlowMask, second_of_week)`.
+///
+/// # Errors
+///
+/// As for [`edge_speed`].
+#[inline]
+pub(crate) fn edge_speed_without_live<T: GraphTile>(
+    tile: &T,
+    edge: &DirectedEdge,
+    edge_id: GraphId,
+    flow_mask: u8,
+    seconds_of_week: Option<u32>,
+    profile: Option<&SpeedProfile>,
+) -> Result<u32, CostingError> {
+    let (kph, _) = edge_speed(
+        tile,
+        edge,
+        edge_id,
+        flow_mask & !CURRENT_FLOW_MASK,
+        seconds_of_week,
+        0,
+        false,
+        profile,
+    )?;
+    Ok(kph)
+}
+
+/// The live traffic record of an edge of `tile` (mainline's `tile->trafficspeed(edge)`),
+/// or `None` if it has none.
+#[inline]
+pub(crate) fn live_record<T: GraphTile>(tile: &T, edge_id: GraphId) -> Option<TrafficSpeed> {
+    tile.live_speed(u32::try_from(edge_id.feature_index()).ok()?)
 }
 
 /// A costing chosen at run time, dispatched with a `match` (no virtual calls).
@@ -484,9 +573,9 @@ impl Costing for AnyCosting {
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
-        dispatch!(self, c => c.edge_cost(edge, edge_id, tile, seconds_of_week))
+        dispatch!(self, c => c.edge_cost(edge, edge_id, tile, time))
     }
 
     #[inline]
@@ -563,10 +652,16 @@ impl Costing for AnyCosting {
     fn edge_filter<T: GraphTile>(
         &self,
         edge: &DirectedEdge,
+        edge_id: GraphId,
         tile: &T,
         disallow: DisallowMask,
     ) -> bool {
-        dispatch!(self, c => c.edge_filter(edge, tile, disallow))
+        dispatch!(self, c => c.edge_filter(edge, edge_id, tile, disallow))
+    }
+
+    #[inline]
+    fn is_closed<T: GraphTile>(&self, edge_id: GraphId, tile: &T) -> bool {
+        dispatch!(self, c => c.is_closed(edge_id, tile))
     }
 
     #[inline]
@@ -596,7 +691,7 @@ impl Costing for AnyCosting {
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
         tile: &T,
-        seconds_of_week: Option<u32>,
+        time: &TimeInfo,
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError> {
@@ -605,7 +700,7 @@ impl Costing for AnyCosting {
             edge_id,
             factor_edge,
             tile,
-            seconds_of_week,
+            time,
             start,
             end
         ))

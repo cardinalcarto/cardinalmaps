@@ -551,11 +551,11 @@ impl<const FORWARD: bool> UnidirectionalAStar<FORWARD> {
             }
             let (closed_edge, internal_turn) = match opp {
                 None => (
-                    base.is_closed(edge),
+                    ctx.costing.is_closed(edge_id, tile),
                     base.turn_type(pred.opp_local_idx(), nodeinfo, edge, None),
                 ),
-                Some((_, opp_edge)) => (
-                    base.is_closed(opp_edge),
+                Some((opp_id, opp_edge)) => (
+                    ctx.costing.is_closed(opp_id, &endtile),
                     base.turn_type(edge.local_edge_index(), nodeinfo, opp_edge, opp_pred_edge),
                 ),
             };
@@ -795,7 +795,7 @@ impl<const FORWARD: bool> UnidirectionalAStar<FORWARD> {
                         mode: this.mode,
                         transition_cost: Cost::ZERO,
                         not_thru_pruning: false,
-                        closure_pruning: !base.is_closed(directed),
+                        closure_pruning: !ctx.costing.is_closed(edge_id, &tile),
                         has_measured_speed: !partial.flow_sources.is_empty(),
                         internal_turn: InternalTurn::NoTurn,
                         restriction_idx: INVALID_RESTRICTION,

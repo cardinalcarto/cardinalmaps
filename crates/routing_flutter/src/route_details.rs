@@ -7,6 +7,7 @@
 use crate::api::directions::{
     DirectionsCongestion, DirectionsElevation, DirectionsRun, DirectionsRunKind,
 };
+use std::ops::Range;
 
 /// The kinds of road the app tells apart, of an intersection's `classes`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -319,14 +320,13 @@ fn merged(
     }
 }
 
-/// The congestion of segments `from` to `to - 1` of `leg`, all alike as [`slowdown`]
-/// has it: their slowdown, or [`Low`] if every one is light, else [`Unknown`]. None if
-/// the leg has no congestion.
+/// The congestion of a run of segments whose `levels` are all alike as [`slowdown`] has
+/// it: their slowdown, or [`Low`] if every one is light, else [`Unknown`]. None if there
+/// are no segments.
 ///
 /// [`Low`]: DirectionsCongestion::Low
 /// [`Unknown`]: DirectionsCongestion::Unknown
-fn congestion_of(leg: &ProfileLeg, from: usize, to: usize) -> Option<DirectionsCongestion> {
-    let levels = leg.congestion.get(from..to)?;
+fn congestion_of(levels: &[DirectionsCongestion]) -> Option<DirectionsCongestion> {
     let first = *levels.first()?;
     if let Some(slowdown) = first.slowdown() {
         return Some(slowdown);
@@ -341,6 +341,13 @@ fn congestion_of(leg: &ProfileLeg, from: usize, to: usize) -> Option<DirectionsC
             DirectionsCongestion::Unknown
         },
     )
+}
+
+/// Where a run of segments of these `levels` splits by its traffic: each index `k` at
+/// which segment `k` slows the way down differently from segment `k - 1` ([`slowdown`]).
+/// Between them the segments are all alike, as [`congestion_of`] needs.
+fn slowdown_changes(levels: &[DirectionsCongestion]) -> impl Iterator<Item = usize> + '_ {
+    (1..levels.len()).filter(|&k| levels[k].slowdown() != levels[k - 1].slowdown())
 }
 
 /// The stretches of road between one intersection of `leg` and the next, each with the
@@ -378,7 +385,7 @@ fn stretches(leg: &ProfileLeg) -> Option<Vec<Run>> {
         classes,
         kind: None,
         congestion: if congested {
-            congestion_of(leg, from, to)
+            leg.congestion.get(from..to).and_then(congestion_of)
         } else {
             None
         },
@@ -388,12 +395,10 @@ fn stretches(leg: &ProfileLeg) -> Option<Vec<Run>> {
         let mut start = from;
         let mut turn = turn_duration;
         if congested {
-            for k in from + 1..to {
-                if leg.congestion[k].slowdown() != leg.congestion[k - 1].slowdown() {
-                    stretches.push(run(start, k, classes, turn));
-                    start = k;
-                    turn = 0.0;
-                }
+            for k in slowdown_changes(&leg.congestion[from..to]).map(|k| from + k) {
+                stretches.push(run(start, k, classes, turn));
+                start = k;
+                turn = 0.0;
             }
         }
         stretches.push(run(start, to, classes, turn));
@@ -534,18 +539,192 @@ fn is_ferry(road_use: &str) -> bool {
     matches!(road_use, "ferry" | "rail-ferry")
 }
 
+/// A leg as its speed profile from the router's own runs needs it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RouterLeg<'a> {
+    /// The leg's runs, from its start to its end.
+    pub(crate) runs: Vec<RouterRun<'a>>,
+    /// The traffic along the leg's line, if the route has traffic data.
+    pub(crate) traffic: Option<LegTraffic<'a>>,
+}
+
+/// The traffic along a leg's line, segment by segment, from its annotation (as for
+/// [`ProfileLeg`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LegTraffic<'a> {
+    /// How heavy the traffic is on each segment of the leg's line. Empty for a leg that
+    /// has no segments, though the route has traffic data.
+    pub(crate) congestion: &'a [DirectionsCongestion],
+    /// How long each segment takes, in seconds (the annotation's `duration`), if the
+    /// annotation has one for each.
+    pub(crate) durations: &'a [f64],
+    /// How long each segment is, in meters (the annotation's `distance`), likewise.
+    pub(crate) distances: &'a [f64],
+}
+
+impl LegTraffic<'_> {
+    /// How much of the leg each segment is, to place the leg's runs on them by: its
+    /// distance, or if the annotation doesn't have one for each segment (or they're all
+    /// zero), its duration, or else one apiece.
+    fn weights(&self) -> Vec<f64> {
+        let segments = self.congestion.len();
+        [self.distances, self.durations]
+            .into_iter()
+            .find(|values| values.len() == segments && values.iter().sum::<f64>() > 0.0)
+            .map_or_else(|| vec![1.0; segments], <[f64]>::to_vec)
+    }
+
+    /// `run`, made `stretches` by the traffic on `segments`, the segments it covers
+    /// ([`placed`]): one with their congestion ([`congestion_of`]) if they slow the way
+    /// down alike, else split where they change ([`slowdown_changes`]), as a stretch
+    /// between intersections is. A part takes the share of the run's duration that its
+    /// segments' durations are of all the run's segments', and its distance likewise; the
+    /// router's run doesn't say where its turns are, so they're shared out alike.
+    ///
+    /// A part has a duration and a distance, or neither: with only one it would have no
+    /// speed, and be joined into the run before it, slowdown and all ([`joined`]). So
+    /// where the annotation's durations and distances disagree on which parts have any
+    /// (as where a short segment's duration rounds to nothing), both are shared by the
+    /// distances.
+    fn split(&self, run: Run, segments: Range<usize>, weights: &[f64], stretches: &mut Vec<Run>) {
+        let levels = &self.congestion[segments.clone()];
+        let mut from = 0;
+        let parts: Vec<Range<usize>> = slowdown_changes(levels)
+            .chain([levels.len()])
+            .map(|to| {
+                let part = from..to;
+                from = to;
+                part
+            })
+            .collect();
+        // What the run's duration and distance are shared by: the segments' own, or their
+        // weights where the annotation doesn't have them.
+        let basis = |values: &'_ [f64]| -> Vec<f64> {
+            values
+                .get(segments.clone())
+                .filter(|values| values.iter().sum::<f64>() > 0.0)
+                .or_else(|| weights.get(segments.clone()))
+                .filter(|values| values.iter().sum::<f64>() > 0.0)
+                .map_or_else(|| vec![1.0; levels.len()], <[f64]>::to_vec)
+        };
+        let distances = basis(self.distances);
+        let durations = basis(self.durations);
+        let some =
+            |values: &[f64], part: &Range<usize>| values[part.clone()].iter().sum::<f64>() > 0.0;
+        let durations = if parts
+            .iter()
+            .all(|part| some(&durations, part) == some(&distances, part))
+        {
+            durations
+        } else {
+            distances.clone()
+        };
+        // How much of `total` the parts before segment `to` take: all of it at the end, so
+        // the parts add up to the run, and exactly as much at a part's end as at its start
+        // where its segments have none.
+        let before = |values: &[f64], total: f64, to: usize| -> f64 {
+            if to == levels.len() {
+                total
+            } else {
+                total * (values[..to].iter().sum::<f64>() / values.iter().sum::<f64>())
+            }
+        };
+        for part in parts {
+            let share = |values: &[f64], total: f64| {
+                before(values, total, part.end) - before(values, total, part.start)
+            };
+            stretches.push(Run {
+                duration: share(&durations, run.duration),
+                distance: share(&distances, run.distance),
+                congestion: congestion_of(&levels[part.clone()]),
+                ..run
+            });
+        }
+    }
+}
+
+/// Which of a leg's segments each of its `runs` covers, by the segments' `weights`
+/// ([`LegTraffic::weights`]): those whose middles lie within the run, each run's share of
+/// the leg being its distance's (or, if the runs have none, its duration's) and each
+/// segment's its weight's. A run too short to have a segment's middle in it covers the
+/// one segment its own middle is in. At least one segment.
+///
+/// The runs and the annotation say nothing else that lines them up: a run is of the
+/// router's edges, and says neither which points of the line nor which segments are its
+/// own. The two measure the leg alike to a fraction of a percent (the runs by the edges'
+/// lengths, the annotation along the line), so a run's ends fall within a segment of
+/// where they are on the line. Every segment is in exactly one run, except that one a
+/// run too short for any is given is in that run too.
+fn placed(runs: &[RouterRun], weights: &[f64]) -> Vec<Range<usize>> {
+    let last = weights.len().saturating_sub(1);
+    // Where each segment ends, as a share of the leg.
+    let total: f64 = weights.iter().sum();
+    let ends: Vec<f64> = weights
+        .iter()
+        .scan(0.0, |along, weight| {
+            *along += weight;
+            Some(*along / total)
+        })
+        .collect();
+    let middle = |k: usize| ends[k] - weights[k] / total / 2.0;
+    let lengths: Vec<f64> = [
+        runs.iter().map(|run| run.distance).collect::<Vec<_>>(),
+        runs.iter().map(|run| run.duration).collect(),
+    ]
+    .into_iter()
+    .find(|lengths| lengths.iter().sum::<f64>() > 0.0)
+    .unwrap_or_else(|| vec![1.0; runs.len()]);
+    let leg: f64 = lengths.iter().sum();
+
+    let mut next = 0;
+    let mut reached = 0.0;
+    lengths
+        .iter()
+        .enumerate()
+        .map(|(index, length)| {
+            let start = reached / leg;
+            reached += length;
+            let end = reached / leg;
+            let first = next;
+            // The last run takes every segment left, wherever rounding put its end.
+            while next < weights.len() && (index + 1 == lengths.len() || middle(next) < end) {
+                next += 1;
+            }
+            if next > first {
+                first..next
+            } else {
+                let middle = (start + end) / 2.0;
+                let within = ends.partition_point(|&end| end <= middle).min(last);
+                within..within + 1
+            }
+        })
+        .collect()
+}
+
 /// A route's speed profile from the router's own runs, every leg's in order, joined into
 /// fewer ([`joined`]).
 ///
 /// Unlike [`speed_profile`]'s, these runs are of the roads themselves: each has a kind
 /// ([`run_kind`]), and is tolled only where its roads are. A run is a motorway where its
 /// roads are of that class, whoever travels them, and a ferry where their use is.
-pub(crate) fn router_profile<'a>(
-    runs: impl IntoIterator<Item = RouterRun<'a>>,
-) -> Vec<DirectionsRun> {
-    joined(
-        runs.into_iter()
-            .map(|run| Run {
+///
+/// A route with traffic data has its runs placed on its legs' segments ([`placed`]) and
+/// split by their traffic ([`LegTraffic::split`]), so that, joined, they say their traffic
+/// as [`speed_profile`]'s do. A leg with no segments to place them on has its runs'
+/// traffic [`Unknown`]. Without traffic data, they say none.
+///
+/// [`Unknown`]: DirectionsCongestion::Unknown
+pub(crate) fn router_profile(legs: &[RouterLeg]) -> Vec<DirectionsRun> {
+    let mut stretches = Vec::new();
+    for leg in legs {
+        let traffic = leg.traffic.as_ref();
+        let weights = traffic.map(LegTraffic::weights).unwrap_or_default();
+        let placed = match traffic {
+            Some(traffic) if !traffic.congestion.is_empty() => placed(&leg.runs, &weights),
+            _ => Vec::new(),
+        };
+        for (index, run) in leg.runs.iter().enumerate() {
+            let run_stretch = Run {
                 duration: run.duration,
                 distance: run.distance,
                 classes: RoadClasses {
@@ -553,11 +732,18 @@ pub(crate) fn router_profile<'a>(
                     toll: run.toll,
                     ferry: is_ferry(run.road_use),
                 },
-                kind: run_kind(&run),
-                congestion: None,
-            })
-            .collect(),
-    )
+                kind: run_kind(run),
+                congestion: traffic.map(|_| DirectionsCongestion::Unknown),
+            };
+            match (traffic, placed.get(index)) {
+                (Some(traffic), Some(segments)) => {
+                    traffic.split(run_stretch, segments.clone(), &weights, &mut stretches);
+                }
+                _ => stretches.push(run_stretch),
+            }
+        }
+    }
+    joined(stretches)
 }
 
 /// `stretches` of a route, in order, joined into the runs of its speed profile: runs
@@ -1547,6 +1733,14 @@ mod tests {
         }
     }
 
+    /// The speed profile of one leg of the router's `runs`, without traffic data.
+    fn without_traffic(runs: Vec<RouterRun>) -> Vec<DirectionsRun> {
+        router_profile(&[RouterLeg {
+            runs,
+            traffic: None,
+        }])
+    }
+
     /// A run as `(distance, kind, tolled, motorway, ferry)`, its distance to the meter.
     fn drawn(runs: &[DirectionsRun]) -> Vec<(f64, Option<DirectionsRunKind>, bool, bool, bool)> {
         runs.iter()
@@ -1570,7 +1764,7 @@ mod tests {
             road_use: "ferry",
             ..driven(4000.0, 5.0, "motorway")
         };
-        let runs = router_profile([
+        let runs = without_traffic(vec![
             driven(500.0, 8.0, "residential"),
             driven(2000.0, 14.0, "primary"),
             driven(3000.0, 28.0, "motorway"),
@@ -1605,7 +1799,7 @@ mod tests {
         use DirectionsRunKind::{MainRoad, Street};
         // Of one kind and within 3 m/s, they join; a main road and a street never do,
         // though they go at one speed.
-        let runs = router_profile([
+        let runs = without_traffic(vec![
             driven(1000.0, 10.0, "primary"),
             driven(1000.0, 12.5, "secondary"),
             driven(1000.0, 12.0, "tertiary"),
@@ -1623,7 +1817,7 @@ mod tests {
 
         // A run under a hundredth of the route joins a neighbor of its kind, however far
         // from its speed, and stays put between two of another kind.
-        let runs = router_profile([
+        let runs = without_traffic(vec![
             driven(10_000.0, 10.0, "primary"),
             driven(20.0, 2.0, "primary"),
             driven(10_000.0, 20.0, "primary"),
@@ -1653,13 +1847,13 @@ mod tests {
             distance: 0.0,
             ..router_run("drive", "residential", "road", None)
         };
-        let runs = router_profile([driven(1000.0, 10.0, "primary"), stopped]);
+        let runs = without_traffic(vec![driven(1000.0, 10.0, "primary"), stopped]);
         assert_eq!(
             drawn(&runs),
             [(1000.0, Some(MainRoad), false, false, false)]
         );
         assert_eq!(runs[0].duration, 130.0);
-        assert!(router_profile([]).is_empty());
+        assert!(without_traffic(Vec::new()).is_empty());
     }
 
     fn run_of(kind: Option<DirectionsRunKind>, distance: f64) -> DirectionsRun {

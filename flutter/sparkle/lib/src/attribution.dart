@@ -1,4 +1,5 @@
-// The map's attribution: the credits its style's sources carry, as the OSMF's
+// The map's attribution: the credits its style's sources carry, and any the app adds
+// for data that isn't in the style, as the OSMF's
 // attribution guidelines have them shown on an interactive map
 // (https://osmfoundation.org/wiki/Licence/Attribution_Guidelines). They're shown when
 // the map opens and collapse to an ⓘ once the map is touched, and the ⓘ brings them
@@ -109,9 +110,10 @@ String _decodeEntities(String text) => text.replaceAllMapped(_entity, (m) {
   return _entities[name] ?? m[0]!;
 });
 
-/// The credits of [controller]'s map's style, for a corner of the map: shown when the
-/// map opens, collapsed to an ⓘ once the map is touched, and shown again by tapping the
-/// ⓘ or when the style's credits change. Nothing is shown while the style has none.
+/// The credits of [controller]'s map's style, then [credits], for a corner of the map:
+/// shown when the map opens, collapsed to an ⓘ once the map is touched, and shown again
+/// by tapping the ⓘ or when the style's credits change. Nothing is shown while the
+/// style has none.
 ///
 /// The ⓘ stays where it is as the credits open beside it, toward the end of the line,
 /// and wrap upward from the bottom: place it in a bottom start corner. It needs a
@@ -120,6 +122,7 @@ class SparkleAttribution extends StatefulWidget {
   const SparkleAttribution({
     super.key,
     required this.controller,
+    this.credits = const [],
     this.onLink,
     this.background = const Color(0xd9ffffff),
     this.foreground = const Color(0xff202124),
@@ -130,6 +133,11 @@ class SparkleAttribution extends StatefulWidget {
   });
 
   final SparkleMapController controller;
+
+  /// Credits for data that isn't in the style, each one run, shown after the style's
+  /// and as they are. A change to them is shown as it comes, without opening the
+  /// credits.
+  final List<AttributionSpan> credits;
 
   /// Called with a credit's link when it's tapped; without it, links are plain text.
   final void Function(Uri link)? onLink;
@@ -176,8 +184,9 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
     if (oldWidget.controller != widget.controller) {
       _unlisten(oldWidget.controller);
       _listen(widget.controller);
-      _read();
+      if (_read()) return;
     }
+    if (!listEquals(oldWidget.credits, widget.credits)) _parse();
   }
 
   @override
@@ -197,12 +206,23 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
     c.touched.removeListener(_touched);
   }
 
-  /// Reads the credits, returning whether they changed.
+  /// Reads the style's credits, returning whether they changed.
   bool _read() {
     final credits = widget.controller.attributions.value;
     if (listEquals(credits, _credits)) return false;
     _credits = credits;
-    _parsed = [for (final c in credits) parseAttribution(c)];
+    _parse();
+    return true;
+  }
+
+  /// The style's credits, then the app's, with taps for their links.
+  void _parse() {
+    _parsed = _credits.isEmpty
+        ? const []
+        : [
+            for (final c in _credits) parseAttribution(c),
+            for (final c in widget.credits) [c],
+          ];
     _disposeRecognizers();
     for (final (i, spans) in _parsed.indexed) {
       for (final (j, span) in spans.indexed) {
@@ -212,7 +232,6 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
         }
       }
     }
-    return true;
   }
 
   void _changed() {

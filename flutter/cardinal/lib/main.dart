@@ -119,6 +119,9 @@ void main() {
         : OnlineRouteSource(
             OnlineRouter(Uri.parse(routingUrl)),
             settings: store.settings,
+            // Driving with live traffic for premium, as the entitlement is at each
+            // request.
+            premium: () => entitlements.status,
           ),
     offlineMode: offlineMode,
   );

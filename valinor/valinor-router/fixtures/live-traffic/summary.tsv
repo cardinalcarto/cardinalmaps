@@ -1,0 +1,414 @@
+case	scenario	action	differs_from_no_traffic	status	error_code	time	length	no_traffic_status	no_traffic_error_code	no_traffic_time	no_traffic_length	algorithms	stable
+status_verbose	zero	status	none	200				200					true
+status	zero	status	none	200				200					true
+short_no_date_time	zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_now	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_10	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_59	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_120	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_minus_30	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_arrive_plus_60	zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_reverse_a*	true
+short_invariant_now	zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+town_no_date_time	zero	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*	true
+town_current	zero	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+short_bidirectional_current	zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_edge_locate	zero	locate	none	200				200					true
+short_edge_locate_allow_closures	zero	locate	none	200				200					true
+short_edge_locate_auto_current	zero	locate	none	200				200					true
+short_edge_locate_auto_current_allow_closures	zero	locate	none	200				200					true
+short_attributes_edge_walk_current	zero	trace_attributes	none	200				200					true
+short_attributes_edge_walk_filtered_current	zero	trace_attributes	none	200				200					true
+short_no_date_time	short_slow_4	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	short_slow_4	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_now	short_slow_4	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_10	short_slow_4	route	time	200		136.146	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	short_slow_4	route	time	200		98.028	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_59	short_slow_4	route	time	200		84.008	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	short_slow_4	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_120	short_slow_4	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_minus_30	short_slow_4	route	time	200		100.146	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_arrive_plus_60	short_slow_4	route	time	200		84.008	0.606	200		83.346	0.606	time_dependent_reverse_a*	true
+short_invariant_now	short_slow_4	route	path	200		134.775	1.464	200		83.346	0.606	bidirectional_a*	true
+short_speed_types_current	short_slow_4	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_predicted	short_slow_4	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_freeflow_constrained	short_slow_4	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_none	short_slow_4	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_bidirectional_current	short_slow_4	route	path	200		134.775	1.464	200		83.346	0.606	bidirectional_a*	true
+short_pbf_current	short_slow_4	route	none	200				200				time_dependent_forward_a*	false
+short_reverse_current	short_slow_4	route	none	200		80.52	0.614	200		80.52	0.614	time_dependent_forward_a*	true
+short_edge_locate	short_slow_4	locate	response	200				200					true
+short_edge_locate_allow_closures	short_slow_4	locate	response	200				200					true
+short_edge_locate_auto_current	short_slow_4	locate	response	200				200					true
+short_edge_locate_auto_current_allow_closures	short_slow_4	locate	response	200				200					true
+short_no_date_time	short_slow_10	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	short_slow_10	route	time	200		121.746	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_now	short_slow_10	route	time	200		121.746	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_10	short_slow_10	route	time	200		108.453	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	short_slow_10	route	time	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_59	short_slow_10	route	time	200		84.008	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	short_slow_10	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_120	short_slow_10	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_minus_30	short_slow_10	route	time	200		94.462	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_arrive_plus_60	short_slow_10	route	time	200		84.008	0.606	200		83.346	0.606	time_dependent_reverse_a*	true
+short_invariant_now	short_slow_10	route	time	200		121.746	0.606	200		83.346	0.606	bidirectional_a*	true
+short_speed_types_current	short_slow_10	route	time	200		121.746	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_predicted	short_slow_10	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_freeflow_constrained	short_slow_10	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_none	short_slow_10	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_bidirectional_current	short_slow_10	route	time	200		121.746	0.606	200		83.346	0.606	bidirectional_a*	true
+short_bicycle_current	short_slow_10	route	none	200		114.903	0.606	200		114.903	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	short_slow_10	route	time	200		121.746	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+status_verbose	short_slow_10	status	none	200				200					true
+short_edge_locate	short_slow_10	locate	response	200				200					true
+short_edge_locate_allow_closures	short_slow_10	locate	response	200				200					true
+short_edge_locate_auto_current	short_slow_10	locate	response	200				200					true
+short_edge_locate_auto_current_allow_closures	short_slow_10	locate	response	200				200					true
+short_attributes_edge_walk_current	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_edge_walk	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_map_snap	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_map_snap_current	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_map_snap_filtered_current	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_depart_plus_30	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_depart_plus_61	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_map_snap_filtered_timestamps	short_slow_10	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_durations	short_slow_10	trace_attributes	response	200				200					true
+short_trace_route_edge_walk	short_slow_10	trace_route	none	200		83.347	0.606	200		83.347	0.606		true
+short_trace_route_edge_walk_current	short_slow_10	trace_route	time	200		121.747	0.606	200		83.347	0.606		true
+short_trace_route_map_snap	short_slow_10	trace_route	none	200		81.842	0.593	200		81.842	0.593		true
+short_trace_route_map_snap_current	short_slow_10	trace_route	time	200		120.242	0.593	200		81.842	0.593		true
+short_trace_route_map_snap_timestamps	short_slow_10	trace_route	none	200		142.0	0.593	200		142.0	0.593		true
+short_trace_route_edge_walk_osrm_filtered_current	short_slow_10	trace_route	time	200		121.747	0.606	200		83.347	0.606		true
+short_no_date_time	short_fast	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	short_fast	route	time	200		68.986	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	short_fast	route	time	200		71.93	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	short_fast	route	time	200		68.987	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	short_fast	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	short_fast	trace_attributes	response	200				200					true
+short_edge_locate	short_fast	locate	response	200				200					true
+town_no_date_time	town_slow_4	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*	true
+town_current	town_slow_4	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_30	town_slow_4	route	time	200		585.172	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_59	town_slow_4	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_61	town_slow_4	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_arrive_plus_60	town_slow_4	route	time	200		570.96	8.072	200		567.975	8.072	time_dependent_reverse_a*	true
+town_invariant_now	town_slow_4	route	path	200		728.804	11.466	200		567.975	8.072	bidirectional_a*	true
+town_alternates_current	town_slow_4	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_alternates_no_date_time	town_slow_4	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*	true
+town_bidirectional_current	town_slow_4	route	path	200		728.804	11.466	200		567.975	8.072	bidirectional_a*	true
+town_no_date_time	town_slow_10	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*	true
+town_current	town_slow_10	route	time	200		645.578	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_30	town_slow_10	route	time	200		581.39	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_59	town_slow_10	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_61	town_slow_10	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_arrive_plus_60	town_slow_10	route	time	200		570.407	8.072	200		567.975	8.072	time_dependent_reverse_a*	true
+town_speed_types_none	town_slow_10	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_bidirectional_current	town_slow_10	route	time	200		645.578	8.072	200		567.975	8.072	bidirectional_a*	true
+short_no_date_time	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_now	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_10	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_59	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_120	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_minus_30	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_arrive_plus_60	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_reverse_a*	true
+short_invariant_now	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	bidirectional_a*	true
+short_speed_types_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_predicted	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_freeflow_constrained	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_speed_types_none	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_ignore_closures_current	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_ignore_closures_no_date_time	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_allow_closures_origin_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_allow_closures_destination_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_allow_closures_both_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_exclude_closures_true_both_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_error_143_current	short_closed	route	none	400	143			400	143				true
+short_error_143_exclude_true	short_closed	route	none	400	143			400	143				true
+short_closure_factor_1_allow_closures_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_closure_factor_10_allow_closures_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_closure_factor_10_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_pedestrian_current	short_closed	route	none	200		401.105	0.575	200		401.105	0.575	time_dependent_forward_a*	true
+short_bicycle_current	short_closed	route	none	200		114.903	0.606	200		114.903	0.606	time_dependent_forward_a*	true
+short_osrm_current	short_closed	route	path	200		134.775	1.465	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	short_closed	route	path	200		134.775	1.465	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_filtered_ignore_closures_current	short_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_bidirectional_current	short_closed	route	path	200		134.775	1.464	200		83.346	0.606	bidirectional_a*	true
+short_reverse_current	short_closed	route	none	200		80.52	0.614	200		80.52	0.614	time_dependent_forward_a*	true
+short_edge_locate	short_closed	locate	path	200				200					true
+short_edge_locate_allow_closures	short_closed	locate	response	200				200					true
+short_edge_locate_auto_current	short_closed	locate	path	200				200					true
+short_edge_locate_auto_current_allow_closures	short_closed	locate	response	200				200					true
+short_attributes_edge_walk_current	short_closed	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	short_closed	trace_attributes	response	200				200					true
+short_attributes_edge_walk	short_closed	trace_attributes	none	200				200					true
+short_attributes_edge_walk_filtered	short_closed	trace_attributes	none	200				200					true
+short_attributes_map_snap	short_closed	trace_attributes	none	200				200					true
+short_attributes_map_snap_current	short_closed	trace_attributes	path	200				200					true
+short_attributes_map_snap_filtered_current	short_closed	trace_attributes	path	200				200					true
+short_attributes_edge_walk_filtered_depart_plus_30	short_closed	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_depart_plus_61	short_closed	trace_attributes	response	200				200					true
+short_attributes_map_snap_filtered_timestamps	short_closed	trace_attributes	path	200				200					true
+short_attributes_edge_walk_filtered_durations	short_closed	trace_attributes	response	200				200					true
+short_trace_route_edge_walk	short_closed	trace_route	none	200		83.347	0.606	200		83.347	0.606		true
+short_trace_route_edge_walk_current	short_closed	trace_route	none	200		83.347	0.606	200		83.347	0.606		true
+short_trace_route_map_snap	short_closed	trace_route	none	200		81.842	0.593	200		81.842	0.593		true
+short_trace_route_map_snap_current	short_closed	trace_route	path	200		61.515	0.347	200		81.842	0.593		true
+short_trace_route_map_snap_timestamps	short_closed	trace_route	path	200		61.515	0.347	200		142.0	0.593		true
+short_trace_route_edge_walk_osrm_filtered_current	short_closed	trace_route	none	200		83.347	0.606	200		83.347	0.606		true
+short_no_date_time	short_closed_both	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	short_closed_both	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	short_closed_both	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_reverse_current	short_closed_both	route	path	200		167.563	1.619	200		80.52	0.614	time_dependent_forward_a*	true
+short_ignore_closures_current	short_closed_both	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_origin_on_closed_no_date_time	short_closed_both	route	none	200		57.499	0.467	200		57.499	0.467	bidirectional_a*	true
+short_origin_on_closed_current	short_closed_both	route	path	200		139.592	1.504	200		57.499	0.467	time_dependent_forward_a*	true
+short_origin_on_closed_allow_closures_current	short_closed_both	route	none	200		57.499	0.467	200		57.499	0.467	time_dependent_forward_a*	true
+short_origin_on_closed_ignore_closures_current	short_closed_both	route	none	200		57.499	0.467	200		57.499	0.467	time_dependent_forward_a*	true
+short_origin_on_closed_depart_plus_61	short_closed_both	route	path	200		139.592	1.504	200		57.499	0.467	time_dependent_forward_a*	true
+short_destination_on_closed_no_date_time	short_closed_both	route	none	200		25.846	0.138	200		25.846	0.138	bidirectional_a*	true
+short_destination_on_closed_current	short_closed_both	route	path	200		4.8	0.039	200		25.846	0.138	time_dependent_forward_a*	true
+short_destination_on_closed_allow_closures_current	short_closed_both	route	error	400	442			200		25.846	0.138	time_dependent_forward_a*	true
+short_destination_on_closed_allow_closures_both_current	short_closed_both	route	error	400	442			200		25.846	0.138	time_dependent_forward_a*	true
+short_destination_on_closed_ignore_closures_current	short_closed_both	route	none	200		25.846	0.138	200		25.846	0.138	time_dependent_forward_a*	true
+short_destination_on_closed_arrive_plus_60	short_closed_both	route	path	200		4.8	0.039	200		25.846	0.138	time_dependent_reverse_a*	true
+short_through_on_closed_current	short_closed_both	route	path	200		175.845	1.403	200		83.346	0.606	time_dependent_forward_a*+time_dependent_forward_a*	true
+short_through_on_closed_allow_closures_current	short_closed_both	route	error	400	442			200		83.346	0.606	time_dependent_forward_a*	true
+short_through_on_closed_ignore_closures_current	short_closed_both	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*+time_dependent_forward_a*	true
+short_via_on_closed_current	short_closed_both	route	path	200		144.392	1.544	200		83.346	0.606	time_dependent_forward_a*+time_dependent_forward_a*	true
+short_break_on_closed_current	short_closed_both	route	path	200		144.392	1.544	200		83.346	0.606	time_dependent_forward_a*+time_dependent_forward_a*	true
+short_break_on_closed_no_date_time	short_closed_both	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*+bidirectional_a*	true
+short_pedestrian_origin_on_closed_current	short_closed_both	route	path	200		352.767	0.492	200		334.318	0.474	time_dependent_forward_a*	true
+short_bicycle_origin_on_closed_current	short_closed_both	route	path	200		109.383	0.566	200		89.991	0.467	time_dependent_forward_a*	true
+short_edge_locate	short_closed_both	locate	path	200				200					true
+short_edge_locate_allow_closures	short_closed_both	locate	response	200				200					true
+short_edge_locate_auto_current	short_closed_both	locate	path	200				200					true
+short_edge_locate_auto_current_allow_closures	short_closed_both	locate	response	200				200					true
+short_edge_locate_pedestrian_current	short_closed_both	locate	path	200				200					true
+short_attributes_map_snap_filtered_current	short_closed_both	trace_attributes	path	200				200					true
+short_attributes_edge_walk_filtered_current	short_closed_both	trace_attributes	response	200				200					true
+short_trace_route_map_snap_current	short_closed_both	trace_route	path	200		61.515	0.347	200		81.842	0.593		true
+town_no_date_time	town_closed	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*	true
+town_current	town_closed	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_61	town_closed	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_depart_plus_120	town_closed	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_arrive_plus_60	town_closed	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_reverse_a*	true
+town_invariant_now	town_closed	route	path	200		728.804	11.466	200		567.975	8.072	bidirectional_a*	true
+town_ignore_closures_current	town_closed	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_alternates_current	town_closed	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_osrm_filtered_ignore_closures_current	town_closed	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*	true
+town_origin_on_closed_current	town_closed	route	path	200		678.692	10.645	200		427.178	6.023	time_dependent_forward_a*	true
+town_destination_on_closed_current	town_closed	route	path	200		583.229	9.501	200		140.797	2.048	time_dependent_forward_a*	true
+town_edge_locate	town_closed	locate	path	200				200					true
+town_no_date_time	town_closed_both	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*	true
+town_current	town_closed_both	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+town_origin_on_closed_no_date_time	town_closed_both	route	none	200		427.178	6.023	200		427.178	6.023	bidirectional_a*	true
+town_origin_on_closed_current	town_closed_both	route	path	200		690.317	10.688	200		427.178	6.023	time_dependent_forward_a*	true
+town_origin_on_closed_allow_closures_current	town_closed_both	route	none	200		427.178	6.023	200		427.178	6.023	time_dependent_forward_a*	true
+town_origin_on_closed_ignore_closures_current	town_closed_both	route	none	200		427.178	6.023	200		427.178	6.023	time_dependent_forward_a*	true
+town_origin_on_closed_depart_plus_61	town_closed_both	route	path	200		690.317	10.688	200		427.178	6.023	time_dependent_forward_a*	true
+town_destination_on_closed_no_date_time	town_closed_both	route	none	200		140.797	2.048	200		140.797	2.048	bidirectional_a*	true
+town_destination_on_closed_current	town_closed_both	route	path	200		192.641	2.338	200		140.797	2.048	time_dependent_forward_a*	true
+town_destination_on_closed_allow_closures_current	town_closed_both	route	error	400	442			200		140.797	2.048	time_dependent_forward_a*	true
+town_destination_on_closed_allow_closures_both_current	town_closed_both	route	error	400	442			200		140.797	2.048	time_dependent_forward_a*	true
+town_destination_on_closed_ignore_closures_current	town_closed_both	route	none	200		140.797	2.048	200		140.797	2.048	time_dependent_forward_a*	true
+town_destination_on_closed_arrive_plus_60	town_closed_both	route	path	200		192.641	2.338	200		140.797	2.048	time_dependent_reverse_a*	true
+town_through_on_closed_current	town_closed_both	route	path	200		882.958	13.027	200		567.975	8.072	time_dependent_forward_a*+time_dependent_forward_a*	true
+town_through_on_closed_allow_closures_current	town_closed_both	route	error	400	442			200		567.975	8.072	time_dependent_forward_a*	true
+town_through_on_closed_ignore_closures_current	town_closed_both	route	none	200		567.975	8.072	200		567.975	8.072	time_dependent_forward_a*+time_dependent_forward_a*	true
+town_via_on_closed_current	town_closed_both	route	path	200		882.958	13.027	200		567.975	8.072	time_dependent_forward_a*+time_dependent_forward_a*	true
+town_break_on_closed_current	town_closed_both	route	path	200		882.958	13.027	200		567.975	8.072	time_dependent_forward_a*+time_dependent_forward_a*	true
+town_break_on_closed_no_date_time	town_closed_both	route	none	200		567.975	8.072	200		567.975	8.072	bidirectional_a*+bidirectional_a*	true
+town_both_on_closed_current	town_closed_both	route	path	200		494.558	8.24	200		25.436	0.353	time_dependent_forward_a*	true
+town_both_on_closed_no_date_time	town_closed_both	route	none	200		25.436	0.353	200		25.436	0.353	time_dependent_forward_a*	true
+town_both_on_closed_allow_closures_current	town_closed_both	route	none	200		25.436	0.353	200		25.436	0.353	time_dependent_forward_a*	true
+town_both_on_closed_ignore_closures_current	town_closed_both	route	none	200		25.436	0.353	200		25.436	0.353	time_dependent_forward_a*	true
+town_edge_locate	town_closed_both	locate	path	200				200					true
+town_edge_locate_allow_closures	town_closed_both	locate	response	200				200					true
+town_edge_locate_auto_current	town_closed_both	locate	path	200				200					true
+town_edge_locate_auto_current_allow_closures	town_closed_both	locate	response	200				200					true
+deadend_no_date_time	deadend_closed	route	none	200		657.902	10.521	200		657.902	10.521	bidirectional_a*	true
+deadend_current	deadend_closed	route	error	400	442			200		657.902	10.521	time_dependent_forward_a*	true
+deadend_depart_plus_61	deadend_closed	route	error	400	442			200		657.902	10.521	time_dependent_forward_a*	true
+deadend_arrive_plus_60	deadend_closed	route	error	400	442			200		657.902	10.521	time_dependent_reverse_a*	true
+deadend_invariant_now	deadend_closed	route	error	400	442			200		657.902	10.521	bidirectional_a*	true
+deadend_ignore_closures_current	deadend_closed	route	none	200		657.902	10.521	200		657.902	10.521	time_dependent_forward_a*	true
+deadend_allow_closures_both_current	deadend_closed	route	error	400	442			200		657.902	10.521	time_dependent_forward_a*	true
+deadend_bidirectional_current	deadend_closed	route	error	400	442			200		657.902	10.521	bidirectional_a*	true
+deadend_osrm_current	deadend_closed	route	error	400	NoRoute			200		657.903	10.522	time_dependent_forward_a*	true
+deadend_reverse_current	deadend_closed	route	none	200		645.06	10.166	200		645.06	10.166	time_dependent_forward_a*	true
+deadend_no_date_time	deadend_closed_both	route	none	200		657.902	10.521	200		657.902	10.521	bidirectional_a*	true
+deadend_current	deadend_closed_both	route	error	400	442			200		657.902	10.521	time_dependent_forward_a*	true
+deadend_reverse_current	deadend_closed_both	route	error	400	442			200		645.06	10.166	time_dependent_forward_a*	true
+deadend_reverse_ignore_closures_current	deadend_closed_both	route	none	200		645.06	10.166	200		645.06	10.166	time_dependent_forward_a*	true
+deadend_pedestrian_current	deadend_closed_both	route	none	200		9161.133	9.921	200		9161.133	9.921	time_dependent_forward_a*	true
+short_no_date_time	partial_coverage	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	partial_coverage	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	partial_coverage	route	time+shape	200		87.186	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	partial_coverage	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	partial_coverage	route	time+shape	200		94.462	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	partial_coverage	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	partial_coverage	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	partial_coverage	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	partial_coverage	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	partial_coverage	trace_attributes	response	200				200					true
+short_locate	partial_coverage	locate	response	200				200					true
+short_locate_auto_current	partial_coverage	locate	response	200				200					true
+short_no_date_time	partial_first_unknown	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	partial_first_unknown	route	time+shape	200		98.028	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	partial_first_unknown	route	time+shape	200		89.189	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	partial_first_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	partial_first_unknown	route	time+shape	200		98.028	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	partial_first_unknown	route	time+shape	200		98.028	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	partial_first_unknown	route	time+shape	200		98.029	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	partial_first_unknown	route	time+shape	200		98.029	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	partial_first_unknown	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	partial_first_unknown	trace_attributes	response	200				200					true
+short_locate	partial_first_unknown	locate	response	200				200					true
+short_locate_auto_current	partial_first_unknown	locate	response	200				200					true
+short_no_date_time	two_segments	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	two_segments	route	time+shape	200		100.146	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	two_segments	route	time+shape	200		89.189	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	two_segments	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	two_segments	route	time+shape	200		100.146	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	two_segments	route	time+shape	200		100.146	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	two_segments	route	time+shape	200		100.146	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	two_segments	route	time+shape	200		100.146	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	two_segments	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	two_segments	trace_attributes	response	200				200					true
+short_locate	two_segments	locate	response	200				200					true
+short_locate_auto_current	two_segments	locate	response	200				200					true
+short_no_date_time	three_segments	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	three_segments	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	three_segments	route	time+shape	200		87.186	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	three_segments	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	three_segments	route	time+shape	200		92.946	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	three_segments	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	three_segments	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	three_segments	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	three_segments	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	three_segments	trace_attributes	response	200				200					true
+short_locate	three_segments	locate	response	200				200					true
+short_locate_auto_current	three_segments	locate	response	200				200					true
+short_no_date_time	closed_subsegment	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	closed_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	closed_subsegment	route	time+shape	200		87.186	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	closed_subsegment	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	closed_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	closed_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	closed_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	closed_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	closed_subsegment	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	closed_subsegment	trace_attributes	response	200				200					true
+short_locate	closed_subsegment	locate	response	200				200					true
+short_locate_auto_current	closed_subsegment	locate	response	200				200					true
+short_no_date_time	congestion_63_subsegment	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	congestion_63_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	congestion_63_subsegment	route	time+shape	200		87.186	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	congestion_63_subsegment	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	congestion_63_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	congestion_63_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	congestion_63_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	congestion_63_subsegment	route	time+shape	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	congestion_63_subsegment	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	congestion_63_subsegment	trace_attributes	response	200				200					true
+short_locate	congestion_63_subsegment	locate	response	200				200					true
+short_locate_auto_current	congestion_63_subsegment	locate	response	200				200					true
+short_no_date_time	first_subsegment_closed	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	first_subsegment_closed	route	time	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	first_subsegment_closed	route	time	200		87.186	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	first_subsegment_closed	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	first_subsegment_closed	route	time	200		92.946	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	first_subsegment_closed	route	time	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	first_subsegment_closed	route	time	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	first_subsegment_closed	route	time	200		92.946	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	first_subsegment_closed	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	first_subsegment_closed	trace_attributes	response	200				200					true
+short_locate	first_subsegment_closed	locate	response	200				200					true
+short_locate_auto_current	first_subsegment_closed	locate	response	200				200					true
+short_no_date_time	overall_unknown	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	overall_unknown	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	overall_unknown	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	overall_unknown	trace_attributes	response	200				200					true
+short_locate	overall_unknown	locate	none	200				200					true
+short_locate_auto_current	overall_unknown	locate	none	200				200					true
+short_no_date_time	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	breakpoint_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	breakpoint_zero	trace_attributes	none	200				200					true
+short_attributes_edge_walk_filtered_current	breakpoint_zero	trace_attributes	none	200				200					true
+short_locate	breakpoint_zero	locate	none	200				200					true
+short_locate_auto_current	breakpoint_zero	locate	none	200				200					true
+short_no_date_time	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	breakpoint_zero_overall_zero	route	none	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	breakpoint_zero_overall_zero	trace_attributes	none	200				200					true
+short_attributes_edge_walk_filtered_current	breakpoint_zero_overall_zero	trace_attributes	none	200				200					true
+short_locate	breakpoint_zero_overall_zero	locate	none	200				200					true
+short_locate_auto_current	breakpoint_zero_overall_zero	locate	none	200				200					true
+short_no_date_time	closed_partial_breakpoint	route	none	200		83.346	0.606	200		83.346	0.606	bidirectional_a*	true
+short_current	closed_partial_breakpoint	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_30	closed_partial_breakpoint	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_depart_plus_61	closed_partial_breakpoint	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+short_invariant_now	closed_partial_breakpoint	route	path	200		134.775	1.464	200		83.346	0.606	bidirectional_a*	true
+short_ignore_closures_current	closed_partial_breakpoint	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_current	closed_partial_breakpoint	route	path	200		134.775	1.465	200		83.346	0.606	time_dependent_forward_a*	true
+short_osrm_filtered_ignore_closures_current	closed_partial_breakpoint	route	shape	200		83.346	0.606	200		83.346	0.606	time_dependent_forward_a*	true
+short_attributes_edge_walk_current	closed_partial_breakpoint	trace_attributes	response	200				200					true
+short_attributes_edge_walk_filtered_current	closed_partial_breakpoint	trace_attributes	response	200				200					true
+short_locate	closed_partial_breakpoint	locate	path	200				200					true
+short_locate_auto_current	closed_partial_breakpoint	locate	path	200				200					true
+cross_no_date_time	cross_tunnel_slow	route	none	200		2156.189	33.211	200		2156.189	33.211	bidirectional_a*	true
+cross_current	cross_tunnel_slow	route	time	200		2246.427	33.211	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_current_with_directions	cross_tunnel_slow	route	time	200		2246.427	33.211	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_10	cross_tunnel_slow	route	time	200		2201.934	33.211	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_30	cross_tunnel_slow	route	none	200		2156.19	33.211	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_61	cross_tunnel_slow	route	none	200		2156.19	33.211	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_minus_30	cross_tunnel_slow	route	path	200		2489.383	39.385	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_arrive_plus_60	cross_tunnel_slow	route	time	200		2161.199	33.211	200		2156.191	33.211	time_dependent_reverse_a*	true
+cross_arrive_plus_30	cross_tunnel_slow	route	time	200		2272.471	33.211	200		2156.191	33.211	time_dependent_reverse_a*	true
+cross_invariant_now	cross_tunnel_slow	route	path	200		2489.382	39.385	200		2156.189	33.211	bidirectional_a*	true
+cross_bidirectional_current	cross_tunnel_slow	route	time	200		2246.427	33.211	200		2156.189	33.211	bidirectional_a*	true
+cross_tunnel_only_current	cross_tunnel_slow	route	path	200		679.844	10.864	200		431.725	6.104	time_dependent_forward_a*	true
+cross_tunnel_only_depart_plus_30	cross_tunnel_slow	route	time	200		517.405	6.104	200		431.725	6.104	time_dependent_forward_a*	true
+cross_tunnel_only_osrm_filtered_depart_plus_30	cross_tunnel_slow	route	time	200		517.405	6.104	200		431.725	6.104	time_dependent_forward_a*	true
+cross_no_date_time	cross_tunnel_closed	route	none	200		2156.189	33.211	200		2156.189	33.211	bidirectional_a*	true
+cross_current	cross_tunnel_closed	route	path	200		2489.383	39.385	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_61	cross_tunnel_closed	route	path	200		2489.383	39.385	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_120	cross_tunnel_closed	route	path	200		2489.383	39.385	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_arrive_plus_60	cross_tunnel_closed	route	path	200		2489.383	39.385	200		2156.191	33.211	time_dependent_reverse_a*	true
+cross_invariant_now	cross_tunnel_closed	route	path	200		2489.382	39.385	200		2156.189	33.211	bidirectional_a*	true
+cross_ignore_closures_current	cross_tunnel_closed	route	none	200		2156.19	33.211	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_bidirectional_current	cross_tunnel_closed	route	path	200		2489.382	39.385	200		2156.189	33.211	bidirectional_a*	true
+cross_reverse_current	cross_tunnel_closed	route	path	200		2515.043	39.213	200		2236.181	33.788	time_dependent_forward_a*	true
+cross_no_date_time	cross_mixed	route	none	200		2156.189	33.211	200		2156.189	33.211	bidirectional_a*	true
+cross_current	cross_mixed	route	path	200		2415.852	37.112	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_30	cross_mixed	route	path	200		2361.605	37.112	200		2156.19	33.211	time_dependent_forward_a*	true
+cross_depart_plus_61	cross_mixed	route	path	200		2358.205	37.112	200		2156.19	33.211	time_dependent_forward_a*	true
+town_current	cross_mixed	route	path	200		728.804	11.466	200		567.975	8.072	time_dependent_forward_a*	true
+short_current	cross_mixed	route	path	200		134.775	1.464	200		83.346	0.606	time_dependent_forward_a*	true
+three_legs_current	cross_mixed	route	path	200		2368.928	34.317	200		2055.576	29.557	time_dependent_forward_a*+time_dependent_forward_a*+time_dependent_forward_a*	true
+status_verbose	cross_mixed	status	none	200				200					true

@@ -1,0 +1,22 @@
+[package]
+name = "valinor-live-traffic"
+description = "A provider-neutral document for live traffic (point readings, corridor times, and road events), and the provider modules that produce it."
+version = "0.1.0"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true, features = ["json"] }
+proptest = { workspace = true }
+
+[lints]
+workspace = true

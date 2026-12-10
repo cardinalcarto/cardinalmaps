@@ -1,0 +1,2052 @@
+{
+ "code": "Ok",
+ "waypoints": [
+  {
+   "location": [
+    1.0,
+    1.0
+   ],
+   "name": "Alder Street",
+   "distance": 0.4,
+   "time_zone": {
+    "offset": "+00:00",
+    "identifier": "Etc/UTC",
+    "abbreviation": "UTC"
+   }
+  },
+  {
+   "location": [
+    1.002875,
+    1.008624
+   ],
+   "name": "Elm Way",
+   "distance": 0.6,
+   "time_zone": {
+    "offset": "+00:00",
+    "identifier": "Etc/UTC",
+    "abbreviation": "UTC"
+   }
+  }
+ ],
+ "routes": [
+  {
+   "geometry": "_c`|@_c`|@_N?}M?_N?}M?_N?}M??~M?|M?~M?|M?~M?~M_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N?}M?_N?}M??_N?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N_N?_N?}M?_N?}M?_N?",
+   "distance": 1604.3,
+   "duration": 178.515,
+   "weight": 178.515,
+   "weight_name": "auto",
+   "legs": [
+    {
+     "steps": [
+      {
+       "geometry": "_c`|@_c`|@_N?}M?_N?}M?_N?}M?",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 159.9,
+       "duration": 16.153,
+       "weight": 16.153,
+       "name": "Alder Street",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.0,
+         1.0
+        ],
+        "bearing_before": 0,
+        "bearing_after": 0,
+        "type": "depart",
+        "instruction": "Drive north on Alder Street."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.0,
+          1.0
+         ],
+         "geometry_index": 0,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 5.923,
+         "weight": 5.923,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.0,
+          1.000479
+         ],
+         "geometry_index": 2,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 5.385,
+         "weight": 5.385,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.0,
+          1.000958
+         ],
+         "geometry_index": 4,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 159.9,
+         "primary": {
+          "text": "Birch Avenue",
+          "type": "turn",
+          "modifier": "left",
+          "components": [
+           {
+            "text": "Birch Avenue",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 159.9,
+         "announcement": "Turn left onto Birch Avenue.",
+         "ssmlAnnouncement": "<speak>Turn left onto Birch Avenue.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "y|b|@_c`|@?~M?|M?~M?|M?~M?~M",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 160.0,
+       "duration": 14.544,
+       "weight": 14.544,
+       "name": "Birch Avenue",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.0,
+         1.001437
+        ],
+        "bearing_before": 0,
+        "bearing_after": 270,
+        "type": "turn",
+        "modifier": "left",
+        "instruction": "Turn left onto Birch Avenue."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.0,
+          1.001437
+         ],
+         "geometry_index": 6,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          270
+         ]
+        },
+        {
+         "location": [
+          0.999521,
+          1.001437
+         ],
+         "geometry_index": 8,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          270
+         ]
+        },
+        {
+         "location": [
+          0.999042,
+          1.001437
+         ],
+         "geometry_index": 10,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.854,
+         "weight": 4.854,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          270
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 160.0,
+         "primary": {
+          "text": "Cedar Street",
+          "type": "turn",
+          "modifier": "right",
+          "components": [
+           {
+            "text": "Cedar Street",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 160.0,
+         "announcement": "Turn right onto Cedar Street.",
+         "ssmlAnnouncement": "<speak>Turn right onto Cedar Street.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "y|b|@ci}{@_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N?}M?_N?}M?",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 639.7,
+       "duration": 75.653,
+       "weight": 75.653,
+       "name": "Cedar Street",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         0.998562,
+         1.001437
+        ],
+        "bearing_before": 270,
+        "bearing_after": 0,
+        "type": "turn",
+        "modifier": "right",
+        "instruction": "Turn right onto Cedar Street."
+       },
+       "intersections": [
+        {
+         "location": [
+          0.998562,
+          1.001437
+         ],
+         "geometry_index": 12,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          0.998562,
+          1.003354
+         ],
+         "geometry_index": 20,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          0.998562,
+          1.00527
+         ],
+         "geometry_index": 28,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 639.7,
+         "primary": {
+          "text": "Dogwood Lane",
+          "type": "turn",
+          "modifier": "right",
+          "components": [
+           {
+            "text": "Dogwood Lane",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 639.7,
+         "announcement": "Turn right onto Dogwood Lane.",
+         "ssmlAnnouncement": "<speak>Turn right onto Dogwood Lane.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "cdn|@ci}{@?_N?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 479.9,
+       "duration": 57.621,
+       "weight": 57.621,
+       "name": "Dogwood Lane",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         0.998562,
+         1.007186
+        ],
+        "bearing_before": 0,
+        "bearing_after": 90,
+        "type": "turn",
+        "modifier": "right",
+        "instruction": "Turn right onto Dogwood Lane."
+       },
+       "intersections": [
+        {
+         "location": [
+          0.998562,
+          1.007186
+         ],
+         "geometry_index": 36,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.854,
+         "weight": 4.854,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        },
+        {
+         "location": [
+          1.0,
+          1.007186
+         ],
+         "geometry_index": 42,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        },
+        {
+         "location": [
+          1.001438,
+          1.007186
+         ],
+         "geometry_index": 48,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 479.9,
+         "primary": {
+          "text": "Elm Way",
+          "type": "turn",
+          "modifier": "left",
+          "components": [
+           {
+            "text": "Elm Way",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 479.9,
+         "announcement": "Turn left onto Elm Way.",
+         "ssmlAnnouncement": "<speak>Turn left onto Elm Way.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "cdn|@uve|@_N?_N?}M?_N?}M?_N?",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 160.0,
+       "duration": 14.544,
+       "weight": 14.544,
+       "name": "Elm Way",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.002875,
+         1.007186
+        ],
+        "bearing_before": 90,
+        "bearing_after": 0,
+        "type": "turn",
+        "modifier": "left",
+        "instruction": "Turn left onto Elm Way."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.002875,
+          1.007186
+         ],
+         "geometry_index": 54,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.854,
+         "weight": 4.854,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.002875,
+          1.007666
+         ],
+         "geometry_index": 56,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.002875,
+          1.008145
+         ],
+         "geometry_index": 58,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 160.0,
+         "primary": {
+          "text": "Your destination is ahead",
+          "type": "arrive",
+          "modifier": "straight",
+          "components": [
+           {
+            "text": "Your destination is ahead",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 160.0,
+         "announcement": "Your destination is ahead.",
+         "ssmlAnnouncement": "<speak>Your destination is ahead.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "_~p|@uve|@??",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 0.0,
+       "duration": 0.0,
+       "weight": 0.0,
+       "name": "Elm Way",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.002875,
+         1.008624
+        ],
+        "bearing_before": 0,
+        "bearing_after": 0,
+        "type": "arrive",
+        "instruction": "You have arrived at your destination."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.002875,
+          1.008624
+         ],
+         "geometry_index": 60,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 0.0,
+         "weight": 0.0,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        }
+       ],
+       "bannerInstructions": [],
+       "voiceInstructions": []
+      }
+     ],
+     "summary": "Alder Street, Birch Avenue",
+     "distance": 1604.3,
+     "duration": 178.515,
+     "weight": 178.515,
+     "admins": [
+      {
+       "iso_3166_1": "US",
+       "iso_3166_1_alpha3": "USA"
+      }
+     ],
+     "annotation": {
+      "duration": [
+       2.967,
+       2.956,
+       2.967,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       5.911,
+       5.933,
+       5.911,
+       5.933,
+       5.933,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       5.911,
+       5.933,
+       5.911,
+       5.933,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427
+      ],
+      "distance": [
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7
+      ],
+      "speed": [
+       9.0,
+       9.0,
+       9.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       4.5,
+       4.5,
+       4.5,
+       4.5,
+       4.5,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       4.5,
+       4.5,
+       4.5,
+       4.5,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0
+      ],
+      "congestion": [
+       "unknown",
+       "unknown",
+       "unknown",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "moderate",
+       "moderate",
+       "moderate",
+       "moderate",
+       "moderate",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "moderate",
+       "moderate",
+       "moderate",
+       "moderate",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low"
+      ],
+      "maxspeed": [
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       }
+      ]
+     },
+     "via_waypoints": [],
+     "valinor_details": {
+      "runs": [
+       {
+        "duration": 16.153,
+        "distance": 160.4,
+        "speed": 9.93,
+        "travel_mode": "drive",
+        "road_class": "residential",
+        "use": "road"
+       },
+       {
+        "duration": 14.544,
+        "distance": 160.5,
+        "speed": 11.04,
+        "travel_mode": "drive",
+        "road_class": "tertiary",
+        "use": "road"
+       },
+       {
+        "duration": 36.078,
+        "distance": 320.8,
+        "speed": 8.89,
+        "travel_mode": "drive",
+        "road_class": "secondary",
+        "use": "road"
+       },
+       {
+        "duration": 39.575,
+        "distance": 320.8,
+        "speed": 8.11,
+        "travel_mode": "drive",
+        "road_class": "tertiary",
+        "use": "road"
+       },
+       {
+        "duration": 57.621,
+        "distance": 481.3,
+        "speed": 8.35,
+        "travel_mode": "drive",
+        "road_class": "residential",
+        "use": "road"
+       },
+       {
+        "duration": 14.544,
+        "distance": 160.5,
+        "speed": 11.04,
+        "travel_mode": "drive",
+        "road_class": "residential",
+        "use": "road"
+       }
+      ]
+     }
+    }
+   ],
+   "voiceLocale": "en-US"
+  },
+  {
+   "geometry": "_c`|@_c`|@_N?}M?_N?}M?_N?}M?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N??_N?}M?_N?}M?_N?_N}M?_N?_N?}M?_N?}M?_N?}M?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N??}M?_N?}M?_N?}M?_N",
+   "distance": 1283.3,
+   "duration": 135.416,
+   "weight": 135.416,
+   "weight_name": "auto",
+   "legs": [
+    {
+     "steps": [
+      {
+       "geometry": "_c`|@_c`|@_N?}M?_N?}M?_N?}M?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?}M?_N?",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 479.8,
+       "duration": 45.232,
+       "weight": 45.232,
+       "name": "Alder Street",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.0,
+         1.0
+        ],
+        "bearing_before": 0,
+        "bearing_after": 0,
+        "type": "depart",
+        "instruction": "Drive north on Alder Street."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.0,
+          1.0
+         ],
+         "geometry_index": 0,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 5.923,
+         "weight": 5.923,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.0,
+          1.001437
+         ],
+         "geometry_index": 6,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.0,
+          1.002875
+         ],
+         "geometry_index": 12,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 479.8,
+         "primary": {
+          "text": "Fir Street",
+          "type": "turn",
+          "modifier": "right",
+          "components": [
+           {
+            "text": "Fir Street",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 479.8,
+         "announcement": "Turn right onto Fir Street.",
+         "ssmlAnnouncement": "<speak>Turn right onto Fir Street.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "oph|@_c`|@?_N?}M?_N?}M?_N?_N",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 160.0,
+       "duration": 14.544,
+       "weight": 14.544,
+       "name": "Fir Street",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.0,
+         1.004312
+        ],
+        "bearing_before": 0,
+        "bearing_after": 90,
+        "type": "turn",
+        "modifier": "right",
+        "instruction": "Turn right onto Fir Street."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.0,
+          1.004312
+         ],
+         "geometry_index": 18,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        },
+        {
+         "location": [
+          1.000479,
+          1.004312
+         ],
+         "geometry_index": 20,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        },
+        {
+         "location": [
+          1.000958,
+          1.004312
+         ],
+         "geometry_index": 22,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.854,
+         "weight": 4.854,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 160.0,
+         "primary": {
+          "text": "Grove Avenue",
+          "type": "turn",
+          "modifier": "left",
+          "components": [
+           {
+            "text": "Grove Avenue",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 160.0,
+         "announcement": "Turn left onto Grove Avenue.",
+         "ssmlAnnouncement": "<speak>Turn left onto Grove Avenue.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "oph|@{|b|@}M?_N?_N?}M?_N?}M?_N?}M?_N?}M?_N?}M?_N?_N?}M?_N?}M?_N?",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 479.8,
+       "duration": 61.105,
+       "weight": 61.105,
+       "name": "Grove Avenue",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.001438,
+         1.004312
+        ],
+        "bearing_before": 90,
+        "bearing_after": 0,
+        "type": "turn",
+        "modifier": "left",
+        "instruction": "Turn left onto Grove Avenue."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.001438,
+          1.004312
+         ],
+         "geometry_index": 24,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.001438,
+          1.005749
+         ],
+         "geometry_index": 30,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 8.338,
+         "weight": 8.338,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        },
+        {
+         "location": [
+          1.001438,
+          1.007186
+         ],
+         "geometry_index": 36,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.854,
+         "weight": 4.854,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          0
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 479.8,
+         "primary": {
+          "text": "Hazel Street",
+          "type": "turn",
+          "modifier": "right",
+          "components": [
+           {
+            "text": "Hazel Street",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 479.8,
+         "announcement": "Turn right onto Hazel Street.",
+         "ssmlAnnouncement": "<speak>Turn right onto Hazel Street.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "_~p|@{|b|@?}M?_N?}M?_N?}M?_N",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 159.9,
+       "duration": 14.535,
+       "weight": 14.535,
+       "name": "Hazel Street",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.001438,
+         1.008624
+        ],
+        "bearing_before": 0,
+        "bearing_after": 90,
+        "type": "turn",
+        "modifier": "right",
+        "instruction": "Turn right onto Hazel Street."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.001438,
+          1.008624
+         ],
+         "geometry_index": 42,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        },
+        {
+         "location": [
+          1.001917,
+          1.008624
+         ],
+         "geometry_index": 44,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        },
+        {
+         "location": [
+          1.002396,
+          1.008624
+         ],
+         "geometry_index": 46,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 4.845,
+         "weight": 4.845,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        }
+       ],
+       "bannerInstructions": [
+        {
+         "distanceAlongGeometry": 159.9,
+         "primary": {
+          "text": "Your destination is ahead",
+          "type": "arrive",
+          "modifier": "straight",
+          "components": [
+           {
+            "text": "Your destination is ahead",
+            "type": "text"
+           }
+          ]
+         }
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "distanceAlongGeometry": 159.9,
+         "announcement": "Your destination is ahead.",
+         "ssmlAnnouncement": "<speak>Your destination is ahead.</speak>"
+        }
+       ]
+      },
+      {
+       "geometry": "_~p|@uve|@??",
+       "mode": "driving",
+       "driving_side": "right",
+       "distance": 0.0,
+       "duration": 0.0,
+       "weight": 0.0,
+       "name": "Hazel Street",
+       "speedLimitSign": "mutcd",
+       "speedLimitUnit": "mph",
+       "maneuver": {
+        "location": [
+         1.002875,
+         1.008624
+        ],
+        "bearing_before": 90,
+        "bearing_after": 0,
+        "type": "arrive",
+        "instruction": "You have arrived at your destination."
+       },
+       "intersections": [
+        {
+         "location": [
+          1.002875,
+          1.008624
+         ],
+         "geometry_index": 48,
+         "admin_index": 0,
+         "is_urban": true,
+         "duration": 0.0,
+         "weight": 0.0,
+         "out": 0,
+         "entry": [
+          true
+         ],
+         "bearings": [
+          90
+         ]
+        }
+       ],
+       "bannerInstructions": [],
+       "voiceInstructions": []
+      }
+     ],
+     "summary": "Alder Street, Fir Street",
+     "distance": 1283.3,
+     "duration": 135.416,
+     "weight": 135.416,
+     "admins": [
+      {
+       "iso_3166_1": "US",
+       "iso_3166_1_alpha3": "USA"
+      }
+     ],
+     "annotation": {
+      "duration": [
+       2.967,
+       2.956,
+       2.967,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       5.911,
+       5.933,
+       5.911,
+       5.933,
+       5.911,
+       2.427,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427,
+       2.418,
+       2.427
+      ],
+      "distance": [
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7,
+       26.6,
+       26.7
+      ],
+      "speed": [
+       9.0,
+       9.0,
+       9.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       4.5,
+       4.5,
+       4.5,
+       4.5,
+       4.5,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0,
+       11.0
+      ],
+      "congestion": [
+       "unknown",
+       "unknown",
+       "unknown",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "moderate",
+       "moderate",
+       "moderate",
+       "moderate",
+       "moderate",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low",
+       "low"
+      ],
+      "maxspeed": [
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       },
+       {
+        "speed": 25,
+        "unit": "mph"
+       }
+      ]
+     },
+     "via_waypoints": [],
+     "valinor_details": {
+      "runs": [
+       {
+        "duration": 45.232,
+        "distance": 481.2,
+        "speed": 10.64,
+        "travel_mode": "drive",
+        "road_class": "residential",
+        "use": "road"
+       },
+       {
+        "duration": 14.544,
+        "distance": 160.5,
+        "speed": 11.04,
+        "travel_mode": "drive",
+        "road_class": "tertiary",
+        "use": "road"
+       },
+       {
+        "duration": 61.105,
+        "distance": 481.3,
+        "speed": 7.88,
+        "travel_mode": "drive",
+        "road_class": "secondary",
+        "use": "road"
+       },
+       {
+        "duration": 14.535,
+        "distance": 160.3,
+        "speed": 11.03,
+        "travel_mode": "drive",
+        "road_class": "residential",
+        "use": "road"
+       }
+      ]
+     }
+    }
+   ],
+   "voiceLocale": "en-US"
+  }
+ ]
+}

@@ -732,8 +732,9 @@ impl DirectedEdge {
     ///
     /// Returns an error if the tile holds a use that Valhalla does not define,
     /// which only happens with corrupt data.
-    /// [`GraphTileView`](crate::graph_tile::GraphTileView) rejects such tiles when it parses them,
-    /// so this is always `Ok` for edges read through a parsed tile.
+    /// Parsing a tile doesn't check its edges' uses, so a corrupt tile that parses can return
+    /// this error; [`GraphTileView::validate`](crate::graph_tile::GraphTileView::validate)
+    /// rejects such tiles.
     #[inline]
     pub fn road_use(&self) -> Result<RoadUse, UnknownValueError> {
         let raw = self.third_bitfield.road_use();

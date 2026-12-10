@@ -95,7 +95,10 @@ impl From<valinor_router::OpenError> for OpenError {
         use valinor_router::OpenError as E;
         let kind = match &error {
             E::NoTileSets => OpenErrorKind::NoTileSets,
-            E::Io { .. } | E::Tiles { .. } | E::Empty { .. } => OpenErrorKind::Unreadable,
+            // The phone opens no traffic extract; one made for other tiles is unreadable too.
+            E::Io { .. } | E::Tiles { .. } | E::Empty { .. } | E::TrafficMismatch { .. } => {
+                OpenErrorKind::Unreadable
+            }
             E::NoBuildId { .. } => OpenErrorKind::NoBuildId,
             E::MixedBuilds { .. } => OpenErrorKind::MixedBuilds,
             E::WrongBuild { .. } => OpenErrorKind::WrongBuild,

@@ -35,6 +35,8 @@ pub mod tiles;
 #[cfg(test)]
 mod capture_tests;
 #[cfg(test)]
+mod live_traffic_tests;
+#[cfg(test)]
 mod trace_tests;
 
 pub use config::{ConfigError, RouterConfig};

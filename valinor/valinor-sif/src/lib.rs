@@ -19,8 +19,10 @@
 //! - [`control_scales`] is a Valinor extension: per-approach scales on the control delays of
 //!   auto's `valinor_control_delays` (off unless a server loads them).
 //!
-//! Live traffic is out of scope: no edge is ever closed, and live speeds are never used.
-//! Predicted speeds are used when a route has a time.
+//! Predicted speeds are used when a route has a time, and so is live traffic, when the
+//! tiles carry it ([`GraphTile::live_speed`](valhalla_graphtile::graph_tile::GraphTile::live_speed)):
+//! live speeds fade into the other speeds over the hour from now, and edges closed by live
+//! traffic are filtered, pruned, or penalized as in mainline (see [`Costing`]).
 
 #![expect(
     clippy::similar_names,
@@ -68,11 +70,11 @@ pub use cost::{Cost, InternalTurn, SHORT_INTERNAL_LENGTH, TravelMode};
 pub use costing::{AnyCosting, Costing, CostingError, EdgeCostResult};
 pub use dynamic::{
     DisallowMask, DynamicCost, EdgeAccess, INVALID_RESTRICTION, TimeContext, UNLIMITED_TRANSITIONS,
-    stop_expanding, stop_expanding_bidirectional,
+    stop_expanding, stop_expanding_bidirectional, tile_is_closed,
 };
 pub use label::{EdgeLabel, Label, LabelState, LabelStore};
 pub use nocost::NoCost;
 pub use pedestrian::{PedestrianCost, PedestrianType};
 pub use recost::{RecostError, RecostedEdge, recost_forward};
 pub use speed_profile::{SpeedProfile, SpeedProfileError};
-pub use time_info::TimeInfo;
+pub use time_info::{LIVE_CLOSURE_WINDOW, TimeInfo};

@@ -1,0 +1,25 @@
+{
+  "name": "breakpoint_zero",
+  "description": "0/3015/1025: breakpoint1 0 with overall and segment speeds at 4 kph: the record is not valid.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 2,
+      "speed1": 2,
+      "speed2": 2,
+      "speed3": 2,
+      "breakpoint1": 0,
+      "breakpoint2": 200,
+      "congestion1": 63,
+      "congestion2": 63,
+      "congestion3": 63
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "4611682170140918018",
+      "hex": "0x3ffffc8000408102"
+    }
+  ]
+}

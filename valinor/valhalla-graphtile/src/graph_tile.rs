@@ -55,6 +55,7 @@ use crate::graph_tile::predicted_speeds::{
     COEFFICIENT_COUNT, PredictedSpeedCodecError, PredictedSpeeds,
 };
 use crate::spatial::DistanceApproximator;
+use crate::traffic_tile::TrafficSpeed;
 pub use crate::{
     Access,
     graph_id::{GraphId, InvalidGraphIdError},
@@ -205,10 +206,11 @@ pub trait GraphTile {
     /// The node info must come from this tile.
     /// It does not contain tile information, so it is the responsibility of the caller
     /// to ensure this.
-    /// Parsing a tile checks that the edges of each of its nodes are in range,
-    /// so this never panics,
-    /// but the result for a node from another tile is meaningless
-    /// (and empty if its edges would be out of range for this tile).
+    /// This never panics:
+    /// a range that runs past the tile's edges gives an empty slice.
+    /// That happens for a node from another tile (whose result is meaningless anyway),
+    /// or for a corrupt tile, since parsing does not check every node's range
+    /// (see [`GraphTileView::validate`]).
     fn get_outbound_edges_from_node(&self, node_info: &NodeInfo) -> &[DirectedEdge];
 
     /// Gets a slice of all (outbound) transitions (links to other levels) from a node.
@@ -279,6 +281,35 @@ pub trait GraphTile {
         directed_edge_index: usize,
         seconds_from_start_of_week: u32,
     ) -> Option<f32>;
+
+    /// The live traffic record of a directed edge, if the tile has live traffic
+    /// (mainline's `GraphTile::trafficspeed`).
+    ///
+    /// `None` means the edge has no record: the tile has no live traffic tile
+    /// (the default, and what every tile gives unless its provider attaches a traffic extract),
+    /// the traffic tile is one mainline ignores (another format version) or one the provider
+    /// ignores (see the provider), or the index is out of range.
+    /// Mainline answers with a record that is neither valid nor closed in the first cases,
+    /// and throws in the last.
+    ///
+    /// The record is a copy, read once: another process may update the traffic tile at any
+    /// time, so two calls for the same edge may differ.
+    ///
+    /// # Performance
+    ///
+    /// Costing calls this for every edge a search expands to when a route has a time.
+    #[inline]
+    fn live_speed(&self, directed_edge_index: u32) -> Option<TrafficSpeed> {
+        let _ = directed_edge_index;
+        None
+    }
+
+    /// Whether the tile has a live traffic tile attached (mainline's `traffic_tile()`),
+    /// whether or not it has a record for any edge.
+    #[inline]
+    fn has_live_traffic(&self) -> bool {
+        false
+    }
 
     /// Gets edge info for a directed edge.
     ///
@@ -590,6 +621,16 @@ where
     }
 
     #[inline]
+    fn live_speed(&self, directed_edge_index: u32) -> Option<TrafficSpeed> {
+        self.deref().live_speed(directed_edge_index)
+    }
+
+    #[inline]
+    fn has_live_traffic(&self) -> bool {
+        self.deref().has_live_traffic()
+    }
+
+    #[inline]
     fn get_edge_info(
         &self,
         directed_edge: &DirectedEdge,
@@ -687,6 +728,49 @@ pub struct GraphTileView<'a> {
     // TODO: Operator one stops(?)
 }
 
+impl GraphTileView<'_> {
+    /// Checks the references between the tile's sections, record by record.
+    ///
+    /// Parsing ([`GraphTileView::try_from`]) only checks the tile's layout,
+    /// so this is the explicit check for tools, tile builders, and tests:
+    /// every node's outbound edges and transitions lie within their sections,
+    /// every directed edge's edge info offset lies within the edge info,
+    /// its road use is known, and its predicted speed offset (if any) leaves a whole profile,
+    /// and the access restrictions are sorted by edge index.
+    /// See [`GraphTileDataError`].
+    ///
+    /// Tile providers never call this:
+    /// tiles in an extract are trusted, since the extract is verified when it is downloaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first inconsistency found.
+    ///
+    /// # Performance
+    ///
+    /// This visits every node, directed edge, and access restriction once,
+    /// which costs far more than parsing the tile.
+    /// Don't call it on every tile lookup.
+    pub fn validate(&self) -> Result<(), GraphTileDataError> {
+        validation::check_nodes(
+            self.nodes,
+            self.directed_edges.len(),
+            self.transitions.len(),
+        )?;
+        let predicted_speed_offsets = self
+            .predicted_speeds
+            .as_ref()
+            .map_or(&[][..], |speeds| speeds.as_offsets_and_profiles().0);
+        validation::check_directed_edges(
+            self.directed_edges,
+            self.edge_info_memory.len(),
+            predicted_speed_offsets,
+            self.header.predicted_speeds_count() as usize,
+        )?;
+        validation::check_access_restrictions(self.access_restrictions)
+    }
+}
+
 impl GraphTile for GraphTileView<'_> {
     #[inline]
     fn graph_id(&self) -> GraphId {
@@ -718,8 +802,8 @@ impl GraphTile for GraphTileView<'_> {
     fn get_outbound_edges_from_node(&self, node_info: &NodeInfo) -> &[DirectedEdge] {
         let start = node_info.edge_index() as usize;
         let count = usize::from(node_info.edge_count());
-        // Parsing checked this range for every node in the tile,
-        // so this only falls back to an empty slice for a node from another tile.
+        // Parsing doesn't check each node's range (see `GraphTileView::validate`),
+        // so this falls back to an empty slice for a node from another tile or a corrupt one.
         self.directed_edges
             .get(start..start + count)
             .unwrap_or_default()
@@ -729,7 +813,7 @@ impl GraphTile for GraphTileView<'_> {
     fn get_transitions(&self, node: &NodeInfo) -> &[NodeTransition] {
         let start = node.transition_index() as usize;
         let count = usize::from(node.transition_count());
-        // As above, parsing checked this range for every node in the tile.
+        // As above, an out-of-range node gives an empty slice.
         self.transitions
             .get(start..start + count)
             .unwrap_or_default()
@@ -814,8 +898,8 @@ impl GraphTile for GraphTileView<'_> {
         directed_edge: &DirectedEdge,
     ) -> Result<EdgeInfo<'_>, GraphTileDecodingError> {
         let offset = directed_edge.edge_info_offset() as usize;
-        // Parsing checked this offset for every edge in the tile,
-        // so this can only fail for an edge from another tile.
+        // Parsing doesn't check each edge's offset (see `GraphTileView::validate`),
+        // so this fails for an edge from another tile or from a corrupt one.
         let edge_info = self.edge_info_memory.get(offset..).ok_or(
             GraphTileDataError::EdgeInfoLookupOutOfBounds {
                 offset,
@@ -946,25 +1030,34 @@ impl<'a> SectionReader<'a> {
 impl<'a> TryFrom<&'a [u8]> for GraphTileView<'a> {
     type Error = GraphTileDecodingError;
 
-    /// Parses and validates a graph tile.
+    /// Parses a graph tile, checking only its layout.
     ///
-    /// This checks everything that the view's accessors rely on,
-    /// so that none of them can index out of bounds or panic on a parsed tile:
+    /// This checks what it takes to lay the sections out over the bytes:
     ///
     /// - the header, with [`GraphTileHeader::validate`]
     ///   (the version, tile ID, tile size, and section offsets);
-    /// - that every section fits in the tile, starts where the header says,
-    ///   and that the sections cover the tile exactly;
-    /// - and the references between sections (see [`GraphTileDataError`]).
+    /// - and that every section fits in the tile, starts where the header says,
+    ///   and that the sections cover the tile exactly.
+    ///
+    /// It does *not* check the records in the sections,
+    /// such as each node's range of edges or each edge's offset into the edge info.
+    /// Tiles are read from extracts that are verified once, when they are downloaded,
+    /// and checking every record on every read made tile lookups dominate path searches
+    /// (mainline Valhalla doesn't check them either).
+    /// Tools, tile builders, and tests that want those checks call [`GraphTileView::validate`].
+    ///
+    /// The accessors never index out of bounds on a tile that parses:
+    /// on a corrupt tile, they return errors, empty results, or wrong answers instead.
     ///
     /// # Errors
     ///
-    /// Returns an error if the tile is truncated, corrupt, or from an unsupported version.
+    /// Returns an error if the tile is truncated, its layout is corrupt,
+    /// or it is from an unsupported version.
     ///
     /// # Performance
     ///
-    /// This does not copy any tile data,
-    /// but it does visit every node, directed edge, and access restriction once.
+    /// This does not copy any tile data or visit any records:
+    /// it reads the header and forms one slice per section.
     #[expect(
         clippy::too_many_lines,
         reason = "one read per section, in tile order, reads best as a single sequence"
@@ -1074,15 +1167,6 @@ impl<'a> TryFrom<&'a [u8]> for GraphTileView<'a> {
                 reader.remaining.len(),
             ));
         }
-
-        validation::check_nodes(nodes, directed_edges.len(), transitions.len())?;
-        validation::check_directed_edges(
-            directed_edges,
-            edge_info_memory.len(),
-            predicted_speed_offsets,
-            header.predicted_speeds_count() as usize,
-        )?;
-        validation::check_access_restrictions(access_restrictions)?;
 
         let predicted_speeds = header
             .predicted_speeds_offset()
@@ -1946,6 +2030,8 @@ mod tests {
         for (name, bytes) in &tiles {
             let view = GraphTileView::try_from(bytes.as_slice())
                 .unwrap_or_else(|e| panic!("{name} should parse: {e}"));
+            view.validate()
+                .unwrap_or_else(|e| panic!("{name} should be valid: {e}"));
             let header = view.header();
             // Cross-checked with GraphTileHeader.version and .date_created
             // in the Valhalla 3.9.1 Python bindings.
@@ -1985,6 +2071,18 @@ mod tests {
         assert!(GraphTileView::try_from(&[][..]).is_err());
     }
 
+    /// Parses a tile whose records may be inconsistent, then validates it explicitly.
+    ///
+    /// Parsing only checks the layout, so it must accept such a tile
+    /// (tiles from an extract are trusted); only [`GraphTileView::validate`] rejects it.
+    /// The parsed view's accessors must still not panic on it.
+    fn parse_then_validate(bytes: &[u8]) -> Result<(), GraphTileDataError> {
+        let view = GraphTileView::try_from(bytes)
+            .expect("parsing doesn't check the records, so a tile with bad records parses");
+        exercise_accessors(&view);
+        view.validate()
+    }
+
     #[test]
     fn test_rejects_node_edges_out_of_bounds() {
         let tile = &*TEST_GRAPH_TILE_L0;
@@ -1996,18 +2094,13 @@ mod tests {
         patch_bits(&mut bytes, second_word, 0, 21, (edge_count - 1) as u64);
         patch_bits(&mut bytes, second_word, 21, 7, 2);
         assert_eq!(
-            GraphTileView::try_from(bytes.as_slice())
-                .err()
-                .map(|e| e.to_string()),
-            Some(
-                GraphTileDataError::NodeEdgesOutOfBounds {
-                    node: 3,
-                    start: edge_count - 1,
-                    end: edge_count + 1,
-                    edge_count,
-                }
-                .to_string()
-            )
+            parse_then_validate(&bytes),
+            Err(GraphTileDataError::NodeEdgesOutOfBounds {
+                node: 3,
+                start: edge_count - 1,
+                end: edge_count + 1,
+                edge_count,
+            })
         );
     }
 
@@ -2021,12 +2114,15 @@ mod tests {
         let third_word = node_offset(0) + 16;
         patch_bits(&mut bytes, third_word, 0, 21, transition_count as u64);
         patch_bits(&mut bytes, third_word, 21, 3, 1);
-        assert!(matches!(
-            GraphTileView::try_from(bytes.as_slice()),
-            Err(GraphTileDecodingError::InvalidData(
-                GraphTileDataError::NodeTransitionsOutOfBounds { node: 0, start, end, transition_count: count }
-            )) if start == transition_count && end == transition_count + 1 && count == transition_count
-        ));
+        assert_eq!(
+            parse_then_validate(&bytes),
+            Err(GraphTileDataError::NodeTransitionsOutOfBounds {
+                node: 0,
+                start: transition_count,
+                end: transition_count + 1,
+                transition_count,
+            })
+        );
     }
 
     #[test]
@@ -2044,12 +2140,14 @@ mod tests {
             25,
             size as u64,
         );
-        assert!(matches!(
-            GraphTileView::try_from(bytes.as_slice()),
-            Err(GraphTileDecodingError::InvalidData(
-                GraphTileDataError::EdgeInfoOffsetOutOfBounds { edge, offset, size: s }
-            )) if edge == last && offset == size && s == size
-        ));
+        assert_eq!(
+            parse_then_validate(&bytes),
+            Err(GraphTileDataError::EdgeInfoOffsetOutOfBounds {
+                edge: last,
+                offset: size,
+                size,
+            })
+        );
     }
 
     #[test]
@@ -2060,12 +2158,10 @@ mod tests {
         // The road use is bits 40 to 45 of the edge's third word.
         // 63 is unassigned in Valhalla 3.9.1.
         patch_bits(&mut bytes, directed_edge_offset(header, 7) + 16, 40, 6, 63);
-        assert!(matches!(
-            GraphTileView::try_from(bytes.as_slice()),
-            Err(GraphTileDecodingError::InvalidData(
-                GraphTileDataError::InvalidRoadUse { edge: 7, value: 63 }
-            ))
-        ));
+        assert_eq!(
+            parse_then_validate(&bytes),
+            Err(GraphTileDataError::InvalidRoadUse { edge: 7, value: 63 })
+        );
     }
 
     #[test]
@@ -2091,16 +2187,18 @@ mod tests {
             let mut bytes = tile.borrow_owner().clone();
             bytes[edge_offset..edge_offset + 4]
                 .copy_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
-            let result = GraphTileView::try_from(bytes.as_slice());
+            let result = parse_then_validate(&bytes);
             if expected {
-                assert!(matches!(
+                assert_eq!(
                     result,
-                    Err(GraphTileDecodingError::InvalidData(
-                        GraphTileDataError::InvalidPredictedSpeedOffset { edge: 42, offset: o, profile_count: p }
-                    )) if o == offset && p == profile_count
-                ));
+                    Err(GraphTileDataError::InvalidPredictedSpeedOffset {
+                        edge: 42,
+                        offset,
+                        profile_count,
+                    })
+                );
             } else {
-                assert!(result.is_ok());
+                assert_eq!(result, Ok(()));
             }
         }
     }

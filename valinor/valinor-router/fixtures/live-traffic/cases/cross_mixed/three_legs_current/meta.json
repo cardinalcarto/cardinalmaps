@@ -1,0 +1,50 @@
+{
+  "scenario": "cross_mixed",
+  "case": "three_legs_current",
+  "action": "route",
+  "now": 1796778274,
+  "now_after": 1796778274,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*",
+    "time_dependent_forward_a*",
+    "time_dependent_forward_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "path",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 2055.576,
+    "length": 29.557
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.505,
+        "lon": 1.515
+      },
+      {
+        "lat": 42.505,
+        "lon": 1.52
+      },
+      {
+        "lat": 42.5355,
+        "lon": 1.583
+      },
+      {
+        "lat": 42.5425,
+        "lon": 1.7333
+      }
+    ],
+    "costing": "auto",
+    "directions_type": "none",
+    "date_time": {
+      "type": 0
+    }
+  },
+  "note": "later legs start later, so live speeds have faded more on them"
+}

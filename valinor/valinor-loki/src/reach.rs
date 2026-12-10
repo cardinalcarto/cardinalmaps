@@ -38,7 +38,7 @@ use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_graphtile::{GraphId, RoadClass, RoadUse};
 use valinor_sif::{
     Cost, Costing, DisallowMask, EdgeAccess, EdgeLabel, InternalTurn, Label, LabelState,
-    TimeContext, TravelMode,
+    TimeContext, TimeInfo, TravelMode,
 };
 
 /// Reach in both directions (mainline's `directed_reach`, two 16-bit fields).
@@ -414,6 +414,7 @@ impl Reach {
         if let Some(tile) = &start_tile
             && costing.edge_filter(
                 edge,
+                edge_id,
                 tile,
                 DisallowMask::SIMPLE_RESTRICTION | DisallowMask::SHORTCUT,
             )
@@ -434,8 +435,12 @@ impl Reach {
                 continue;
             };
             let node = get_node(node_tile, node_id)?;
-            for out in node_tile.get_outbound_edges_from_node(node) {
-                if costing.edge_filter(out, node_tile, FORWARD_DISALLOW) {
+            let edges = node_tile.get_outbound_edges_from_node(node);
+            for (out, index) in edges.iter().zip(u64::from(node.edge_index())..) {
+                let out_id = node_id
+                    .with_feature_index(index)
+                    .map_err(valhalla_graphtile::tile_provider::GraphTileProviderError::from)?;
+                if costing.edge_filter(out, out_id, node_tile, FORWARD_DISALLOW) {
                     self.enqueue(out.end_node_id(), graph, costing, node_tile)?;
                 }
             }
@@ -445,7 +450,7 @@ impl Reach {
         // Inbound: a simple reverse expansion from the edge's begin node.
         self.clear();
         if let Some(tile) = &start_tile
-            && costing.edge_filter(edge, tile, DisallowMask::SHORTCUT)
+            && costing.edge_filter(edge, edge_id, tile, DisallowMask::SHORTCUT)
             && let Some(begin) = begin_node(graph, edge, tile)?
         {
             self.enqueue(begin, graph, costing, tile)?;
@@ -480,7 +485,7 @@ impl Reach {
                     continue;
                 };
                 let opp = get_edge(&opp_tile, opp_id)?;
-                if costing.edge_filter(opp, &opp_tile, REVERSE_DISALLOW) {
+                if costing.edge_filter(opp, opp_id, &opp_tile, REVERSE_DISALLOW) {
                     self.enqueue(out.end_node_id(), graph, costing, &opp_tile)?;
                 }
                 tile = Some(opp_tile);
@@ -545,7 +550,7 @@ impl Reach {
         let Some(tile) = graph.tile(edge_id)? else {
             return Ok(DirectedReach::default());
         };
-        if !costing.edge_filter(edge, &tile, DisallowMask::SHORTCUT) {
+        if !costing.edge_filter(edge, edge_id, &tile, DisallowMask::SHORTCUT) {
             return Ok(DirectedReach::default());
         }
         // Mainline bails if the end node can't be found.
@@ -666,15 +671,23 @@ impl Reach {
             Direction::Forward => (1.0, edge.length()),
             Direction::Reverse => (0.0, 0),
         };
-        let result =
-            costing.partial_edge_cost(edge, edge_id, Some(edge_id), &tile, None, 0.0, end)?;
+        let result = costing.partial_edge_cost(
+            edge,
+            edge_id,
+            Some(edge_id),
+            &tile,
+            &TimeInfo::INVALID,
+            0.0,
+            end,
+        )?;
         let (destonly_mask, destonly) =
             base.exempted_access_restrictions(edge, &tile, edge_id, TimeContext::NONE);
         let state = LabelState {
             predecessor: None,
             mode: base.travel_mode(),
             path_distance,
-            closure_pruning: true,
+            // A search that starts on a closed edge may go on through the closure.
+            closure_pruning: !costing.is_closed(edge_id, &tile),
             has_measured_speed: !result.flow_sources.is_empty(),
             internal_turn: InternalTurn::NoTurn,
             destonly,
@@ -825,7 +838,7 @@ impl Reach {
                         graph.provider(),
                         edge_access.edge_destonly,
                     )?;
-                    let cost = costing.edge_cost(edge, edge_id, &tile, None)?;
+                    let cost = costing.edge_cost(edge, edge_id, &tile, &TimeInfo::INVALID)?;
                     let turn = base.turn_type(pred.opp_local_idx(), &node, edge, None);
                     (transition, cost, turn)
                 }
@@ -845,7 +858,8 @@ impl Reach {
                         pred.internal_turn(),
                         edge_access.edge_destonly,
                     )?;
-                    let cost = costing.edge_cost(opp_edge, *opp_id, opp_tile, None)?;
+                    let cost =
+                        costing.edge_cost(opp_edge, *opp_id, opp_tile, &TimeInfo::INVALID)?;
                     let turn = base.turn_type(
                         edge.local_edge_index(),
                         &node,
@@ -878,7 +892,11 @@ impl Reach {
                 predecessor: Some(pred_index),
                 mode: base.travel_mode(),
                 path_distance,
-                closure_pruning: true,
+                closure_pruning: pred.closure_pruning()
+                    || !match &opp {
+                        None => costing.is_closed(edge_id, &tile),
+                        Some((opp_id, opp_tile, _)) => costing.is_closed(*opp_id, opp_tile),
+                    },
                 has_measured_speed: !edge_cost.flow_sources.is_empty(),
                 internal_turn,
                 destonly: edge_access.edge_destonly,

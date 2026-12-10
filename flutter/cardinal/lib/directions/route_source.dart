@@ -359,19 +359,25 @@ class ValhallaAdapters {
   /// How many routes to ask for besides the best, when planning a trip.
   static const alternates = 3;
 
-  /// Ferrostar's adapters, by mode, how many alternates, language, units and whether
-  /// it's by wheelchair.
+  /// Ferrostar's adapters, by mode, costing, how many alternates, language, units and
+  /// whether it's by wheelchair.
   final _adapters =
-      <(TravelMode, int, String, DistanceUnits, bool), DirectionsAdapter>{};
+      <
+        (TravelMode, String, int, String, DistanceUnits, bool),
+        DirectionsAdapter
+      >{};
 
   /// The adapter for [mode] asking for [alternates] routes besides the best, by
   /// wheelchair if [wheelchair], with instructions in the device's language and distances
-  /// in the app's units, as they are now.
+  /// in the app's units, as they are now. It asks the router for [costing], which is
+  /// [mode]'s own ([TravelMode.costing]) unless given.
   Future<DirectionsAdapter> of(
     TravelMode mode,
     int alternates, {
     required bool wheelchair,
+    String? costing,
   }) async {
+    costing ??= mode.costing!;
     // The binding's dispatcher, as in [UnitSystem.onDevice], so tests can set the locale.
     final locale = WidgetsBinding.instance.platformDispatcher.locale;
     final language = locale.toLanguageTag();
@@ -384,13 +390,14 @@ class ValhallaAdapters {
     await initRouting();
     return _adapters[(
       mode,
+      costing,
       alternates,
       language,
       units,
       wheelchair,
     )] ??= DirectionsAdapter.valhalla(
       endpointUrl: endpointUrl,
-      costing: mode.costing!,
+      costing: costing,
       alternates: alternates,
       // The routing library finds the nearest language Valhalla has.
       language: language,

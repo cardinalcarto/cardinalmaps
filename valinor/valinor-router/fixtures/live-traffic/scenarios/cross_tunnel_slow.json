@@ -1,0 +1,21 @@
+{
+  "name": "cross_tunnel_slow",
+  "description": "0/3015/3915 (the tunnel, 32 minutes into the cross route) at 10 kph.",
+  "edges": [
+    {
+      "edge": "0/3015/3915",
+      "overall": 5,
+      "speed1": 5,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/3915",
+      "value": "68719460997",
+      "hex": "0x0000000fffffc285"
+    }
+  ]
+}

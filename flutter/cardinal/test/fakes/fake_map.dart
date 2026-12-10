@@ -174,6 +174,10 @@ class FakeMap extends SparkleMapController {
   @override
   void stopFollowing() => _following.value = false;
 
+  /// The style's credits: none, unless the test gives some.
+  @override
+  final ValueNotifier<List<String>> attributions = ValueNotifier(const []);
+
   /// Tests set it false to stand for the map being moved by hand.
   @override
   ValueNotifier<bool> get following => _following;

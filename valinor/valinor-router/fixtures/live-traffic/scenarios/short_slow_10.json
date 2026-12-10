@@ -1,0 +1,21 @@
+{
+  "name": "short_slow_10",
+  "description": "0/3015/1025 at 10 kph over its whole length: the route keeps its path and takes longer.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 5,
+      "speed1": 5,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "68719460997",
+      "hex": "0x0000000fffffc285"
+    }
+  ]
+}

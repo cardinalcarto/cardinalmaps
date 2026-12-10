@@ -1,0 +1,31 @@
+{
+  "scenario": "overall_unknown",
+  "case": "short_attributes_edge_walk_current",
+  "action": "trace_attributes",
+  "now": 1796778274,
+  "now_after": 1796778274,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [],
+  "log": [
+    "[WARN] No timezone for location using default"
+  ],
+  "differs_from_no_traffic": "response",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": null,
+    "length": null
+  },
+  "in_place_update": true,
+  "template": {
+    "encoded_polyline": "cqhapAi`n{AvAb@nJ|Ar@FxA\\lCv@~BpAl@`@tAfAj@d@zCvC`CnC]_BCyAJ}BLeAA_BMmAq@gAkA}@qAUyAQcBg@sAq@mBwA{GiIoIeNwE{Iy@cC]}BKcCGoDEoGGsFKsDOoCg@mDcAsCqCyG{CuG_AqCo@yBkAcH[oBc@mCU_DMgDEuFFyEHqBJeCNwDtBkJr@_Bv@}BVWT[P]Nc@Hc@`BoDvAiCfDiEfKwFy@s@a@kA{@gFqFyd@sAcU|HcAREp@K",
+    "costing": "auto",
+    "shape_match": "edge_walk",
+    "date_time": {
+      "type": 0
+    }
+  },
+  "note": "no filters, so every attribute mainline enables by default is in the response"
+}

@@ -729,6 +729,12 @@ abstract class AppLocalizations {
   /// **'Hide map credits'**
   String get mapCreditsHide;
 
+  /// A credit among the map's credits in the corner of the map, after OpenStreetMap's and the others, linking to ODOT's entry in Cardinal's terms of use: live traffic comes from the Oregon Department of Transportation, whose terms require crediting it. Keep "ODOT", the agency's own abbreviation, as it is.
+  ///
+  /// In en, this message translates to:
+  /// **'Traffic data courtesy of ODOT'**
+  String get mapCreditsTraffic;
+
   /// On a car's screen (Android Auto), with no trip under way: the title of the panel beside the map whose first row opens your saved places, followed by your recent searches; choosing any place gets directions there.
   ///
   /// In en, this message translates to:

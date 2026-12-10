@@ -1,0 +1,28 @@
+{
+  "action": "route",
+  "request": {
+    "locations": [
+      {
+        "lat": 42.505,
+        "lon": 1.515
+      },
+      {
+        "lat": 42.505,
+        "lon": 1.52
+      },
+      {
+        "lat": 42.5355,
+        "lon": 1.583
+      },
+      {
+        "lat": 42.5425,
+        "lon": 1.7333
+      }
+    ],
+    "costing": "auto",
+    "directions_type": "none",
+    "date_time": {
+      "type": 0
+    }
+  }
+}

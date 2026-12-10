@@ -1,0 +1,19 @@
+# An example: set the app, region, image, and bucket for your own deployment.
+app = "example-live-traffic-fetch"
+primary_region = "sea"
+
+[build]
+image = "ghcr.io/OWNER/cardinal-live-traffic-fetch:sha-COMMIT"
+
+[env]
+BUCKET_NAME = "example-bucket"
+AWS_ENDPOINT_URL_S3 = "https://t3.storage.dev"
+AWS_REGION = "auto"
+
+[deploy]
+strategy = "immediate"
+
+# No [[services]]: nothing listens. The machine must stay running, and there must be one only.
+[[vm]]
+size = "shared-cpu-1x"
+memory = "256mb"

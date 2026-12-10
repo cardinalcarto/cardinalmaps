@@ -57,6 +57,33 @@
 //! Those lookups go through a table of every possible tile ID, allocated in chunks
 //! as they are touched, so they don't lock either.
 //! Tiles that arrive later are not in [`TileSets::tile_ids`].
+//!
+//! # Live traffic
+//!
+//! [`TileSets::with_traffic`] attaches a mainline traffic extract (`mjolnir.traffic_extract`):
+//! a tarball with one traffic tile per graph tile, each a header and one 64-bit speed record
+//! per directed edge, which another process updates in place while the router reads it.
+//! A tile handle then answers [`GraphTile::live_speed`] from the traffic tile with its ID.
+//!
+//! - Each read copies one 64-bit record out of the shared map and decodes the copy,
+//!   so a record is never seen half-written; nothing else is promised.
+//!   Two reads of one edge may differ, and so may the edges of one route:
+//!   a request sees whatever the extract holds each time it reads, as in mainline.
+//! - A traffic tile that mainline would not use is not used:
+//!   one of another version than 3 has no records.
+//!   Where mainline throws (an edge index beyond the traffic tile's count),
+//!   the edge has no record here.
+//! - With a maximum age (a Valinor extension, off unless set),
+//!   a traffic tile whose header's `last_update` is more than that many seconds
+//!   before the time of the last request is ignored whole, speeds and closures alike,
+//!   as is one a writer never stamped (`last_update` of 0).
+//!   Mainline never reads `last_update`.
+//!   [`TileSets::traffic_stamps`] reads the stamps by the same rule,
+//!   so that a server can say when the writer has stopped (`valinor-server` logs it).
+//! - When the extract is attached, each traffic tile's edge count is compared with
+//!   its graph tile's (for the tiles whose build ID is sampled);
+//!   a mismatch means the extract was made for other tiles, and is refused.
+//!   Mainline doesn't check.
 
 use core::fmt;
 use core::hash::{BuildHasherDefault, Hasher};
@@ -79,7 +106,9 @@ use valhalla_graphtile::graph_tile::{
 use valhalla_graphtile::tile_hierarchy::STANDARD_LEVELS;
 use valhalla_graphtile::tile_provider::{
     DirectoryGraphTileProvider, GraphTileProvider, GraphTileProviderError, TarballTileProvider,
+    TrafficTileLocation, TrafficTileProvider, TrafficTileRef,
 };
+use valhalla_graphtile::traffic_tile::{TRAFFIC_TILE_VERSION, TrafficSpeed};
 
 /// The most tiles of each set whose build ID [`TileSets::open`] reads (see the module docs).
 pub const BUILD_ID_SAMPLE: usize = 4096;
@@ -141,6 +170,22 @@ pub enum OpenError {
         expected: Build,
         /// The tile's build.
         found: Build,
+    },
+    /// A traffic tile doesn't have as many directed edges as its graph tile,
+    /// so the traffic extract was made for other tiles.
+    #[error(
+        "open {path}: traffic tile {tile} has {found} directed edges, but the graph tile has \
+         {expected}; the traffic extract must be made for these tiles"
+    )]
+    TrafficMismatch {
+        /// The traffic extract.
+        path: PathBuf,
+        /// The tile.
+        tile: GraphId,
+        /// The graph tile's directed edge count.
+        expected: u32,
+        /// The traffic tile's.
+        found: u32,
     },
     /// Tiles come from different builds.
     #[error(
@@ -224,10 +269,128 @@ impl Hasher for TileIdHasher {
     }
 }
 
+/// A live traffic extract, and when its tiles are too old to use.
+struct LiveTraffic {
+    extract: TrafficTileProvider<false>,
+    /// The most seconds a traffic tile's `last_update` may lie before `now`.
+    max_age: Option<u64>,
+    /// The time of the last request, in seconds since the Unix epoch (see [`TileSets::set_now`]).
+    now: AtomicU64,
+}
+
+/// Where a graph tile's traffic tile lies in the extract.
+struct LiveSlot {
+    traffic: Arc<LiveTraffic>,
+    location: TrafficTileLocation,
+    /// The tile's ID.
+    base_id: GraphId,
+}
+
+impl LiveSlot {
+    /// The slot of a tile, if the extract has a traffic tile for it.
+    fn of(traffic: Option<&Arc<LiveTraffic>>, base_id: GraphId) -> Option<Self> {
+        let traffic = traffic?;
+        Some(Self {
+            location: traffic.extract.locate(base_id)?,
+            traffic: Arc::clone(traffic),
+            base_id,
+        })
+    }
+
+    /// The traffic tile, however old it is.
+    #[inline]
+    fn any_age(&self) -> Option<TrafficTileRef<'_>> {
+        // SAFETY: The extract is a mainline traffic extract, which its writers update in
+        // place a whole aligned 64-bit word at a time and never truncate
+        // (the contract `TileSets::with_traffic` documents for whoever configures it).
+        unsafe { self.traffic.extract.tile_at(self.location) }
+    }
+
+    /// The traffic tile, unless it is too old to use.
+    #[inline]
+    fn tile(&self) -> Option<TrafficTileRef<'_>> {
+        let tile = self.any_age()?;
+        if let Some(max_age) = self.traffic.max_age
+            && too_old(
+                tile.last_update(),
+                self.traffic.now.load(Ordering::Relaxed),
+                max_age,
+            )
+        {
+            return None;
+        }
+        Some(tile)
+    }
+}
+
+/// Whether a traffic tile stamped at `stamp` is too old to use at `now`
+/// (both in seconds since the Unix epoch), with a maximum age of `max_age` seconds.
+///
+/// A tile never stamped (0) is too old at any time a clock can read today,
+/// and one stamped after `now` (by a clock ahead of this one) is fresh.
+#[inline]
+const fn too_old(stamp: u64, now: u64, max_age: u64) -> bool {
+    now.saturating_sub(stamp) > max_age
+}
+
+/// The update stamps of some or all of a live traffic extract's tiles at one moment
+/// ([`TileSets::traffic_stamps`]): whether whatever writes the extract is still writing it.
+///
+/// A writer stamps a tile's header (`last_update`) when it writes the tile.
+/// `valinor-live-traffic-conflate` stamps, each cycle, the tiles it writes records in
+/// (and those it clears records from), and leaves every other tile's stamp alone:
+/// a tile never stamped (0) is one it never wrote, which holds nothing to ignore.
+/// So the newest stamp says whether it is alive, and only stamped tiles can be past the
+/// maximum age in a way that matters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrafficStamps {
+    /// The time the stamps were measured against, in seconds since the Unix epoch.
+    pub now: u64,
+    /// The maximum age of a traffic tile, in seconds ([`TileSets::with_traffic`]).
+    pub max_age: u64,
+    /// How many traffic tiles were read.
+    pub tiles: usize,
+    /// The tiles read that have a stamp (other than 0), in ID order.
+    pub stamped: Vec<GraphId>,
+    /// The newest stamp, in seconds since the Unix epoch (`None` if no tile has one).
+    pub newest: Option<u64>,
+    /// The oldest stamp of the tiles that have one (`None` if none has).
+    pub oldest: Option<u64>,
+    /// How many of the stamped tiles the router ignores at `now`:
+    /// those stamped more than `max_age` seconds before.
+    pub past_max_age: usize,
+}
+
+impl TrafficStamps {
+    /// How old the newest stamp is at [`TrafficStamps::now`], in seconds
+    /// (0 for a stamp from a clock ahead of this one; `None` if no tile has a stamp).
+    #[inline]
+    pub fn newest_age(&self) -> Option<u64> {
+        self.newest.map(|stamp| self.now.saturating_sub(stamp))
+    }
+
+    /// How old the oldest stamp is, as for [`TrafficStamps::newest_age`].
+    #[inline]
+    pub fn oldest_age(&self) -> Option<u64> {
+        self.oldest.map(|stamp| self.now.saturating_sub(stamp))
+    }
+
+    /// Whether the newest stamp is past the maximum age, so that the router ignores every tile:
+    /// whatever wrote the extract has stopped stamping it.
+    /// False if no tile has a stamp yet.
+    #[inline]
+    pub fn is_stale(&self) -> bool {
+        self.newest
+            .is_some_and(|stamp| too_old(stamp, self.now, self.max_age))
+    }
+}
+
 /// Where a tile comes from, and its handle once the tile has been validated.
 struct Slot {
     set: usize,
     handle: OnceLock<Arc<MmapGraphTileHandle>>,
+    /// The tile's traffic tile, if a traffic extract is attached and has one.
+    live: Option<LiveSlot>,
 }
 
 /// A chunk of [`LateTiles`], allocated when first touched.
@@ -241,6 +404,8 @@ const LATE_CHUNK: usize = 1024;
 struct LateSlot {
     /// The tile, once a directory has it.
     handle: OnceLock<Arc<MmapGraphTileHandle>>,
+    /// Its traffic tile, looked for when the tile is first used.
+    live: OnceLock<Option<LiveSlot>>,
     /// One more than the generation in which no directory had the tile (0: not looked for).
     missing: AtomicU64,
 }
@@ -292,6 +457,8 @@ pub struct TileSets {
     late: Option<LateTiles>,
     build_id: BuildId,
     last_modified: u32,
+    /// The live traffic extract, if one is attached.
+    traffic: Option<Arc<LiveTraffic>>,
 }
 
 impl TileSets {
@@ -402,6 +569,7 @@ impl TileSets {
                     entry.insert(Slot {
                         set: number,
                         handle: OnceLock::new(),
+                        live: None,
                     });
                 }
             }
@@ -423,7 +591,201 @@ impl TileSets {
             late,
             build_id,
             last_modified,
+            traffic: None,
         })
+    }
+
+    /// Attaches a live traffic extract (mainline's `mjolnir.traffic_extract`),
+    /// which the tiles then read live speeds and closures from;
+    /// see the [module docs](self#live-traffic).
+    ///
+    /// With `max_age_secs`, a traffic tile last updated more than that long before
+    /// the time of the last request ([`TileSets::set_now`]) is ignored
+    /// (a Valinor extension; mainline uses a traffic tile however old it is).
+    ///
+    /// Whatever writes the extract must update it in place, a whole aligned 64-bit word
+    /// at a time, and never truncate or replace the file's contents with something else
+    /// while the router is open (mainline's writers and `valhalla-graphtile`'s do).
+    /// To swap in another extract, open a new router.
+    ///
+    /// # Performance
+    ///
+    /// The extract is memory-mapped; its index and the sampled tiles' headers are read.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the extract can't be opened ([`OpenError::Tiles`]),
+    /// or wasn't made for these tiles ([`OpenError::TrafficMismatch`]).
+    pub fn with_traffic(
+        mut self,
+        path: &Path,
+        max_age_secs: Option<u64>,
+    ) -> Result<Self, OpenError> {
+        let extract =
+            TrafficTileProvider::new_readonly(path).map_err(|source| OpenError::Tiles {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        let traffic = Arc::new(LiveTraffic {
+            extract,
+            max_age: max_age_secs,
+            now: AtomicU64::new(now_seconds()),
+        });
+        for (&base_id, slot) in &mut self.index {
+            slot.live = LiveSlot::of(Some(&traffic), base_id);
+        }
+
+        // The same sample as the build check's, over the tiles that have traffic.
+        let mut ids: Vec<GraphId> = self
+            .index
+            .iter()
+            .filter(|(_, slot)| slot.live.is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        for &tile in sample(&ids, BUILD_ID_SAMPLE) {
+            let Some(slot) = self.index.get(&tile) else {
+                continue;
+            };
+            let (Some(set), Some(live)) = (self.sets.get(slot.set), &slot.live) else {
+                continue;
+            };
+            // SAFETY: As in `LiveSlot::tile`.
+            let Some(traffic_tile) = (unsafe { live.traffic.extract.tile_at(live.location) })
+            else {
+                continue;
+            };
+            // A tile of another version has no records (as in mainline), whatever its count.
+            if traffic_tile.traffic_tile_version() != TRAFFIC_TILE_VERSION {
+                continue;
+            }
+            let expected = set
+                .header(tile)
+                .map_err(|source| OpenError::Tiles {
+                    path: path.to_path_buf(),
+                    source,
+                })?
+                .directed_edge_count();
+            let found = traffic_tile.directed_edge_count();
+            if found != expected {
+                return Err(OpenError::TrafficMismatch {
+                    path: path.to_path_buf(),
+                    tile,
+                    expected,
+                    found,
+                });
+            }
+        }
+        self.traffic = Some(traffic);
+        Ok(self)
+    }
+
+    /// Whether a live traffic extract is attached and has tiles
+    /// (mainline's `GraphReader::HasLiveTraffic`).
+    #[inline]
+    pub fn has_live_traffic(&self) -> bool {
+        self.traffic
+            .as_ref()
+            .is_some_and(|traffic| traffic.extract.tile_ids().next().is_some())
+    }
+
+    /// The maximum age of traffic tiles in seconds, if a live traffic extract is attached
+    /// with one ([`TileSets::with_traffic`]).
+    #[inline]
+    pub fn traffic_max_age(&self) -> Option<u64> {
+        self.traffic.as_ref()?.max_age
+    }
+
+    /// Reads the update stamp of every traffic tile (of the tiles in the sets when they were
+    /// opened), for telling whether whatever writes the extract is still writing it;
+    /// see [`TrafficStamps`].
+    ///
+    /// Each stamp is read as a request reads it (one aligned 64-bit load from the shared map),
+    /// and judged against `now` (seconds since the Unix epoch) and the maximum age by the same
+    /// rule.
+    ///
+    /// `None` without an extract, or without a maximum age: the stamps then never matter
+    /// (mainline never reads them).
+    ///
+    /// # Performance
+    ///
+    /// One read per traffic tile, each from a page of its own. On a planet's extract (some
+    /// 210,000 tiles) that took 45 to 100 ms once the pages were in memory, and 180 to 385 ms the
+    /// first time (`live_traffic_tests::traffic_stamps_cost_on_a_planet`, on one development
+    /// machine). To check often, read the stamped tiles alone with
+    /// [`TileSets::traffic_stamps_of`], and all of them now and then.
+    /// It takes no lock, so it can run beside requests.
+    pub fn traffic_stamps(&self, now: u64) -> Option<TrafficStamps> {
+        self.read_stamps(now, self.index.values())
+    }
+
+    /// [`TileSets::traffic_stamps`], reading only the traffic tiles of `tiles`
+    /// (each named by its ID or any ID in it; tiles the sets or the extract don't have are
+    /// skipped), such as the [`TrafficStamps::stamped`] of an earlier full read.
+    ///
+    /// # Performance
+    ///
+    /// One hash lookup and one read per tile: 5 to 75 microseconds for 525 tiles of a planet's
+    /// extract, in the same test.
+    pub fn traffic_stamps_of(&self, now: u64, tiles: &[GraphId]) -> Option<TrafficStamps> {
+        self.read_stamps(
+            now,
+            tiles
+                .iter()
+                .filter_map(|tile| self.index.get(&tile.tile_base_id())),
+        )
+    }
+
+    /// Reads the stamps of the traffic tiles of `slots`.
+    fn read_stamps<'a>(
+        &'a self,
+        now: u64,
+        slots: impl Iterator<Item = &'a Slot>,
+    ) -> Option<TrafficStamps> {
+        let max_age = self.traffic.as_ref()?.max_age?;
+        let mut stamps = TrafficStamps {
+            now,
+            max_age,
+            tiles: 0,
+            stamped: Vec::new(),
+            newest: None,
+            oldest: None,
+            past_max_age: 0,
+        };
+        for live in slots.filter_map(|slot| slot.live.as_ref()) {
+            stamps.tiles += 1;
+            // A tile that can't be read gives no traffic, as one never stamped doesn't.
+            let Some(tile) = live.any_age() else {
+                continue;
+            };
+            let stamp = tile.last_update();
+            if stamp == 0 {
+                continue;
+            }
+            stamps.stamped.push(live.base_id);
+            stamps.newest = Some(stamps.newest.map_or(stamp, |newest| newest.max(stamp)));
+            stamps.oldest = Some(stamps.oldest.map_or(stamp, |oldest| oldest.min(stamp)));
+            stamps.past_max_age += usize::from(too_old(stamp, now, max_age));
+        }
+        stamps.stamped.sort_unstable_by_key(GraphId::value);
+        Some(stamps)
+    }
+
+    /// Sets the time that traffic tiles' ages are measured from, in seconds since the Unix
+    /// epoch. The router calls this with each request's time; it only matters when
+    /// a maximum age is set ([`TileSets::with_traffic`]).
+    ///
+    /// The time is shared by every request in flight, so a request that runs across
+    /// another's start measures ages from the later time.
+    #[inline]
+    pub fn set_now(&self, seconds: u64) {
+        if let Some(traffic) = &self.traffic
+            && traffic.max_age.is_some()
+            && traffic.now.load(Ordering::Relaxed) != seconds
+        {
+            // Not written unless it changed: every routing thread reads this cache line.
+            traffic.now.store(seconds, Ordering::Relaxed);
+        }
     }
 
     /// The build every tile comes from.
@@ -501,12 +863,13 @@ impl TileSets {
         // Not `ok_or`: building (and dropping) the error on every hit is measurable here.
         let Some(slot) = self.index.get(&base_id) else {
             return match &self.late {
-                Some(late) => self.late_handle(late, base_id).map(TileRef),
+                Some(late) => self.late_handle(late, base_id),
                 None => Err(GraphTileProviderError::TileNotAvailable(base_id)),
             };
         };
-        if let Some(handle) = slot.handle.get() {
-            return Ok(TileRef(handle));
+        let live = slot.live.as_ref();
+        if let Some(tile) = slot.handle.get() {
+            return Ok(TileRef { tile, live });
         }
         let handle = match self.sets.get(slot.set) {
             Some(TileSet::Tarball(tiles)) => tiles.get_handle_for_tile_containing(base_id)?,
@@ -515,7 +878,8 @@ impl TileSets {
             None => return Err(GraphTileProviderError::TileNotAvailable(base_id)),
         };
         // Two threads may validate the same tile at once; the first to finish keeps it.
-        Ok(TileRef(slot.handle.get_or_init(|| handle)))
+        let tile = slot.handle.get_or_init(|| handle);
+        Ok(TileRef { tile, live })
     }
 
     /// A tile that wasn't in the index: from the first directory that has it now.
@@ -524,12 +888,17 @@ impl TileSets {
         &'a self,
         late: &'a LateTiles,
         base_id: GraphId,
-    ) -> Result<&'a MmapGraphTileHandle, GraphTileProviderError> {
+    ) -> Result<TileRef<'a>, GraphTileProviderError> {
         let Some(slot) = late.slot(base_id) else {
             return Err(GraphTileProviderError::TileNotAvailable(base_id));
         };
-        if let Some(handle) = slot.handle.get() {
-            return Ok(handle);
+        let live = || {
+            slot.live
+                .get_or_init(|| LiveSlot::of(self.traffic.as_ref(), base_id))
+                .as_ref()
+        };
+        if let Some(tile) = slot.handle.get() {
+            return Ok(TileRef { tile, live: live() });
         }
         // Read before looking, so that a refresh during the lookup isn't lost.
         let generation = late.generation.load(Ordering::Acquire);
@@ -541,7 +910,8 @@ impl TileSets {
                 match tiles.map_tile(base_id) {
                     Ok(handle) => {
                         let handle = self.checked(handle)?;
-                        return Ok(slot.handle.get_or_init(|| handle));
+                        let tile = slot.handle.get_or_init(|| handle);
+                        return Ok(TileRef { tile, live: live() });
                     }
                     Err(GraphTileProviderError::TileNotAvailable(_)) => {}
                     // A corrupt file isn't remembered: replacing it fixes it.
@@ -613,6 +983,13 @@ fn sample(ids: &[GraphId], limit: usize) -> impl Iterator<Item = &GraphId> {
     (0..count).filter_map(move |i| ids.get(i * last / steps))
 }
 
+/// The system clock, in seconds since the Unix epoch (0 if it is before the epoch).
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 /// A file's modification time in seconds since the epoch (0 if it is unknown).
 fn modified_seconds(metadata: &std::fs::Metadata) -> u32 {
     metadata
@@ -628,13 +1005,17 @@ fn modified_seconds(metadata: &std::fs::Metadata) -> u32 {
 /// It is a plain reference, so that copying it (which the searches do for every
 /// edge) touches no shared memory: cloning an `Arc` would make every routing thread write
 /// the same reference counts of the same hot tiles, which cost more than the searches.
+/// With a live traffic extract it also refers to where the tile's traffic tile lies.
 #[derive(Clone, Copy)]
-pub struct TileRef<'a>(&'a MmapGraphTileHandle);
+pub struct TileRef<'a> {
+    tile: &'a MmapGraphTileHandle,
+    live: Option<&'a LiveSlot>,
+}
 
 impl TileRef<'_> {
     #[inline]
     fn view(&self) -> &GraphTileView<'_> {
-        self.0.borrow_dependent()
+        self.tile.borrow_dependent()
     }
 }
 
@@ -757,6 +1138,16 @@ impl GraphTile for TileRef<'_> {
     #[inline]
     fn sections(&self) -> TileSections<'_> {
         self.view().sections()
+    }
+
+    #[inline]
+    fn live_speed(&self, directed_edge_index: u32) -> Option<TrafficSpeed> {
+        self.live?.tile()?.speed(directed_edge_index)
+    }
+
+    #[inline]
+    fn has_live_traffic(&self) -> bool {
+        self.live.is_some_and(|live| live.tile().is_some())
     }
 }
 

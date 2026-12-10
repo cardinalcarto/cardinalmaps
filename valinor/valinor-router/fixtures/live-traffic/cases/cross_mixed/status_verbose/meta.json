@@ -1,0 +1,23 @@
+{
+  "scenario": "cross_mixed",
+  "case": "status_verbose",
+  "action": "status",
+  "now": 1796778274,
+  "now_after": 1796778274,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [],
+  "log": [],
+  "differs_from_no_traffic": "none",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": null,
+    "length": null
+  },
+  "in_place_update": true,
+  "template": {
+    "verbose": true
+  }
+}

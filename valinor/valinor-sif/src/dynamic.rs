@@ -11,6 +11,7 @@ use alloc::borrow::Cow;
 use std::collections::HashMap;
 
 use enumset::EnumSet;
+use valhalla_graphtile::graph_tile::predicted_speeds::FlowSource;
 use valhalla_graphtile::graph_tile::{
     AccessRestriction, AccessRestrictionType, DirectedEdge, GraphTile, NodeInfo, NodeType,
     RestrictionType, SectionDecodingError, TimeDomain, TurnType,
@@ -33,6 +34,8 @@ use crate::cost::{
     SHORT_INTERNAL_LENGTH, TC_NAME_INCONSISTENT_UTURN, TC_UNFAVORABLE_PENCIL_POINT_UTURN,
     TC_UNFAVORABLE_UTURN, TravelMode,
 };
+use crate::costing::live_record;
+use crate::costing_options::MAX_ASSUMED_SPEED;
 use crate::datetime::{ConditionalTime, is_conditional_active_in};
 use crate::label::{Label, LabelStore};
 
@@ -293,14 +296,14 @@ impl TransitionPred for DirectedEdge {
 }
 
 /// An edge's use, with [`RoadUse::Other`] for values Valhalla doesn't define
-/// (which a parsed tile never has).
+/// (which only a corrupt tile has: parsing a tile doesn't check them).
 #[inline]
 pub(crate) fn road_use(edge: &DirectedEdge) -> RoadUse {
     edge.road_use().unwrap_or(RoadUse::Other)
 }
 
 /// A node's type, with [`NodeType::StreetIntersection`] for values Valhalla doesn't define
-/// (which a parsed tile never has).
+/// (which only a corrupt tile has: parsing a tile doesn't check them).
 #[inline]
 pub(crate) fn node_type(node: &NodeInfo) -> NodeType {
     node.node_type().unwrap_or(NodeType::StreetIntersection)
@@ -435,6 +438,16 @@ const DEFAULT_SPEED_PENALTY_FACTOR: f32 = 0.05;
 pub(crate) const DEFAULT_FLOW_MASK: u8 = 15;
 /// Mainline's `kCurrentFlowMask`.
 pub(crate) const CURRENT_FLOW_MASK: u8 = 8;
+
+/// Whether the tile's live traffic says the edge is closed (mainline's `GraphTile::IsClosed`):
+/// it has a record with a first breakpoint and an overall speed of 0.
+/// False for a tile without live traffic.
+///
+/// This reads the record once; another process may open or close the edge at any time.
+#[inline]
+pub fn tile_is_closed<T: GraphTile>(tile: &T, edge_id: GraphId) -> bool {
+    live_record(tile, edge_id).is_some_and(|live| live.is_completely_closed())
+}
 
 /// `static_cast<uint32_t>` of a float, as x86-64 does it for in-range values
 /// (negative and NaN values become 0 here; mainline leaves them undefined).
@@ -953,19 +966,37 @@ impl DynamicCost {
         self.use_hierarchy_limits
     }
 
-    /// Whether the edge is closed by live traffic (mainline's `IsClosed`).
+    /// Whether the edge (`edge_id`, in `tile`) is closed by live traffic, as far as the
+    /// costing cares (mainline's `DynamicCost::IsClosed`): the costing doesn't ignore closures
+    /// (`ignore_closures`), its flow mask has the current flow, and the tile's live traffic
+    /// record for the edge is a closure ([`tile_is_closed`]).
     ///
-    /// Valinor has no live traffic, so no edge is ever closed
-    /// (mainline's check with no traffic tile).
+    /// The flow mask loses the current flow when a request has no time at all
+    /// (the front removes it, as mainline's `ParseApi` does), names its `speed_types`
+    /// without `current`, isn't for live traffic (only `auto_traffic` is),
+    /// or has a time farther from now than
+    /// [`LIVE_CLOSURE_WINDOW`](crate::LIVE_CLOSURE_WINDOW), so such requests see no closures.
+    /// Along a route the time doesn't matter: a closure applies however long the trip runs.
+    ///
+    /// Use [`Costing::is_closed`](crate::Costing::is_closed) for a costing,
+    /// since some are never closed out of a road.
     #[inline]
-    pub fn is_closed(&self, _edge: &DirectedEdge) -> bool {
-        let live_closure = false;
-        !self.ignore_closures && (self.flow_mask & CURRENT_FLOW_MASK) != 0 && live_closure
+    pub fn is_closed<T: GraphTile>(&self, edge_id: GraphId, tile: &T) -> bool {
+        !self.ignore_closures
+            && (self.flow_mask & CURRENT_FLOW_MASK) != 0
+            && tile_is_closed(tile, edge_id)
     }
 
-    /// Whether Loki should filter out closed edges (mainline's `filter_closures_`).
-    ///
-    /// Without live traffic nothing is closed, so this changes nothing here.
+    /// Whether the flow mask has current flow (`flow_mask_ & kCurrentFlowMask`),
+    /// which mainline requires before it looks at live speeds or closures.
+    #[inline]
+    pub fn uses_current_flow(&self) -> bool {
+        (self.flow_mask & CURRENT_FLOW_MASK) != 0
+    }
+
+    /// Whether Loki should filter out closed edges (mainline's `filter_closures_`):
+    /// true unless the request ignores closures or one of its locations lets them through
+    /// (`search_filter.exclude_closures: false`), in which case Loki filters per location.
     #[inline]
     pub fn filter_closures(&self) -> bool {
         self.filter_closures
@@ -1408,12 +1439,21 @@ impl DynamicCost {
         }
     }
 
-    /// Mainline's `SpeedPenalty`, with no live traffic:
-    /// a factor for edges faster than the top speed.
+    /// Whether mainline's `SpeedPenalty` judges an edge by its speed without live traffic
+    /// rather than the speed it was costed at: when the user set a top speed and live traffic
+    /// was among the sources ("live speeds might be too low/too high").
     #[inline]
-    pub(crate) fn speed_penalty(&self, edge_speed: u32) -> f32 {
-        // Mainline re-reads the speed without live traffic when live traffic was used,
-        // which never happens here.
+    pub(crate) fn penalizes_speed_without_live(&self, flow_sources: EnumSet<FlowSource>) -> bool {
+        self.top_speed != MAX_ASSUMED_SPEED && flow_sources.contains(FlowSource::Current)
+    }
+
+    /// Mainline's `SpeedPenalty`: a factor for edges faster than the top speed.
+    ///
+    /// `average_edge_speed` is the edge's speed, or its speed without live traffic
+    /// when [`penalizes_speed_without_live`](Self::penalizes_speed_without_live) says so.
+    #[inline]
+    pub(crate) fn speed_penalty(&self, average_edge_speed: u32) -> f32 {
+        let edge_speed = average_edge_speed;
         if edge_speed > self.top_speed {
             #[expect(clippy::cast_precision_loss, reason = "speeds are small")]
             let excess = (edge_speed - self.top_speed) as f32;

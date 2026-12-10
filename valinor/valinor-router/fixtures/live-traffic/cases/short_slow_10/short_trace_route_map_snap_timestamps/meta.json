@@ -1,0 +1,389 @@
+{
+  "scenario": "short_slow_10",
+  "case": "short_trace_route_map_snap_timestamps",
+  "action": "trace_route",
+  "now": 1796778272,
+  "now_after": 1796778272,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [],
+  "log": [
+    "[WARN] No timezone for location using default"
+  ],
+  "differs_from_no_traffic": "none",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 142.0,
+    "length": 0.593
+  },
+  "in_place_update": true,
+  "template": {
+    "shape": [
+      {
+        "lat": 42.504994,
+        "lon": 1.515029,
+        "time": "@epoch+0"
+      },
+      {
+        "lat": 42.50495,
+        "lon": 1.515011,
+        "time": "@epoch+2"
+      },
+      {
+        "lat": 42.504766,
+        "lon": 1.514964,
+        "time": "@epoch+4"
+      },
+      {
+        "lat": 42.50474,
+        "lon": 1.51496,
+        "time": "@epoch+6"
+      },
+      {
+        "lat": 42.504695,
+        "lon": 1.514945,
+        "time": "@epoch+8"
+      },
+      {
+        "lat": 42.504624,
+        "lon": 1.514917,
+        "time": "@epoch+10"
+      },
+      {
+        "lat": 42.50456,
+        "lon": 1.514876,
+        "time": "@epoch+12"
+      },
+      {
+        "lat": 42.504537,
+        "lon": 1.514859,
+        "time": "@epoch+14"
+      },
+      {
+        "lat": 42.504494,
+        "lon": 1.514823,
+        "time": "@epoch+16"
+      },
+      {
+        "lat": 42.504472,
+        "lon": 1.514804,
+        "time": "@epoch+18"
+      },
+      {
+        "lat": 42.504394,
+        "lon": 1.514728,
+        "time": "@epoch+20"
+      },
+      {
+        "lat": 42.504329,
+        "lon": 1.514656,
+        "time": "@epoch+22"
+      },
+      {
+        "lat": 42.504344,
+        "lon": 1.514704,
+        "time": "@epoch+24"
+      },
+      {
+        "lat": 42.504346,
+        "lon": 1.514749,
+        "time": "@epoch+26"
+      },
+      {
+        "lat": 42.50434,
+        "lon": 1.514812,
+        "time": "@epoch+28"
+      },
+      {
+        "lat": 42.504333,
+        "lon": 1.514847,
+        "time": "@epoch+30"
+      },
+      {
+        "lat": 42.504334,
+        "lon": 1.514895,
+        "time": "@epoch+32"
+      },
+      {
+        "lat": 42.504341,
+        "lon": 1.514934,
+        "time": "@epoch+34"
+      },
+      {
+        "lat": 42.504366,
+        "lon": 1.51497,
+        "time": "@epoch+36"
+      },
+      {
+        "lat": 42.504404,
+        "lon": 1.515001,
+        "time": "@epoch+38"
+      },
+      {
+        "lat": 42.504445,
+        "lon": 1.515012,
+        "time": "@epoch+40"
+      },
+      {
+        "lat": 42.50449,
+        "lon": 1.515021,
+        "time": "@epoch+42"
+      },
+      {
+        "lat": 42.50454,
+        "lon": 1.515041,
+        "time": "@epoch+44"
+      },
+      {
+        "lat": 42.504582,
+        "lon": 1.515066,
+        "time": "@epoch+46"
+      },
+      {
+        "lat": 42.504637,
+        "lon": 1.51511,
+        "time": "@epoch+48"
+      },
+      {
+        "lat": 42.504779,
+        "lon": 1.515275,
+        "time": "@epoch+50"
+      },
+      {
+        "lat": 42.504947,
+        "lon": 1.515518,
+        "time": "@epoch+52"
+      },
+      {
+        "lat": 42.505055,
+        "lon": 1.515692,
+        "time": "@epoch+54"
+      },
+      {
+        "lat": 42.505084,
+        "lon": 1.515758,
+        "time": "@epoch+56"
+      },
+      {
+        "lat": 42.505099,
+        "lon": 1.515821,
+        "time": "@epoch+58"
+      },
+      {
+        "lat": 42.505105,
+        "lon": 1.515887,
+        "time": "@epoch+60"
+      },
+      {
+        "lat": 42.505109,
+        "lon": 1.515975,
+        "time": "@epoch+62"
+      },
+      {
+        "lat": 42.505112,
+        "lon": 1.516111,
+        "time": "@epoch+64"
+      },
+      {
+        "lat": 42.505116,
+        "lon": 1.516233,
+        "time": "@epoch+66"
+      },
+      {
+        "lat": 42.505122,
+        "lon": 1.516323,
+        "time": "@epoch+68"
+      },
+      {
+        "lat": 42.50513,
+        "lon": 1.516395,
+        "time": "@epoch+70"
+      },
+      {
+        "lat": 42.50515,
+        "lon": 1.516482,
+        "time": "@epoch+72"
+      },
+      {
+        "lat": 42.505184,
+        "lon": 1.516556,
+        "time": "@epoch+74"
+      },
+      {
+        "lat": 42.505257,
+        "lon": 1.516697,
+        "time": "@epoch+76"
+      },
+      {
+        "lat": 42.505335,
+        "lon": 1.516836,
+        "time": "@epoch+78"
+      },
+      {
+        "lat": 42.505367,
+        "lon": 1.516909,
+        "time": "@epoch+80"
+      },
+      {
+        "lat": 42.505391,
+        "lon": 1.51697,
+        "time": "@epoch+82"
+      },
+      {
+        "lat": 42.505429,
+        "lon": 1.517116,
+        "time": "@epoch+84"
+      },
+      {
+        "lat": 42.505443,
+        "lon": 1.517172,
+        "time": "@epoch+86"
+      },
+      {
+        "lat": 42.505461,
+        "lon": 1.517243,
+        "time": "@epoch+88"
+      },
+      {
+        "lat": 42.505472,
+        "lon": 1.517323,
+        "time": "@epoch+90"
+      },
+      {
+        "lat": 42.505479,
+        "lon": 1.517407,
+        "time": "@epoch+92"
+      },
+      {
+        "lat": 42.505482,
+        "lon": 1.51753,
+        "time": "@epoch+94"
+      },
+      {
+        "lat": 42.505478,
+        "lon": 1.517639,
+        "time": "@epoch+96"
+      },
+      {
+        "lat": 42.505473,
+        "lon": 1.517696,
+        "time": "@epoch+98"
+      },
+      {
+        "lat": 42.505467,
+        "lon": 1.517763,
+        "time": "@epoch+100"
+      },
+      {
+        "lat": 42.505459,
+        "lon": 1.517855,
+        "time": "@epoch+102"
+      },
+      {
+        "lat": 42.5054,
+        "lon": 1.518037,
+        "time": "@epoch+104"
+      },
+      {
+        "lat": 42.505374,
+        "lon": 1.518085,
+        "time": "@epoch+106"
+      },
+      {
+        "lat": 42.505346,
+        "lon": 1.518148,
+        "time": "@epoch+108"
+      },
+      {
+        "lat": 42.505334,
+        "lon": 1.51816,
+        "time": "@epoch+110"
+      },
+      {
+        "lat": 42.505323,
+        "lon": 1.518174,
+        "time": "@epoch+112"
+      },
+      {
+        "lat": 42.505314,
+        "lon": 1.518189,
+        "time": "@epoch+114"
+      },
+      {
+        "lat": 42.505306,
+        "lon": 1.518207,
+        "time": "@epoch+116"
+      },
+      {
+        "lat": 42.505301,
+        "lon": 1.518225,
+        "time": "@epoch+118"
+      },
+      {
+        "lat": 42.505252,
+        "lon": 1.518313,
+        "time": "@epoch+120"
+      },
+      {
+        "lat": 42.505208,
+        "lon": 1.518382,
+        "time": "@epoch+122"
+      },
+      {
+        "lat": 42.505124,
+        "lon": 1.518483,
+        "time": "@epoch+124"
+      },
+      {
+        "lat": 42.504928,
+        "lon": 1.518607,
+        "time": "@epoch+126"
+      },
+      {
+        "lat": 42.504957,
+        "lon": 1.518633,
+        "time": "@epoch+128"
+      },
+      {
+        "lat": 42.504974,
+        "lon": 1.518671,
+        "time": "@epoch+130"
+      },
+      {
+        "lat": 42.505004,
+        "lon": 1.518787,
+        "time": "@epoch+132"
+      },
+      {
+        "lat": 42.505125,
+        "lon": 1.519392,
+        "time": "@epoch+134"
+      },
+      {
+        "lat": 42.505167,
+        "lon": 1.519746,
+        "time": "@epoch+136"
+      },
+      {
+        "lat": 42.505008,
+        "lon": 1.51978,
+        "time": "@epoch+138"
+      },
+      {
+        "lat": 42.504998,
+        "lon": 1.519783,
+        "time": "@epoch+140"
+      },
+      {
+        "lat": 42.504973,
+        "lon": 1.519789,
+        "time": "@epoch+142"
+      }
+    ],
+    "costing": "auto",
+    "shape_match": "map_snap",
+    "use_timestamps": true
+  }
+}

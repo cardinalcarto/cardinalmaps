@@ -18,6 +18,19 @@ unknown at the start; neither has heavy or severe.
 
 `--origin LNG,LAT` moves the grid, e.g. onto tiles you have, for local screenshots
 only.
+
+`--valinor` writes `synthetic_valinor_congestion.json` instead: the same answer as our
+own router shapes it when asked for its legs' details (`valinor_leg_details`), each leg
+with `valinor_details.runs` (see `valinor/docs/osrm-leg-details.md`). Each street is one
+run, of its class, but Cedar Street, whose class changes halfway along, inside its
+moderate stretch; so runs span changes of traffic, as a run of the router's can (it
+joins edges by their speed, and an edge's live traffic can change along it). The runs
+measure the streets as the router's graph does, a little longer than the line, and the
+leg's distance is theirs. The congestion is in words, as in the other; the router
+writes Valhalla's numbers (0 to 63), which the app reads alike, and its tests turn
+these words into those numbers to check that.
+
+    python3 make_synthetic_osrm_congestion.py --valinor > synthetic_valinor_congestion.json
 """
 
 import argparse
@@ -30,6 +43,22 @@ SEGMENTS_PER_BLOCK = 6
 BLOCK_METERS = 160.0
 
 SPEED = {"low": 11.0, "moderate": 4.5, "unknown": 9.0}
+
+# `--valinor`: each street's class, and where along a street (its segment) the class
+# changes, to what.
+ROAD_CLASS = {
+    "Alder Street": "residential",
+    "Birch Avenue": "tertiary",
+    "Cedar Street": "secondary",
+    "Dogwood Lane": "residential",
+    "Elm Way": "residential",
+    "Fir Street": "tertiary",
+    "Grove Avenue": "secondary",
+    "Hazel Street": "residential",
+}
+CLASS_CHANGE = {"Cedar Street": (12, "tertiary")}
+# How much longer the router's graph measures a street than its line is.
+GRAPH_SCALE = 1.003
 
 
 def encode_polyline(points, precision=6):
@@ -69,10 +98,46 @@ def modifier(before, after):
     return "right" if turn > 0 else "left"
 
 
-def build_route(origin, legs, moderate, unknown_head):
+def valinor_runs(legs, step_starts, seg_distance, seg_duration):
+    """A leg's `valinor_details.runs` for its streets `legs`, which start at the segments
+    `step_starts`: each run's duration and distance the difference of the rounded totals
+    at its ends, as the router writes them, the distance as its graph measures it."""
+    spans = []
+    bounds = step_starts + [len(seg_distance)]
+    for i, (name, _, _) in enumerate(legs):
+        first, end = bounds[i], bounds[i + 1]
+        road_class = ROAD_CLASS[name]
+        if name in CLASS_CHANGE:
+            at, then = CLASS_CHANGE[name]
+            spans += [(first, first + at, road_class), (first + at, end, then)]
+        else:
+            spans.append((first, end, road_class))
+    runs = []
+    distance = duration = 0.0
+    for first, end, road_class in spans:
+        start_d, start_t = round(distance, 1), round(duration, 3)
+        distance += sum(seg_distance[first:end]) * GRAPH_SCALE
+        duration += sum(seg_duration[first:end])
+        run_d = round(round(distance, 1) - start_d, 1)
+        run_t = round(round(duration, 3) - start_t, 3)
+        runs.append(
+            {
+                "duration": run_t,
+                "distance": run_d,
+                "speed": round(run_d / run_t, 2) if run_t > 0 else 0.0,
+                "travel_mode": "drive",
+                "road_class": road_class,
+                "use": "road",
+            }
+        )
+    return runs
+
+
+def build_route(origin, legs, moderate, unknown_head, valinor=False):
     """A route along `legs`: (name, east blocks, north blocks) each, one step apiece,
     then an arrive step. `moderate` is (step, first segment, last segment) stretches,
-    inside steps; the first `unknown_head` segments are unknown."""
+    inside steps; the first `unknown_head` segments are unknown. With `valinor`, the leg
+    has the router's runs, and its distance is theirs."""
     lng0, lat0 = origin
     deg_lat = BLOCK_METERS / METERS_PER_DEGREE
     deg_lng = deg_lat / math.cos(math.radians(lat0))
@@ -231,6 +296,11 @@ def build_route(origin, legs, moderate, unknown_head):
 
     total_d = round(sum(seg_distance), 1)
     total_t = round(sum(seg_duration), 3)
+    details = {}
+    if valinor:
+        runs = valinor_runs(legs, step_starts, seg_distance, seg_duration)
+        total_d = round(sum(run["distance"] for run in runs), 1)
+        details = {"valinor_details": {"runs": runs}}
     return points, {
         "geometry": encode_polyline(points),
         "distance": total_d,
@@ -253,13 +323,14 @@ def build_route(origin, legs, moderate, unknown_head):
                     "maxspeed": [{"speed": 25, "unit": "mph"}] * segments,
                 },
                 "via_waypoints": [],
+                **details,
             }
         ],
         "voiceLocale": "en-US",
     }
 
 
-def answer(origin):
+def answer(origin, valinor=False):
     # Both start at the origin and end 2 blocks east and 6 north of it.
     # Moderate stretches sit between a step's intersections (at a third and two thirds
     # of it), never at a turn.
@@ -274,6 +345,7 @@ def answer(origin):
         ],
         moderate=[(2, 10, 14), (3, 2, 5)],
         unknown_head=3,
+        valinor=valinor,
     )
     second_points, second = build_route(
         origin,
@@ -285,6 +357,7 @@ def answer(origin):
         ],
         moderate=[(2, 7, 11)],
         unknown_head=3,
+        valinor=valinor,
     )
     assert first_points[-1] == second_points[-1], "the routes end in the same place"
     zone = {"offset": "+00:00", "identifier": "Etc/UTC", "abbreviation": "UTC"}
@@ -301,9 +374,12 @@ def answer(origin):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--origin", default="1.0,1.0", help="LNG,LAT of the start")
+    parser.add_argument(
+        "--valinor", action="store_true", help="give each leg the router's runs"
+    )
     args = parser.parse_args()
     lng, lat = (float(v) for v in args.origin.split(","))
-    print(json.dumps(answer((lng, lat)), indent=1))
+    print(json.dumps(answer((lng, lat), valinor=args.valinor), indent=1))
 
 
 if __name__ == "__main__":

@@ -118,7 +118,7 @@ pub fn recost_forward<C: Costing, P: GraphTileProvider>(
     };
     {
         let (tile, edge) = edge_in(provider, first_id)?;
-        if !ignore_access && !costing.edge_filter(&edge, &tile, DisallowMask::NONE) {
+        if !ignore_access && !costing.edge_filter(&edge, first_id, &tile, DisallowMask::NONE) {
             return Err(RecostError::EdgeAccess(first_id));
         }
     }
@@ -218,15 +218,8 @@ pub fn recost_forward<C: Costing, P: GraphTileProvider>(
             )?,
             None => Cost::ZERO,
         };
-        let partial = costing.partial_edge_cost(
-            &edge,
-            edge_id,
-            None,
-            &tile,
-            offset_time.seconds_of_week(),
-            start,
-            end,
-        )?;
+        let partial =
+            costing.partial_edge_cost(&edge, edge_id, None, &tile, &offset_time, start, end)?;
         cost += transition_cost + partial.cost;
         #[expect(clippy::cast_precision_loss, reason = "edge lengths fit in 24 bits")]
         let used = edge.length() as f32 * edge_pct;

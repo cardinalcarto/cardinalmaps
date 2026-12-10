@@ -565,4 +565,5 @@ message Options {
 
   // Valinor's own (not in mainline; see this directory's README). Numbered from 1000, clear of mainline's.
   bool valinor_leg_details = 1000;                                 // Whether OSRM route legs carry valinor_details (see docs/osrm-leg-details.md)
+  bool valinor_live_traffic = 1001;                                // Whether the request may read live traffic: the front sets it for the auto_traffic costing when the router has a traffic extract (see docs/routing.md)
 }

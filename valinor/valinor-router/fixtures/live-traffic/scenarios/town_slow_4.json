@@ -1,0 +1,21 @@
+{
+  "name": "town_slow_4",
+  "description": "0/3015/2586 (the town route's direction only) at 4 kph: the route detours through Escaldes.",
+  "edges": [
+    {
+      "edge": "0/3015/2586",
+      "overall": 2,
+      "speed1": 2,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/2586",
+      "value": "68719460610",
+      "hex": "0x0000000fffffc102"
+    }
+  ]
+}

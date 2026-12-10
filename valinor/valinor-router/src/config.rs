@@ -35,6 +35,16 @@ pub struct RouterConfig {
     /// `mjolnir.tile_extract`, if the config names one (relative to the working directory,
     /// as mainline reads it). [`crate::Router::open`] doesn't read it: callers pass tile sets.
     pub tile_extract: Option<PathBuf>,
+    /// `mjolnir.traffic_extract`, if the config names one: a mainline traffic extract,
+    /// for live speeds and closures (see [`crate::tiles`]).
+    /// [`crate::Router::open`] doesn't read it (mainline's own configs name one that often
+    /// doesn't exist): callers pass the extract to [`crate::Router::open_with_traffic`].
+    pub traffic_extract: Option<PathBuf>,
+    /// `mjolnir.valinor_traffic_max_age_secs` (a Valinor extension, off unless set):
+    /// a traffic tile last updated more than this many seconds ago is ignored,
+    /// when a traffic extract is attached.
+    /// Mainline uses a traffic tile however old it is.
+    pub traffic_max_age_secs: Option<u64>,
     /// How many path search workspaces to keep, and so how many routes run at once,
     /// and as many map matching workspaces (for `trace_route` and `trace_attributes`);
     /// requests beyond that wait for one.
@@ -54,6 +64,8 @@ impl Default for RouterConfig {
             thor: ThorConfig::default(),
             odin: Odin::default(),
             tile_extract: None,
+            traffic_extract: None,
+            traffic_max_age_secs: None,
             workspaces: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
         }
     }
@@ -84,6 +96,8 @@ struct RawMarkup {
 #[derive(Deserialize, Default)]
 struct RawMjolnir {
     tile_extract: Option<String>,
+    traffic_extract: Option<String>,
+    valinor_traffic_max_age_secs: Option<u64>,
 }
 
 impl RouterConfig {
@@ -107,6 +121,12 @@ impl RouterConfig {
                 .tile_extract
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
+            traffic_extract: raw
+                .mjolnir
+                .traffic_extract
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
+            traffic_max_age_secs: raw.mjolnir.valinor_traffic_max_age_secs,
             ..Self::default()
         })
     }
@@ -115,6 +135,13 @@ impl RouterConfig {
     /// (for a config that names its extract relative to its own directory).
     pub fn tile_extract_in(&self, directory: &Path) -> Option<PathBuf> {
         self.tile_extract.as_ref().map(|path| directory.join(path))
+    }
+
+    /// `mjolnir.traffic_extract`, resolved against `directory` if it is relative.
+    pub fn traffic_extract_in(&self, directory: &Path) -> Option<PathBuf> {
+        self.traffic_extract
+            .as_ref()
+            .map(|path| directory.join(path))
     }
 }
 
@@ -146,6 +173,23 @@ mod tests {
                 .map(|p| p.is_absolute()),
             Some(true)
         );
+
+        assert_eq!(config.traffic_extract, None);
+        assert_eq!(config.traffic_max_age_secs, None);
+
+        let config = RouterConfig::from_valhalla_json(
+            r#"{"mjolnir": {"traffic_extract": "traffic.tar", "valinor_traffic_max_age_secs": 600}}"#,
+        )
+        .unwrap();
+        assert_eq!(config.traffic_extract, Some(PathBuf::from("traffic.tar")));
+        assert_eq!(config.traffic_max_age_secs, Some(600));
+        assert_eq!(
+            config.traffic_extract_in(Path::new("/releases/1")),
+            Some(PathBuf::from("/releases/1/traffic.tar"))
+        );
+        let config =
+            RouterConfig::from_valhalla_json(r#"{"mjolnir": {"traffic_extract": ""}}"#).unwrap();
+        assert_eq!(config.traffic_extract, None);
 
         let config = RouterConfig::from_valhalla_json("{}").unwrap();
         assert_eq!(config.tile_extract, None);

@@ -1,0 +1,49 @@
+{
+  "scenario": "town_closed_both",
+  "case": "town_through_on_closed_ignore_closures_current",
+  "action": "route",
+  "now": 1796778273,
+  "now_after": 1796778273,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*",
+    "time_dependent_forward_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "none",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 567.975,
+    "length": 8.072
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.5078,
+        "lon": 1.5211
+      },
+      {
+        "lat": 42.507359,
+        "lon": 1.538663,
+        "type": "through"
+      },
+      {
+        "lat": 42.5355,
+        "lon": 1.583
+      }
+    ],
+    "costing": "auto",
+    "costing_options": {
+      "auto": {
+        "ignore_closures": true
+      }
+    },
+    "date_time": {
+      "type": 0
+    }
+  }
+}

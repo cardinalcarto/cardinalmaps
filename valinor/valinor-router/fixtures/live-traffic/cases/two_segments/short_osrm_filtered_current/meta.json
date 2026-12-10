@@ -1,0 +1,47 @@
+{
+  "scenario": "two_segments",
+  "case": "short_osrm_filtered_current",
+  "action": "route",
+  "now": 1796778273,
+  "now_after": 1796778273,
+  "status": 200,
+  "content_type": "application/json;charset=utf-8",
+  "stable": true,
+  "algorithms": [
+    "time_dependent_forward_a*"
+  ],
+  "log": [],
+  "differs_from_no_traffic": "time+shape",
+  "no_traffic": {
+    "status": 200,
+    "error_code": null,
+    "time": 83.346,
+    "length": 0.606
+  },
+  "in_place_update": true,
+  "template": {
+    "locations": [
+      {
+        "lat": 42.505,
+        "lon": 1.515
+      },
+      {
+        "lat": 42.505,
+        "lon": 1.52
+      }
+    ],
+    "costing": "auto",
+    "format": "osrm",
+    "filters": {
+      "action": "include",
+      "attributes": [
+        "shape_attributes.closure",
+        "shape_attributes.congestion"
+      ]
+    },
+    "date_time": {
+      "type": 0
+    }
+  },
+  "note": "closures and annotation.congestion on the leg, if any"
+}

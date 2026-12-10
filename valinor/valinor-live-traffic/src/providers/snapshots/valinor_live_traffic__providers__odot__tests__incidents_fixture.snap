@@ -1,0 +1,231 @@
+---
+source: valinor-live-traffic/src/providers/odot.rs
+expression: parsed.document
+---
+{
+  "format": "valinor_live_traffic",
+  "version": 1,
+  "provider": "odot",
+  "feed": "incidents",
+  "fetched_at": 1800000000,
+  "readings": [],
+  "corridors": [],
+  "events": [
+    {
+      "id": "900001",
+      "category": "construction",
+      "provider_category": "RW/325",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "No to Minimum Delay",
+      "start": {
+        "road": "I900",
+        "direction": "eastbound",
+        "milepost": 16.0,
+        "lat": 45.541,
+        "lon": -122.401,
+        "description": "I-900, 1 mile East of Elmwood"
+      },
+      "end": {
+        "road": "I900",
+        "direction": "eastbound",
+        "milepost": 18.4,
+        "lat": 45.545,
+        "lon": -122.351,
+        "description": "I-900, Intersection with Fir Ave"
+      },
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1799604262,
+      "headline": "Road construction is occurring. Prepare to slow. Watch for workers.",
+      "description": "Expect single lane closures at night.\n<!--Links Start Here-->\n[Link to Additional Information](https://example.invalid/project)",
+      "geometry": null
+    },
+    {
+      "id": "900002",
+      "category": "closure",
+      "provider_category": "OB/270",
+      "effect": "closed_at_start",
+      "closed_ramps": [],
+      "priority": "Closure",
+      "start": {
+        "road": "OR901",
+        "direction": "both",
+        "milepost": 14.2,
+        "lat": 44.801,
+        "lon": -123.961,
+        "description": "ORE901, 10 miles North of Ginkgo"
+      },
+      "end": {
+        "road": "OR901",
+        "direction": "both",
+        "milepost": 15.1,
+        "lat": 44.795,
+        "lon": -123.951,
+        "description": "ORE901, 9 miles North of Ginkgo"
+      },
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1799190239,
+      "headline": "A landslide has occurred. Use an alternate route.",
+      "description": null,
+      "geometry": [
+        [
+          -123.967514,
+          44.8058
+        ],
+        [
+          -123.965717,
+          44.805165
+        ],
+        [
+          -123.96392,
+          44.805481
+        ]
+      ]
+    },
+    {
+      "id": "900003",
+      "category": "closure",
+      "provider_category": "MS/466",
+      "effect": "closed",
+      "closed_ramps": [],
+      "priority": "Seasonal Closure",
+      "start": {
+        "road": "OR902",
+        "direction": "both",
+        "milepost": 61.91,
+        "lat": 44.161,
+        "lon": -121.961,
+        "description": "ORE902, 7 miles East of Hemlock"
+      },
+      "end": {
+        "road": "OR902",
+        "direction": "both",
+        "milepost": 85.3,
+        "lat": 44.301,
+        "lon": -121.681,
+        "description": "ORE902, 6 miles West of Ironwood"
+      },
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1794413863,
+      "headline": "The highway is closed for the season. Use an alternate route.",
+      "description": null,
+      "geometry": [
+        [
+          -121.964271,
+          44.164928
+        ],
+        [
+          -121.959779,
+          44.165569
+        ]
+      ]
+    },
+    {
+      "id": "900004",
+      "category": "closure",
+      "provider_category": "VH/370",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Closure",
+      "start": {
+        "road": "US903",
+        "direction": "northbound",
+        "milepost": 120.5,
+        "lat": 43.001,
+        "lon": -121.001,
+        "description": "US903, 2 miles South of Juniper"
+      },
+      "end": null,
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1799998867,
+      "headline": "A crash has closed the highway. Use an alternate route.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "900005",
+      "category": "closure",
+      "provider_category": "WT/430",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Closure",
+      "start": {
+        "road": "OR904",
+        "direction": "unknown",
+        "milepost": 0.0,
+        "lat": 42.501,
+        "lon": -122.501,
+        "description": "ORE904, Katsura"
+      },
+      "end": {
+        "road": "OR904",
+        "direction": "unknown",
+        "milepost": 3.0,
+        "lat": null,
+        "lon": null,
+        "description": "ORE904, 3 miles East of Katsura"
+      },
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1799985600,
+      "headline": "Winter conditions have closed the road.",
+      "description": "A closure whose direction ODOT didn't state.",
+      "geometry": null
+    },
+    {
+      "id": "900007",
+      "category": "construction",
+      "provider_category": "RW/325",
+      "effect": "none",
+      "closed_ramps": [],
+      "priority": "Informational Only",
+      "start": {
+        "road": "OR906B",
+        "direction": "both",
+        "milepost": 1.54,
+        "lat": 44.981,
+        "lon": -123.001,
+        "description": "906Bus, Maple, Intersection with Nutmeg St"
+      },
+      "end": null,
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1799762460,
+      "headline": "Road construction is or will be occurring. Use caution.",
+      "description": null,
+      "geometry": null
+    },
+    {
+      "id": "900008",
+      "category": "closure",
+      "provider_category": "RW/330",
+      "effect": "none",
+      "closed_ramps": [
+        {
+          "kind": "off_ramp",
+          "direction": "southbound"
+        }
+      ],
+      "priority": "Closure",
+      "start": {
+        "road": "I900",
+        "direction": "southbound",
+        "milepost": 12.0,
+        "lat": 45.5305,
+        "lon": -122.4655,
+        "description": "I-900, Elmwood Interchange"
+      },
+      "end": null,
+      "starts_at": null,
+      "ends_at": null,
+      "updated_at": 1799993525,
+      "headline": "Road maintenance will have Exit 12 closed SB. Use an alternate route. Ramps Affected.",
+      "description": null,
+      "geometry": null
+    }
+  ]
+}

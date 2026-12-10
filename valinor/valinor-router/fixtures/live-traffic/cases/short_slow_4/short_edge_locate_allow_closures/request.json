@@ -1,0 +1,15 @@
+{
+  "action": "locate",
+  "request": {
+    "locations": [
+      {
+        "lat": 42.50461,
+        "lon": 1.515088,
+        "search_filter": {
+          "exclude_closures": false
+        }
+      }
+    ],
+    "verbose": true
+  }
+}

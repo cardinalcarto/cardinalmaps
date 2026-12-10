@@ -1,0 +1,21 @@
+{
+  "name": "short_closed",
+  "description": "0/3015/1025 closed (overall speed 0, breakpoint1 255), in the short route's direction only.",
+  "edges": [
+    {
+      "edge": "0/3015/1025",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/1025",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    }
+  ]
+}

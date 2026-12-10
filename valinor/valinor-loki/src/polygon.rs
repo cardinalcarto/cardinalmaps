@@ -652,11 +652,12 @@ pub(crate) fn edges_in_rings<P: GraphTileProvider, C: Costing>(
             tile = edge_tile;
             let edge = get_edge(&tile, edge_id)?;
             let mut opp = None;
-            if !costing.edge_filter(edge, &tile, DisallowMask::NONE) {
+            if !costing.edge_filter(edge, edge_id, &tile, DisallowMask::NONE) {
                 match graph.opposing(edge_id, &tile)? {
                     Some((opp_id, opp_tile))
                         if costing.edge_filter(
                             get_edge(&opp_tile, opp_id)?,
+                            opp_id,
                             &opp_tile,
                             DisallowMask::NONE,
                         ) =>

@@ -1,0 +1,60 @@
+{
+  "name": "cross_mixed",
+  "description": "Several records at once: 0/3015/3295 at 10 kph, the tunnel 0/3015/3915 at 20 kph over its first half, 0/3015/2586 closed and 0/3015/1025 at 4 kph.",
+  "edges": [
+    {
+      "edge": "0/3015/3295",
+      "overall": 5,
+      "speed1": 5,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/3915",
+      "overall": 10,
+      "speed1": 10,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 128
+    },
+    {
+      "edge": "0/3015/2586",
+      "overall": 0,
+      "speed1": 0,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    },
+    {
+      "edge": "0/3015/1025",
+      "overall": 2,
+      "speed1": 2,
+      "speed2": 127,
+      "speed3": 127,
+      "breakpoint1": 255
+    }
+  ],
+  "records": [
+    {
+      "edge": "0/3015/3295",
+      "value": "68719460997",
+      "hex": "0x0000000fffffc285"
+    },
+    {
+      "edge": "0/3015/3915",
+      "value": "34628158730",
+      "hex": "0x000000080fffc50a"
+    },
+    {
+      "edge": "0/3015/2586",
+      "value": "68719460352",
+      "hex": "0x0000000fffffc000"
+    },
+    {
+      "edge": "0/3015/1025",
+      "value": "68719460610",
+      "hex": "0x0000000fffffc102"
+    }
+  ]
+}

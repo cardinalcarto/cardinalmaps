@@ -1,5 +1,6 @@
 ---
 source: valhalla-proto/src/lib.rs
+assertion_line: 74
 expression: result
 ---
 Api {
@@ -166,6 +167,7 @@ Api {
             exclude_levels: [],
             expansion_max_distance: 0,
             valinor_leg_details: false,
+            valinor_live_traffic: false,
             has_language: Some(
                 Language(
                     "en-US",
