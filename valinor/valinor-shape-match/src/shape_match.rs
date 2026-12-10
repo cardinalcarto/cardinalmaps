@@ -112,6 +112,13 @@ impl MatchSettings {
     pub fn polyline(&self, points: &[(f64, f64)]) -> Polyline {
         Polyline::densified(points, self.max_spacing_m, self.min_spacing_m)
     }
+
+    /// How many points [`Self::polyline`] makes of a shape's points, counted without making
+    /// them ([`Polyline::densified_len`]).
+    #[inline]
+    pub fn polyline_len(&self, points: &[(f64, f64)]) -> usize {
+        Polyline::densified_len(points, self.max_spacing_m, self.min_spacing_m)
+    }
 }
 
 impl Default for MatchSettings {

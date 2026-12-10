@@ -21,6 +21,7 @@ mod time;
 
 pub use report::{DropReason, FeedReport, WARNING_LIMIT};
 pub use seated::{CompileOptions, DEFAULT_MAX_SEATED_CHAIN, DEFAULT_SEATED_WAIT_SECONDS};
+pub use shape_match::{ShapePoint, project as project_stops_onto_shape};
 pub use source::{DirectorySource, GtfsSource, InMemorySource, ZipSource};
 
 /// The namespace for all of a feed's GTFS identifiers.

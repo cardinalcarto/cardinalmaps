@@ -121,4 +121,12 @@ pub enum RunError {
     },
     #[error("find any feed (*.gtfs.zip or *.zip) in {0}")]
     NoFeeds(PathBuf),
+    #[error("open the routing tiles {path}: {source}")]
+    Tiles {
+        path: PathBuf,
+        #[source]
+        source: valhalla_graphtile::tile_provider::GraphTileProviderError,
+    },
+    #[error("read the matcher's config from {path}: {message}")]
+    MatcherConfig { path: PathBuf, message: String },
 }

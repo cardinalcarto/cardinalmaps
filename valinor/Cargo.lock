@@ -3749,6 +3749,7 @@ dependencies = [
  "anyhow",
  "clap",
  "csv",
+ "enumset",
  "geo",
  "jiff 0.2.39",
  "proptest",
@@ -3759,7 +3760,12 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "valhalla-graphtile",
  "valinor-gtfs",
+ "valinor-meili",
+ "valinor-shape-match",
+ "valinor-sif",
+ "valinor-trace-report",
  "zip",
 ]
 

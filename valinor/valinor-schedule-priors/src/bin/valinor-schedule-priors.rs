@@ -4,6 +4,12 @@
 //! one result per feed (kept by the feed's hash and the reference date), `feeds-vN.csv`,
 //! `agencies-vN.csv`, `regions-vN.csv`, and `summary-vN.txt`, where N is the survey's version
 //! (`SURVEY_VERSION`).
+//!
+//! `valinor-schedule-priors match` runs stage 2: it matches the passing agencies' bus shapes to
+//! a tile set and places the survey's patterns on them, one result per feed (kept by the feed's
+//! hash, the tiles' build, the matcher's settings, and the reference date),
+//! `match-feeds-vN.M.csv`, and `match-summary-vN.M.txt`, where M is the match's version
+//! (`MATCH_VERSION`).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -13,6 +19,8 @@ use clap::{Parser, Subcommand};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 use valinor_schedule_priors::SurveyOptions;
+use valinor_schedule_priors::match_report::write_match_reports;
+use valinor_schedule_priors::match_run::{MatchConfig, run_match};
 use valinor_schedule_priors::report::write_reports;
 use valinor_schedule_priors::run::{RunConfig, run};
 use valinor_schedule_priors::time::parse_date;
@@ -45,6 +53,30 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         memory_budget_gib: u64,
         /// Survey only feeds whose names contain this (repeatable).
+        #[arg(long)]
+        only: Vec<String>,
+    },
+    /// Stage 2: match the passing agencies' bus shapes to roads, and place their patterns.
+    Match {
+        /// A directory of GTFS feeds (`*.gtfs.zip` or `*.zip`).
+        #[arg(long)]
+        feeds: PathBuf,
+        /// The routing tiles: a tarball with its index (`tiles.tar`), read memory-mapped.
+        #[arg(long)]
+        tiles: PathBuf,
+        /// A `valhalla.json` whose `meili` section configures the matcher (the tiles' own).
+        #[arg(long)]
+        valhalla_json: PathBuf,
+        /// Where results, the table, and the summary go.
+        #[arg(long)]
+        out: PathBuf,
+        /// The planet build's date (YYYYMMDD or YYYY-MM-DD), as for `survey`.
+        #[arg(long)]
+        reference_date: String,
+        /// How many shapes to match at once (default: every core).
+        #[arg(long)]
+        threads: Option<usize>,
+        /// Match only feeds whose names contain this (repeatable).
         #[arg(long)]
         only: Vec<String>,
     },
@@ -86,6 +118,37 @@ fn main() -> anyhow::Result<()> {
                 .context("write the reports")?;
             info!(
                 feeds = entries.len(),
+                seconds = started.elapsed().as_secs_f32(),
+                "done"
+            );
+        }
+        Command::Match {
+            feeds,
+            tiles,
+            valhalla_json,
+            out,
+            reference_date,
+            threads,
+            only,
+        } => {
+            let config = MatchConfig {
+                feeds,
+                tiles,
+                valhalla_json,
+                out,
+                survey: SurveyOptions {
+                    reference: reference(&reference_date)?,
+                },
+                threads: threads
+                    .or_else(|| std::thread::available_parallelism().ok().map(Into::into))
+                    .unwrap_or(1),
+                only,
+            };
+            let started = Instant::now();
+            let run = run_match(&config).context("match the feeds")?;
+            write_match_reports(&config.out, &run).context("write the reports")?;
+            info!(
+                feeds = run.entries.len(),
                 seconds = started.elapsed().as_secs_f32(),
                 "done"
             );

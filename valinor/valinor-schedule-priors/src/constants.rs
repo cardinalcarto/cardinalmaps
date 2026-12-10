@@ -229,3 +229,111 @@ pub const SHAPE_DIST_STRETCH_RANGE: (f64, f64) = (0.8, 5.0);
 /// The slack around [`SHAPE_DIST_STRETCH_RANGE`], in metres, for stretches between close stops,
 /// whose positions and distances are each off by a few metres.
 pub const SHAPE_DIST_SLACK_M: f64 = 500.0;
+
+// Stage 2: matching shapes to roads, and placing patterns on them.
+
+/// The version of stage 2's output (`match`).
+///
+/// It is part of each per-feed result's path, with [`SURVEY_VERSION`] (stage 2 places the
+/// survey's patterns), so a change to what either computes reruns every feed. The matcher's
+/// settings and costing have a key of their own, but what the code makes of a matched edge
+/// (whether it takes priors, its road class), here or in the crates it reads edges with, does
+/// not: a change to it must raise this.
+///
+/// Version 2: trunk roads moved from the motorway class group to the arterial one, so a placed
+/// stretch's motorway time is on motorways alone.
+///
+/// Version 3: placed stretches no longer store a motorway split (stage 4 derives it from their
+/// cells, which carry the class), stop methods count the stretches then placed, shapes with more
+/// than [`MAX_SHAPE_POINTS`] are left out, and results are kept by the reference date as well.
+///
+/// Version 4: carpool-only edges take no priors (`no_car_access`), as a car's default route
+/// never drives them; a trip without stretches is not counted; an edge part of no length takes
+/// no time; a failed shape records its kind of failure; and the settings key covers the bus
+/// costing.
+pub const MATCH_VERSION: u32 = 4;
+
+/// How far, in metres, a stop placed by `shape_dist_traveled` may be from its own position for
+/// the trip's distances to be trusted.
+///
+/// A trip is placed by `shape_dist_traveled` only when every stop has a distance and lands within
+/// this of where the feed puts the stop; otherwise all its stops are projected onto the shape in
+/// order. 50 m is what `valinor-traffic` used for the same check (`ProjectSettings`): further than
+/// a stop sits from its street, nearer than a wrong distance puts it.
+pub const SHAPE_DIST_MAX_STOP_OFFSET_M: f64 = 50.0;
+
+/// The farthest a stretch's end stop may be from its place on the shape, in metres, for the
+/// stretch to be placed; beyond, the stretch is left out (`stop_off_shape`).
+///
+/// A stop sits beside its street, across a wide road or in a transit centre's bay, so tens of
+/// metres is normal. A stop hundreds of metres away is on another street than the shape, or the
+/// shape is not the trip's, and its place on the shape says little about where the stretch ends.
+pub const STOP_MAX_OFFSET_M: f64 = 100.0;
+
+/// The range of a placed stretch's length along its shape over its survey length (stage 1's,
+/// from `shape_dist_traveled` or the great-circle path through its stops) for it to be placed;
+/// outside, the stretch is left out (`placed_length`).
+///
+/// The two measure the same road two ways, so they agree to within the detour the great-circle
+/// path cuts (a tenth or so, more where roads wind). A placed stretch half or twice as long has
+/// a stop placed on the wrong pass of a loop, or a shape that isn't the trip's path.
+pub const PLACED_LENGTH_RANGE: (f64, f64) = (0.5, 2.0);
+
+/// The longest part of a stretch, in metres along the shape, that no matched edge may cover for
+/// the stretch to count as matched cleanly; more is a `gap`.
+///
+/// Edge ends are placed on the shape by interpolation, so neighbouring edges can leave a few
+/// metres between them; a gap longer than a densified point spacing or so is road the matcher
+/// skipped.
+pub const STRETCH_MAX_GAP_M: f64 = 30.0;
+
+/// The range of matched path metres over shape metres a stretch must fall in to count as
+/// matched cleanly; outside, it is left out (`length`).
+///
+/// Looser than a whole shape's ([`valinor_shape_match::shape_match::CLEAN_LENGTH_RATIO`]),
+/// since a stretch is short and its ends fall inside edges whose shape positions are
+/// interpolated, but tight enough to catch a path that went around a block the shape goes
+/// through.
+pub const STRETCH_LENGTH_RATIO: (f64, f64) = (0.9, 1.1);
+
+/// The largest share of a stretch's shape points left unmatched for it to count as matched
+/// cleanly: the whole-shape bar, applied to the stretch's own points.
+pub const STRETCH_MAX_UNMATCHED_SHARE: f64 =
+    valinor_shape_match::shape_match::CLEAN_MAX_UNMATCHED_SHARE;
+
+/// The largest 95th percentile of the distance from a stretch's shape points to where they
+/// matched, in metres, for it to count as matched cleanly: the whole-shape bar, applied to the
+/// stretch's own points.
+pub const STRETCH_MAX_OFFSET_P95_M: f64 = valinor_shape_match::shape_match::CLEAN_MAX_OFFSET_P95_M;
+
+/// The most points a shape may have, in the feed or after densifying (whichever is more), to be
+/// matched; a shape with more is left out (`shape_too_many_points`), with its evidence.
+///
+/// A guard against a broken shape, not a filter of real ones: the densified points are the
+/// matcher's measurements, and the feed's are what each trip's stops are projected onto. Over the
+/// bus shapes of passing agencies in the 2026-12-05 planet (the 50 feeds with the most passing
+/// trips and every fourth of the rest: 138,373 shapes in 182 feeds), the most densified points
+/// was 120,038, on a 2,385 km `FlixBus` coach route (whose feed matched in 36 s on 24 threads),
+/// and the most feed points 15,448 (Strætó's 422 km routes); the 99.9th percentiles were 45,800
+/// and 5,089. 250,000 is twice the longest, 5,000 km at the densified spacing: what passes it is
+/// a shape with a stray point a continent away, or millions of repeated points.
+///
+/// Shapes digitised every metre or so are not thinned. They are rare (about 0.1% of shapes have
+/// a median spacing under 2 m, besides one feed whose shapes are each a single repeated point),
+/// the densest had 273 measurements a km against the 50 a km densifying gives every shape, and
+/// the matcher already folds measurements within its interpolation distance (10 m) of the last
+/// matched one into the path between matches instead of searching candidates for each. Thinning
+/// would also move "metres along the shape", which `valinor-traffic` shares.
+pub const MAX_SHAPE_POINTS: usize = 250_000;
+
+/// How many placed stretches with the most extreme ratios each summary lists, for reading.
+pub const SUMMARY_WORST: usize = 8;
+
+/// The capacity of each matching thread's cache of parsed tiles.
+///
+/// A city's shapes touch a few hundred tiles; the cache keeps them parsed so a thread doesn't
+/// check the same tile's bytes again for every edge. Tiles are memory-mapped, so a miss is cheap,
+/// and a handle is a few pointers, so a full cache on every thread is still small. Each thread
+/// has its own: one cache shared by 24 threads spent about 80% of a city's run waiting on its
+/// lock.
+pub const TILE_CACHE_TILES: usize = 4_096;

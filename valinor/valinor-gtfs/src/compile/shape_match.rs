@@ -8,16 +8,17 @@
 
 /// A point of a shape: latitude, longitude, and distance along it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct ShapePoint {
-    pub(super) lat: f64,
-    pub(super) lon: f64,
-    pub(super) dist: f32,
+pub struct ShapePoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub dist: f32,
 }
 
 /// The distance along `points` of each stop in `stops`.
 ///
 /// `stops` are latitude and longitude. An empty shape yields zeros.
-pub(super) fn project(points: &[ShapePoint], stops: &[(f64, f64)]) -> Vec<f32> {
+/// The result never decreases.
+pub fn project(points: &[ShapePoint], stops: &[(f64, f64)]) -> Vec<f32> {
     let Some(first) = points.first() else {
         return vec![0.0; stops.len()];
     };

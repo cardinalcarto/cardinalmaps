@@ -1719,11 +1719,17 @@ impl SpeedProfile {
         )
     }
 
-    /// An edge's start node's position, from the edge's tile: edges are stored by start node,
-    /// in node order, so the start node is the last node whose first edge is at or before this
-    /// one.
+    /// An edge's start node's position (longitude, latitude), from the edge's tile: edges are
+    /// stored by start node, in node order, so the start node is the last node whose first edge
+    /// is at or before this one.
+    ///
+    /// This is where profiles and the grid place an edge, so code that credits evidence to
+    /// cells can call it to place edges exactly as costing does.
+    ///
+    /// `None` if no node in the tile owns the edge: its index is outside every node's run of
+    /// edges.
     #[inline]
-    fn start_node_position<T: GraphTile>(tile: &T, edge_id: GraphId) -> Option<(f64, f64)> {
+    pub fn start_node_position<T: GraphTile>(tile: &T, edge_id: GraphId) -> Option<(f64, f64)> {
         let index = u32::try_from(edge_id.feature_index()).ok()?;
         let nodes = tile.nodes();
         let node = nodes
