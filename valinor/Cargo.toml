@@ -118,6 +118,7 @@ valinor-router = { path = "valinor-router" }
 valinor-shape-match = { path = "valinor-shape-match" }
 valinor-sif = { path = "valinor-sif" }
 valinor-thor = { path = "valinor-thor" }
+valinor-trace-priors = { path = "valinor-trace-priors" }
 valinor-trace-report = { path = "valinor-trace-report" }
 valinor-transit = { path = "valinor-transit" }
 valinor-gtfs = { path = "valinor-gtfs" }

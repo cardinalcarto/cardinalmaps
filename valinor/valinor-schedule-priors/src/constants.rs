@@ -367,3 +367,100 @@ pub const TILE_CACHE_TILES: usize = 4_096;
 /// (`stretches_without_dates`), and results no longer record [`ASSUMED_DWELL_S`], which
 /// [`SURVEY_VERSION`] covers.
 pub const TIMES_VERSION: u32 = 5;
+
+// Stage 4: fitting the priors.
+
+/// The version of stage 4's fit, written in each file's source.
+///
+/// The fit keeps nothing per feed (it combines every feed's stage 3 result in seconds), so this
+/// keys no stored result; it says which fit made a file.
+///
+/// Version 2: a pattern with a light-traffic time of its own always takes it as its baseline
+/// (the fitted baseline is only for patterns with none); the minimums of patterns count
+/// distinct survey patterns that give the fit observations, not placements; evidence is in
+/// pattern-kilometres by default; a held-out check that can score nothing refuses the file.
+///
+/// Version 3: a light time is corrected for the congestion of the hours it was taken from
+/// before it is a baseline, a region's curve borrows with [`FIT_K_CURVE_HOUR_KM`], and the file
+/// holds region values only by default.
+///
+/// Version 4: a survey pattern on several shapes counts its length once, split between its
+/// placements; patterns are held out by where they run, not by feed, so one timetable in two
+/// feeds is held out of both; a period whose worst hour is quiet is scaled back to a worst hour
+/// of 1; a pattern giving no observation is left out (`no_evidence`); the check compares errors
+/// before rounding and counts only the patterns it scores.
+pub const FIT_VERSION: u32 = 4;
+
+/// Evidence at an hour, in pattern-kilometres, before a region's own curve counts as much as
+/// the run's curve there.
+///
+/// The nightly job's value (50) is sized for kilometres of real driving. A region's evidence
+/// here is about 16 pattern-kilometres an hour, so with 50 every region's curve was the run's.
+/// On the planet's held-out patterns the error falls steadily as this falls (0.1374 at 50,
+/// 0.1352 at 5, 0.1344 at 1.5, 0.1340 at 0.5); 1.5 takes nearly all of the gain and moves fewer
+/// regions' peak hours than 0.5 does (43 of 131 by more than an hour, against 62).
+pub const FIT_K_CURVE_HOUR_KM: f64 = 1.5;
+
+/// The level every file holds: light traffic at the default speed.
+///
+/// Decided ("The level is 1" in the design): a schedule's seconds include stops and dwell, so
+/// they can't say how a car's free-flow speed compares with the default speed.
+pub const FIT_LEVEL: f64 = 1.0;
+
+/// The largest depth a file holds: four times the light-traffic time at the worst hour.
+///
+/// From the design. A larger fitted depth is set to this, not left out: traffic gets that bad in
+/// many places, and a very deep value still says the road is badly congested.
+pub const FIT_MAX_DEPTH: f64 = 3.0;
+
+/// The share of a stretch's prior-taking default time that must be on motorways, or off them,
+/// for the stretch to count; between, it is left out (`mixed_motorway`).
+///
+/// The share is over the time on edges that take priors (stage 2's cells), not over all the
+/// stretch's default time: time on ramps, turn channels, and roads no car may use is set aside
+/// before the share is taken, and counts on neither side.
+///
+/// From the design: a bus stops on one side and can't on the other, and their depths don't move
+/// together. A stretch that counts is credited to its larger side's cells only, so its few
+/// minutes on the other side don't carry one side's pattern into the other's depths.
+pub const MOTORWAY_SIDE_MIN_SHARE: f64 = 0.9;
+
+/// The fewest distinct hours of the weekday (0–23, any of Monday to Friday) a pattern must run in,
+/// besides having a light-traffic time, to "run most of the day" and fit its region's curve with
+/// its own light time as its baseline. Provisional.
+///
+/// Half the day: a route from 06:00 to 18:00 runs through both peaks and the midday between, so
+/// its quiet hours are its own; a peak-only route (06:00–09:00 and 15:00–18:00, seven hours) is
+/// not, and takes the baseline that fits it to its region's curve.
+pub const ALL_DAY_MIN_WEEKDAY_HOURS: usize = 12;
+
+/// An hour of the week whose service (trips a week over a region and group's patterns) is below
+/// this share of the mean hour's takes a curve value of 0. Provisional.
+///
+/// "Hours with almost no service (most nights) take a curve value of 0" in the design: a tenth of
+/// the mean hour is a handful of owl trips in a city, too few for an hour's own value, and night
+/// traffic is light. Measured in trips, not evidence, so the rule is the same whatever evidence
+/// is counted in.
+pub const MIN_HOUR_SERVICE_SHARE: f64 = 0.1;
+
+/// The fewest patterns that run most of the day a curve is fitted from: a region and group with
+/// fewer takes the curve of every region in the run (itself from at least this many), and a group
+/// with fewer in the whole run has no curve. From the design.
+///
+/// Counted in distinct survey patterns (an agency's stop sequence, on however many shapes) that
+/// give the curve observations, not in placements: a pattern on four shapes is one timetable.
+pub const CURVE_MIN_PATTERNS: usize = 30;
+
+/// The report's bar for a light time taken in congested hours: the share of pattern-km on
+/// patterns fitted with their own light time whose region curve averages more than this over the
+/// hours the light time was taken from. For reading only; nothing is fitted by it.
+pub const CONGESTED_LIGHT_CURVE: f64 = 0.3;
+
+/// One pattern in this many is held out of the fit, for the check that the file predicts held-out
+/// patterns' week shape better than no time of day. From the design.
+///
+/// Chosen by a hash of where a survey pattern runs ([`crate::fit::HoldoutKey`]: the cell
+/// holding most of its busiest placement's time, and its number of stops), not of its feed, so a
+/// pattern's shapes are held out together, the same timetable in two feeds is held out of both,
+/// and the same feeds always hold out the same patterns.
+pub const HOLDOUT_ONE_IN: u64 = 10;

@@ -4,6 +4,7 @@
 //! agency, whether its schedule can say anything about traffic. Stage 2 matches the passing
 //! agencies' bus shapes to the routing graph and places the survey's patterns on them.
 //! Stage 3 times each placed pattern by hour of the week.
+//! Stage 4 fits one priors file from those times and checks it on held-out patterns.
 //!
 //! - [`feed`]: reading a feed's bus service, streamed, into compact tables.
 //! - [`calendar`]: when services run, counted by weekday within the survey window.
@@ -24,6 +25,9 @@
 //! - [`times`]: stage 3 for one feed ([`times::time_feed`]).
 //! - [`times_run`]: the stage 3 run, cached by everything stage 2's is and by the dwell cap,
 //!   within a memory budget, and its table.
+//! - [`fit`]: the priors fitted from every feed's timed placements (stage 4, [`fit::fit`]).
+//! - [`fit_run`]: the stage 4 run: the priors file, its check on held-out patterns, and its
+//!   report.
 //! - [`time`]: GTFS times and dates.
 //! - [`table`]: streaming one GTFS file at a time, by column name.
 //! - [`stats`]: sparse histograms that add up across feeds, and weighted medians.
@@ -37,6 +41,8 @@ pub mod constants;
 pub mod distance;
 pub mod error;
 pub mod feed;
+pub mod fit;
+pub mod fit_run;
 pub mod match_report;
 pub mod match_run;
 pub mod matching;

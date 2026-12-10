@@ -107,6 +107,13 @@ pub enum RunError {
         #[source]
         source: std::io::Error,
     },
+    /// A stale file a run replaces couldn't be removed.
+    #[error("remove {path}: {source}")]
+    Remove {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("encode {path}: {source}")]
     Encode {
         path: PathBuf,

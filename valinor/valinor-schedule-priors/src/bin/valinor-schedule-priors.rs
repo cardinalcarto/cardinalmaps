@@ -15,6 +15,10 @@
 //! and whose table and summary it writes again): each placed pattern's scheduled seconds by hour
 //! of the week, with and without dwell, one result per feed (kept by everything stage 2's is, and
 //! the dwell cap), and `times-feeds-vN.M.T.csv`, where T is the times' version (`TIMES_VERSION`).
+//!
+//! `valinor-schedule-priors fit` runs stage 4 (after stages 2 and 3, keeping their stored
+//! results): one priors file (`valinor_speed_profile` version 4) from every feed, checked on
+//! held-out patterns, with its report, in `--fit-out/<name>/`.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -24,6 +28,9 @@ use clap::{Parser, Subcommand};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 use valinor_schedule_priors::SurveyOptions;
+use valinor_schedule_priors::constants::{ASSUMED_DWELL_S, FIT_K_CURVE_HOUR_KM};
+use valinor_schedule_priors::fit::{BaselineRule, EvidenceUnit, FitOptions, FlatRule};
+use valinor_schedule_priors::fit_run::{FitConfig, WrittenAreas, run_fit};
 use valinor_schedule_priors::match_report::write_match_reports;
 use valinor_schedule_priors::match_run::{MatchConfig, run_match};
 use valinor_schedule_priors::report::write_reports;
@@ -73,6 +80,100 @@ enum Command {
         #[command(flatten)]
         stages: Stages,
     },
+    /// Stage 4: fit one priors file from every feed (runs stages 2 and 3 first, keeping their
+    /// stored results).
+    Fit {
+        #[command(flatten)]
+        stages: Stages,
+        /// Where the run's directory goes.
+        #[arg(long)]
+        fit_out: PathBuf,
+        /// The run's directory name (letters, digits, `-`, `_`, `.`).
+        #[arg(long)]
+        name: String,
+        #[command(flatten)]
+        fit: FitArgs,
+    },
+}
+
+/// How `fit` fits: its options, and which areas the file holds.
+#[derive(clap::Args)]
+struct FitArgs {
+    /// Seconds of dwell taken out per stop inside a stretch (the design's 15; other values
+    /// for the dwell check).
+    #[arg(long, default_value_t = ASSUMED_DWELL_S)]
+    dwell_s: f64,
+    /// What evidence is counted in: `pattern_km` (the design's: a timetable repeats one
+    /// plan, its trips are not separate measurements), or `trip_km` or `pattern_times`
+    /// (for checks).
+    #[arg(long, default_value = "pattern_km", value_parser = evidence_unit)]
+    evidence: EvidenceUnit,
+    /// Give patterns the survey finds flat no weight (the flat-routes check; not the
+    /// design's rule).
+    #[arg(long)]
+    flat_no_weight: bool,
+    /// Also write the tiles and districts whose values differ from their region's (for
+    /// checks). By default the file holds curves and region values only; tiles and districts
+    /// are still fitted and reported.
+    #[arg(long)]
+    cells: bool,
+    /// What a pattern with a light-traffic time of its own takes as its baseline:
+    /// `light_over_curve` (the design's: its light time over 1 + depth × its region's curve at
+    /// the hours the light time was taken from), or `light` (its light time as it is; for
+    /// checks).
+    #[arg(long, default_value = "light_over_curve", value_parser = baseline_rule)]
+    baseline: BaselineRule,
+    /// Evidence at an hour, in pattern-kilometres, before a region's own curve counts as much
+    /// as the run's there (other values for checks).
+    #[arg(long, default_value_t = FIT_K_CURVE_HOUR_KM)]
+    k_curve_hour_km: f64,
+}
+
+impl FitArgs {
+    /// The fit's options, checked.
+    fn options(&self) -> anyhow::Result<FitOptions> {
+        let dwell_s = self.dwell_s;
+        if !(dwell_s.is_finite() && dwell_s >= 0.0) {
+            bail!("--dwell-s {dwell_s} is not a number of seconds");
+        }
+        let k = self.k_curve_hour_km;
+        if !(k.is_finite() && k >= 0.0) {
+            bail!("--k-curve-hour-km {k} is not a non-negative number");
+        }
+        Ok(FitOptions {
+            dwell_per_stop_s: dwell_s,
+            evidence: self.evidence,
+            flat: if self.flat_no_weight {
+                FlatRule::NoWeight
+            } else {
+                FlatRule::Count
+            },
+            baseline: self.baseline,
+            k_curve_hour_km: k,
+        })
+    }
+
+    fn areas(&self) -> WrittenAreas {
+        if self.cells {
+            WrittenAreas::RegionsAndCells
+        } else {
+            WrittenAreas::RegionsOnly
+        }
+    }
+}
+
+fn baseline_rule(name: &str) -> Result<BaselineRule, String> {
+    BaselineRule::ALL
+        .into_iter()
+        .find(|r| r.name() == name)
+        .ok_or_else(|| format!("{name:?} is not light or light_over_curve"))
+}
+
+fn evidence_unit(name: &str) -> Result<EvidenceUnit, String> {
+    EvidenceUnit::ALL
+        .into_iter()
+        .find(|u| u.name() == name)
+        .ok_or_else(|| format!("{name:?} is not trip_km, pattern_km, or pattern_times"))
 }
 
 /// What stage 2 reads and where it writes, for `match` and every later stage (each runs stage 2
@@ -154,6 +255,31 @@ fn reference(date: &str) -> anyhow::Result<valinor_schedule_priors::time::Day> {
     }
 }
 
+/// Runs `fit`.
+fn fit(stages: &Stages, fit_out: PathBuf, name: String, args: &FitArgs) -> anyhow::Result<()> {
+    let config = FitConfig {
+        stages: stages.match_config()?,
+        jobs: stages.times_jobs(),
+        out: fit_out,
+        name,
+        options: args.options()?,
+        areas: args.areas(),
+    };
+    let started = Instant::now();
+    let output = run_fit(&config).context("fit the priors")?;
+    info!(
+        file = %output.path.display(),
+        refused = output.refused,
+        held_out_file = ?output.check.file,
+        held_out_no_time_of_day = ?output.check.no_time_of_day,
+        tiles = output.written.tile_values,
+        districts = output.written.district_values,
+        seconds = started.elapsed().as_secs_f32(),
+        "done"
+    );
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -198,6 +324,12 @@ fn main() -> anyhow::Result<()> {
                 "done"
             );
         }
+        Command::Fit {
+            stages,
+            fit_out,
+            name,
+            fit: args,
+        } => fit(&stages, fit_out, name, &args)?,
         Command::Times { stages } => {
             let config = stages.match_config()?;
             let started = Instant::now();
@@ -220,32 +352,78 @@ fn main() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    /// The arguments every stage after the survey reads, for stage 2.
+    const STAGE_2: [&str; 12] = [
+        "--feeds",
+        "f",
+        "--tiles",
+        "t",
+        "--valhalla-json",
+        "v",
+        "--out",
+        "o",
+        "--reference-date",
+        "2026-12-05",
+        "--only",
+        "x",
+    ];
+
     #[test]
     fn every_stage_reads_stage_2_the_same_way() {
-        let config = |command: &'static str| {
-            let args = [
-                "valinor-schedule-priors",
-                command,
-                "--feeds",
-                "f",
-                "--tiles",
-                "t",
-                "--valhalla-json",
-                "v",
-                "--out",
-                "o",
-                "--reference-date",
-                "2026-12-05",
-                "--only",
-                "x",
-            ];
+        let config = |command: &'static str, extra: &[&'static str]| {
+            let mut args = vec!["valinor-schedule-priors", command];
+            args.extend(STAGE_2);
+            args.extend_from_slice(extra);
             let config = match Cli::try_parse_from(args).expect("parses").command {
                 Command::Match { matching } => matching.config(),
-                Command::Times { stages } => stages.match_config(),
+                Command::Times { stages } | Command::Fit { stages, .. } => stages.match_config(),
                 Command::Survey { .. } => panic!("not a stage 2 command"),
             };
             format!("{:?}", config.expect("a config"))
         };
-        assert_eq!(config("match"), config("times"));
+        let matched = config("match", &[]);
+        assert_eq!(matched, config("times", &[]));
+        assert_eq!(matched, config("fit", &["--fit-out", "x", "--name", "n"]));
+    }
+
+    #[test]
+    fn fit_counts_evidence_in_pattern_kilometres_by_default() {
+        let args = |extra: &[&'static str]| {
+            let mut args: Vec<&'static str> = vec!["valinor-schedule-priors", "fit"];
+            args.extend(STAGE_2);
+            args.extend_from_slice(&["--fit-out", "x", "--name", "n"]);
+            args.extend_from_slice(extra);
+            args
+        };
+        let evidence = |extra: &[&'static str]| match Cli::try_parse_from(args(extra))
+            .expect("parses")
+            .command
+        {
+            Command::Fit { fit, .. } => fit.evidence,
+            _ => panic!("not fit"),
+        };
+        assert_eq!(evidence(&[]), EvidenceUnit::PatternKm);
+        assert_eq!(evidence(&["--evidence", "trip_km"]), EvidenceUnit::TripKm);
+        assert_eq!(
+            evidence(&["--evidence", "pattern_times"]),
+            EvidenceUnit::PatternTimes
+        );
+        // The baseline rule and the curve's k default to the design's.
+        let checks = |extra: &[&'static str]| match Cli::try_parse_from(args(extra))
+            .expect("parses")
+            .command
+        {
+            Command::Fit { fit, .. } => (fit.baseline, fit.k_curve_hour_km),
+            _ => panic!("not fit"),
+        };
+        assert_eq!(
+            checks(&[]),
+            (BaselineRule::LightOverCurve, FIT_K_CURVE_HOUR_KM)
+        );
+        assert_eq!(
+            checks(&["--baseline", "light", "--k-curve-hour-km", "50"]),
+            (BaselineRule::Light, 50.0)
+        );
+        assert!(Cli::try_parse_from(args(&["--baseline", "night"])).is_err());
     }
 }

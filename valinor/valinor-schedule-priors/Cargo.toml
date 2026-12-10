@@ -27,6 +27,7 @@ valinor-gtfs = { workspace = true }
 valinor-meili = { workspace = true }
 valinor-shape-match = { workspace = true }
 valinor-sif = { workspace = true }
+valinor-trace-priors = { workspace = true }
 valinor-trace-report = { workspace = true, features = ["valhalla-graphtile"] }
 zip = { workspace = true }
 

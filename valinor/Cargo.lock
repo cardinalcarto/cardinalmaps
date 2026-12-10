@@ -3765,6 +3765,7 @@ dependencies = [
  "valinor-meili",
  "valinor-shape-match",
  "valinor-sif",
+ "valinor-trace-priors",
  "valinor-trace-report",
  "zip",
 ]
