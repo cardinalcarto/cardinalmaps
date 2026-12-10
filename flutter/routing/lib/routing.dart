@@ -8,7 +8,9 @@
 /// them. [OfflineRouter.traceRoute] and [OfflineRouter.traceAttributes] map match traces
 /// (such as recent positions during navigation) with the server's `/trace_route` and
 /// `/trace_attributes` bodies, and [OfflineRouter.matchPosition] matches navigation's
-/// recent fixes in one call, for the session's `updateLocation`.
+/// recent fixes in one call, for the session's `updateLocation`. [sessionLogStart] records
+/// each trip to a session log, into which a [NavigationSession] writes the routes it follows
+/// and what it made of each fix.
 library;
 
 import 'src/rust/frb_generated.dart';
@@ -73,6 +75,22 @@ export 'src/rust/api/offline.dart'
         unpackTransferRange;
 export 'src/rust/api/router.dart'
     show OfflineRouter, OpenError, OpenErrorKind, RouterResponse;
+export 'src/rust/api/session_log.dart'
+    show
+        SessionCommand,
+        SessionLogHeader,
+        SessionLogLevel,
+        SessionLogSource,
+        sessionLogCommand,
+        sessionLogEnd,
+        sessionLogFinished,
+        sessionLogFix,
+        sessionLogLocationProblem,
+        sessionLogRerouteRequest,
+        sessionLogSpoken,
+        sessionLogStart,
+        sessionLogState,
+        sessionLogText;
 export 'src/rust/api/storage.dart' show FreeSpaceError, freeBytes;
 export 'src/rust/api/trace_report.dart' show TraceMeasurement, TraceReportError;
 export 'src/rust/api/transit.dart'

@@ -18,9 +18,9 @@ use ferrostar::models::{
 use ferrostar::routing_adapters::error::ParsingError;
 use ferrostar::routing_adapters::{RouteAdapter, RouteRequest, WellKnownRouteProvider};
 use flutter_rust_bridge::frb;
-use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use serde::de::value::Error as ValueError;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::time::SystemTime;
@@ -285,7 +285,7 @@ pub struct DirectionsElevation {
 }
 
 /// The kind of sign a country posts its speed limits on, as Valhalla says for each step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpeedLimitSign {
     /// The United States' (and a few others'): a white rectangle reading "Speed limit"
     /// over the number.
@@ -295,7 +295,7 @@ pub enum SpeedLimitSign {
 }
 
 /// The unit a country's speed-limit signs are in, as Valhalla says for each step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpeedLimitUnit {
     KilometersPerHour,
     MilesPerHour,
@@ -305,7 +305,7 @@ pub enum SpeedLimitUnit {
 /// each step as `speedLimitSign` and `speedLimitUnit`, which Ferrostar's parser drops.
 /// Dart has them on each `NavStep`.
 #[frb(ignore)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StepSigns {
     pub(crate) sign: Option<SpeedLimitSign>,
     pub(crate) unit: Option<SpeedLimitUnit>,
@@ -770,6 +770,86 @@ impl NavigableRoute {
     /// How the step at `index` has its speed limits signed; unsaid if the answer didn't.
     pub(crate) fn step_signs(&self, index: usize) -> StepSigns {
         self.signs.get(index).copied().unwrap_or_default()
+    }
+}
+
+/// The version of the format [`NavigableRoute::to_log_json`] writes. A reader refuses any
+/// other rather than misread it.
+const LOG_JSON_VERSION: u32 = 1;
+
+/// A route as a session log keeps it, for writing: the whole of a [`NavigableRoute`], so a
+/// replay follows exactly the route the trip did.
+#[derive(Serialize)]
+struct LoggedRoute<'a> {
+    version: u32,
+    /// Through Ferrostar's own serde representation.
+    route: &'a Route,
+    /// The locale tag, which [`valhalla_language`] gives back as itself.
+    language: &'a str,
+    signs: &'a [StepSigns],
+}
+
+/// A route a session log kept, as read back.
+#[derive(Deserialize)]
+struct LoadedRoute {
+    route: Route,
+    language: String,
+    signs: Vec<StepSigns>,
+}
+
+/// Just the version of a route a session log kept, read before the rest, so a route of
+/// another version is refused for its version rather than for whatever else changed.
+#[derive(Deserialize)]
+struct LoggedVersion {
+    version: u32,
+}
+
+impl NavigableRoute {
+    /// The route as a session log keeps it.
+    pub(crate) fn to_log_json(&self) -> Vec<u8> {
+        let logged = LoggedRoute {
+            version: LOG_JSON_VERSION,
+            route: &self.route,
+            language: self.language,
+            signs: &self.signs,
+        };
+        // Serializing to JSON fails only for a map with keys that aren't strings or a
+        // value whose `Serialize` errs. A route's maps are keyed by strings, and nothing
+        // in it serializes itself by hand but its incidents' times, which are always
+        // representable.
+        serde_json::to_vec(&logged).expect("a route always serializes to JSON")
+    }
+
+    /// The route a session log kept. Not part of the Dart API.
+    ///
+    /// Errs for anything [`Self::to_log_json`] wouldn't have written: bytes that aren't
+    /// such a route, a version other than its own, or a language the router doesn't have.
+    #[frb(ignore)]
+    pub fn from_log_json(bytes: &[u8]) -> Result<NavigableRoute, String> {
+        let LoggedVersion { version } = serde_json::from_slice(bytes)
+            .map_err(|error| format!("not a logged route: {error}"))?;
+        if version != LOG_JSON_VERSION {
+            return Err(format!(
+                "unsupported logged route version {version} (expected {LOG_JSON_VERSION})"
+            ));
+        }
+        let LoadedRoute {
+            route,
+            language,
+            signs,
+        } = serde_json::from_slice(bytes)
+            .map_err(|error| format!("not a logged route: {error}"))?;
+        // A route's language is always one the resolver gives back as itself; anything
+        // else it would turn into another language, which the route isn't in.
+        let resolved = valhalla_language(&language);
+        if resolved != language {
+            return Err(format!("unknown route language {language:?}"));
+        }
+        Ok(NavigableRoute {
+            route,
+            language: resolved,
+            signs,
+        })
     }
 }
 

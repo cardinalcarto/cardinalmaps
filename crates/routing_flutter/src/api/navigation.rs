@@ -14,6 +14,7 @@ use super::directions::{
     SpeedLimitSign, SpeedLimitUnit,
 };
 use super::matching::MatchedPosition;
+use crate::session_log;
 use ferrostar::algorithms::deviation_from_line;
 use ferrostar::deviation_detection::{
     DeviationKind, RouteDeviation, RouteDeviationDetector, RouteDeviationTracking,
@@ -38,6 +39,7 @@ use ferrostar::simulation::{
 };
 use flutter_rust_bridge::frb;
 use geo::{Coord, LineString, Point};
+use nav_log::proto::{self, route::Reason};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -1183,7 +1185,7 @@ impl NavigationSession {
     ) -> NavigationSession {
         let fed = Arc::new(FedLocations::default());
         fed.push(location, false);
-        Self {
+        let session = Self {
             mode,
             trip: Trip::new(route, mode, location, fed.clone()),
             fed,
@@ -1191,7 +1193,11 @@ impl NavigationSession {
             raw: location,
             effective: location,
             matched: false,
+        };
+        if session_log::is_active() {
+            log_route(route, Reason::Initial, location, &session.update());
         }
+        session
     }
 
     /// The trip's update, with the latest fix as it came and where navigation put you.
@@ -1242,7 +1248,13 @@ impl NavigationSession {
         trip.state = trip
             .navigator
             .update_user_location(effective.into(), trip.state.clone());
-        self.update()
+        let update = self.update();
+        session_log::append(session_log::outcome(
+            location.timestamp_ms,
+            matched,
+            &update,
+        ));
+        update
     }
 
     /// Skips to the next step, or finishes the trip from the last, whatever the fixes say:
@@ -1296,8 +1308,27 @@ impl NavigationSession {
         self.effective = location;
         self.matched = false;
         self.trip = Trip::new(route, self.mode, location, self.fed.clone());
-        self.update()
+        let update = self.update();
+        log_route(route, Reason::Reroute, location, &update);
+        update
     }
+}
+
+/// Records in the session log, if one is being recorded, that navigation now follows
+/// `route`, and `update`, what it made of `location`, the fix it starts from.
+///
+/// The route is serialized only when it will be recorded, and before anything is locked:
+/// a long one is megabytes of JSON. Navigation runs on the bridge's worker threads, never
+/// the UI thread, so the time that takes holds up nothing on screen.
+fn log_route(route: &NavigableRoute, reason: Reason, location: NavLocation, update: &NavUpdate) {
+    if !session_log::is_active() {
+        return;
+    }
+    session_log::append(proto::record::Payload::Route(proto::Route {
+        reason: reason as i32,
+        navigable: route.to_log_json(),
+    }));
+    session_log::append(session_log::outcome(location.timestamp_ms, None, update));
 }
 
 /// Which side of the route a simulation's fixes are set off to.
@@ -1394,6 +1425,11 @@ mod tests {
     /// request, which Valinor's router gives byte for byte (`valinor-router`'s
     /// `capture_tests`).
     fn capture(name: &str, costing: &str) -> NavigableRoute {
+        capture_in(name, costing, "pt-PT")
+    }
+
+    /// [`capture`], read as if asked for in `language`.
+    fn capture_in(name: &str, costing: &str, language: &str) -> NavigableRoute {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../valinor/valinor-tyr/fixtures/captures/andorra")
             .join(name)
@@ -1401,7 +1437,7 @@ mod tests {
         let response: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let body = serde_json::to_vec(&response["body"]).unwrap();
-        adapter(costing)
+        adapter_in(costing, language)
             .parse(body)
             .unwrap()
             .swap_remove(0)
@@ -1409,11 +1445,15 @@ mod tests {
     }
 
     fn adapter(costing: &str) -> DirectionsAdapter {
+        adapter_in(costing, "pt-PT")
+    }
+
+    fn adapter_in(costing: &str, language: &str) -> DirectionsAdapter {
         DirectionsAdapter::valhalla(
             "http://router/route".into(),
             costing.into(),
             0,
-            "pt-PT".into(),
+            language.into(),
             DistanceUnits::Miles,
             false,
         )
@@ -2301,5 +2341,251 @@ mod tests {
             matched as i64 * 100 >= fixes * 95,
             "{matched} of {fixes} matched"
         );
+    }
+
+    /// The first fixes of a trip along `route`, about 20 m apart, a second apart from a
+    /// fixed time, so two runs of a trip are given exactly the same fixes.
+    fn first_fixes(route: &NavigableRoute, count: usize) -> Vec<NavLocation> {
+        let mut simulation =
+            LocationSimulation::new(route, Some(20.0), SimulationBias::None, 0.0).unwrap();
+        let mut fixes = vec![simulation.current()];
+        while fixes.len() < count {
+            fixes.push(simulation.advance());
+        }
+        for (i, fix) in fixes.iter_mut().enumerate() {
+            fix.timestamp_ms = 1_765_395_045_000 + 1_000 * i as i64;
+        }
+        fixes
+    }
+
+    /// The outcome a session log should hold for `update`, the update for the fix taken at
+    /// `fix_timestamp_ms`, mapped by hand.
+    fn written_outcome(
+        fix_timestamp_ms: i64,
+        matched: Option<MatchedPosition>,
+        update: &NavUpdate,
+    ) -> proto::record::Payload {
+        use nav_log::proto::fix_outcome::{Deviation, Status};
+        let fix = |l: NavLocation| proto::Fix {
+            lat: l.lat,
+            lng: l.lng,
+            horizontal_accuracy: l.horizontal_accuracy,
+            course: l.course,
+            course_accuracy: l.course_accuracy,
+            speed: l.speed,
+            speed_accuracy: l.speed_accuracy,
+            timestamp_ms: l.timestamp_ms,
+        };
+        proto::record::Payload::Outcome(proto::FixOutcome {
+            fix_timestamp_ms,
+            matched: matched.map(|m| proto::MatchedPosition {
+                lat: m.lat,
+                lng: m.lng,
+                interpolated: m.kind == MatchKind::Interpolated,
+                heading: m.heading,
+            }),
+            followed_match: update.matched,
+            effective: update.effective_location.map(fix),
+            status: match update.status {
+                TripStatus::Idle => Status::Idle,
+                TripStatus::Navigating => Status::Navigating,
+                TripStatus::Complete => Status::Complete,
+            } as i32,
+            deviation: match update.deviation {
+                NavDeviation::OnRoute => Deviation::OnRoute,
+                NavDeviation::OffStep => Deviation::OffStep,
+                NavDeviation::OffRoute => Deviation::OffRoute,
+            } as i32,
+            deviation_meters: update.deviation_meters,
+            step_index: update.step_index,
+            geometry_index: update.geometry_index,
+            distance_remaining: update.progress.map(|p| p.distance_remaining),
+            duration_remaining: update.progress.map(|p| p.duration_remaining),
+        })
+    }
+
+    fn logged_route(reason: Reason, route: &NavigableRoute) -> proto::record::Payload {
+        proto::record::Payload::Route(proto::Route {
+            reason: reason as i32,
+            navigable: route.to_log_json(),
+        })
+    }
+
+    /// Starts a session log in `dir` for a drive.
+    fn start_log(dir: &std::path::Path) -> PathBuf {
+        session_log::start(
+            dir.to_path_buf(),
+            3,
+            proto::SessionHeader {
+                started_unix_ms: 1_765_395_045_000,
+                mode: proto::TravelMode::Driving as i32,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Ends the session log at `path` and reads back what it holds after its header.
+    fn end_log(path: &std::path::Path) -> Vec<proto::record::Payload> {
+        session_log::end();
+        session_log::wait_finished(path).unwrap().unwrap();
+        let mut payloads = session_log::testing::read(path);
+        assert!(matches!(
+            payloads.remove(0),
+            proto::record::Payload::Header(_)
+        ));
+        payloads
+    }
+
+    #[test]
+    fn a_session_log_holds_each_route_and_what_navigation_made_of_each_fix() {
+        let route = capture("ferrostar_auto", "auto");
+        let reroute = capture("ferrostar_auto_via", "auto");
+        let fixes = first_fixes(&route, 4);
+        // A metre north of the fix, which navigation follows.
+        let matched = MatchedPosition {
+            lat: fixes[1].lat + 0.000_01,
+            lng: fixes[1].lng,
+            kind: MatchKind::Interpolated,
+            heading: Some(123.5),
+        };
+        let trip = || {
+            let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+            vec![
+                session.current(),
+                session.update_location(fixes[1], Some(matched)),
+                session.update_location(fixes[2], None),
+                session.replace_route(&reroute, fixes[3]),
+            ]
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = start_log(dir.path());
+        let updates = trip();
+        let logged = end_log(&path);
+        assert!(updates[1].matched, "the match was followed");
+        assert!(!updates[2].matched);
+        assert!(updates.iter().all(|u| u.status == TripStatus::Navigating));
+        assert_eq!(
+            logged,
+            [
+                logged_route(Reason::Initial, &route),
+                written_outcome(fixes[0].timestamp_ms, None, &updates[0]),
+                written_outcome(fixes[1].timestamp_ms, Some(matched), &updates[1]),
+                written_outcome(fixes[2].timestamp_ms, None, &updates[2]),
+                logged_route(Reason::Reroute, &reroute),
+                written_outcome(fixes[3].timestamp_ms, None, &updates[3]),
+            ]
+        );
+
+        // Recording changes nothing navigation does, and nothing is recorded without a log.
+        assert!(!session_log::is_active());
+        let unlogged = trip();
+        assert_eq!(unlogged, updates);
+        assert_eq!(session_log::wait_finished(&path).map(|r| r.is_ok()), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_match_navigation_did_not_follow_is_still_logged() {
+        let route = capture("ferrostar_auto", "auto");
+        let fixes = first_fixes(&route, 2);
+        // A kilometre north of the fix: implausible, so navigation follows the fix.
+        let matched = MatchedPosition {
+            lat: fixes[1].lat + 0.009,
+            lng: fixes[1].lng,
+            kind: MatchKind::Matched,
+            heading: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = start_log(dir.path());
+        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+        let update = session.update_location(fixes[1], Some(matched));
+        // Neither of these logs anything.
+        assert_eq!(session.advance(), session.current());
+        let logged = end_log(&path);
+        assert!(!update.matched);
+        assert_eq!(logged.len(), 3);
+        assert_eq!(
+            logged[2],
+            written_outcome(fixes[1].timestamp_ms, Some(matched), &update)
+        );
+        let proto::record::Payload::Outcome(outcome) = &logged[2] else {
+            unreachable!()
+        };
+        assert!(outcome.matched.is_some() && !outcome.followed_match);
+    }
+
+    #[test]
+    fn a_route_comes_back_from_the_log_as_it_went_in() {
+        for (name, costing, mode, language) in [
+            ("ferrostar_auto", "auto", NavigationMode::Driving, "pt-PT"),
+            (
+                "ferrostar_bicycle",
+                "bicycle",
+                NavigationMode::Cycling,
+                "de-AT",
+            ),
+            (
+                "ferrostar_pedestrian_german_miles",
+                "pedestrian",
+                NavigationMode::Walking,
+                "en-GB",
+            ),
+        ] {
+            let route = capture_in(name, costing, language);
+            assert!(
+                route
+                    .signs
+                    .iter()
+                    .any(|s| s.sign.is_some() && s.unit.is_some()),
+                "{name} has signs to carry"
+            );
+            let restored = NavigableRoute::from_log_json(&route.to_log_json()).unwrap();
+            assert_eq!(format!("{restored:?}"), format!("{route:?}"), "{name}");
+            assert_eq!(restored.language, route.language, "{name}");
+            assert_eq!(restored.signs, route.signs, "{name}");
+
+            let fix = first_fixes(&route, 1)[0];
+            assert_eq!(
+                NavigationSession::start(&restored, mode, fix).current(),
+                NavigationSession::start(&route, mode, fix).current(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_route_the_log_could_not_have_written_is_refused() {
+        let route = capture("ferrostar_auto", "auto");
+        let json: serde_json::Value = serde_json::from_slice(&route.to_log_json()).unwrap();
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["language"], "pt-PT");
+        let refused = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut json = json.clone();
+            change(&mut json);
+            NavigableRoute::from_log_json(&serde_json::to_vec(&json).unwrap()).unwrap_err()
+        };
+
+        let error = refused(&|json| json["version"] = 2.into());
+        assert!(error.contains("version 2"), "{error}");
+        let error = refused(&|json| {
+            json.as_object_mut().unwrap().remove("version");
+        });
+        assert!(error.contains("version"), "{error}");
+        let error = refused(&|json| json["language"] = "xx-YY".into());
+        assert!(
+            error.contains("language") && error.contains("xx-YY"),
+            "{error}"
+        );
+        // Valhalla's alias for pt-PT is still not a language a route is kept in.
+        let error = refused(&|json| json["language"] = "pt".into());
+        assert!(error.contains("language"), "{error}");
+        let error = refused(&|json| json["signs"] = "none".into());
+        assert!(error.contains("not a logged route"), "{error}");
+
+        for bytes in [&b""[..], b"{\"version\":1,", b"[1, 2]", b"null"] {
+            let error = NavigableRoute::from_log_json(bytes).unwrap_err();
+            assert!(error.contains("not a logged route"), "{error}");
+        }
     }
 }

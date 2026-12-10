@@ -8,6 +8,7 @@ import 'api/matching.dart';
 import 'api/navigation.dart';
 import 'api/offline.dart';
 import 'api/router.dart';
+import 'api/session_log.dart';
 import 'api/storage.dart';
 import 'api/trace_report.dart';
 import 'api/transit.dart';
@@ -325,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SessionLogHeader dco_decode_box_autoadd_session_log_header(dynamic raw);
+
+  @protected
   SpeedLimitSign dco_decode_box_autoadd_speed_limit_sign(dynamic raw);
 
   @protected
@@ -609,6 +613,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RouterResponse dco_decode_router_response(dynamic raw);
+
+  @protected
+  SessionCommand dco_decode_session_command(dynamic raw);
+
+  @protected
+  SessionLogHeader dco_decode_session_log_header(dynamic raw);
+
+  @protected
+  SessionLogLevel dco_decode_session_log_level(dynamic raw);
+
+  @protected
+  SessionLogSource dco_decode_session_log_source(dynamic raw);
 
   @protected
   SimulationBias dco_decode_simulation_bias(dynamic raw);
@@ -934,6 +950,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NavVisualInstruction sse_decode_box_autoadd_nav_visual_instruction(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SessionLogHeader sse_decode_box_autoadd_session_log_header(
     SseDeserializer deserializer,
   );
 
@@ -1278,6 +1299,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RouterResponse sse_decode_router_response(SseDeserializer deserializer);
+
+  @protected
+  SessionCommand sse_decode_session_command(SseDeserializer deserializer);
+
+  @protected
+  SessionLogHeader sse_decode_session_log_header(SseDeserializer deserializer);
+
+  @protected
+  SessionLogLevel sse_decode_session_log_level(SseDeserializer deserializer);
+
+  @protected
+  SessionLogSource sse_decode_session_log_source(SseDeserializer deserializer);
 
   @protected
   SimulationBias sse_decode_simulation_bias(SseDeserializer deserializer);
@@ -1655,6 +1688,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_nav_visual_instruction(
     NavVisualInstruction self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_session_log_header(
+    SessionLogHeader self,
     SseSerializer serializer,
   );
 
@@ -2093,6 +2132,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_router_response(
     RouterResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_session_command(
+    SessionCommand self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_session_log_header(
+    SessionLogHeader self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_session_log_level(
+    SessionLogLevel self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_session_log_source(
+    SessionLogSource self,
     SseSerializer serializer,
   );
 
