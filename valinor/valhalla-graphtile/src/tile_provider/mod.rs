@@ -131,12 +131,15 @@ pub trait GraphTileProvider {
     /// Implementations which need I/O to answer may fail with an I/O error.
     fn contains_tile(&self, graph_id: GraphId) -> Result<bool, GraphTileProviderError>;
 
-    /// Enumerate base tile Graph IDs across all hierarchy levels that intersect a circle around
-    /// `center` with radius `radius`,
+    /// Enumerate base tile Graph IDs across all hierarchy levels that intersect the bounding box
+    /// of a circle around `center` with radius `radius`,
     /// and are present in the tile set (see [`GraphTileProvider::contains_tile`]).
     ///
     /// `center` is a WGS84 coordinate (longitude and latitude in degrees),
     /// and `radius` is specified in meters.
+    /// The bounding box is that of [`GraphTileProvider::edges_within_radius`],
+    /// so it holds every point within the radius by any of the distances listed there
+    /// (it covers every longitude if the circle reaches a pole).
     ///
     /// # Errors
     ///
@@ -410,11 +413,30 @@ pub trait GraphTileProvider {
 
     /// Yields an iterator over all edges within a given radius of a point.
     ///
-    /// No sorting or filtering of nodes is performed besides ensuring that they are close enough.
+    /// No sorting or filtering of edges is performed besides ensuring that they are close enough.
     ///
     /// Tiles that are not in the tile set are skipped.
     /// For an edge that leaves the extract,
     /// the edge is reported but its opposing edge (which is in the missing tile) is not.
+    ///
+    /// # Accuracy
+    ///
+    /// The search never misses an edge (that passes the filter, and is in the edge bins of a
+    /// level 2 tile in the tile set) whose shape comes within `radius_in_meters` of `center`
+    /// by the haversine distance with the mean earth radius ([`geo::Haversine`]),
+    /// by mainline's [`PointLL::distance`](crate::midgard::PointLL::distance),
+    /// by the geodesic distance on the WGS84 ellipsoid,
+    /// or by mainline's approximate distance
+    /// ([`PointLL::closest_point`](crate::midgard::PointLL::closest_point)).
+    /// The segments of a shape are straight lines in longitude and latitude,
+    /// as Valhalla takes them when it finds the closest point of an edge.
+    ///
+    /// To cover all of these, it measures with a smaller earth radius (6,330 km),
+    /// so it may also return edges up to about 0.65% beyond the radius by haversine distance
+    /// (and somewhat more near the poles, where it takes the longitude scale conservatively).
+    /// Callers that need a strict cut by their own distance should filter the results by it.
+    /// Each result's [`approx_distance`](GraphSearchResult::approx_distance)
+    /// is at most the radius.
     ///
     /// # Performance
     ///
@@ -423,8 +445,9 @@ pub trait GraphTileProvider {
     /// - The filter predicate applies before any distance checks.
     /// - It only buffers results internally for one tile at a time.
     /// - The iteration order is not guaranteed to follow any particular sorting.
-    /// - Internally, an approximator is used to (very!) quickly weed out unrealistic candidates
-    ///   before doing the heavier trigonometry.
+    /// - Edges that certainly can't reach the radius (judging by one end and their length)
+    ///   are weeded out before their shapes are decoded.
+    /// - Distances to shapes need no trigonometry (only a cosine per search).
     ///
     /// This isn't intended to be used to get edges over large distances;
     /// the work grows with the area of the search.
@@ -802,6 +825,171 @@ mod tests {
             }
         })
         .expect("Unable to get tile");
+    }
+
+    /// A segment of an edge's shape in the fixtures.
+    #[derive(Clone, Debug)]
+    struct FixtureSegment {
+        edge: GraphId,
+        a: geo::Coord<f64>,
+        b: geo::Coord<f64>,
+    }
+
+    /// Every segment of every edge in the fixtures
+    /// (both directions of an edge pair, since each is its own result).
+    fn fixture_segments(provider: &DirectoryGraphTileProvider) -> Vec<FixtureSegment> {
+        let tiles = [(0, 3015), (1, 47_701), (2, 762_485), (2, 762_486)]
+            .into_iter()
+            .chain((763_925..=763_927).map(|id| (2, id)));
+        let mut segments = Vec::new();
+        for (level, id) in tiles {
+            let tile_id = GraphId::try_from_components(level, id, 0).unwrap();
+            provider
+                .with_tile_containing(tile_id, |tile| {
+                    for (index, edge) in (0u64..).zip(tile.directed_edges()) {
+                        let shape: Vec<geo::Coord<f64>> = tile
+                            .get_edge_info(edge)
+                            .expect("edge info")
+                            .decode_raw_shape()
+                            .expect("a shape");
+                        let edge = tile_id.with_feature_index(index).unwrap();
+                        for pair in shape.windows(2) {
+                            segments.push(FixtureSegment {
+                                edge,
+                                a: pair[0],
+                                b: pair[1],
+                            });
+                        }
+                    }
+                })
+                .expect("fixture tile");
+        }
+        segments
+    }
+
+    /// Whether the level 2 tile at a point is in the fixtures
+    /// (the search can only find edges through the bins of tiles that are there).
+    fn level2_tile_present(provider: &DirectoryGraphTileProvider, p: geo::Point<f64>) -> bool {
+        STANDARD_LEVELS[2]
+            .tiles_intersecting_bbox(p.y(), p.x(), p.y(), p.x())
+            .into_iter()
+            .all(|tile| provider.contains_tile(tile).unwrap())
+    }
+
+    /// Places a search center `d` meters from a point on a segment,
+    /// on a bearing `tilt` degrees off the perpendicular,
+    /// and checks that a search of radius `d` (by haversine distance) finds the edge.
+    fn check_found_from(
+        provider: &DirectoryGraphTileProvider,
+        segment: &FixtureSegment,
+        foot: geo::Point<f64>,
+        d: f64,
+        left: bool,
+        tilt: f64,
+    ) -> Result<(), proptest::test_runner::TestCaseError> {
+        use geo::Distance;
+        let (a, b) = (segment.a, segment.b);
+        let heading = ((b.x - a.x) * a.y.to_radians().cos())
+            .atan2(b.y - a.y)
+            .to_degrees();
+        let bearing = heading + if left { -90.0 } else { 90.0 } + tilt;
+        let center = Haversine.destination(foot, bearing, d);
+        let radius = Haversine.distance(center, foot);
+        let found = provider
+            .edges_within_radius(|_| true, center, radius)
+            .expect("valid search")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("search succeeds");
+        proptest::prop_assert!(
+            found.iter().any(|result| result.graph_id() == segment.edge),
+            "{} is {radius} m from {center:?} (through {foot:?}), but the search missed it",
+            segment.edge
+        );
+        Ok(())
+    }
+
+    /// The test runner for the fixture properties (few cases under Miri, which is slow).
+    fn fixture_runner() -> proptest::test_runner::TestRunner {
+        proptest::test_runner::TestRunner::new(proptest::test_runner::Config {
+            cases: if cfg!(miri) { 4 } else { 1024 },
+            ..proptest::test_runner::Config::default()
+        })
+    }
+
+    /// An edge with a point `d` meters from the center is found by a search of radius `d`,
+    /// through the whole search (tiles, bins, and distances) on real tiles.
+    #[test]
+    fn edges_just_inside_radius_are_found() {
+        use proptest::prelude::*;
+        let provider = DirectoryGraphTileProvider::new(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/andorra-tiles"),
+            NonZeroUsize::new(16).unwrap(),
+        );
+        let segments = fixture_segments(&provider);
+        fixture_runner()
+            .run(
+                &(
+                    any::<proptest::sample::Index>(),
+                    0.0f64..=1.0,
+                    0.5f64..150.0,
+                    any::<bool>(),
+                    -60.0f64..60.0,
+                ),
+                |(index, t, d, left, tilt)| {
+                    let segment = index.get(&segments);
+                    let foot = geo::Point::new(
+                        segment.a.x + t * (segment.b.x - segment.a.x),
+                        segment.a.y + t * (segment.b.y - segment.a.y),
+                    );
+                    prop_assume!(level2_tile_present(&provider, foot));
+                    check_found_from(&provider, segment, foot, d, left, tilt)
+                },
+            )
+            .unwrap();
+    }
+
+    /// As [`edges_just_inside_radius_are_found`], with the nearest point of the edge
+    /// where it crosses a bin or tile line, and the center on either side of the line.
+    #[test]
+    fn edges_just_inside_radius_are_found_across_bin_lines() {
+        use proptest::prelude::*;
+        let provider = DirectoryGraphTileProvider::new(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/andorra-tiles"),
+            NonZeroUsize::new(16).unwrap(),
+        );
+        // Bin lines are 0.05 degrees apart (tile lines are every fifth one).
+        let bin_size = f64::from(STANDARD_LEVELS[2].tiling_system.tile_size) / 5.0;
+        let mut crossings = Vec::new();
+        for segment in fixture_segments(&provider) {
+            let (a, b) = (segment.a, segment.b);
+            for (from, to) in [(a.x, b.x), (a.y, b.y)] {
+                let (lo, hi) = (from.min(to), from.max(to));
+                let mut line = (lo / bin_size).ceil() * bin_size;
+                while line <= hi && hi > lo {
+                    let t = (line - from) / (to - from);
+                    let foot = geo::Point::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
+                    if level2_tile_present(&provider, foot) {
+                        crossings.push((segment.clone(), foot));
+                    }
+                    line += bin_size;
+                }
+            }
+        }
+        assert!(crossings.len() > 1000, "only {} crossings", crossings.len());
+        fixture_runner()
+            .run(
+                &(
+                    any::<proptest::sample::Index>(),
+                    prop_oneof![0.5f64..5.0, 0.5f64..150.0],
+                    any::<bool>(),
+                    -60.0f64..60.0,
+                ),
+                |(index, d, left, tilt)| {
+                    let (segment, foot) = index.get(&crossings);
+                    check_found_from(&provider, segment, *foot, d, left, tilt)
+                },
+            )
+            .unwrap();
     }
 
     #[test]
