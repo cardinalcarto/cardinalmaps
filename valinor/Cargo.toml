@@ -21,6 +21,7 @@ members = [
     "valinor-meili",
     "valinor-router",
     "valinor-server",
+    "valinor-shape-match",
     "valinor-sif",
     "valinor-tap",
     "valinor-thor",
@@ -113,6 +114,7 @@ valinor-live-traffic = { path = "valinor-live-traffic" }
 valinor-loki = { path = "valinor-loki" }
 valinor-meili = { path = "valinor-meili" }
 valinor-router = { path = "valinor-router" }
+valinor-shape-match = { path = "valinor-shape-match" }
 valinor-sif = { path = "valinor-sif" }
 valinor-thor = { path = "valinor-thor" }
 valinor-trace-report = { path = "valinor-trace-report" }

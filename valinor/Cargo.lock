@@ -3771,6 +3771,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "valinor-shape-match"
+version = "0.1.0"
+dependencies = [
+ "geo",
+ "thiserror 2.0.21",
+ "valhalla-graphtile",
+ "valhalla-proto",
+ "valinor-meili",
+ "valinor-sif",
+]
+
+[[package]]
 name = "valinor-sif"
 version = "0.1.0"
 dependencies = [
@@ -3900,8 +3912,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "valhalla-graphtile",
- "valhalla-proto",
  "valinor-meili",
+ "valinor-shape-match",
  "valinor-sif",
  "walkdir",
 ]

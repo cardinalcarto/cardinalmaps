@@ -52,7 +52,7 @@ pub(crate) fn run(
     let lines: Vec<Polyline> = feed
         .shapes
         .iter()
-        .map(|s| match_settings.polyline(s))
+        .map(|s| match_settings.polyline(&s.points))
         .collect();
     let settings = ProjectSettings::default();
     let stops: HashMap<&str, Vec<PlacedStop>> = feed
