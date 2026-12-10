@@ -20,6 +20,7 @@ members = [
     "valinor-loki-service",
     "valinor-meili",
     "valinor-router",
+    "valinor-schedule-priors",
     "valinor-server",
     "valinor-shape-match",
     "valinor-sif",

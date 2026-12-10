@@ -1,0 +1,36 @@
+[package]
+name = "valinor-schedule-priors"
+description = "Traffic priors from static transit schedules: the survey of every feed, its patterns placed on roads and timed by hour, and the priors fitted from them."
+version = "0.1.0"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+csv = { workspace = true }
+geo = { workspace = true }
+# The bundled time zone database is the only one the job reads (see `clock.rs`).
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+valinor-gtfs = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = { workspace = true }
+
+[[bin]]
+name = "valinor-schedule-priors"
+path = "src/bin/valinor-schedule-priors.rs"
+
+[lints]
+workspace = true
