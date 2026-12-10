@@ -107,6 +107,10 @@ and the client's own logging is off at every `RUST_LOG` level.
 `dropped` above zero means a provider sent records this build doesn't understand:
 look at the reasons, and at the provider module's documentation of them.
 
+What healthy logs look like across the whole pipeline (fetcher, conflator, and router),
+and what to check when traffic is missing or wrong, is in the
+[live traffic runbook](../../valinor/docs/live-traffic-runbook.md).
+
 ## Deploy
 
 `fly.toml` and the `Dockerfile` here are examples. Build the image with the

@@ -78,6 +78,11 @@ impl AppState {
         self
     }
 
+    /// The router, shared with the threads that watch it.
+    pub(crate) fn router(&self) -> &Arc<Router> {
+        &self.router
+    }
+
     pub(crate) fn transit(&self) -> Option<&Arc<crate::transit::Transit>> {
         self.transit.as_ref()
     }

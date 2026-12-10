@@ -21,6 +21,9 @@
 //! With `--control-scales`, auto costing's `valinor_control_delays` scales its delays per
 //! approach (a Valinor extension; see `valinor_sif::control_scales`); the file must belong to
 //! the tiles, which start-up checks.
+//! With `--traffic-extract` and `--traffic-max-age-secs`, it checks the extract's update stamps
+//! every 30 s and logs when live traffic goes stale and when it is fresh again, with a summary
+//! every 10 minutes (see [`traffic_watch`]).
 
 use anyhow::{Context, bail};
 use clap::Parser;
@@ -46,6 +49,7 @@ mod app;
 mod profile_source;
 #[cfg(test)]
 mod tests;
+mod traffic_watch;
 mod transit;
 
 #[derive(Parser)]
@@ -464,6 +468,7 @@ async fn main() -> anyhow::Result<()> {
         app::AppState::new(router, workers, Duration::from_secs(cli.timeout_seconds))
             .with_transit(transit),
     );
+    traffic_watch::spawn(Arc::clone(state.router()))?;
     let listener = tokio::net::TcpListener::bind(cli.listen)
         .await
         .with_context(|| format!("listen on {}", cli.listen))?;
