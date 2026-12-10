@@ -1,0 +1,25 @@
+[package]
+name = "nav_log"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Navigation session logs: the append-only file each turn-by-turn trip is recorded to, with its writer and reader."
+
+[features]
+default = ["protoc-vendored"]
+# Build protoc from source, for hosts the prebuilt binaries don't cover.
+protoc-from-src = ["dep:protobuf-src"]
+# Use a prebuilt protoc shipped as a crate.
+protoc-vendored = ["dep:protoc-bin-vendored"]
+
+[dependencies]
+prost = "0.14.4"
+thiserror = "2"
+
+[build-dependencies]
+prost-build = "0.14.4"
+protobuf-src = { version = "2.1.1", optional = true }
+protoc-bin-vendored = { version = "3.3.0", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

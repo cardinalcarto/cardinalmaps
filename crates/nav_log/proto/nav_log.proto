@@ -1,0 +1,162 @@
+// A navigation session log: everything a turn-by-turn trip took in, and what the app did
+// with it. A file is the magic "CNAVLOG", a format version byte, then length-delimited
+// Records, the first of which is the SessionHeader.
+
+syntax = "proto3";
+package cardinal.navlog.v1;
+
+// One entry in a session file.
+message Record {
+  // Microseconds since the session started, on a monotonic clock.
+  uint64 elapsed_us = 1;
+  oneof payload {
+    SessionHeader header = 2;
+    Fix fix = 3;
+    Route route = 4;
+    Command command = 5;
+    LocationProblem location_problem = 6;
+    StateChange state = 7;
+    FixOutcome outcome = 8;
+    RerouteRequest reroute_request = 9;
+    Spoken spoken = 10;
+    TextLog text = 11;
+  }
+}
+
+// How the trip travels.
+enum TravelMode {
+  TRAVEL_MODE_UNSPECIFIED = 0;
+  TRAVEL_MODE_DRIVING = 1;
+  TRAVEL_MODE_CYCLING = 2;
+  TRAVEL_MODE_WALKING = 3;
+}
+
+// Input. Always the first record.
+message SessionHeader {
+  int64 started_unix_ms = 1;
+  string app_version = 2;
+  string build_number = 3;
+  string package_name = 4;
+  string platform = 5;          // "android", "ios", "linux", ...
+  string os_version = 6;
+  string routing_release = 7;   // empty when the trip has no on-device routing tiles
+  TravelMode mode = 8;
+  bool wheelchair = 9;
+  bool simulated = 10;          // the fixes come from the app's trip simulation, not a receiver
+}
+
+// Input. A location fix exactly as the platform gave it.
+message Fix {
+  double lat = 1;
+  double lng = 2;
+  double horizontal_accuracy = 3;       // meters
+  optional double course = 4;           // degrees clockwise from true north
+  optional double course_accuracy = 5;  // degrees
+  optional double speed = 6;            // meters per second
+  optional double speed_accuracy = 7;   // meters per second
+  int64 timestamp_ms = 8;               // the fix's own time, Unix milliseconds
+}
+
+// Input. A route the trip follows: the one it started with, or a new one after leaving it.
+message Route {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_INITIAL = 1;
+    REASON_REROUTE = 2;
+  }
+  Reason reason = 1;
+  // The route as the app's routing library serializes it (JSON); opaque to this crate.
+  bytes navigable = 2;
+}
+
+// Input. Something the user or the system did to the trip.
+message Command {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_START = 1;
+    KIND_END = 2;
+    KIND_MUTE = 3;
+    KIND_UNMUTE = 4;
+    KIND_RESUME_LOCATION = 5;
+    KIND_LIFECYCLE = 6;   // detail holds the app lifecycle state's name
+  }
+  Kind kind = 1;
+  string detail = 2;
+}
+
+// Input. Fixes stopped coming; problem names why.
+message LocationProblem {
+  string problem = 1;
+}
+
+// Output. The navigation controller changed state; names are the app's own state names.
+message StateChange {
+  string from = 1;
+  string to = 2;
+}
+
+// Where the map matcher put a fix on the roads.
+message MatchedPosition {
+  double lat = 1;
+  double lng = 2;
+  bool interpolated = 3;
+  optional double heading = 4;  // degrees clockwise from true north
+}
+
+// Output. What navigation made of one fix.
+message FixOutcome {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_IDLE = 1;
+    STATUS_NAVIGATING = 2;
+    STATUS_COMPLETE = 3;
+  }
+  enum Deviation {
+    DEVIATION_UNSPECIFIED = 0;
+    DEVIATION_ON_ROUTE = 1;
+    DEVIATION_OFF_STEP = 2;
+    DEVIATION_OFF_ROUTE = 3;
+  }
+  int64 fix_timestamp_ms = 1;            // joins to the Fix with the same timestamp_ms
+  optional MatchedPosition matched = 2;  // where the map matcher put the fix, if it could
+  bool followed_match = 3;               // navigation used the match, not the raw fix
+  optional Fix effective = 4;            // the location navigation used
+  Status status = 5;
+  Deviation deviation = 6;
+  double deviation_meters = 7;
+  uint32 step_index = 8;
+  uint32 geometry_index = 9;
+  optional double distance_remaining = 10;  // meters
+  optional double duration_remaining = 11;  // seconds
+}
+
+// Output. A new route was asked for, starting from origin.
+message RerouteRequest {
+  Fix origin = 1;
+}
+
+// Output. An announcement was spoken.
+message Spoken {
+  string text = 1;
+}
+
+// Output. A line of application log.
+message TextLog {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_DEBUG = 1;
+    LEVEL_INFO = 2;
+    LEVEL_WARNING = 3;
+    LEVEL_ERROR = 4;
+  }
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    SOURCE_DART = 1;
+    SOURCE_RUST = 2;
+    SOURCE_KOTLIN = 3;
+    SOURCE_SWIFT = 4;
+  }
+  Level level = 1;
+  Source source = 2;
+  string message = 3;
+}
