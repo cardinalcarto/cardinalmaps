@@ -807,24 +807,30 @@ fn a_grid_fills_what_edges_lack_and_tiles_still_win() {
 
 #[test]
 fn groups_without_a_curve_take_the_region() {
-    let both = grid_and_region(&[ClassGroup::Arterial]);
+    // The fixture has arterial roads (trunk among them) and local roads. Beside the region, a
+    // grid with only the arterial curve must take the arterials and leave the other roads to the
+    // region; one with every other group's curve in the same curve region, and not the arterial
+    // one, must take the other roads and leave the arterials to the region. `by_region` counts
+    // the times each grid left to the region, and `by_grid` the peak times each grid changed.
+    let arterial_only = grid_and_region(&[ClassGroup::Arterial]);
+    let all_but_arterial = grid_and_region(&[ClassGroup::Motorway, ClassGroup::Local]);
     let region = region_only();
     let (mut by_grid, mut by_region) = (0, 0);
     for (id, edge, _) in edges() {
         if !fillable(&edge) {
             continue;
         }
-        let arterial = matches!(
-            edge.classification(),
-            RoadClass::Primary | RoadClass::Secondary | RoadClass::Tertiary
-        );
+        let arterial = TraceClass::from(edge.classification()).group() == ClassGroup::Arterial;
         for s in [None, Some(PEAK)] {
-            let (b, r) = (timed(Some(&both), id, s), timed(Some(&region), id, s));
-            if !arterial {
-                assert_eq!(b, r, "{id} {s:?}");
-                by_region += 1;
-            } else if s.is_some() && !edge.has_predicted_speed() && edge.speed() > 30 {
-                by_grid += usize::from(b != r);
+            let r = timed(Some(&region), id, s);
+            for (p, has_curve) in [(&arterial_only, arterial), (&all_but_arterial, !arterial)] {
+                let b = timed(Some(p), id, s);
+                if !has_curve {
+                    assert_eq!(b, r, "{id} {s:?}");
+                    by_region += 1;
+                } else if s.is_some() && !edge.has_predicted_speed() && edge.speed() > 30 {
+                    by_grid += usize::from(b != r);
+                }
             }
         }
     }

@@ -63,8 +63,8 @@ impl RoadClass {
     #[must_use]
     pub const fn group(self) -> ClassGroup {
         match self {
-            Self::Motorway | Self::Trunk => ClassGroup::Motorway,
-            Self::Primary | Self::Secondary | Self::Tertiary => ClassGroup::Arterial,
+            Self::Motorway => ClassGroup::Motorway,
+            Self::Trunk | Self::Primary | Self::Secondary | Self::Tertiary => ClassGroup::Arterial,
             Self::Unclassified | Self::Residential | Self::ServiceOther => ClassGroup::Local,
         }
     }
@@ -112,13 +112,21 @@ impl From<RoadClass> for valhalla_graphtile::RoadClass {
 
 /// A group of road classes, the parent of a class (see "Borrowing from larger areas"):
 /// classes in a group share a weekly curve, and their depths move together.
-/// Arterial and motorway depths did not move together in the trial, so they are apart.
+///
+/// Motorways are a group of their own because a bus cannot stop on a motorway:
+/// bus times there need no stop or dwell correction,
+/// and behave differently from those on every road a bus can stop on.
+/// Arterial and motorway depths also did not move together in the trial, so they are apart.
+/// Most trunk roads have stops, signals, and crossings like a primary road,
+/// so trunk is an arterial class.
+/// Trunk roads built as expressways have none, and take the arterial curve all the same:
+/// the road class alone does not tell them apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClassGroup {
-    /// Motorways and trunk roads.
+    /// Motorways.
     Motorway,
-    /// Primary, secondary, and tertiary roads.
+    /// Trunk, primary, secondary, and tertiary roads.
     Arterial,
     /// Unclassified and residential roads, and service and other roads.
     Local,
@@ -142,8 +150,9 @@ impl ClassGroup {
     #[must_use]
     pub const fn classes(self) -> &'static [RoadClass] {
         match self {
-            Self::Motorway => &[RoadClass::Motorway, RoadClass::Trunk],
+            Self::Motorway => &[RoadClass::Motorway],
             Self::Arterial => &[
+                RoadClass::Trunk,
                 RoadClass::Primary,
                 RoadClass::Secondary,
                 RoadClass::Tertiary,
@@ -547,7 +556,10 @@ mod tests {
             .flat_map(|g| g.classes().iter().copied())
             .collect();
         assert_eq!(all, RoadClass::ALL);
-        assert_eq!(RoadClass::Trunk.group(), ClassGroup::Motorway);
+        assert_eq!(RoadClass::Motorway.group(), ClassGroup::Motorway);
+        assert_eq!(ClassGroup::Motorway.classes(), [RoadClass::Motorway]);
+        // Most trunk roads have stops, signals, and crossings, like a primary road.
+        assert_eq!(RoadClass::Trunk.group(), ClassGroup::Arterial);
         assert_eq!(RoadClass::Tertiary.group(), ClassGroup::Arterial);
         assert_eq!(RoadClass::Unclassified.group(), ClassGroup::Local);
         // Tile order is Valhalla's.

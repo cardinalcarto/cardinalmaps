@@ -1,4 +1,4 @@
-//! The priors file: the fits as a version 3 speed profile's grid, and the `latest` pointer.
+//! The priors file: the fits as a version 4 speed profile's grid, and the `latest` pointer.
 //!
 //! # What is written
 //!

@@ -4,7 +4,7 @@ expression: out.json
 ---
 {
   "format": "valinor_speed_profile",
-  "version": 3,
+  "version": 4,
   "description": "Traffic priors learned from users' driving",
   "source": {
     "constants": {
@@ -95,7 +95,7 @@ expression: out.json
       "controls": 1,
       "curves": 1,
       "district_values": 0,
-      "region_values": 3,
+      "region_values": 4,
       "tile_values": 0
     }
   },
@@ -278,6 +278,16 @@ expression: out.json
       }
     ],
     "regions": [
+      {
+        "region": 3074,
+        "class": "trunk",
+        "level": 1.0,
+        "depths": {
+          "weekday_am": 0.0,
+          "weekday_pm": 0.0,
+          "weekend": 0.0
+        }
+      },
       {
         "region": 3074,
         "class": "primary",

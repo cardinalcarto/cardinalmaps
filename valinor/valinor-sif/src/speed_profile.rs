@@ -2,8 +2,8 @@
 //! that derives an edge's speed at a time from a small table loaded at start-up,
 //! where the edge's tile has no speed of its own for that time,
 //! and that can carry a region's own table of intersection control delays.
-//! From version 3, a file may also hold traffic priors by cell of the routing tile grid
-//! (see "Version 3: the grid"), which take precedence over regions where they apply.
+//! From version 4, a file may also hold traffic priors by cell of the routing tile grid
+//! (see "Version 4: the grid"), which take precedence over regions where they apply.
 //! A [`SpeedProfilePointer`] is a small file naming a profile file beside it, so that a job
 //! can publish dated profiles and a server can reload the latest ([`SpeedProfileDocument`]
 //! reads either kind).
@@ -148,13 +148,18 @@
 //! interpolates speed between hours (see "Time of week"). Version 1 files are read with
 //! version 1's semantics.
 //!
-//! ## Version 3: the grid
+//! ## Version 4: the grid
 //!
 //! The format is the one sidecar for traffic priors, from bus data and from users' driving
-//! (`docs/traffic-priors-from-traces.md`). Version 3 adds two top-level keys: `published`, the
+//! (`docs/traffic-priors-from-traces.md`). Version 4 adds two top-level keys: `published`, the
 //! date the file was made (required), and `grid`, priors by cell of the 0.25° routing tile
 //! grid. Its `regions` are version 2's, read with version 2's semantics, and may be left out or
 //! empty; a file has regions, a grid, or both.
+//!
+//! Version 3 was the same format with trunk roads in the motorway group. Its trunk values
+//! belong with the motorway curve, and read under the arterial curve they would give trunk
+//! roads wrong speeds with no error, so version 3 files are refused
+//! ([`SpeedProfileError::Version3`]). None was published.
 //!
 //! Version 2 left room for a grid as a new `type` of `area` and a new `kind` of row values.
 //! The grid is a section of its own instead: it holds thousands of cells, which need no name,
@@ -178,8 +183,11 @@
 //! - Keys are `valinor_trace_report`'s, as the phone reports them: `tile` is a Valhalla level 2
 //!   tile ID, `district` one of its 4 × 4 districts (0 to 15, from the south-west; left out for
 //!   the whole tile), `region` a curve region (for now the Valhalla level 0 tile ID containing
-//!   the cell; see `valinor_trace_report::CurveRegion::of_tile`), `group` one of `motorway`,
-//!   `arterial`, and `local`, and `class` one of the eight road classes (not `motorway_ramp`).
+//!   the cell; see `valinor_trace_report::CurveRegion::of_tile`), `group` one of `motorway`
+//!   (motorways alone), `arterial` (trunk, primary, secondary, and tertiary roads), and `local`
+//!   (unclassified, residential, and service and other roads; see
+//!   `valinor_trace_report::ClassGroup`), and `class` one of the eight road classes (not
+//!   `motorway_ramp`).
 //!   Periods are `weekday_am` (Monday to Friday before 13:00), `weekday_pm`, and `weekend`.
 //! - A curve (`curves`) is a class group's weekly curve in a curve region: for each hour of
 //!   the week in local time, from Sunday 00:00 (as `seconds_of_week`), a value from 0 to 1
@@ -297,9 +305,9 @@ mod pointer;
 /// The `format` every speed profile file names.
 pub const FORMAT: &str = "valinor_speed_profile";
 /// The latest version, the only one with a grid.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The versions this build reads.
-pub const SUPPORTED_VERSIONS: [u32; 3] = [1, 2, 3];
+pub const SUPPORTED_VERSIONS: [u32; 3] = [1, 2, 4];
 
 /// Hours in a week.
 const HOURS_PER_WEEK: usize = 7 * 24;
@@ -469,12 +477,19 @@ pub enum SpeedProfileError {
     #[error("read the speed profile: its format is {0:?}, not {FORMAT:?}")]
     Format(String),
     /// The file is of a version this build doesn't read.
-    #[error("read the speed profile: version {0} isn't supported (only 1, 2, and 3)")]
+    #[error("read the speed profile: version {0} isn't supported (only 1, 2, and 4)")]
     Version(u32),
+    /// The file is of version 3, whose grid put trunk roads in the motorway group (see
+    /// "Version 4: the grid" in the module documentation).
+    #[error(
+        "read the speed profile: version 3 isn't read any more (its grid put trunk roads with \
+         motorways; fit it again as version 4)"
+    )]
+    Version3,
     /// A version 1 or 2 file has no regions.
     #[error("read the speed profile: it has no regions")]
     NoRegions,
-    /// A version 3 file has no regions and no grid.
+    /// A version 4 file has no regions and no grid.
     #[error("read the speed profile: it has no regions and no grid")]
     Empty,
     /// The grid is invalid.
@@ -550,11 +565,11 @@ struct RawFile<C> {
     regions: Vec<RawRegion<C>>,
 }
 
-/// A version 3 file, as written: version 2's regions (which may be none), a run date, and a
+/// A version 4 file, as written: version 2's regions (which may be none), a run date, and a
 /// grid.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawFileV3 {
+struct RawFileV4 {
     #[expect(dead_code, reason = "checked from the header")]
     format: String,
     #[expect(dead_code, reason = "checked from the header")]
@@ -581,7 +596,7 @@ struct WriteFile<'a, C> {
     source: Option<&'a serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     published: Option<CalendarDate>,
-    // Version 1 and 2 files always have regions; a version 3 file may have none.
+    // Version 1 and 2 files always have regions; a version 4 file may have none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     regions: Vec<RawRegion<C>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -639,7 +654,7 @@ struct RawClass {
     free_flow: f64,
 }
 
-/// A version 2 or 3 row's values, tagged by how they are expressed.
+/// A version 2 or 4 row's values, tagged by how they are expressed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RawTaggedClass {
@@ -798,7 +813,7 @@ const KNOT_LEAST_SQUARES_STEPS: usize = 60;
 /// The exact solution of [`time_preserving_knots`]' cyclic system, unbounded: knots whose mean
 /// over every hour is `hours`' (non-negative values, from Sunday 00:00).
 ///
-/// The knots are linear in `hours`, which is what lets a version 3 grid solve once per curve
+/// The knots are linear in `hours`, which is what lets a version 4 grid solve once per curve
 /// and period rather than once per cell (see `grid_index`).
 fn cyclic_knots(hours: &[f64; HOURS_PER_WEEK]) -> [f64; HOURS_PER_WEEK] {
     let n = HOURS_PER_WEEK;
@@ -1122,9 +1137,9 @@ pub struct SpeedProfile {
     description: Option<String>,
     /// The file's `source`, for people.
     source: Option<serde_json::Value>,
-    /// The date the file was made (version 3).
+    /// The date the file was made (version 4).
     published: Option<CalendarDate>,
-    /// The grid (version 3), parsed and checked, as the file has it.
+    /// The grid (version 4), parsed and checked, as the file has it.
     grid: Option<Grid>,
     /// The grid as costing evaluates it (made from `grid`).
     grid_index: Option<GridIndex>,
@@ -1256,14 +1271,14 @@ fn contents_v1_v2<C: RawRow>(
     })
 }
 
-/// Reads a version 3 file.
-fn contents_v3(json: serde_json::Value) -> Result<Contents, SpeedProfileError> {
-    let raw: RawFileV3 = serde_json::from_value(json)?;
+/// Reads a version 4 file.
+fn contents_v4(json: serde_json::Value) -> Result<Contents, SpeedProfileError> {
+    let raw: RawFileV4 = serde_json::from_value(json)?;
     if raw.regions.is_empty() && raw.grid.is_none() {
         return Err(SpeedProfileError::Empty);
     }
     Ok(Contents {
-        regions: regions_of(&raw.regions, 3)?,
+        regions: regions_of(&raw.regions, 4)?,
         grid: raw
             .grid
             .map(Grid::from_raw)
@@ -1290,13 +1305,14 @@ impl SpeedProfile {
         let contents = match header.version {
             1 => contents_v1_v2::<RawClass>(value, 1)?,
             2 => contents_v1_v2::<RawTaggedClass>(value, 2)?,
-            3 => contents_v3(value)?,
+            3 => return Err(SpeedProfileError::Version3),
+            4 => contents_v4(value)?,
             v => return Err(SpeedProfileError::Version(v)),
         };
         Ok(Self::from_contents(header.version, contents))
     }
 
-    /// A version 3 profile of a grid alone, as the nightly job makes one.
+    /// A version 4 profile of a grid alone, as the nightly job makes one.
     #[must_use]
     pub fn from_grid(
         published: CalendarDate,
@@ -1305,7 +1321,7 @@ impl SpeedProfile {
         grid: Grid,
     ) -> Self {
         Self::from_contents(
-            3,
+            VERSION,
             Contents {
                 description,
                 source,
@@ -1425,13 +1441,13 @@ impl SpeedProfile {
         self.source.as_ref()
     }
 
-    /// The date the file was made (version 3 files have one).
+    /// The date the file was made (version 4 files have one).
     #[must_use]
     pub const fn published(&self) -> Option<CalendarDate> {
         self.published
     }
 
-    /// The file's grid (version 3), checked, as the file has it (see "Version 3: the grid" in
+    /// The file's grid (version 4), checked, as the file has it (see "Version 4: the grid" in
     /// the module documentation for how costing uses it).
     #[must_use]
     pub const fn grid(&self) -> Option<&Grid> {
@@ -1915,8 +1931,8 @@ mod tests {
         v["format"] = json!("something_else");
         assert!(matches!(parse(&v), Err(SpeedProfileError::Format(f)) if f == "something_else"));
         let mut v = good.clone();
-        v["version"] = json!(4);
-        assert!(matches!(parse(&v), Err(SpeedProfileError::Version(4))));
+        v["version"] = json!(5);
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Version(5))));
         let mut v = good.clone();
         v["regions"] = json!([]);
         assert!(matches!(parse(&v), Err(SpeedProfileError::NoRegions)));
@@ -2349,7 +2365,7 @@ mod tests {
 
     #[test]
     fn version_2_areas_are_tagged() {
-        // A grid cell is not an area: version 3 keeps cells in a grid section of their own.
+        // A grid cell is not an area: version 4 keeps cells in a grid section of their own.
         let cell = json!({"type": "Cell", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]});
         let v = file2(cell, 0.0, json!({"primary": flat2(1.0)}));
         assert!(matches!(region_problem(&v), RegionProblem::Area(_)));
@@ -2558,7 +2574,7 @@ mod tests {
         "2026-11-29".parse().expect("a date")
     }
 
-    /// The grid example as a version 3 profile.
+    /// The grid example as a version 4 profile.
     fn grid_profile() -> SpeedProfile {
         SpeedProfile::from_grid(
             published(),
@@ -2579,11 +2595,11 @@ mod tests {
     }
 
     #[test]
-    fn version_3_files_hold_a_grid() {
+    fn version_4_files_hold_a_grid() {
         let p = grid_profile();
         insta::assert_snapshot!(p.to_json_pretty().expect("writes"));
         round_trip(&p);
-        assert_eq!(p.version(), 3);
+        assert_eq!(p.version(), 4);
         assert_eq!(p.published(), Some(published()));
         assert_eq!(p.description(), Some("trace priors, example"));
         assert!(p.source().is_some());
@@ -2654,11 +2670,11 @@ mod tests {
                 "control_delays": delays,
             }],
         });
-        let mut v3: Value =
+        let mut v4: Value =
             serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
-        v3["regions"] = v2["regions"].clone();
+        v4["regions"] = v2["regions"].clone();
         (
-            parse(&v3).expect("valid"),
+            parse(&v4).expect("valid"),
             grid_profile(),
             parse(&v2).expect("valid"),
         )
@@ -2790,17 +2806,17 @@ mod tests {
     }
 
     #[test]
-    fn version_3_files_may_have_regions_too() {
+    fn version_4_files_may_have_regions_too() {
         // Version 2's regions, unchanged, beside a grid: read as version 2 reads them.
         let v2 = file2(
             rect(0.0, 0.0, 1.0, 1.0),
             5000.0,
             json!({"primary": flat2(1.25)}),
         );
-        let mut v3: Value =
+        let mut v4: Value =
             serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
-        v3["regions"] = v2["regions"].clone();
-        let p = parse(&v3).expect("valid");
+        v4["regions"] = v2["regions"].clone();
+        let p = parse(&v4).expect("valid");
         let p2 = parse(&v2).expect("valid");
         assert_eq!(p.region_names().collect::<Vec<_>>(), ["test"]);
         for s in [None, Some(at(3, 8, 0))] {
@@ -2811,15 +2827,34 @@ mod tests {
         }
         assert_eq!(p.regions, p2.regions);
         round_trip(&p);
-        // Regions alone are a version 3 file too.
-        v3.as_object_mut().expect("object").remove("grid");
-        let p = parse(&v3).expect("valid");
+        // Regions alone are a version 4 file too.
+        v4.as_object_mut().expect("object").remove("grid");
+        let p = parse(&v4).expect("valid");
         assert!(p.grid().is_none());
         round_trip(&p);
     }
 
     #[test]
-    fn version_3_is_as_strict_as_version_2() {
+    fn version_3_files_are_refused() {
+        // A version 3 grid put trunk roads with motorways: refused, not read under the arterial
+        // curve, whether or not it has trunk values, and so are its regions.
+        let mut v: Value =
+            serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
+        v["version"] = json!(3);
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Version3)));
+        v.as_object_mut().expect("object").remove("grid");
+        v["regions"] = file2(
+            rect(0.0, 0.0, 1.0, 1.0),
+            0.0,
+            json!({"primary": flat2(1.0)}),
+        )["regions"]
+            .clone();
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Version3)));
+        assert!(!SUPPORTED_VERSIONS.contains(&3));
+    }
+
+    #[test]
+    fn version_4_is_as_strict_as_version_2() {
         let good: Value =
             serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
         assert!(parse(&good).is_ok());
@@ -3016,7 +3051,13 @@ mod tests {
                 ),
                 0..10,
             );
-            let pool = proptest::collection::vec(any_values(), 3);
+            // Values for each class of the largest group.
+            let largest = ClassGroup::ALL
+                .iter()
+                .map(|g| g.classes().len())
+                .max()
+                .unwrap_or_default();
+            let pool = proptest::collection::vec(any_values(), largest);
             (curves, cells, controls, pool).prop_map(|(curves, cells, controls, pool)| {
                 let mut b = Grid::builder();
                 let mut covered = Vec::new();

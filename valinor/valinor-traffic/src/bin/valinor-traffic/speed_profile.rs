@@ -84,7 +84,7 @@ use crate::ramp_caps::{is_motorway_ramp, ramp_bounds};
 use crate::write_speeds::{Bbox, service_area as write_service_area};
 
 /// The profile version this writes: version 2, polygon regions only.
-/// Version 3 has the same regions, and needs a run date (`published`) besides.
+/// Version 4 has the same regions, and needs a run date (`published`) besides.
 const PROFILE_VERSION: u32 = 2;
 
 /// `speed-profile`'s arguments.

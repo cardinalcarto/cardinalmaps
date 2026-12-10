@@ -4,7 +4,7 @@
 //! At the start there is no users' driving, so curve regions take the bus-based priors
 //! ("Where the first values come from"). A seed is any speed profile file:
 //!
-//! - **A grid** (version 3): its curves and its curve regions' values, as they are. Its cells
+//! - **A grid** (version 4): its curves and its curve regions' values, as they are. Its cells
 //!   are left out: the seed is a parent of regions, and tiles learn from users' driving.
 //! - **Polygon regions** (versions 1 to 2, as `valinor-traffic speed-profile` writes them):
 //!   each curve region with tiles inside a polygon (a tile whose centre takes the polygon's

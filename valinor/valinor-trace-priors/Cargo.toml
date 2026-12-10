@@ -1,6 +1,6 @@
 [package]
 name = "valinor-trace-priors"
-description = "The nightly job of traffic priors from users' driving: stored rows in, a version 3 speed profile out."
+description = "The nightly job of traffic priors from users' driving: stored rows in, a version 4 speed profile out."
 version = "0.1.0"
 authors.workspace = true
 license.workspace = true

@@ -50,6 +50,8 @@ pub const K_SEED_KM: f64 = 300.0;
 /// in depths). In the trial (`classes.py`), a district's deviation in one arterial class rose
 /// by 0.3 to 0.6 of the other two's mean deviation, in level and in depths; motorways and
 /// arterials didn't move together (about 0), so nothing carries between groups.
+/// The trial's arterials were primary, secondary, and tertiary roads; trunk roads, most of which
+/// have stops, signals, and crossings like them, are taken to carry the same.
 pub const GROUP_CARRY: f64 = 0.5;
 
 /// The candidate `k` for tiles, in kilometres, around the trial's 30 km.

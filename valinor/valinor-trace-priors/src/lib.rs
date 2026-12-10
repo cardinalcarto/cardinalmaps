@@ -1,6 +1,6 @@
 //! The nightly job of traffic priors from users' driving (Part 3 of
 //! `docs/traffic-priors-from-traces.md`): it reads every stored row inside a retention window
-//! from a local mirror of the bucket and writes a version 3 speed profile (the priors file) and
+//! from a local mirror of the bucket and writes a version 4 speed profile (the priors file) and
 //! a pointer to it. See the crate's README for how to run it.
 //!
 //! The job is a computation only: it reads and writes local directories, and a separate sync

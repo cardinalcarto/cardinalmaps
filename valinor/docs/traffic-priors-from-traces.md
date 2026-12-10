@@ -356,6 +356,11 @@ Details:
   Districts differ from their tile enough that a few kilometres already help.
 - **Depths are shared within a class group, not between groups.**
   Arterial and motorway depths do not move together.
+- **The groups are motorway (motorways alone), arterial (trunk, primary, secondary, and tertiary roads), and local (the rest).**
+  Motorways are apart because a bus cannot stop on one:
+  bus times there need no stop or dwell correction, and behave differently from those on every road a bus can stop on.
+  Most trunk roads have stops, signals, and crossings like a primary road, so trunk is an arterial class.
+  Trunk roads built as expressways have none, and take the arterial curve all the same: the road class alone does not tell them apart.
 - **`k` is estimated from the data, not fixed by this design.**
   The right value depends on how noisy one session is.
   The job estimates it by holding data out, and estimates it again as the data changes.
@@ -417,7 +422,7 @@ which are published as a file of this kind wherever a city's buses report positi
 The routing server already loads a file like this:
 the regional speed profile (`valinor-server --speed-profile`, described in [routing.md](routing.md)).
 It describes a region as a polygon, with a speed ratio for each road class and hour.
-The priors file is the same JSON format, version 3, which adds a grid:
+The priors file is the same JSON format, version 4, which adds a grid:
 
 - Each tile, and each district that differs from its tile, holds a level and three depths for a road class.
 - Each curve region holds a weekly curve for each group of road classes,
@@ -511,6 +516,7 @@ Buses are noisier than cars will be, so the session counts below are upper limit
 - **Road classes.**
   Depths of neighbouring arterial classes move together (correlation 0.4–0.55).
   Arterial and motorway depths do not (about 0).
+  The trial's arterials were primary, secondary, and tertiary roads; trunk roads were left out of it.
 - **One curve per region is enough.**
   Making a tile use the region's curve leaves about 3% error in the daytime.
   Seattle's curve fits Minneapolis with no measurable loss; the reverse loses a little, on a quarter of the data.

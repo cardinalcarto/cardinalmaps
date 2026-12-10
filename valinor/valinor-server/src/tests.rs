@@ -1273,7 +1273,7 @@ fn a_speed_profile_slows_every_kind_of_search() {
     }
 }
 
-/// A version 3 profile of a grid alone that doubles every class's time in the curve region
+/// A version 4 profile of a grid alone that doubles every class's time in the curve region
 /// (the 4° square) around a point, at every hour, untimed, and at free flow; with `regions`,
 /// a version 1 or 2 file's regions beside it.
 fn doubling_grid(lon: f64, lat: f64, regions: Option<&SpeedProfile>) -> Arc<SpeedProfile> {
@@ -1299,7 +1299,7 @@ fn doubling_grid(lon: f64, lat: f64, regions: Option<&SpeedProfile>) -> Arc<Spee
     let depths = serde_json::json!({"weekday_am": 0.0, "weekday_pm": 0.0, "weekend": 0.0});
     let mut profile = serde_json::json!({
         "format": "valinor_speed_profile",
-        "version": 3,
+        "version": 4,
         "published": "2026-11-29",
         "grid": {
             "curves": groups.iter().map(|g| serde_json::json!({
@@ -1313,7 +1313,7 @@ fn doubling_grid(lon: f64, lat: f64, regions: Option<&SpeedProfile>) -> Arc<Spee
     if let Some(regions) = regions {
         let written: Value = serde_json::from_str(&regions.to_json().unwrap()).unwrap();
         let mut regions = written["regions"].clone();
-        // Version 3 regions are version 2's: tagged rows, and a word on motorway ramps.
+        // Version 4 regions are version 2's: tagged rows, and a word on motorway ramps.
         for region in regions.as_array_mut().unwrap() {
             for class in region["classes"].as_object_mut().unwrap().values_mut() {
                 class["kind"] = "hourly".into();
@@ -1331,7 +1331,7 @@ fn doubling_grid(lon: f64, lat: f64, regions: Option<&SpeedProfile>) -> Arc<Spee
 }
 
 #[test]
-fn a_version_3_grid_slows_every_kind_of_search() {
+fn a_version_4_grid_slows_every_kind_of_search() {
     let mainline = speed_profile_requests(&router_with(None));
     let doubled = speed_profile_requests(&router_with(Some(doubling_grid(1.5, 42.5, None))));
     for ((kind, plain), (_, slow)) in mainline.iter().zip(&doubled) {
@@ -1362,7 +1362,7 @@ fn a_grid_elsewhere_leaves_version_1_and_2_regions_exactly_as_they_were() {
             47.6,
             Some(&regions),
         ))));
-        // Version 3's regions are version 2's, which interpolate time where version 1
+        // Version 4's regions are version 2's, which interpolate time where version 1
         // interpolates speed; with factors flat over the week, both give the same speeds.
         assert_eq!(beside, alone, "version {version}");
     }
