@@ -3,6 +3,7 @@
 //! Stage 1, the survey, reads every feed of a planet's transit build and decides, for each
 //! agency, whether its schedule can say anything about traffic. Stage 2 matches the passing
 //! agencies' bus shapes to the routing graph and places the survey's patterns on them.
+//! Stage 3 times each placed pattern by hour of the week.
 //!
 //! - [`feed`]: reading a feed's bus service, streamed, into compact tables.
 //! - [`calendar`]: when services run, counted by weekday within the survey window.
@@ -20,6 +21,9 @@
 //! - [`matching`]: stage 2 for one feed ([`matching::match_feed`]).
 //! - [`match_run`] and [`match_report`]: the stage 2 run, cached by feed hash, tile build, matcher
 //!   settings, and reference date, and its combined outputs.
+//! - [`times`]: stage 3 for one feed ([`times::time_feed`]).
+//! - [`times_run`]: the stage 3 run, cached by everything stage 2's is and by the dwell cap,
+//!   within a memory budget, and its table.
 //! - [`time`]: GTFS times and dates.
 //! - [`table`]: streaming one GTFS file at a time, by column name.
 //! - [`stats`]: sparse histograms that add up across feeds, and weighted medians.
@@ -47,6 +51,8 @@ pub mod survey;
 pub mod table;
 pub mod time;
 pub mod timepoints;
+pub mod times;
+pub mod times_run;
 
 pub use error::{FeedError, RunError};
 pub use survey::{FeedSurvey, SurveyOptions, survey_feed};

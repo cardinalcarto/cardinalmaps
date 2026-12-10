@@ -141,46 +141,64 @@ pub(crate) fn sha256_of(path: &Path) -> std::io::Result<String> {
     Ok(hex)
 }
 
-/// The estimated memory of surveying a feed: its uncompressed `stop_times.txt`, plus a floor.
+/// The files of a feed the survey holds, by estimate: its bus stop times.
+const SURVEY_HOLDS: &[&str] = &["stop_times.txt"];
+
+/// The estimated memory of reading a feed with `files` held: their uncompressed sizes, plus a
+/// floor. The survey holds a feed's `stop_times.txt` ([`SURVEY_HOLDS`]).
 ///
 /// Just the floor for a feed that can't be read as an archive, including one that makes the
-/// archive reader panic: this reads the feed before the survey's own `catch_unwind`, and the
-/// survey then reports why the feed can't be read.
-pub(crate) fn memory_estimate(path: &Path) -> u64 {
+/// archive reader panic: this reads the feed before the stage's own `catch_unwind`, and the
+/// stage then reports why the feed can't be read.
+pub(crate) fn memory_estimate(path: &Path, files: &[&str]) -> u64 {
     const FLOOR: u64 = 64 << 20;
-    let stop_times = catch_unwind(|| stop_times_size(path))
+    let held = catch_unwind(|| uncompressed_size(path, files))
         .ok()
         .flatten()
         .unwrap_or(0);
-    stop_times.saturating_add(FLOOR)
+    held.saturating_add(FLOOR)
 }
 
-/// The uncompressed size of a feed's `stop_times.txt`, as its archive's directory says.
-fn stop_times_size(path: &Path) -> Option<u64> {
+/// The uncompressed size of a feed's `files`, as its archive's directory says (for each, the
+/// largest entry whose name ends with it).
+fn uncompressed_size(path: &Path, files: &[&str]) -> Option<u64> {
     let file = File::open(path).ok()?;
     let mut archive = ZipArchive::new(BufReader::new(file)).ok()?;
-    let mut stop_times = 0;
+    let mut sizes = vec![0_u64; files.len()];
     for index in 0..archive.len() {
         if let Ok(entry) = archive.by_index_raw(index)
-            && entry
-                .name()
-                .is_ok_and(|name| name.ends_with("stop_times.txt"))
+            && let Ok(name) = entry.name()
         {
-            stop_times = stop_times.max(entry.size());
+            for (file, size) in files.iter().zip(&mut sizes) {
+                if name.ends_with(file) {
+                    *size = (*size).max(entry.size());
+                }
+            }
         }
     }
-    Some(stop_times)
+    Some(sizes.iter().fold(0, |sum, &size| sum.saturating_add(size)))
 }
 
-/// A budget of memory, reserved and released by surveys.
-struct Budget {
+/// A budget of memory, reserved and released by the feeds a stage reads at once.
+pub(crate) struct Budget {
     free: Mutex<u64>,
     released: Condvar,
     total: u64,
 }
 
 impl Budget {
-    fn reserve(&self, amount: u64) -> u64 {
+    /// A budget of `total` bytes, all free.
+    pub(crate) const fn new(total: u64) -> Self {
+        Self {
+            free: Mutex::new(total),
+            released: Condvar::new(),
+            total,
+        }
+    }
+
+    /// Waits until `amount` is free (all of the budget, for more than it), and takes it,
+    /// returning what was taken.
+    pub(crate) fn reserve(&self, amount: u64) -> u64 {
         let amount = amount.min(self.total);
         let mut free = self
             .free
@@ -196,7 +214,8 @@ impl Budget {
         amount
     }
 
-    fn release(&self, amount: u64) {
+    /// Gives back what [`Self::reserve`] took.
+    pub(crate) fn release(&self, amount: u64) {
         let mut free = self
             .free
             .lock()
@@ -308,7 +327,7 @@ fn process(
         info!(feed = file.name, "unchanged; keeping its result");
         return Ok(result);
     }
-    let reserved = budget.reserve(memory_estimate(&file.path));
+    let reserved = budget.reserve(memory_estimate(&file.path, SURVEY_HOLDS));
     let started = Instant::now();
     let outcome = survey_one(&file.path, config.options);
     budget.release(reserved);
@@ -409,11 +428,7 @@ pub fn run(config: &RunConfig) -> Result<Vec<FeedEntry>, RunError> {
             }
         }
     }
-    let budget = Budget {
-        free: Mutex::new(config.memory_budget),
-        released: Condvar::new(),
-        total: config.memory_budget,
-    };
+    let budget = Budget::new(config.memory_budget);
     // Largest first, so the long surveys overlap the many short ones.
     let mut order: Vec<usize> = (0..files.len())
         .filter(|&index| original[index].is_none())
@@ -464,11 +479,7 @@ mod tests {
 
     #[test]
     fn budget_clamps_large_reservations() {
-        let budget = Budget {
-            free: Mutex::new(100),
-            released: Condvar::new(),
-            total: 100,
-        };
+        let budget = Budget::new(100);
         let reserved = budget.reserve(1_000);
         assert_eq!(reserved, 100);
         budget.release(reserved);
@@ -686,10 +697,32 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let path = directory.path().join("xx-broken.gtfs.zip");
         fs::write(&path, b"not a zip").expect("written");
-        assert_eq!(memory_estimate(&path), 64 << 20);
+        assert_eq!(memory_estimate(&path, SURVEY_HOLDS), 64 << 20);
         assert_eq!(
-            memory_estimate(&directory.path().join("missing.zip")),
+            memory_estimate(&directory.path().join("missing.zip"), SURVEY_HOLDS),
             64 << 20
+        );
+    }
+
+    #[test]
+    fn a_feed_is_estimated_at_the_files_held() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let path = directory.path().join("xx-feed.gtfs.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path).expect("created"));
+        for (name, size) in [
+            ("stop_times.txt", 3_000),
+            ("shapes.txt", 500),
+            ("trips.txt", 70),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("started");
+            zip.write_all(&vec![b'x'; size]).expect("written");
+        }
+        zip.finish().expect("finished");
+        assert_eq!(memory_estimate(&path, SURVEY_HOLDS), (64 << 20) + 3_000);
+        assert_eq!(
+            memory_estimate(&path, &["stop_times.txt", "shapes.txt"]),
+            (64 << 20) + 3_500
         );
     }
 }

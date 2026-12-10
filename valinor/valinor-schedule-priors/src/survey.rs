@@ -1494,7 +1494,7 @@ mod tests {
                  late,22:02:10,22:02:00,c,3,1\nlate,22:03:00,22:03:00,d,4,0\n\
                  late,22:04:00,22:04:00,e,5,1\n",
             );
-        let feed = read_feed(&mut source).expect("reads");
+        let (feed, shapes) = crate::feed::read_feed_with_shapes(&mut source).expect("reads");
         let mut seconds = Vec::new();
         let analysis = analyse_with(&feed, options(), |trip| {
             seconds.extend(
@@ -1517,6 +1517,28 @@ mod tests {
             ]
         );
         assert_eq!(analysis.patterns[0].interior_stops, 3);
+        // Stage 3 on the pattern takes 15 s out at each of the 3 stops inside: 45 s, under the
+        // cap of half its fastest time (the evening trip's 240 s).
+        let mut placed = crate::times::tests::placed(0, "s");
+        placed.interior_stops = 3;
+        let times = crate::times::time_feed(&feed, &shapes, options(), &[placed]);
+        let p = &times.placements[0];
+        assert_eq!((p.fastest_seconds, p.dwell_capped), (240, false), "{p:?}");
+        // On every weekday: the peak trip's 300 s from leaving a to reaching e lose 15 s at b
+        // and d and its 60 s hold at c, never the hold and 15 s. The midday trip's 5 s hold is
+        // under the assumed dwell: its 245 s from leaving a to reaching e lose 15 s at c as at b
+        // and d. The evening trip loses 45 of its 240 s, and the late trip 45 of its 250.
+        assert_eq!(p.hours.len(), 5 * 4);
+        for h in &p.hours {
+            let expected = match h.hour % 24 {
+                8 => 300.0 - 15.0 - 60.0 - 15.0,
+                10 => 245.0 - 3.0 * 15.0,
+                19 => 240.0 - 3.0 * 15.0,
+                22 => 250.0 - 3.0 * 15.0,
+                other => panic!("no trip leaves a at {other}:00"),
+            };
+            assert!((h.seconds_without_dwell - expected).abs() < 1e-12, "{h:?}");
+        }
     }
 
     /// Each pattern's hours of the week (Monday 00:00 first) with their trip-dates.

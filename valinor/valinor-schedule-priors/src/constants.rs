@@ -85,7 +85,14 @@ pub const MERGED_MIN_METRES: f64 = 1_000.0;
 /// held-out squared error.
 pub const MIN_STRETCH_KMH: f64 = 3.0;
 
-/// The dwell assumed at each stop inside a stretch, in seconds, for the dwell cap.
+/// The dwell assumed at each stop inside a stretch, in seconds: what stage 3 takes out of a
+/// stretch's time for each ([`crate::times::dwell_s`]), what a merged stretch gives back at
+/// most for a hold at a timepoint merged away inside it, and what the survey's dwell-cap figures
+/// count.
+///
+/// The give-back is in the survey's merged seconds, which its verdicts and light times, and so
+/// stage 2's placements, rest on: a change to this changes what the survey computes, and must
+/// raise [`SURVEY_VERSION`], which every later stage's results are kept by too.
 pub const ASSUMED_DWELL_S: f64 = 15.0;
 
 /// The share of a pattern's fastest scheduled time that assumed dwell may take up
@@ -337,3 +344,26 @@ pub const SUMMARY_WORST: usize = 8;
 /// has its own: one cache shared by 24 threads spent about 80% of a city's run waiting on its
 /// lock.
 pub const TILE_CACHE_TILES: usize = 4_096;
+
+// Stage 3: timing placed patterns by hour of the week.
+
+/// The version of stage 3's output (`times`).
+///
+/// It is part of each per-feed result's path with [`SURVEY_VERSION`] and [`MATCH_VERSION`]
+/// (stage 3 times stage 2's placements of the survey's patterns), so a change to what any of
+/// them computes reruns every feed.
+///
+/// Version 2: merged stretches' seconds give back holds at merged-away timepoints (survey
+/// version 5).
+///
+/// Version 3: runs slower than [`MIN_STRETCH_KMH`] are left out and counted
+/// (`stretches_too_slow`), and hours are local at the stretch's first timepoint (survey
+/// version 6).
+///
+/// Version 4: each placement records the hours its light time was taken from, with their
+/// trip-dates (`light_hours`), for the fit's baseline over the curve.
+///
+/// Version 5: a trip that runs on no date of the survey window is not counted as timed
+/// (`stretches_without_dates`), and results no longer record [`ASSUMED_DWELL_S`], which
+/// [`SURVEY_VERSION`] covers.
+pub const TIMES_VERSION: u32 = 5;
