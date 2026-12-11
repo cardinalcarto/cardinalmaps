@@ -49,6 +49,14 @@ abstract class DirectionsAdapter implements RustOpaqueInterface {
   /// 30 m ([`ELEVATION_INTERVAL`]): a drive's row draws its speeds, not its hills. A
   /// router that has no such details ignores the one and answers the other with
   /// nothing, and the routes are read as they were before there were any.
+  ///
+  /// Every request departs now (`"date_time": {"type": 0}`), which the router takes as
+  /// the moment it gets the request, so an adapter kept for later never sends a stale
+  /// time: with a time the router uses its speeds for that time of day (historical, and
+  /// live with `auto_traffic`), which it doesn't without one. And every request sets
+  /// `prioritize_bidirectional`, so a timed request keeps the bidirectional search and
+  /// its alternates rather than a time-dependent search's single route. Ferrostar sets
+  /// neither; a reroute ([`Self::request_through`]) carries both, as any request does.
   static DirectionsAdapter valhalla({
     required String endpointUrl,
     required String costing,

@@ -183,6 +183,7 @@ abstract class RustLibApi extends BaseApi {
     required NavigationSession that,
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   });
 
   NavLocation crateApiNavigationNavigationSessionRerouteOrigin({
@@ -198,6 +199,7 @@ abstract class RustLibApi extends BaseApi {
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    RouteContext? context,
     int? recording,
   });
 
@@ -1155,6 +1157,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required NavigationSession that,
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1169,6 +1172,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_box_autoadd_nav_location(location, serializer);
+          sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+            context,
+            serializer,
+          );
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1181,7 +1188,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiNavigationNavigationSessionReplaceRouteConstMeta,
-        argValues: [that, route, location],
+        argValues: [that, route, location, context],
         apiImpl: this,
       ),
     );
@@ -1190,7 +1197,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNavigationNavigationSessionReplaceRouteConstMeta =>
       const TaskConstMeta(
         debugName: "NavigationSession_replace_route",
-        argNames: ["that", "route", "location"],
+        argNames: ["that", "route", "location", "context"],
       );
 
   @override
@@ -1267,6 +1274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    RouteContext? context,
     int? recording,
   }) {
     return handler.executeNormal(
@@ -1279,6 +1287,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_navigation_mode(mode, serializer);
           sse_encode_box_autoadd_nav_location(location, serializer);
+          sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+            context,
+            serializer,
+          );
           sse_encode_opt_box_autoadd_u_32(recording, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1293,7 +1305,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiNavigationNavigationSessionStartRecordedConstMeta,
-        argValues: [route, mode, location, recording],
+        argValues: [route, mode, location, context, recording],
         apiImpl: this,
       ),
     );
@@ -1303,7 +1315,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   get kCrateApiNavigationNavigationSessionStartRecordedConstMeta =>
       const TaskConstMeta(
         debugName: "NavigationSession_start_recorded(dart_style=start)",
-        argNames: ["route", "mode", "location", "recording"],
+        argNames: ["route", "mode", "location", "context", "recording"],
       );
 
   @override
@@ -8445,13 +8457,18 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
 
   /// Navigates `route` instead, from `location` as it came, traveling the same way: for a
   /// new route after leaving the old one. Matching carries on with the next fix.
+  ///
+  /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
+  /// and a new one starts afresh with the new route if it came with its context.
   Future<NavUpdate> replaceRoute({
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   }) => RustLib.instance.api.crateApiNavigationNavigationSessionReplaceRoute(
     that: this,
     route: route,
     location: location,
+    context: context,
   );
 
   /// Where a new route would start from now: the latest fix's matched position, with the
@@ -8481,6 +8498,10 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
   /// What it followed is the update's [`NavUpdate::effective_location`]; off-route
   /// detection holds a match to a much tighter threshold than a fix
   /// ([`MatchAwareDeviation`]), since a match has none of the fix's noise.
+  ///
+  /// With a detector for the route, the fix as it came and its match, followed or not, are
+  /// also given to the off-route detector, once, and its estimate goes into the fix's
+  /// outcome in the session log. It changes nothing in the update.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,

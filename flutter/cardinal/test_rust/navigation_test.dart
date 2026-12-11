@@ -68,6 +68,13 @@ class RouterRoadMatcher implements RoadMatcher {
     if (position != null) matched++;
     return position;
   }
+
+  @override
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
+    required bool wheelchair,
+  }) => router.routeContext(route: route, mode: mode, wheelchair: wheelchair);
 }
 
 /// Simulated fixes along [route] that come one at a time, each when [next] is called,

@@ -176,7 +176,7 @@ pub(crate) mod testdata {
 
     /// One payload of every kind, with every optional field both set and unset somewhere.
     pub fn every_payload() -> Vec<Payload> {
-        use proto::{command, fix_outcome, route, text_log};
+        use proto::{command, fix_outcome, off_route_estimate, route, text_log};
         vec![
             Payload::Header(header(1)),
             Payload::Fix(fix_full(1000)),
@@ -223,6 +223,28 @@ pub(crate) mod testdata {
                 geometry_index: 17,
                 distance_remaining: Some(1234.5),
                 duration_remaining: Some(99.0),
+                off_route: Some(Box::new(proto::OffRouteEstimate {
+                    model: 2,
+                    probability: 0.125,
+                    level: off_route_estimate::Level::Suspect as i32,
+                    prior: 0.0625,
+                    hazard: 0.001,
+                    floor: 0.03125,
+                    lateral_term: 0.75,
+                    heading_term: Some(-0.5),
+                    identity_term: Some(1.25),
+                    matched_term: Some(-0.25),
+                    evidence: 1.25,
+                    distance_meters: 6.5,
+                    lateral_meters: -6.5,
+                    lane_offset_meters: -1.75,
+                    half_width_meters: 4.5,
+                    along_meters: 812.25,
+                    near_branch: true,
+                    edge_on_route: Some(false),
+                    heading_source: Some(off_route_estimate::HeadingSource::Displacement as i32),
+                    matched_distance_meters: Some(11.5),
+                })),
             }),
             Payload::Outcome(proto::FixOutcome {
                 fix_id: None,
@@ -245,7 +267,20 @@ pub(crate) mod testdata {
                 geometry_index: 0,
                 distance_remaining: None,
                 duration_remaining: None,
+                off_route: Some(Box::new(proto::OffRouteEstimate {
+                    model: 2,
+                    probability: 0.98,
+                    level: off_route_estimate::Level::OffRoute as i32,
+                    heading_term: None,
+                    identity_term: None,
+                    matched_term: None,
+                    edge_on_route: None,
+                    heading_source: None,
+                    matched_distance_meters: None,
+                    ..Default::default()
+                })),
             }),
+            // No estimate: the route had no context.
             Payload::Outcome(proto::FixOutcome {
                 matched: None,
                 ..Default::default()

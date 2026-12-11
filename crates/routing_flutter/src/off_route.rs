@@ -38,6 +38,11 @@ use ferrostar::models::GeographicCoordinate;
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 
+/// The number of this model and its constants, raised whenever either changes, so that a
+/// reader of an old log knows which model made its estimates: two estimates of the same fix
+/// are comparable only when their models are the same.
+pub const MODEL: u32 = 3;
+
 /// Every constant of the model. Provisional: set by reasoning and one simulated Seattle
 /// drive, to be calibrated from recorded drives.
 #[derive(Clone, Debug, PartialEq)]
@@ -1369,7 +1374,7 @@ impl Detector {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::route_context::{RouteBranch, RouteEdge};
     use std::fmt::Write as _;
@@ -1401,7 +1406,7 @@ mod tests {
 
     /// One edge of a synthetic route: its ID, the points it runs between, the ways off at
     /// its end (heading, traversable), its lane count and whether it is two-way.
-    struct EdgeSpec {
+    pub(crate) struct EdgeSpec {
         id: u64,
         begin: u32,
         end: u32,
@@ -1411,7 +1416,7 @@ mod tests {
     }
 
     /// An edge of a two-way road with one lane each way.
-    fn edge(id: u64, begin: u32, end: u32, branches: &[(f64, bool)]) -> EdgeSpec {
+    pub(crate) fn edge(id: u64, begin: u32, end: u32, branches: &[(f64, bool)]) -> EdgeSpec {
         EdgeSpec {
             id,
             begin,
@@ -1479,6 +1484,15 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    /// The context of a route along `line`, a real one's included, made of `edges`, which
+    /// must cover it, as [`context`] makes one: for tests elsewhere that navigate a route
+    /// with a context of their own making.
+    pub(crate) fn context_along(line: &[GeographicCoordinate], edges: &[EdgeSpec]) -> RouteContext {
+        let frame = Frame::at(line[0].lat, line[0].lng);
+        let points: Vec<(f64, f64)> = line.iter().map(|p| frame.xy(p.lat, p.lng)).collect();
+        context(&points, edges)
     }
 
     /// A synthetic route and how it's traveled.

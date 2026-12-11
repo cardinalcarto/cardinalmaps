@@ -14,6 +14,8 @@ use super::directions::{
     SpeedLimitSign, SpeedLimitUnit,
 };
 use super::matching::MatchedPosition;
+use super::route_context::RouteContext;
+use crate::off_route::{self, Detector, Estimate, Observation};
 use crate::session_log;
 use ferrostar::algorithms::deviation_from_line;
 use ferrostar::deviation_detection::{
@@ -39,7 +41,7 @@ use ferrostar::simulation::{
 };
 use flutter_rust_bridge::frb;
 use geo::{Coord, LineString, Point};
-use nav_log::proto::{self, route::Reason};
+use nav_log::proto::{self, route::Reason, text_log};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -1163,6 +1165,12 @@ impl Trip {
 /// route, which on a long trip is thousands of points, so they run on flutter_rust_bridge's
 /// worker pool, off the UI thread. Two calls in flight at once may run in either order, so
 /// Dart awaits each before making the next.
+///
+/// Beside Ferrostar's deviation detection, which decides when you're off the route, the
+/// session runs the off-route detector ([`crate::off_route`]) on every fix, when the route
+/// it follows came with its context from the device's tiles. Its estimate is only recorded,
+/// in the fix's outcome in the session log, so that recorded drives show how it would have
+/// judged them: nothing acts on it, and nothing navigation does or says changes with it.
 #[frb(opaque)]
 pub struct NavigationSession {
     recording: Option<u32>,
@@ -1176,19 +1184,32 @@ pub struct NavigationSession {
     /// Where navigation put you for it, and whether that's its match.
     effective: NavLocation,
     matched: bool,
+    /// The off-route detector for the route being followed, made with the route from its
+    /// context; none when the route came without one.
+    detector: Option<Detector>,
+    /// The detector's estimate for the latest fix given to [`Self::update_location`]; none
+    /// before the first fix on the route being followed, or without a detector.
+    estimate: Option<Estimate>,
 }
 
 impl NavigationSession {
     /// Starts navigating `route` from `location`, traveling by `mode`.
     ///
     /// The start is the fix as it came; matching starts with the next.
+    ///
+    /// `context` is what the device's tiles say of `route`
+    /// ([`super::router::OfflineRouter::route_context`]), if they could say: with it, the
+    /// off-route detector estimates each fix beside navigation, for the session log only
+    /// (see [`NavigationSession`]). The route and its context come in the same call, so the
+    /// detector never judges a fix against a route that isn't the one navigation follows.
     #[frb(ignore, name = "start_from_rust")]
     pub fn start(
         route: &NavigableRoute,
         mode: NavigationMode,
         location: NavLocation,
+        context: Option<RouteContext>,
     ) -> NavigationSession {
-        Self::start_recorded(route, mode, location, session_log::generation())
+        Self::start_recorded(route, mode, location, context, session_log::generation())
     }
 
     /// Starts navigation with the recording captured by Dart before dispatch.
@@ -1197,6 +1218,7 @@ impl NavigationSession {
         route: &NavigableRoute,
         mode: NavigationMode,
         location: NavLocation,
+        context: Option<RouteContext>,
         recording: Option<u32>,
     ) -> NavigationSession {
         let fed = Arc::new(FedLocations::default());
@@ -1210,11 +1232,29 @@ impl NavigationSession {
             raw: location,
             effective: location,
             matched: false,
+            detector: detector(route, context.as_ref(), mode),
+            estimate: None,
         };
         if let Some(id) = recording {
-            log_route(id, route, Reason::Initial, location, &session.update());
+            log_route(
+                id,
+                route,
+                Reason::Initial,
+                location,
+                &session.update(),
+                context.as_ref(),
+            );
         }
         session
+    }
+
+    /// The off-route detector's estimate for the latest fix given to
+    /// [`Self::update_location`], as recorded in its outcome; none before the first fix on
+    /// the route being followed, or when the route came without its context. Not for Dart:
+    /// the estimate is only recorded, for replays and the session log to read.
+    #[frb(ignore)]
+    pub fn off_route_estimate(&self) -> Option<Estimate> {
+        self.estimate
     }
 
     /// The trip's update, with the latest fix as it came and where navigation put you.
@@ -1251,11 +1291,19 @@ impl NavigationSession {
     /// What it followed is the update's [`NavUpdate::effective_location`]; off-route
     /// detection holds a match to a much tighter threshold than a fix
     /// ([`MatchAwareDeviation`]), since a match has none of the fix's noise.
+    ///
+    /// With a detector for the route, the fix as it came and its match, followed or not, are
+    /// also given to the off-route detector, once, and its estimate goes into the fix's
+    /// outcome in the session log. It changes nothing in the update.
     pub fn update_location(
         &mut self,
         location: NavLocation,
         matched: Option<MatchedPosition>,
     ) -> NavUpdate {
+        self.estimate = self
+            .detector
+            .as_mut()
+            .map(|detector| detector.update(&observation(location, matched)));
         let (effective, is_matched) = self.selection.effective(location, matched);
         self.fed.push(effective, is_matched);
         self.raw = location;
@@ -1267,7 +1315,10 @@ impl NavigationSession {
             .update_user_location(effective.into(), trip.state.clone());
         let update = self.update();
         if let Some(id) = self.recording {
-            session_log::append_for(id, session_log::outcome(location, matched, &update, false));
+            session_log::append_for(
+                id,
+                session_log::outcome(location, matched, &update, false, self.estimate),
+            );
         }
         update
     }
@@ -1317,22 +1368,68 @@ impl NavigationSession {
 
     /// Navigates `route` instead, from `location` as it came, traveling the same way: for a
     /// new route after leaving the old one. Matching carries on with the next fix.
-    pub fn replace_route(&mut self, route: &NavigableRoute, location: NavLocation) -> NavUpdate {
+    ///
+    /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
+    /// and a new one starts afresh with the new route if it came with its context.
+    pub fn replace_route(
+        &mut self,
+        route: &NavigableRoute,
+        location: NavLocation,
+        context: Option<RouteContext>,
+    ) -> NavUpdate {
         self.fed.push(location, false);
         self.raw = location;
         self.effective = location;
         self.matched = false;
         self.trip = Trip::new(route, self.mode, location, self.fed.clone());
+        self.detector = detector(route, context.as_ref(), self.mode);
+        self.estimate = None;
         let update = self.update();
         if let Some(id) = self.recording {
-            log_route(id, route, Reason::Reroute, location, &update);
+            log_route(
+                id,
+                route,
+                Reason::Reroute,
+                location,
+                &update,
+                context.as_ref(),
+            );
         }
         update
     }
 }
 
+/// The off-route detector for `route`, traveled by `mode`, if it came with its `context`.
+fn detector(
+    route: &NavigableRoute,
+    context: Option<&RouteContext>,
+    mode: NavigationMode,
+) -> Option<Detector> {
+    Detector::new(&route.route.geometry, context?, mode)
+}
+
+/// What the off-route detector is told of a fix: the fix as it came, and where the matcher
+/// put it, whether or not navigation followed the match.
+fn observation(location: NavLocation, matched: Option<MatchedPosition>) -> Observation {
+    Observation {
+        lat: location.lat,
+        lng: location.lng,
+        horizontal_accuracy: location.horizontal_accuracy,
+        course: location.course,
+        speed: location.speed,
+        timestamp_ms: location.timestamp_ms,
+        matched: matched.map(|m| off_route::Matched {
+            lat: m.lat,
+            lng: m.lng,
+            edge: m.edge_id,
+        }),
+    }
+}
+
 /// Records in the session log, if one is being recorded, that navigation now follows
-/// `route`, and `update`, what it made of `location`, the fix it starts from.
+/// `route`, whether the route came with its `context` (so a reader knows why a route's
+/// fixes have no off-route estimates), and `update`, what it made of `location`, the fix it
+/// starts from.
 ///
 /// The route is serialized only when it will be recorded, and before anything is locked:
 /// a long one is megabytes of JSON. Navigation runs on the bridge's worker threads, never
@@ -1343,6 +1440,7 @@ fn log_route(
     reason: Reason,
     location: NavLocation,
     update: &NavUpdate,
+    context: Option<&RouteContext>,
 ) {
     if session_log::generation() != Some(id) {
         return;
@@ -1355,7 +1453,11 @@ fn log_route(
             navigable: route.to_log_json(),
         }),
     );
-    session_log::append_for(id, session_log::outcome(location, None, update, true));
+    session_log::text(Some(id), text_log::Level::Info, || match context {
+        Some(context) => format!("route context: {} edges", context.edge_count()),
+        None => "route context: none".to_owned(),
+    });
+    session_log::append_for(id, session_log::outcome(location, None, update, true, None));
 }
 
 /// Which side of the route a simulation's fixes are set off to.
@@ -1445,6 +1547,7 @@ mod tests {
     use super::*;
     use crate::api::directions::DistanceUnits;
     use crate::api::matching::MatchKind;
+    use crate::off_route::Level;
     use std::path::PathBuf;
     use std::time::SystemTime;
 
@@ -1513,7 +1616,7 @@ mod tests {
     fn simulate(route: &NavigableRoute, mode: NavigationMode) -> Vec<NavUpdate> {
         let mut simulation =
             LocationSimulation::new(route, Some(5.0), SimulationBias::None, 0.0).unwrap();
-        let mut session = NavigationSession::start(route, mode, simulation.current());
+        let mut session = NavigationSession::start(route, mode, simulation.current(), None);
         let mut updates = vec![session.current()];
         while !simulation.is_finished() {
             let next = simulation.advance();
@@ -1701,6 +1804,7 @@ mod tests {
             &route,
             NavigationMode::Driving,
             fix(start.lat, start.lng, None),
+            None,
         );
         assert_eq!(session.current().deviation, NavDeviation::OnRoute);
 
@@ -1749,6 +1853,7 @@ mod tests {
             &route,
             NavigationMode::Driving,
             fix(start.lat, start.lng, None),
+            None,
         );
         let here = fix(42.51, 1.52, Some(271.6));
         session.update_location(here, None);
@@ -1797,10 +1902,11 @@ mod tests {
             &route,
             NavigationMode::Walking,
             fix(start.lat, start.lng, None),
+            None,
         );
         session.advance();
         assert_eq!(session.advance().step_index, 2);
-        let update = session.replace_route(&route, fix(start.lat, start.lng, None));
+        let update = session.replace_route(&route, fix(start.lat, start.lng, None), None);
         assert_eq!(update.step_index, 0);
         assert_eq!(update.status, TripStatus::Navigating);
         assert_eq!(session.mode(), NavigationMode::Walking);
@@ -1814,6 +1920,7 @@ mod tests {
             &route,
             NavigationMode::Driving,
             fix(start.lat, start.lng, None),
+            None,
         );
         let steps = route.route.steps.len() as u32;
         for i in 1..steps {
@@ -2007,7 +2114,7 @@ mod tests {
                 |k: usize| k > 0 && k + 2 < steps.len() && steps[k + 1].distance > raw + gap;
             let mut simulation =
                 LocationSimulation::new(&route, Some(5.0), SimulationBias::None, 0.0).unwrap();
-            let mut session = NavigationSession::start(&route, mode, simulation.current());
+            let mut session = NavigationSession::start(&route, mode, simulation.current(), None);
             let mut last = session.current();
             let mut skipped = std::collections::BTreeSet::new();
             while !simulation.is_finished() {
@@ -2157,7 +2264,7 @@ mod tests {
         let (ox, oy) = (-dy / along * meters, dx / along * meters);
         let mut at = fix(lat + oy / 111_195.0, lng + ox / (cos * 111_195.0), None);
         at.horizontal_accuracy = accuracy;
-        let mut session = NavigationSession::start(route, mode, fix(lat, lng, None));
+        let mut session = NavigationSession::start(route, mode, fix(lat, lng, None), None);
         for _ in 0..step {
             session.advance();
         }
@@ -2343,7 +2450,7 @@ mod tests {
         let mut simulation =
             LocationSimulation::new(&route, Some(50.0 / 3.6), SimulationBias::None, 0.0).unwrap();
         let mut session =
-            NavigationSession::start(&route, NavigationMode::Driving, simulation.current());
+            NavigationSession::start(&route, NavigationMode::Driving, simulation.current(), None);
         let mut window = vec![simulation.current()];
         let (mut matched, mut fixes) = (0usize, 0i64);
         let start = window[0].timestamp_ms;
@@ -2437,6 +2544,7 @@ mod tests {
             geometry_index: update.geometry_index,
             distance_remaining: update.progress.map(|p| p.distance_remaining),
             duration_remaining: update.progress.map(|p| p.duration_remaining),
+            off_route: None,
         })
     }
 
@@ -2445,6 +2553,15 @@ mod tests {
             fix_id: None,
             reason: reason as i32,
             navigable: route.to_log_json(),
+        })
+    }
+
+    /// The line logged after a route that came without its context.
+    fn no_context() -> proto::record::Payload {
+        proto::record::Payload::Text(proto::TextLog {
+            level: text_log::Level::Info as i32,
+            source: text_log::Source::Rust as i32,
+            message: "route context: none".into(),
         })
     }
 
@@ -2488,12 +2605,13 @@ mod tests {
             distance_along_edge: Some(0.25),
         };
         let trip = || {
-            let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+            let mut session =
+                NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
             vec![
                 session.current(),
                 session.update_location(fixes[1], Some(matched)),
                 session.update_location(fixes[2], None),
-                session.replace_route(&reroute, fixes[3]),
+                session.replace_route(&reroute, fixes[3], None),
             ]
         };
 
@@ -2508,10 +2626,12 @@ mod tests {
             logged,
             [
                 logged_route(Reason::Initial, &route),
+                no_context(),
                 written_outcome(fixes[0].timestamp_ms, None, &updates[0]),
                 written_outcome(fixes[1].timestamp_ms, Some(matched), &updates[1]),
                 written_outcome(fixes[2].timestamp_ms, None, &updates[2]),
                 logged_route(Reason::Reroute, &reroute),
+                no_context(),
                 written_outcome(fixes[3].timestamp_ms, None, &updates[3]),
             ]
         );
@@ -2531,8 +2651,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first = start_log(dir.path());
         let id = session_log::generation().unwrap();
-        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
-        assert_eq!(end_log(&first).len(), 2);
+        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
+        assert_eq!(end_log(&first).len(), 3);
 
         // Reuse even the filename. Neither an old session nor a start still queued
         // on a worker may contribute routes or outcomes to the replacement.
@@ -2540,16 +2660,22 @@ mod tests {
         assert_eq!(first, second);
         assert_ne!(session_log::generation(), Some(id));
         session.update_location(fixes[1], None);
-        session.replace_route(&route, fixes[2]);
-        NavigationSession::start_recorded(&route, NavigationMode::Driving, fixes[0], Some(id));
+        session.replace_route(&route, fixes[2], None);
+        NavigationSession::start_recorded(
+            &route,
+            NavigationMode::Driving,
+            fixes[0],
+            None,
+            Some(id),
+        );
         // The recording may also have changed during JSON serialization.
         session_log::append_for(id, logged_route(Reason::Initial, &route));
-        NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+        NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
         let records = end_log(&second);
-        assert_eq!(records.len(), 3);
+        assert_eq!(records.len(), 4);
         assert!(matches!(records[0], proto::record::Payload::Text(_))); // Same-name replacement.
         assert_eq!(records[1], logged_route(Reason::Initial, &route));
-        assert!(matches!(records[2], proto::record::Payload::Outcome(_)));
+        assert!(matches!(records[3], proto::record::Payload::Outcome(_)));
     }
 
     #[test]
@@ -2567,18 +2693,18 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let path = start_log(dir.path());
-        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
         let update = session.update_location(fixes[1], Some(matched));
         // Neither of these logs anything.
         assert_eq!(session.advance(), session.current());
         let logged = end_log(&path);
         assert!(!update.matched);
-        assert_eq!(logged.len(), 3);
+        assert_eq!(logged.len(), 4);
         assert_eq!(
-            logged[2],
+            logged[3],
             written_outcome(fixes[1].timestamp_ms, Some(matched), &update)
         );
-        let proto::record::Payload::Outcome(outcome) = &logged[2] else {
+        let proto::record::Payload::Outcome(outcome) = &logged[3] else {
             unreachable!()
         };
         assert!(outcome.matched.is_some() && !outcome.followed_match);
@@ -2616,8 +2742,8 @@ mod tests {
 
             let fix = first_fixes(&route, 1)[0];
             assert_eq!(
-                NavigationSession::start(&restored, mode, fix).current(),
-                NavigationSession::start(&route, mode, fix).current(),
+                NavigationSession::start(&restored, mode, fix, None).current(),
+                NavigationSession::start(&route, mode, fix, None).current(),
                 "{name}"
             );
         }
@@ -2656,5 +2782,299 @@ mod tests {
             let error = NavigableRoute::from_log_json(bytes).unwrap_err();
             assert!(error.contains("not a logged route"), "{error}");
         }
+    }
+
+    // The off-route detector, run beside navigation and recorded only.
+
+    /// A context for `route`'s own line, made by hand rather than from tiles: an edge every
+    /// four segments, numbered from `first_id`, with no ways off.
+    fn context_of(route: &NavigableRoute, first_id: u64) -> RouteContext {
+        use crate::off_route::tests::{context_along, edge};
+        let last = route.route.geometry.len() as u32 - 1;
+        let edges: Vec<_> = (0..last)
+            .step_by(4)
+            .enumerate()
+            .map(|(i, begin)| edge(first_id + i as u64, begin, (begin + 4).min(last), &[]))
+            .collect();
+        context_along(&route.route.geometry, &edges)
+    }
+
+    /// What the detector is told of `fix`, as it came, and of `matched`.
+    fn observed(fix: NavLocation, matched: Option<MatchedPosition>) -> Observation {
+        Observation {
+            lat: fix.lat,
+            lng: fix.lng,
+            horizontal_accuracy: fix.horizontal_accuracy,
+            course: fix.course,
+            speed: fix.speed,
+            timestamp_ms: fix.timestamp_ms,
+            matched: matched.map(|m| off_route::Matched {
+                lat: m.lat,
+                lng: m.lng,
+                edge: m.edge_id,
+            }),
+        }
+    }
+
+    /// `estimate` as an outcome records it.
+    fn recorded(estimate: Estimate) -> Option<Box<proto::OffRouteEstimate>> {
+        Some(Box::new(estimate.into()))
+    }
+
+    fn outcomes(logged: &[proto::record::Payload]) -> Vec<proto::FixOutcome> {
+        logged
+            .iter()
+            .filter_map(|payload| match payload {
+                proto::record::Payload::Outcome(outcome) => Some(outcome.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The library's own log lines, each with its level.
+    fn texts(logged: &[proto::record::Payload]) -> Vec<(i32, String)> {
+        logged
+            .iter()
+            .filter_map(|payload| match payload {
+                proto::record::Payload::Text(text) => {
+                    assert_eq!(text.source, text_log::Source::Rust as i32);
+                    Some((text.level, text.message.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A match at `fix`'s place on the route's edge `edge_id`, heading its course.
+    fn matched_on(fix: NavLocation, edge_id: u64) -> MatchedPosition {
+        MatchedPosition {
+            edge_id: Some(edge_id),
+            distance_along_edge: Some(0.5),
+            ..matched_at((fix.lat, fix.lng), fix.course)
+        }
+    }
+
+    #[test]
+    fn every_fix_navigated_with_a_context_has_its_estimate_logged() {
+        let route = capture("ferrostar_auto", "auto");
+        let context = context_of(&route, 1);
+        let edges = context.edge_count();
+        let fixes = first_fixes(&route, 6);
+        // Some fixes matched onto the route's first edge, the others not matched at all.
+        let matches: Vec<Option<MatchedPosition>> = (0..fixes.len())
+            .map(|i| (i % 2 == 1).then(|| matched_on(fixes[i], 1)))
+            .collect();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = start_log(dir.path());
+        let mut session = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            fixes[0],
+            Some(context.clone()),
+        );
+        assert_eq!(session.off_route_estimate(), None);
+        for i in 1..fixes.len() {
+            session.update_location(fixes[i], matches[i]);
+            assert!(session.off_route_estimate().is_some());
+        }
+        let logged = end_log(&path);
+
+        assert_eq!(
+            texts(&logged),
+            [(
+                text_log::Level::Info as i32,
+                format!("route context: {edges} edges")
+            )]
+        );
+        // The text comes between the route and the outcome of the fix it starts from.
+        assert!(matches!(logged[1], proto::record::Payload::Text(_)));
+        let outcomes = outcomes(&logged);
+        assert_eq!(outcomes.len(), fixes.len());
+        assert_eq!(outcomes[0].off_route, None, "the start isn't estimated");
+        let mut detector =
+            Detector::new(&route.route.geometry, &context, NavigationMode::Driving).unwrap();
+        for i in 1..fixes.len() {
+            let expected = detector.update(&observed(fixes[i], matches[i]));
+            let logged = outcomes[i].off_route.as_deref().unwrap();
+            assert_eq!(logged.model, off_route::MODEL);
+            assert_eq!(outcomes[i].off_route, recorded(expected), "fix {i}");
+        }
+    }
+
+    #[test]
+    fn without_a_context_nothing_is_estimated_and_the_log_says_why() {
+        let route = capture("ferrostar_auto", "auto");
+        let fixes = first_fixes(&route, 4);
+        let dir = tempfile::tempdir().unwrap();
+        let path = start_log(dir.path());
+        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
+        for fix in &fixes[1..] {
+            session.update_location(*fix, Some(matched_on(*fix, 1)));
+            assert_eq!(session.off_route_estimate(), None);
+        }
+        let logged = end_log(&path);
+        assert_eq!(
+            texts(&logged),
+            [(text_log::Level::Info as i32, "route context: none".into())]
+        );
+        let outcomes = outcomes(&logged);
+        assert_eq!(outcomes.len(), fixes.len());
+        assert!(outcomes.iter().all(|o| o.off_route.is_none()));
+    }
+
+    #[test]
+    fn a_new_route_gets_a_fresh_detector_or_none() {
+        let route = capture("ferrostar_auto", "auto");
+        let reroute = capture("ferrostar_auto_via", "auto");
+        let (context, new_context) = (context_of(&route, 1), context_of(&reroute, 1_000));
+        let fixes = first_fixes(&route, 4);
+        let mut after: Vec<NavLocation> = first_fixes(&reroute, 4);
+        for (i, fix) in after.iter_mut().enumerate() {
+            fix.timestamp_ms = fixes[3].timestamp_ms + 1_000 * (i as i64 + 1);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = start_log(dir.path());
+        let mut session =
+            NavigationSession::start(&route, NavigationMode::Driving, fixes[0], Some(context));
+        for fix in &fixes[1..] {
+            session.update_location(*fix, None);
+        }
+        session.replace_route(&reroute, after[0], Some(new_context.clone()));
+        assert_eq!(session.off_route_estimate(), None);
+        session.update_location(after[1], None);
+        let first = session.off_route_estimate().unwrap();
+        // Then a route with no context: the estimates stop.
+        session.replace_route(&route, after[2], None);
+        session.update_location(after[3], None);
+        assert_eq!(session.off_route_estimate(), None);
+        let logged = end_log(&path);
+
+        // A new detector's first estimate, not one carried on from the old route's fixes.
+        let mut fresh = Detector::new(
+            &reroute.route.geometry,
+            &new_context,
+            NavigationMode::Driving,
+        )
+        .unwrap();
+        let expected = fresh.update(&observed(after[1], None));
+        assert_eq!(first, expected);
+        let outcomes = outcomes(&logged);
+        let times: Vec<i64> = outcomes.iter().map(|o| o.fix_timestamp_ms).collect();
+        assert_eq!(
+            times,
+            [
+                fixes[0].timestamp_ms,
+                fixes[1].timestamp_ms,
+                fixes[2].timestamp_ms,
+                fixes[3].timestamp_ms,
+                after[0].timestamp_ms,
+                after[1].timestamp_ms,
+                after[2].timestamp_ms,
+                after[3].timestamp_ms,
+            ]
+        );
+        let estimated: Vec<bool> = outcomes.iter().map(|o| o.off_route.is_some()).collect();
+        assert_eq!(
+            estimated,
+            [false, true, true, true, false, true, false, false]
+        );
+        assert_eq!(outcomes[5].off_route, recorded(expected));
+        let messages: Vec<String> = texts(&logged).into_iter().map(|(_, m)| m).collect();
+        assert_eq!(
+            messages,
+            [
+                format!(
+                    "route context: {} edges",
+                    context_of(&route, 1).edge_count()
+                ),
+                format!("route context: {} edges", new_context.edge_count()),
+                "route context: none".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_detector_is_given_the_fix_as_it_came_not_the_match_navigation_follows() {
+        let route = capture("ferrostar_auto", "auto");
+        let context = context_of(&route, 1);
+        let fixes = first_fixes(&route, 3);
+        // 8 m to the left of the way the fix on the line is heading; matched back onto the
+        // line, where it was, which navigation follows.
+        let on_line = fixes[2];
+        let left = (on_line.course.unwrap() - 90.0).to_radians();
+        let raw = NavLocation {
+            lat: on_line.lat + 8.0 * left.cos() / 111_195.0,
+            lng: on_line.lng + 8.0 * left.sin() / (111_195.0 * on_line.lat.to_radians().cos()),
+            ..on_line
+        };
+        let matched = matched_on(on_line, 1);
+        assert!((meters_between(raw.lat, raw.lng, matched.lat, matched.lng) - 8.0).abs() < 0.01);
+
+        let mut session = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            fixes[0],
+            Some(context.clone()),
+        );
+        session.update_location(fixes[1], None);
+        let update = session.update_location(raw, Some(matched));
+        assert!(update.matched, "navigation follows the match");
+        let estimate = session.off_route_estimate().unwrap();
+        assert!(
+            estimate.distance_meters > 6.0 && estimate.distance_meters < 8.5,
+            "{}",
+            estimate.distance_meters
+        );
+        assert!(estimate.matched_distance_meters.unwrap() < 0.5);
+
+        let mut detector =
+            Detector::new(&route.route.geometry, &context, NavigationMode::Driving).unwrap();
+        detector.update(&observed(fixes[1], None));
+        assert_eq!(estimate, detector.update(&observed(raw, Some(matched))));
+    }
+
+    #[test]
+    fn the_detector_changes_nothing_navigation_does() {
+        let route = capture("ferrostar_auto", "auto");
+        let mut fixes = first_fixes(&route, 30);
+        // Leaving the route, about 330 m north of it.
+        for fix in &mut fixes[16..] {
+            fix.lat += 0.003;
+        }
+        let drive = |context: Option<RouteContext>| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = start_log(dir.path());
+            let mut session =
+                NavigationSession::start(&route, NavigationMode::Driving, fixes[0], context);
+            let mut updates = vec![session.current()];
+            let mut estimates = Vec::new();
+            for (i, fix) in fixes.iter().enumerate().skip(1) {
+                let matched = (i < 16).then(|| matched_on(*fix, 1));
+                updates.push(session.update_location(*fix, matched));
+                estimates.push(session.off_route_estimate());
+            }
+            (updates, outcomes(&end_log(&path)), estimates)
+        };
+        let (with, with_outcomes, estimates) = drive(Some(context_of(&route, 1)));
+        let (without, mut without_outcomes, none) = drive(None);
+
+        assert!(with.iter().any(|u| u.deviation == NavDeviation::OffRoute));
+        assert!(estimates.iter().all(Option::is_some));
+        assert!(
+            estimates
+                .iter()
+                .any(|e| e.is_some_and(|e| e.level == Level::OffRoute)),
+            "the detector sees the drive leave"
+        );
+        assert!(none.iter().all(Option::is_none));
+        assert_eq!(with, without);
+        // The outcomes differ only by their estimates.
+        assert!(without_outcomes.iter().all(|o| o.off_route.is_none()));
+        for (outcome, with) in without_outcomes.iter_mut().zip(&with_outcomes) {
+            outcome.off_route = with.off_route.clone();
+        }
+        assert_eq!(without_outcomes, with_outcomes);
     }
 }

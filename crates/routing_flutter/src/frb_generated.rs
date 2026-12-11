@@ -1003,6 +1003,7 @@ fn wire__crate__api__navigation__NavigationSession_replace_route_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NavigableRoute>,
             >>::sse_decode(&mut deserializer);
             let api_location = <crate::api::navigation::NavLocation>::sse_decode(&mut deserializer);
+            let api_context = <Option<RouteContext>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -1031,6 +1032,7 @@ fn wire__crate__api__navigation__NavigationSession_replace_route_impl(
                             &mut *api_that_guard,
                             &*api_route_guard,
                             api_location,
+                            api_context,
                         ))?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1173,6 +1175,7 @@ fn wire__crate__api__navigation__NavigationSession_start_recorded_impl(
             >>::sse_decode(&mut deserializer);
             let api_mode = <crate::api::navigation::NavigationMode>::sse_decode(&mut deserializer);
             let api_location = <crate::api::navigation::NavLocation>::sse_decode(&mut deserializer);
+            let api_context = <Option<RouteContext>>::sse_decode(&mut deserializer);
             let api_recording = <Option<u32>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -1196,6 +1199,7 @@ fn wire__crate__api__navigation__NavigationSession_start_recorded_impl(
                             &*api_route_guard,
                             api_mode,
                             api_location,
+                            api_context,
                             api_recording,
                         ))?;
                     std::result::Result::Ok(output_ok)

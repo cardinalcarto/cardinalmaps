@@ -11,8 +11,10 @@
 //! recent fixes before it, chosen exactly as the app's `MatchWindow` chooses them, by a
 //! [`Matcher`]: the app's own over routing tiles ([`TileMatcher`]), or none
 //! ([`NoMatcher`]), in which case navigation follows the raw fixes, as the app does where it
-//! has no tiles. Routes start and change where the log says they did. There is no clock: a
-//! replay only puts events in their recorded order, so it runs as fast as navigation can.
+//! has no tiles. Routes start and change where the log says they did, each with its
+//! context from the same matcher's tiles, as the app asks its own for it, so that the
+//! off-route detector's estimates are replayed too where the tiles allow. There is no clock:
+//! a replay only puts events in their recorded order, so it runs as fast as navigation can.
 //!
 //! Replay sessions are detached from any active recording. Older recordings lack fix IDs,
 //! so equal-time fixes are paired in arrival order. A skipped fix with a duplicate time
@@ -23,7 +25,9 @@ use nav_log::{ReadError, SessionReader};
 use routing_flutter::api::directions::NavigableRoute;
 use routing_flutter::api::matching::MatchedPosition;
 use routing_flutter::api::navigation::{NavLocation, NavUpdate, NavigationMode, NavigationSession};
+use routing_flutter::api::route_context::RouteContext;
 use routing_flutter::api::router::OfflineRouter;
+use routing_flutter::off_route::Estimate;
 use std::collections::{HashMap, VecDeque};
 
 // The three rules for which recent fixes are matched with each new one. They are the app's,
@@ -63,10 +67,22 @@ pub trait Matcher {
         wheelchair: bool,
         window: &[NavLocation],
     ) -> Option<MatchedPosition>;
+
+    /// What the matcher's tiles say of `route`, for a trip traveling by `mode` (by
+    /// wheelchair as for [`Self::match_position`]), as the app asks its own tiles when a
+    /// route starts; none if there are no tiles or they can't place the route. Navigation
+    /// is given it with the route, for the off-route detector.
+    fn route_context(
+        &mut self,
+        route: &NavigableRoute,
+        mode: NavigationMode,
+        wheelchair: bool,
+    ) -> Option<RouteContext>;
 }
 
 /// No tiles: nothing is ever matched, so navigation follows the raw fixes, as the app does
-/// where it has no routing tiles for the trip.
+/// where it has no routing tiles for the trip. No route has a context either, so the
+/// off-route detector makes no estimates.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoMatcher;
 
@@ -77,6 +93,15 @@ impl Matcher for NoMatcher {
         _wheelchair: bool,
         _window: &[NavLocation],
     ) -> Option<MatchedPosition> {
+        None
+    }
+
+    fn route_context(
+        &mut self,
+        _route: &NavigableRoute,
+        _mode: NavigationMode,
+        _wheelchair: bool,
+    ) -> Option<RouteContext> {
         None
     }
 }
@@ -112,6 +137,16 @@ impl Matcher for TileMatcher {
         self.router
             .match_position(mode, wheelchair, window.to_vec())
     }
+
+    /// [`OfflineRouter::route_context`], which the app calls for each route it navigates.
+    fn route_context(
+        &mut self,
+        route: &NavigableRoute,
+        mode: NavigationMode,
+        wheelchair: bool,
+    ) -> Option<RouteContext> {
+        self.router.route_context(route, mode, wheelchair)
+    }
 }
 
 /// What a replay made of one fix.
@@ -130,7 +165,8 @@ pub struct FixResult {
     /// be matched, and for a fix a route was started from, which navigation takes as it
     /// came, as the app does.
     pub matched: Option<MatchedPosition>,
-    /// What navigation made of the fix in the replay, as the app would have recorded it.
+    /// What navigation made of the fix in the replay, as the app would have recorded it,
+    /// with the off-route detector's estimate where the route had a context.
     pub replayed: proto::FixOutcome,
     /// What the app recorded it made of the fix, if it processed the fix.
     pub recorded: Option<proto::FixOutcome>,
@@ -243,6 +279,7 @@ fn outcome(
     starts_route: bool,
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
+    off_route: Option<Estimate>,
 ) -> proto::FixOutcome {
     proto::FixOutcome {
         fix_timestamp_ms: fix.timestamp_ms,
@@ -258,16 +295,73 @@ fn outcome(
         geometry_index: update.geometry_index,
         distance_remaining: update.progress.map(|p| p.distance_remaining),
         duration_remaining: update.progress.map(|p| p.duration_remaining),
+        off_route: off_route.map(|estimate| Box::new(estimate.into())),
     }
 }
 
 /// How far apart two outcomes' `deviation_meters` may be and still agree, in meters.
 const DEVIATION_TOLERANCE: f64 = 0.01;
 
+/// How far apart two off-route estimates' probability, and each of their terms, may be and
+/// still agree. The model is the same arithmetic on the same inputs either side, but the
+/// phone's math library and the replaying machine's may differ in the last bits of a
+/// logarithm or an exponential.
+pub const ESTIMATE_TOLERANCE: f64 = 1e-6;
+
+/// What two outcomes for a fix have to compare of the off-route detector's estimates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EstimateComparison {
+    /// Neither has an estimate.
+    Neither,
+    /// Only one has: not a disagreement, since the app's tiles and the replay's may
+    /// differ, so one may have had the route's context and the other not.
+    OneSide,
+    /// Both have, made by different models ([`proto::OffRouteEstimate::model`]), which
+    /// aren't expected to agree, so they aren't compared.
+    OtherModels,
+    /// Both have, made by the same model: how far apart their probabilities are, and
+    /// whether the probabilities and every term are within [`ESTIMATE_TOLERANCE`].
+    Compared {
+        probability_difference: f64,
+        agree: bool,
+    },
+}
+
+/// Compares the off-route estimates of two outcomes for a fix, if both have one of the same
+/// model.
+pub fn compare_estimates(a: &proto::FixOutcome, b: &proto::FixOutcome) -> EstimateComparison {
+    let (a, b) = match (&a.off_route, &b.off_route) {
+        (None, None) => return EstimateComparison::Neither,
+        (Some(_), None) | (None, Some(_)) => return EstimateComparison::OneSide,
+        (Some(a), Some(b)) => (a, b),
+    };
+    if a.model != b.model {
+        return EstimateComparison::OtherModels;
+    }
+    let close = |x: f64, y: f64| (x - y).abs() <= ESTIMATE_TOLERANCE;
+    let close_term = |x: Option<f64>, y: Option<f64>| match (x, y) {
+        (None, None) => true,
+        (Some(x), Some(y)) => close(x, y),
+        _ => false,
+    };
+    EstimateComparison::Compared {
+        probability_difference: (a.probability - b.probability).abs(),
+        agree: close(a.probability, b.probability)
+            && close(a.lateral_term, b.lateral_term)
+            && close_term(a.heading_term, b.heading_term)
+            && close_term(a.identity_term, b.identity_term)
+            && close_term(a.matched_term, b.matched_term),
+    }
+}
+
 /// Whether two outcomes for a fix say the same about where navigation stood: the same
 /// status, deviation, step, point on the route's line and choice to follow the match, and
 /// deviation distances within a centimeter of each other. Positions, the match itself and
 /// the progress figures aren't compared.
+///
+/// Their off-route estimates are compared only where both have one, made by the same model
+/// ([`compare_estimates`]): then the probabilities, and each term, must be within
+/// [`ESTIMATE_TOLERANCE`]. An estimate on one side only isn't a disagreement.
 pub fn agrees(a: &proto::FixOutcome, b: &proto::FixOutcome) -> bool {
     a.status == b.status
         && a.deviation == b.deviation
@@ -275,6 +369,10 @@ pub fn agrees(a: &proto::FixOutcome, b: &proto::FixOutcome) -> bool {
         && a.geometry_index == b.geometry_index
         && a.followed_match == b.followed_match
         && (a.deviation_meters - b.deviation_meters).abs() <= DEVIATION_TOLERANCE
+        && !matches!(
+            compare_estimates(a, b),
+            EstimateComparison::Compared { agree: false, .. }
+        )
 }
 
 /// The navigation mode a header's travel mode stands for.
@@ -447,7 +545,7 @@ pub fn replay<R: std::io::Read>(
     for call in plan.calls {
         let (elapsed_us, fix) = plan.inputs[call.fix];
         let at = location(fix);
-        let (update, matched) = if let Some(route) = call.route {
+        let (update, matched, estimate) = if let Some(route) = call.route {
             let reason = Reason::try_from(route.reason)
                 .map_err(|_| ReplayError::UnknownRouteReason(route.reason))?;
             if reason == Reason::Unspecified {
@@ -455,20 +553,21 @@ pub fn replay<R: std::io::Read>(
             }
             let navigable =
                 NavigableRoute::from_log_json(&route.navigable).map_err(ReplayError::BadRoute)?;
+            let context = matcher.route_context(&navigable, mode, header.wheelchair);
             let update = if reason == Reason::Reroute {
                 session
                     .as_mut()
                     .ok_or(ReplayError::RerouteBeforeInitial)?
-                    .replace_route(&navigable, at)
+                    .replace_route(&navigable, at, context)
             } else {
                 // A replay must never append to a live trip in the same process.
-                let start = NavigationSession::start_recorded(&navigable, mode, at, None);
+                let start = NavigationSession::start_recorded(&navigable, mode, at, context, None);
                 let update = start.current();
                 session = Some(start);
                 update
             };
             routes += 1;
-            (update, None)
+            (update, None, None)
         } else {
             let session = session
                 .as_mut()
@@ -485,7 +584,11 @@ pub fn replay<R: std::io::Read>(
                 next += 1;
             }
             let matched = matcher.match_position(mode, header.wheelchair, &window.fixes);
-            (session.update_location(at, matched), matched)
+            (
+                session.update_location(at, matched),
+                matched,
+                session.off_route_estimate(),
+            )
         };
         results.push(FixResult {
             elapsed_us,
@@ -493,8 +596,8 @@ pub fn replay<R: std::io::Read>(
             route_index: routes - 1,
             starts_route: call.route.is_some(),
             matched,
-            replayed: outcome(at, call.route.is_some(), matched, &update),
-            recorded: call.recorded.copied(),
+            replayed: outcome(at, call.route.is_some(), matched, &update, estimate),
+            recorded: call.recorded.cloned(),
         });
     }
     Ok(Replay {

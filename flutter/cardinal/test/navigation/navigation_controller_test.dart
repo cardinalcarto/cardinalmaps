@@ -6,6 +6,7 @@ import 'package:cardinal/navigation/road_matcher.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
 import 'package:cardinal/navigation/shared_fixes.dart';
+import 'package:cardinal/offline/offline_area.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ class Harness {
     SettingsStore? settings,
     this.measurements,
     this.recorder,
+    RoadMatcher? roadMatcher,
   }) : settings = settings ?? SettingsStore.inMemory(),
        route = fakeRoute([
          [1.52, 42.50],
@@ -32,7 +34,7 @@ class Harness {
       location: SharedFixes(location),
       speaker: speaker,
       screen: screen,
-      matcher: matcher,
+      matcher: roadMatcher ?? matcher,
       settings: this.settings,
       startSession: sessions.call,
       measureDrive: measurements?.call,
@@ -105,12 +107,15 @@ void fakeAsync(
   String language = 'pt-PT',
   FakeDriveMeasurements? measurements,
   FakeSessionRecorder? recorder,
+  RoadMatcher Function()? roadMatcher,
 }) {
   FakeAsync().run((async) {
     final h = Harness(
       language: language,
       measurements: measurements,
       recorder: recorder,
+      // Made in the fake zone, as everything it opens must be.
+      roadMatcher: roadMatcher?.call(),
     );
     body(async, h);
     // Leaves nothing running between tests.
@@ -1260,4 +1265,224 @@ void main() {
       }, recorder: recorder);
     });
   });
+
+  group('route context', () {
+    test('is asked for once, before the session starts, and handed to it', () {
+      fakeAsync((async, h) {
+        final context = FakeRouteContext();
+        h.matcher.context = context;
+        h.matcher.contextHold = Completer();
+        h.start(async, mode: TravelMode.walking, wheelchair: true);
+        expect(h.matcher.contextsAsked, isEmpty);
+        h.fix(async);
+        // Asked for the trip's route, as its fixes are matched, and the start waits.
+        final (route, mode, :wheelchair) = h.matcher.contextsAsked.single;
+        expect(route, same(h.route.navigable));
+        expect(mode, NavigationMode.walking);
+        expect(wheelchair, isTrue);
+        expect(h.sessions.started, isEmpty);
+        expect(h.state, NavigationState.acquiring);
+
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(h.state, NavigationState.onRoute);
+        expect(h.sessions.started, hasLength(1));
+        expect(h.sessions.contexts.single, same(context));
+        expect(context.isDisposed, isFalse);
+        h.fix(async);
+        expect(h.matcher.contextsAsked, hasLength(1));
+      });
+    });
+
+    for (final (name, area, warnings) in [
+      ('no offline area', () async => null, 0),
+      (
+        'a router with none for the route',
+        () async => _area(_ContextRouter()),
+        0,
+      ),
+      (
+        'a router that throws',
+        () async => _area(_ContextRouter(error: StateError('broken tiles'))),
+        1,
+      ),
+    ]) {
+      test('$name: the session starts without one, as it would', () {
+        final recorder = FakeSessionRecorder();
+        fakeAsync(
+          (async, h) {
+            h.start(async);
+            final fix = fakeFix(42.5, 1.52);
+            h.fix(async, fix);
+            expect(h.state, NavigationState.onRoute);
+            final (route, mode, from) = h.sessions.started.single;
+            expect(route, same(h.route.navigable));
+            expect(mode, NavigationMode.driving);
+            expect(from, recorder.fixes.single);
+            expect(from.fixId, 1);
+            expect((from.lat, from.lng), (fix.lat, fix.lng));
+            expect(h.sessions.contexts.single, isNull);
+            expect(
+              recorder.calls.where((call) => call.startsWith('text')),
+              List.filled(
+                warnings,
+                'text warning dart navigation: route context: '
+                'Bad state: broken tiles',
+              ),
+            );
+          },
+          recorder: recorder,
+          roadMatcher: () => OfflineRoadMatcher(area),
+        );
+      });
+    }
+
+    test('a stop while it is asked for starts nothing', () {
+      fakeAsync((async, h) {
+        final context = FakeRouteContext();
+        h.matcher.context = context;
+        h.matcher.contextHold = Completer();
+        h.start(async);
+        h.fix(async);
+        expect(h.matcher.contextsAsked, hasLength(1));
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        // And another trip starts before the answer comes.
+        h.start(async);
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(h.sessions.started, isEmpty);
+        expect(h.state, NavigationState.acquiring);
+        expect(context.isDisposed, isTrue);
+        // The new trip asks for its own.
+        final next = FakeRouteContext();
+        h.matcher.context = next;
+        h.fix(async);
+        expect(h.matcher.contextsAsked, hasLength(2));
+        expect(h.sessions.contexts.single, same(next));
+      });
+    });
+
+    test('a new route is handed over with its own', () {
+      fakeAsync((async, h) {
+        final first = FakeRouteContext();
+        h.matcher.context = first;
+        h.rerouting(async);
+        expect(h.sessions.contexts.single, same(first));
+
+        final second = FakeRouteContext(5);
+        h.matcher.context = second;
+        h.matcher.contextHold = Completer();
+        final route = newRoute();
+        h.session.next = fakeUpdate();
+        h.routes.rerouted.single.answer.complete(route);
+        async.flushMicrotasks();
+        // Asked for the new route's, and the new route waits for it.
+        expect(h.matcher.contextsAsked, hasLength(2));
+        expect(h.matcher.contextsAsked.last.$1, same(route.navigable));
+        expect(h.session.replaced, isEmpty);
+        expect(h.state, NavigationState.rerouting);
+
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(h.state, NavigationState.onRoute);
+        expect(h.controller.route, same(route));
+        expect(h.session.replaced.single.$1, same(route.navigable));
+        expect(h.session.replacedContexts.single, same(second));
+      });
+    });
+
+    test('a new route whose context fails goes without one', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.matcher.contextError = StateError('broken tiles');
+        h.session.next = fakeUpdate();
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        expect(h.state, NavigationState.onRoute);
+        expect(h.session.replaced, hasLength(1));
+        expect(h.session.replacedContexts.single, isNull);
+        expect(h.controller.rerouteFailure, isNull);
+        expect(recorder.calls.where((call) => call.startsWith('text')), [
+          'text warning dart navigation: route context: Bad state: broken tiles',
+        ]);
+      }, recorder: recorder);
+    });
+
+    test('a stop while the new route\'s is asked for replaces nothing', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        final session = h.session;
+        final context = FakeRouteContext();
+        h.matcher.context = context;
+        h.matcher.contextHold = Completer();
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        expect(h.matcher.contextsAsked, hasLength(2));
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(h.state, NavigationState.idle);
+        expect(session.replaced, isEmpty);
+        expect(session.disposed, isTrue);
+        expect(context.isDisposed, isTrue);
+        expect(h.sessions.started, hasLength(1));
+      });
+    });
+  });
+}
+
+/// An offline area whose router is [router].
+OfflineArea _area(OfflineRouter router) => OfflineArea(
+  routing: '/nonexistent/routing/r',
+  openRouter: () async => router,
+);
+
+/// A router that matches nothing and gives no context for any route, or throws [error]
+/// when asked for one.
+class _ContextRouter implements OfflineRouter {
+  _ContextRouter({this.error});
+
+  final Object? error;
+
+  @override
+  bool isDisposed = false;
+
+  @override
+  void dispose() => isDisposed = true;
+
+  @override
+  Future<RouteContext?> routeContext({
+    required NavigableRoute route,
+    required NavigationMode mode,
+    required bool wheelchair,
+  }) async {
+    if (error case final error?) throw error;
+    return null;
+  }
+
+  @override
+  Future<MatchedPosition?> matchPosition({
+    required NavigationMode mode,
+    required bool wheelchair,
+    required List<NavLocation> fixes,
+  }) async => null;
+
+  // Navigation only matches and reads routes.
+  @override
+  Future<void> refreshTiles() => throw UnimplementedError();
+
+  @override
+  Future<RouterResponse> route({required List<int> body}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<RouterResponse> traceAttributes({required List<int> body}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<RouterResponse> traceRoute({required List<int> body}) =>
+      throw UnimplementedError();
 }

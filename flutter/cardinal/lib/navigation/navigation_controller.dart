@@ -191,6 +191,12 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// A [SessionRecorder] records fixes, state changes, announcements, new routes
 /// requested and commands from [start] through arrival or [end], whichever comes
 /// first. Free drive isn't recorded.
+///
+/// Each route goes to the session with its context from the offline tiles, asked of the
+/// [RoadMatcher] just before the session starts or replaces its route, so the session's
+/// off-route estimate, which it only records, is always of the route it follows. Without
+/// a context, for want of tiles or because reading them failed, the route goes alone and
+/// navigation is just the same.
 class NavigationController extends ChangeNotifier {
   NavigationController({
     required this._routes,
@@ -601,11 +607,17 @@ class NavigationController extends ChangeNotifier {
           notifyListeners();
           return;
         }
+        final route = _route!.navigable;
+        final mode = _navigationMode!;
+        final context = await _routeContext(route, trip);
         final session = await _call<TripSession?>(() async {
           // The previous trip may still have a worker in flight. Check again
           // before capturing this trip's route and recording on dispatch.
-          if (trip != _trip) return null;
-          return _startSession(_route!.navigable, _navigationMode!, fix);
+          if (trip != _trip) {
+            context?.dispose();
+            return null;
+          }
+          return _startSession(route, mode, fix, context);
         });
         if (session == null) return;
         if (trip != _trip) {
@@ -635,6 +647,28 @@ class NavigationController extends ChangeNotifier {
         final update = await _call(() => session.updateLocation(fix, matched));
         if (trip != _trip) return;
         _apply(update);
+    }
+  }
+
+  /// What the offline tiles say of [route], for the session to have with it; null when
+  /// they can't say. Never throws: a failure is recorded as a warning, unless [trip] has
+  /// ended meanwhile, and the route goes to the session without one.
+  Future<RouteContext?> _routeContext(NavigableRoute route, int trip) async {
+    try {
+      return await _matcher.routeContext(
+        route,
+        _navigationMode!,
+        wheelchair: _wheelchair,
+      );
+    } on Object catch (e) {
+      if (trip == _trip) {
+        _recorder?.text(
+          SessionLogLevel.warning,
+          SessionLogSource.dart,
+          'navigation: route context: $e',
+        );
+      }
+      return null;
     }
   }
 
@@ -768,10 +802,15 @@ class NavigationController extends ChangeNotifier {
             _call(() async => session.rerouteRequest(adapter)),
       );
       if (trip != _trip) return;
+      final context = await _routeContext(route.navigable, trip);
+      if (trip != _trip) {
+        context?.dispose();
+        return;
+      }
       // From where you are now, which may be past where the new route was asked from.
       final at = _lastFix!;
       final update = await _call(
-        () => session.replaceRoute(route.navigable, at),
+        () => session.replaceRoute(route.navigable, at, context),
       );
       if (trip != _trip) return;
       _route = route;
