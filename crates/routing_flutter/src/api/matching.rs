@@ -37,6 +37,11 @@ pub struct MatchedPosition {
     /// clockwise from true north; none when the matched path ends without length to take a
     /// heading from (matched right at its first node).
     pub heading: Option<f64>,
+    /// The directed graph edge the fix was matched to, as the tiles number it (`edge.id`);
+    /// none if the answer didn't say. Only meaningful against the same tiles.
+    pub edge_id: Option<u64>,
+    /// How far along that edge the match is, from 0 at its start to 1 at its end.
+    pub distance_along_edge: Option<f64>,
 }
 
 impl NavigationMode {
@@ -73,9 +78,11 @@ const ATTRIBUTES: [&str; 8] = [
 /// the app's `TravelMode.byWheelchair`.
 ///
 /// `map_snap`, since fixes are a noisy trace of positions, not a route's own shape for
-/// `edge_walk`. Each fix carries its time and its own accuracy, so a poor fix weighs less
-/// in the match than a good one; the search radius stays the router's default (50 m),
-/// past which a fix is too far from any road to be placed on one anyway.
+/// `edge_walk`. Each fix carries its time and its own accuracy. The accuracy doesn't make a
+/// poor fix weigh less in the match: every fix's distance from a road is scored against the
+/// matcher's one configured GPS spread (`sigma_z`). It only widens the search for roads
+/// near that fix past the router's default radius (50 m), up to its largest (200 m), so it
+/// changes nothing for a fix claiming 50 m or better.
 pub(crate) fn match_body(mode: NavigationMode, wheelchair: bool, fixes: &[NavLocation]) -> Vec<u8> {
     let shape: Vec<Value> = fixes
         .iter()
@@ -96,10 +103,18 @@ pub(crate) fn match_body(mode: NavigationMode, wheelchair: bool, fixes: &[NavLoc
         "shape": shape,
         "filters": {"attributes": ATTRIBUTES, "action": "include"},
     });
-    if wheelchair && mode == NavigationMode::Walking {
-        body["costing_options"] = json!({ (PEDESTRIAN): { "type": "wheelchair" } });
+    if let Some(options) = costing_options(mode, wheelchair) {
+        body["costing_options"] = options;
     }
     serde_json::to_vec(&body).unwrap_or_default()
+}
+
+/// The `costing_options` for matching a trip traveling by `mode` (by wheelchair if `mode` is
+/// walking and `wheelchair` is set), as [`match_body`] describes them: the trip's routes'
+/// for a wheelchair, and none otherwise.
+pub(crate) fn costing_options(mode: NavigationMode, wheelchair: bool) -> Option<Value> {
+    (wheelchair && mode == NavigationMode::Walking)
+        .then(|| json!({ (PEDESTRIAN): { "type": "wheelchair" } }))
 }
 
 /// The last fix's match in a `trace_attributes` answer, or none if it has none: an error
@@ -136,9 +151,11 @@ pub(crate) fn last_match(answer: &Value) -> Option<MatchedPosition> {
         _ => return None,
     };
     let edges = answer["edges"].as_array();
-    let heading = last["edge_index"]
+    let index = last["edge_index"]
         .as_u64()
-        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| usize::try_from(i).ok());
+    let edge = index.and_then(|i| edges?.get(i));
+    let heading = index
         .filter(|&i| edges.is_some_and(|edges| i + 1 == edges.len()))
         .and_then(|i| edges?[i]["end_heading"].as_f64());
     Some(MatchedPosition {
@@ -146,6 +163,8 @@ pub(crate) fn last_match(answer: &Value) -> Option<MatchedPosition> {
         lng: last["lon"].as_f64()?,
         kind,
         heading,
+        edge_id: edge.and_then(|edge| edge["id"].as_u64()),
+        distance_along_edge: last["distance_along_edge"].as_f64(),
     })
 }
 
@@ -234,10 +253,12 @@ mod tests {
 
     #[test]
     fn the_last_points_match_and_its_edges_end_heading() {
-        let answer = br#"{"edges": [{"end_heading": 10}, {"end_heading": 92.5}],
+        let answer = br#"{"edges": [{"end_heading": 10, "id": 7}, {"end_heading": 92.5, "id": 9}],
             "matched_points": [
-                {"lat": 1, "lon": 2, "type": "matched", "edge_index": 0},
-                {"lat": 3, "lon": 4, "type": "interpolated", "edge_index": 1}]}"#;
+                {"lat": 1, "lon": 2, "type": "matched", "edge_index": 0,
+                    "distance_along_edge": 0.9},
+                {"lat": 3, "lon": 4, "type": "interpolated", "edge_index": 1,
+                    "distance_along_edge": 0.25}]}"#;
         assert_eq!(
             parse_match(200, answer),
             Some(MatchedPosition {
@@ -245,12 +266,84 @@ mod tests {
                 lng: 4.0,
                 kind: MatchKind::Interpolated,
                 heading: Some(92.5),
+                edge_id: Some(9),
+                distance_along_edge: Some(0.25),
             })
         );
         // On an edge before the last, the edge's end is ahead of the point.
-        let earlier = br#"{"edges": [{"end_heading": 10}, {"end_heading": 92.5}],
-            "matched_points": [{"lat": 3, "lon": 4, "type": "matched", "edge_index": 0}]}"#;
-        assert_eq!(parse_match(200, earlier).unwrap().heading, None);
+        let earlier = br#"{"edges": [{"end_heading": 10, "id": 7}, {"end_heading": 92.5, "id": 9}],
+            "matched_points": [{"lat": 3, "lon": 4, "type": "matched", "edge_index": 0,
+                "distance_along_edge": 0.5}]}"#;
+        let earlier = parse_match(200, earlier).unwrap();
+        assert_eq!(earlier.heading, None);
+        assert_eq!(earlier.edge_id, Some(7));
+        assert_eq!(earlier.distance_along_edge, Some(0.5));
+    }
+
+    /// The edge and how far along it are extras: when the answer doesn't give them properly,
+    /// the match is still the match it was.
+    #[test]
+    fn a_missing_or_malformed_edge_leaves_the_rest_of_the_match() {
+        let expected = MatchedPosition {
+            lat: 3.0,
+            lng: 4.0,
+            kind: MatchKind::Matched,
+            heading: Some(92.5),
+            edge_id: None,
+            distance_along_edge: None,
+        };
+        // The edge index is past the edges (so there's no heading either, as before).
+        let out_of_range = br#"{"edges": [{"end_heading": 92.5, "id": 9}],
+            "matched_points": [{"lat": 3, "lon": 4, "type": "matched", "edge_index": 1}]}"#;
+        assert_eq!(
+            parse_match(200, out_of_range),
+            Some(MatchedPosition {
+                heading: None,
+                ..expected
+            })
+        );
+        // An edge whose ID isn't a number, or isn't a whole one.
+        for id in [r#""9""#, "-9", "9.5", "null"] {
+            let answer = format!(
+                r#"{{"edges": [{{"end_heading": 92.5, "id": {id}}}],
+                    "matched_points": [{{"lat": 3, "lon": 4, "type": "matched", "edge_index": 0,
+                        "distance_along_edge": 0.5}}]}}"#
+            );
+            assert_eq!(
+                parse_match(200, answer.as_bytes()),
+                Some(MatchedPosition {
+                    distance_along_edge: Some(0.5),
+                    ..expected
+                }),
+                "{id}"
+            );
+        }
+        // No distance along the edge, or not a number.
+        for distance in ["", r#", "distance_along_edge": "half""#] {
+            let answer = format!(
+                r#"{{"edges": [{{"end_heading": 92.5, "id": 9}}],
+                    "matched_points": [{{"lat": 3, "lon": 4, "type": "matched",
+                        "edge_index": 0{distance}}}]}}"#
+            );
+            assert_eq!(
+                parse_match(200, answer.as_bytes()),
+                Some(MatchedPosition {
+                    edge_id: Some(9),
+                    ..expected
+                }),
+                "{distance}"
+            );
+        }
+        // No edge index at all.
+        let no_index = br#"{"edges": [{"end_heading": 92.5, "id": 9}],
+            "matched_points": [{"lat": 3, "lon": 4, "type": "matched"}]}"#;
+        assert_eq!(
+            parse_match(200, no_index),
+            Some(MatchedPosition {
+                heading: None,
+                ..expected
+            })
+        );
     }
 
     #[test]

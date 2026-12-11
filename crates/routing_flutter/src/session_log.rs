@@ -248,6 +248,8 @@ impl From<MatchedPosition> for proto::MatchedPosition {
             lng: m.lng,
             interpolated: m.kind == MatchKind::Interpolated,
             heading: m.heading,
+            edge_id: m.edge_id,
+            distance_along_edge: m.distance_along_edge,
         }
     }
 }
@@ -337,6 +339,47 @@ mod tests {
             started_unix_ms,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_match_is_recorded_with_its_edge() {
+        let matched = MatchedPosition {
+            lat: 47.6,
+            lng: -122.3,
+            kind: MatchKind::Interpolated,
+            heading: Some(91.0),
+            edge_id: Some(2_398_591_123_456),
+            distance_along_edge: Some(0.25),
+        };
+        assert_eq!(
+            proto::MatchedPosition::from(matched),
+            proto::MatchedPosition {
+                lat: 47.6,
+                lng: -122.3,
+                interpolated: true,
+                heading: Some(91.0),
+                edge_id: Some(2_398_591_123_456),
+                distance_along_edge: Some(0.25),
+            }
+        );
+        let bare = MatchedPosition {
+            kind: MatchKind::Matched,
+            heading: None,
+            edge_id: None,
+            distance_along_edge: None,
+            ..matched
+        };
+        assert_eq!(
+            proto::MatchedPosition::from(bare),
+            proto::MatchedPosition {
+                lat: 47.6,
+                lng: -122.3,
+                interpolated: false,
+                heading: None,
+                edge_id: None,
+                distance_along_edge: None,
+            }
+        );
     }
 
     #[test]

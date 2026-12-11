@@ -5,8 +5,10 @@
 //! No function here is `#[frb(sync)]`: flutter_rust_bridge runs them on its worker pool,
 //! off the UI isolate's thread, and concurrent calls are fine.
 
+use super::directions::NavigableRoute;
 use super::matching::{self, MatchedPosition};
 use super::navigation::{NavLocation, NavigationMode};
+use super::route_context::{self, RouteContext};
 use core::num::NonZeroUsize;
 use flutter_rust_bridge::frb;
 use valhalla_graphtile::graph_tile::BuildId;
@@ -211,6 +213,30 @@ impl OfflineRouter {
             .router
             .trace_attributes(&matching::match_body(mode, wheelchair, &fixes));
         matching::parse_match(response.status.as_u16(), &response.body)
+    }
+
+    /// The route's edges and the ways off it, from this router's tiles; none if the route's
+    /// line can't be walked on them (see below).
+    ///
+    /// It walks the route's geometry over the tiles as it is, with the costing the trip's
+    /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
+    /// `trace_attributes` call ([`route_context::context_body`],
+    /// [`route_context::parse_context`]). The walk fails where the line doesn't follow the
+    /// tiles' edges point for point, as a route from another tile build may not, and where
+    /// two of its points are too close together for the walk to tell them apart; such a
+    /// route has no context. Nothing else is tried: a context is only ever the route's own
+    /// edges.
+    pub fn route_context(
+        &self,
+        route: &NavigableRoute,
+        mode: NavigationMode,
+        wheelchair: bool,
+    ) -> Option<RouteContext> {
+        let line = &route.route.geometry;
+        let response = self
+            .router
+            .trace_attributes(&route_context::context_body(mode, wheelchair, line));
+        route_context::parse_context(response.status.as_u16(), &response.body, line.len(), mode)
     }
 }
 

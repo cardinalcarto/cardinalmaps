@@ -2079,6 +2079,8 @@ mod tests {
             lng,
             kind: MatchKind::Matched,
             heading,
+            edge_id: None,
+            distance_along_edge: None,
         }
     }
 
@@ -2415,6 +2417,8 @@ mod tests {
                 lng: m.lng,
                 interpolated: m.kind == MatchKind::Interpolated,
                 heading: m.heading,
+                edge_id: m.edge_id,
+                distance_along_edge: m.distance_along_edge,
             }),
             followed_match: update.matched,
             effective: update.effective_location.map(fix),
@@ -2480,6 +2484,8 @@ mod tests {
             lng: fixes[1].lng,
             kind: MatchKind::Interpolated,
             heading: Some(123.5),
+            edge_id: Some(2_398_591_123_456),
+            distance_along_edge: Some(0.25),
         };
         let trip = || {
             let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
@@ -2556,6 +2562,8 @@ mod tests {
             lng: fixes[1].lng,
             kind: MatchKind::Matched,
             heading: None,
+            edge_id: None,
+            distance_along_edge: None,
         };
         let dir = tempfile::tempdir().unwrap();
         let path = start_log(dir.path());

@@ -164,4 +164,11 @@ class _FakeRouter implements OfflineRouter {
     required bool wheelchair,
     required List<NavLocation> fixes,
   }) => throw UnimplementedError();
+
+  @override
+  Future<RouteContext?> routeContext({
+    required NavigableRoute route,
+    required NavigationMode mode,
+    required bool wheelchair,
+  }) => throw UnimplementedError();
 }

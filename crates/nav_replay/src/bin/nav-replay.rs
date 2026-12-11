@@ -126,6 +126,8 @@ fn line(result: &FixResult) -> Value {
             "lng": m.lng,
             "interpolated": proto::MatchedPosition::from(m).interpolated,
             "heading": m.heading,
+            "edge_id": m.edge_id,
+            "distance_along_edge": m.distance_along_edge,
         })),
         "followed_match": replayed.followed_match,
         "status": status_name(replayed.status),
@@ -235,4 +237,68 @@ fn summary(replayed: &Replay) -> String {
         compared.len() - agreeing,
         if replayed.truncated { "yes" } else { "no" },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use routing_flutter::api::matching::{MatchKind, MatchedPosition};
+
+    fn result(matched: Option<MatchedPosition>) -> FixResult {
+        FixResult {
+            elapsed_us: 1_500_000,
+            fix: proto::Fix {
+                lat: 47.6,
+                lng: -122.3,
+                horizontal_accuracy: 5.0,
+                timestamp_ms: 1_000,
+                ..Default::default()
+            },
+            starts_route: false,
+            route_index: 0,
+            matched,
+            replayed: proto::FixOutcome::default(),
+            recorded: None,
+        }
+    }
+
+    /// A match's line says which edge it was on and how far along, or null for each where
+    /// the matcher didn't say.
+    #[test]
+    fn a_match_names_its_edge() {
+        let matched = MatchedPosition {
+            lat: 47.6001,
+            lng: -122.3,
+            kind: MatchKind::Matched,
+            heading: Some(90.0),
+            edge_id: Some(2_398_591_123_456),
+            distance_along_edge: Some(0.25),
+        };
+        let with = line(&result(Some(matched)));
+        assert_eq!(with["matched"]["edge_id"], 2_398_591_123_456_u64);
+        assert_eq!(with["matched"]["distance_along_edge"], 0.25);
+        assert_eq!(with["matched"]["heading"], 90.0);
+
+        let without = line(&result(Some(MatchedPosition {
+            edge_id: None,
+            distance_along_edge: None,
+            ..matched
+        })));
+        let object = without["matched"].as_object().unwrap();
+        assert_eq!(object["edge_id"], Value::Null);
+        assert_eq!(object["distance_along_edge"], Value::Null);
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "distance_along_edge",
+                "edge_id",
+                "heading",
+                "interpolated",
+                "lat",
+                "lng"
+            ]
+        );
+    }
 }

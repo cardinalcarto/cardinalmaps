@@ -73,6 +73,7 @@ export 'src/rust/api/offline.dart'
         checkTransferTile,
         sha256File,
         unpackTransferRange;
+export 'src/rust/api/route_context.dart' show RouteContext;
 export 'src/rust/api/router.dart'
     show OfflineRouter, OpenError, OpenErrorKind, RouterResponse;
 export 'src/rust/api/session_log.dart'
