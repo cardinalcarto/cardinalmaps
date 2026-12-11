@@ -187,7 +187,7 @@ object CarBridge {
 
     /** The car's End button. */
     fun endTrip() {
-        android.util.Log.i("CardinalCar", "Ending the trip for the car (app engine there: ${phone != null})")
+        NavLog.i("CardinalCar", "Ending the trip for the car (app engine there: ${phone != null})")
         phone?.invokeMethod("end", null)
     }
 

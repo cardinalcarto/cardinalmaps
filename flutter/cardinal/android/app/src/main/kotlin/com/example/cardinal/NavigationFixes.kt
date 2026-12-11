@@ -7,7 +7,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.Looper
-import android.util.Log
 import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.location.LocationRequestCompat
@@ -68,7 +67,7 @@ class NavigationFixes(private val context: Context) :
             events.endOfStream()
             return
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't request location updates", e)
+            NavLog.w(TAG, "Couldn't request location updates", e)
             events.error("failed", e.message, null)
             events.endOfStream()
             return

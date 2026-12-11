@@ -7,7 +7,6 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 
 /**
  * The audio focus navigation's speech holds while announcements are queued or being
@@ -36,13 +35,13 @@ class SpeechFocus(context: Context) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 // Given back at once: whatever took it is playing for good, and the rest
                 // of this batch is said without ducking anything.
-                Log.i(TAG, "speech focus lost")
+                NavLog.i(TAG, "speech focus lost")
                 abandon()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
-            -> Log.i(TAG, "speech focus lost for now ($change)")
-            AudioManager.AUDIOFOCUS_GAIN -> Log.i(TAG, "speech focus back")
+            -> NavLog.i(TAG, "speech focus lost for now ($change)")
+            AudioManager.AUDIOFOCUS_GAIN -> NavLog.i(TAG, "speech focus back")
         }
     }
 
@@ -76,11 +75,11 @@ class SpeechFocus(context: Context) {
         }
         held = answer == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (held) {
-            Log.d(TAG, "speech focus taken")
+            NavLog.d(TAG, "speech focus taken")
         } else {
             // Refused during a call, say: the announcement is still said, just without
             // ducking anything, and nothing is held to give back.
-            Log.i(TAG, "speech focus refused ($answer)")
+            NavLog.i(TAG, "speech focus refused ($answer)")
         }
         return held
     }
@@ -89,7 +88,7 @@ class SpeechFocus(context: Context) {
     fun abandon() {
         if (!held) return
         held = false
-        Log.d(TAG, "speech focus given back")
+        NavLog.d(TAG, "speech focus given back")
         if (request != null) {
             audio.abandonAudioFocusRequest(request)
         } else {

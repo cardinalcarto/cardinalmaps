@@ -15,7 +15,6 @@ import android.graphics.Color
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -165,7 +164,7 @@ class NavigationService : Service() {
             } catch (e: RuntimeException) {
                 // In the background, where services can't be started; the next notice
                 // shown in the foreground tries again.
-                Log.w(TAG, "Couldn't start navigation's service", e)
+                NavLog.w(TAG, "Couldn't start navigation's service", e)
             }
         }
 
@@ -218,7 +217,7 @@ class NavigationService : Service() {
         } catch (e: RuntimeException) {
             // Not allowed now: no location permission, or the app went to the
             // background before it started. Navigation goes on while the screen is on.
-            Log.w(TAG, "Couldn't start navigation in the foreground", e)
+            NavLog.w(TAG, "Couldn't start navigation in the foreground", e)
             stopSelf()
             return START_NOT_STICKY
         }

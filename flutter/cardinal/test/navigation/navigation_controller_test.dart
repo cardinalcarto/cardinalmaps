@@ -13,6 +13,7 @@ import 'package:routing/routing.dart';
 
 import '../fakes/fake_navigation.dart';
 import '../fakes/fake_routes.dart';
+import '../fakes/fake_session_recorder.dart';
 
 /// A controller over fakes, and the fakes, for one test.
 class Harness {
@@ -20,6 +21,7 @@ class Harness {
     String language = 'pt-PT',
     SettingsStore? settings,
     this.measurements,
+    this.recorder,
   }) : settings = settings ?? SettingsStore.inMemory(),
        route = fakeRoute([
          [1.52, 42.50],
@@ -34,8 +36,12 @@ class Harness {
       settings: this.settings,
       startSession: sessions.call,
       measureDrive: measurements?.call,
+      recorder: recorder,
     );
   }
+
+  /// What records the trip, if anything does.
+  final FakeSessionRecorder? recorder;
 
   final SettingsStore settings;
 
@@ -98,9 +104,14 @@ void fakeAsync(
   void Function(FakeAsync async, Harness h) body, {
   String language = 'pt-PT',
   FakeDriveMeasurements? measurements,
+  FakeSessionRecorder? recorder,
 }) {
   FakeAsync().run((async) {
-    final h = Harness(language: language, measurements: measurements);
+    final h = Harness(
+      language: language,
+      measurements: measurements,
+      recorder: recorder,
+    );
     body(async, h);
     // Leaves nothing running between tests.
     unawaited(h.controller.end());
@@ -1050,6 +1061,180 @@ void main() {
         expect(measurements.started, hasLength(2));
         expect(measurements.last.matched, hasLength(1));
       }, measurements: measurements);
+    });
+  });
+
+  group('recording', () {
+    test('records a trip from start to end, in order', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync(
+        (async, h) {
+          h.sessions.start = fakeUpdate(spoken: fakeSpoken('a', 'Head north'));
+          h.start(async);
+          h.fix(async, fakeFix(42.5, 1.52, timestampMs: 1000));
+          expect(h.state, NavigationState.onRoute);
+
+          h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+          h.fix(async, fakeFix(42.49, 1.50, timestampMs: 2000));
+          expect(h.state, NavigationState.offRoute);
+          async.elapse(offRouteHold);
+          expect(h.state, NavigationState.rerouting);
+          h.fix(async, fakeFix(42.48, 1.49, timestampMs: 2500));
+
+          h.session.next = fakeUpdate(spoken: fakeSpoken('b', 'Turn left'));
+          h.routes.rerouted.single.answer.complete(newRoute());
+          async.flushMicrotasks();
+          expect(h.state, NavigationState.onRoute);
+
+          h.session.next = fakeUpdate(status: TripStatus.complete);
+          h.fix(async, fakeFix(42.51, 1.53, timestampMs: 3000));
+          expect(h.state, NavigationState.arrived);
+
+          unawaited(h.controller.end());
+          async.flushMicrotasks();
+          expect(recorder.calls, [
+            'start driving',
+            'command start',
+            'state idle>acquiring',
+            'fix 1000',
+            'state acquiring>onRoute',
+            'spoken Head north',
+            'fix 2000',
+            'state onRoute>offRoute',
+            'spoken Rerouting',
+            'reroute 42.49,1.5',
+            'state offRoute>rerouting',
+            'fix 2500',
+            'state rerouting>onRoute',
+            'spoken Turn left',
+            'fix 3000',
+            'state onRoute>arrived',
+            'command end',
+            'state arrived>idle',
+            'end',
+          ]);
+        },
+        language: 'en-GB',
+        recorder: recorder,
+      );
+    });
+
+    test('starts with the trip\'s mode, by wheelchair only when walked', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.start(async, mode: TravelMode.walking, wheelchair: true);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        h.start(async, mode: TravelMode.cycling, wheelchair: true);
+        expect(recorder.calls.where((call) => call.startsWith('start')), [
+          'start walking wheelchair',
+          'start cycling',
+        ]);
+      }, recorder: recorder);
+    });
+
+    test('records every fix, even those replaced before they are handled', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        h.session.hold = Completer();
+        for (final at in [5000, 6000, 7000]) {
+          h.fix(async, fakeFix(42.5, 1.52, timestampMs: at));
+        }
+        h.session.hold!.complete();
+        async.flushMicrotasks();
+        expect(h.session.fixes.length, lessThan(3));
+        expect(recorder.calls.where((call) => call.startsWith('fix')).skip(1), [
+          'fix 5000',
+          'fix 6000',
+          'fix 7000',
+        ]);
+      }, recorder: recorder);
+    });
+
+    test("records why fixes stopped, by the problem's name", () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        h.location.fail(const NavigationLocationError(LocationProblem.denied));
+        async.flushMicrotasks();
+        h.location.fail(StateError('broken'));
+        async.flushMicrotasks();
+        expect(recorder.calls.where((call) => call.startsWith('problem')), [
+          'problem denied',
+          'problem failed',
+        ]);
+      }, recorder: recorder);
+    });
+
+    test('records muting and unmuting during a trip, and not outside one', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        async.flushMicrotasks();
+        h.controller.setMuted(true);
+        h.controller.setMuted(false);
+        expect(recorder.calls, isEmpty);
+
+        h.onRoute(async);
+        recorder.calls.clear();
+        h.controller.setMuted(true);
+        // No change, so nothing recorded.
+        h.controller.setMuted(true);
+        h.controller.setMuted(false);
+        expect(recorder.calls, ['command mute', 'command unmute']);
+
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        recorder.calls.clear();
+        h.controller.setMuted(true);
+        expect(recorder.calls, isEmpty);
+      }, recorder: recorder);
+    });
+
+    test('records resuming location during a trip, and not outside one', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        unawaited(h.controller.resumeLocation());
+        async.flushMicrotasks();
+        expect(recorder.calls, isEmpty);
+
+        h.onRoute(async);
+        recorder.calls.clear();
+        unawaited(h.controller.resumeLocation());
+        async.flushMicrotasks();
+        expect(recorder.calls, ['command resumeLocation']);
+      }, recorder: recorder);
+    });
+
+    test('records a failed new route going back off the route', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        recorder.calls.clear();
+        h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        expect(h.state, NavigationState.offRoute);
+        expect(recorder.calls, ['state rerouting>offRoute']);
+
+        // And the next try is recorded too.
+        async.elapse(rerouteBackoff);
+        expect(recorder.calls, [
+          'state rerouting>offRoute',
+          'reroute 42.5,1.52',
+          'state offRoute>rerouting',
+        ]);
+      }, recorder: recorder);
+    });
+
+    test('free drive records nothing', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.controller.setFreeDrive(true);
+        h.fix(async);
+        h.controller.setFreeDrive(false);
+        async.flushMicrotasks();
+        expect(recorder.calls, isEmpty);
+      }, recorder: recorder);
     });
   });
 }

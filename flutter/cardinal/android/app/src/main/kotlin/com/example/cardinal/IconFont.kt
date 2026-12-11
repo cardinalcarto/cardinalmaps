@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.util.Log
 import io.flutter.FlutterInjector
 
 /**
@@ -65,14 +64,14 @@ object IconFont {
         if (family in typefaces) return typefaces[family]
         val asset = assets[family]
         val typeface = if (asset == null) {
-            Log.w(TAG, "No icon font for $family")
+            NavLog.w(TAG, "No icon font for $family")
             null
         } else {
             try {
                 val key = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(asset)
                 Typeface.createFromAsset(context.assets, key)
             } catch (e: RuntimeException) {
-                Log.w(TAG, "Couldn't load the icon font $family", e)
+                NavLog.w(TAG, "Couldn't load the icon font $family", e)
                 null
             }
         }

@@ -136,7 +136,7 @@ fun carListLimit(carContext: CarContext): Int {
         .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
     if (limit != loggedListLimit) {
         loggedListLimit = limit
-        android.util.Log.i("CardinalCar", "The car's list limit: $limit")
+        NavLog.i("CardinalCar", "The car's list limit: $limit")
     }
     return limit
 }

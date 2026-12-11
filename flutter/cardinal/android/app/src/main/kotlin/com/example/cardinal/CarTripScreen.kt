@@ -1,7 +1,6 @@
 package com.cardinalcarto.cardinal
 
 import android.graphics.Color
-import android.util.Log
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
@@ -98,7 +97,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
                 override fun onStopNavigation() {
                     // The car has already taken navigation away: there's nothing to end
                     // with it, only the trip.
-                    Log.i(TAG, "The car said to stop navigating")
+                    NavLog.i(TAG, "The car said to stop navigating")
                     navigating = false
                     stopping = true
                     CarBridge.endTrip()
@@ -136,7 +135,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         try {
             navigation.clearNavigationManagerCallback()
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't let go of the car's navigation", e)
+            NavLog.w(TAG, "Couldn't let go of the car's navigation", e)
         }
     }
 
@@ -166,9 +165,9 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
             navigating = true
             // Asked, not told: the car's library drops the call without a word if the
             // car refuses it, as a real head unit does for an app that isn't from Play.
-            Log.i(TAG, "Asked the car to start navigation")
+            NavLog.i(TAG, "Asked the car to start navigation")
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't start navigation with the car", e)
+            NavLog.w(TAG, "Couldn't start navigation with the car", e)
         }
     }
 
@@ -178,9 +177,9 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         navigating = false
         try {
             navigation.navigationEnded()
-            Log.i(TAG, "Asked the car to end navigation")
+            NavLog.i(TAG, "Asked the car to end navigation")
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't end navigation with the car", e)
+            NavLog.w(TAG, "Couldn't end navigation with the car", e)
         }
     }
 
@@ -207,7 +206,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
             }
             navigation.updateTrip(builder.build())
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't give the car the trip", e)
+            NavLog.w(TAG, "Couldn't give the car the trip", e)
         }
     }
 

@@ -5,7 +5,6 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.text.format.DateFormat
-import android.util.Log
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
@@ -64,7 +63,7 @@ class CarMapSurface(private val carContext: CarContext) : SurfaceCallback {
             carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
         } catch (e: RuntimeException) {
             // The trip still shows in the templates, over no map.
-            Log.w(TAG, "The car gave no surface for the map", e)
+            NavLog.w(TAG, "The car gave no surface for the map", e)
         }
     }
 
@@ -109,7 +108,7 @@ class CarMapSurface(private val carContext: CarContext) : SurfaceCallback {
         width = surfaceContainer.width
         height = surfaceContainer.height
         dpi = surfaceContainer.dpi
-        Log.i(TAG, "The car's surface: $width x $height at $dpi dpi")
+        NavLog.i(TAG, "The car's surface: $width x $height at $dpi dpi")
         try {
             val display = carContext.getSystemService(DisplayManager::class.java)
                 .createVirtualDisplay(
@@ -130,7 +129,7 @@ class CarMapSurface(private val carContext: CarContext) : SurfaceCallback {
             this.view = view
         } catch (e: RuntimeException) {
             // The trip still shows in the templates, over no map.
-            Log.w(TAG, "Couldn't show the map on the car's surface", e)
+            NavLog.w(TAG, "Couldn't show the map on the car's surface", e)
             hide()
             return
         }
@@ -140,13 +139,13 @@ class CarMapSurface(private val carContext: CarContext) : SurfaceCallback {
     }
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
-        Log.i(TAG, "The car's visible area: $visibleArea")
+        NavLog.i(TAG, "The car's visible area: $visibleArea")
         visible = Rect(visibleArea)
         sendArea()
     }
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
-        Log.i(TAG, "The car's surface is gone")
+        NavLog.i(TAG, "The car's surface is gone")
         hide()
     }
 
@@ -156,7 +155,7 @@ class CarMapSurface(private val carContext: CarContext) : SurfaceCallback {
             view?.detachFromFlutterEngine()
             presentation?.dismiss()
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't take the map off the car's surface", e)
+            NavLog.w(TAG, "Couldn't take the map off the car's surface", e)
         }
         display?.release()
         view = null
