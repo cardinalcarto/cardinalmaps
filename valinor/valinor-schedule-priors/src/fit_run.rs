@@ -673,7 +673,7 @@ fn report_text(
     out: &FitOutput,
     check: &HoldoutCheck,
     written: &Written,
-    refused: bool,
+    refusal: Option<&str>,
 ) -> String {
     let mut s = String::new();
     let o = &config.options;
@@ -745,11 +745,7 @@ fn report_text(
         written.region_values,
         written.tile_values,
         written.district_values,
-        if refused {
-            " REFUSED by the check."
-        } else {
-            ""
-        }
+        refusal.map_or_else(String::new, |r| format!(" {r}"))
     );
     let _ = writeln!(
         s,
@@ -846,6 +842,8 @@ fn regions_text(s: &mut String, out: &FitOutput) {
 /// The priors file's names in a run's directory: as passed, and as refused by the check.
 const PRIORS_FILE: &str = "priors.json";
 const REFUSED_PRIORS_FILE: &str = "priors.refused.json";
+/// What `report.txt` says of a priors file the check refused.
+const REFUSED_BY_THE_CHECK: &str = "REFUSED by the check.";
 
 /// Writes a run's files into its directory: first removes any priors file an earlier run left
 /// (of either name), then writes the reports, and the priors file last, under the name the check
@@ -1034,6 +1032,11 @@ impl Fitted {
     /// The fit's reports, by name: `report.json`, `report.txt`, and `patterns.csv`, for the
     /// one priors file `file_json` and its check.
     ///
+    /// `refusal` is the run's verdict on what it writes, which is the caller's: `fit` refuses
+    /// its file by the check alone ([`REFUSED_BY_THE_CHECK`]), `image` refuses its image by
+    /// other checks too. With one, `report.json` says `refused`, and `report.txt` carries it
+    /// as a note.
+    ///
     /// # Errors
     ///
     /// If a report can't be encoded.
@@ -1042,8 +1045,9 @@ impl Fitted {
         config: &FitConfig,
         check: &HoldoutCheck,
         file_json: &str,
+        refusal: Option<&str>,
     ) -> Result<Vec<(&'static str, Vec<u8>)>, FitError> {
-        let refused = !check.passes;
+        let refused = refusal.is_some();
         let out = &self.out;
         let report = json!({
             "run": self.source(config, Some(check)),
@@ -1060,7 +1064,7 @@ impl Fitted {
             out,
             check,
             &self.written,
-            refused,
+            refusal,
         );
         let csv = patterns_csv(&self.feeds, out).map_err(|source| RunError::Table {
             path: config.out.join(&config.name).join("patterns.csv"),
@@ -1089,7 +1093,12 @@ pub fn run_fit(config: &FitConfig) -> Result<FitRunOutput, FitError> {
     });
     let (file_json, _) = fitted.file(config, Some(&check))?;
     let refused = !check.passes;
-    let reports = fitted.reports(config, &check, &file_json)?;
+    let reports = fitted.reports(
+        config,
+        &check,
+        &file_json,
+        refused.then_some(REFUSED_BY_THE_CHECK),
+    )?;
     let reports: Vec<(&str, &[u8])> = reports
         .iter()
         .map(|(name, bytes)| (*name, bytes.as_slice()))

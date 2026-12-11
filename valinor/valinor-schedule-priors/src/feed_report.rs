@@ -2,9 +2,10 @@
 //! counted, and each region's evidence ("Stage 5: write and check the files" in the design).
 //!
 //! - `feeds.csv`: one row per feed of the run, in name order, duplicates included (marked with
-//!   the feed whose contents they share, and counted only there). Its status is `fitted`, or
-//!   why it added nothing; then what stage 2 says of its survey and matching, what stage 3
-//!   counted, and what stage 4 did with its placements.
+//!   the feed whose contents they share, and counted only there). Its status is `fitted`
+//!   (the fit took a pattern of its), `only_held_out` (every pattern of its the fit would have
+//!   taken was held out for the check), or why it added nothing; then what stage 2 says of its
+//!   survey and matching, what stage 3 counted, and what stage 4 did with its placements.
 //! - `regions.csv`: one row per curve region and class group the fit has a curve for: whether
 //!   the image holds it, its patterns, its curve's, the feeds giving it fitted patterns, and
 //!   for each class of the group its evidence, patterns, and three depths.
@@ -41,7 +42,19 @@ struct FitCounts {
     left_out: BTreeMap<LeftOutReason, u64>,
 }
 
-/// Why a feed that the fit took nothing from added nothing, when no stage failed it.
+/// A feed's status, when no stage failed it: `fitted` only when the fit took a pattern of
+/// its; a pattern held out is scored by the check, and adds nothing to the fit.
+fn status(fit: &FitCounts, agencies_passing: Option<u64>, placements: usize) -> &'static str {
+    if fit.used > 0 {
+        "fitted"
+    } else if fit.held_out > 0 {
+        "only_held_out"
+    } else {
+        nothing_status(agencies_passing, placements)
+    }
+}
+
+/// Why a feed with no pattern the fit could take added nothing, when no stage failed it.
 fn nothing_status(agencies_passing: Option<u64>, placements: usize) -> &'static str {
     if agencies_passing == Some(0) {
         "no_agency_passes"
@@ -222,8 +235,7 @@ pub(crate) fn feeds_csv(
         };
         row.push(match &feed.left_out {
             Some(reason) => reason.clone(),
-            None if fit.used + fit.held_out > 0 => "fitted".to_owned(),
-            None => nothing_status(passing, feed.placements).to_owned(),
+            None => status(fit, passing, feed.placements).to_owned(),
         });
         row.extend(stage_2_columns(&entry.matched.outcome));
         row.extend(stage_3_columns(&entry.times.outcome));
@@ -375,6 +387,21 @@ pub(crate) mod tests {
         assert_eq!(nothing_status(Some(0), 0), "no_agency_passes");
         assert_eq!(nothing_status(Some(2), 0), "nothing_placed");
         assert_eq!(nothing_status(Some(2), 5), "nothing_fitted");
+    }
+
+    #[test]
+    fn a_feed_is_fitted_only_when_the_fit_took_a_pattern_of_its() {
+        let counts = |used, held_out| FitCounts {
+            used,
+            held_out,
+            left_out: BTreeMap::new(),
+        };
+        assert_eq!(status(&counts(1, 0), Some(2), 5), "fitted");
+        assert_eq!(status(&counts(3, 1), Some(2), 5), "fitted");
+        // Every pattern the fit would have taken was held out.
+        assert_eq!(status(&counts(0, 2), Some(2), 5), "only_held_out");
+        assert_eq!(status(&counts(0, 0), Some(2), 5), "nothing_fitted");
+        assert_eq!(status(&counts(0, 0), Some(0), 0), "no_agency_passes");
     }
 
     #[test]

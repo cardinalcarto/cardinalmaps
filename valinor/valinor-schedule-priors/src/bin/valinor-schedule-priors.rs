@@ -332,6 +332,7 @@ fn image(
     let checks = &output.checks;
     info!(
         image = %output.path.display(),
+        tree = %output.tree.display(),
         refused = output.refused,
         bytes = output.bytes,
         regions = checks.files.len(),

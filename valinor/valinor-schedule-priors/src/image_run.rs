@@ -10,9 +10,9 @@
 //!    job, the stages' versions, the reference date, the tiles, the matcher's settings, the fit's
 //!    options, the feed set ([`FeedSet`]), its own region, and the regions of its rim. The detail
 //!    per feed is in the reports, not the files: over every file it would be megabytes.
-//! 2. The files and the manifest are written as the image's tree, `image/`, with fixed
-//!    permissions (directories 0755, files 0644), so the packed image doesn't depend on the
-//!    umask.
+//! 2. The files and the manifest are written as the image's tree, with fixed permissions
+//!    (directories 0755, files 0644), so the packed image doesn't depend on the umask. Until
+//!    the run ends the tree is `image.partial/`.
 //! 3. **The checks**, on the tree as read back ([`read_image`], which applies to each file every
 //!    check the routing server applies on load, and checks the files fit together):
 //!    - (a) it reads, and the files together are the grid the fit made. If not, the run fails:
@@ -25,21 +25,25 @@
 //!    takes the check on held-out patterns, as stage 4's file does, and the tree is read back
 //!    once more.
 //! 4. The reports: the fit's (`report.json`, `report.txt`, and `patterns.csv`, as `fit` writes
-//!    them), the feed report ([`crate::feed_report`]: `feeds.csv` and `regions.csv`), and the
-//!    checks (`checks.json`, and `checks.txt` for reading).
+//!    them, but refused when the image is, whichever check refuses it), the feed report
+//!    ([`crate::feed_report`]: `feeds.csv` and `regions.csv`), and the checks (`checks.json`,
+//!    and `checks.txt` for reading).
 //! 5. The tree is packed ([`Squashfs`]: `mksquashfs` with the flags the routing image is built
-//!    with, so the same tree gives the same bytes), the packed file is checked with
-//!    `unsquashfs`, and it is named `priors.sqfs`, or `priors.refused.sqfs` when a check refuses
-//!    the image.
+//!    with, so the same tree gives the same bytes), and the packed file is checked with
+//!    `unsquashfs`. Then the tree and the packed file take the names the checks give them:
+//!    `image/` and `priors.sqfs`, or `image.refused/` and `priors.refused.sqfs` when a check
+//!    refuses the image.
 //!
-//! The run's name, the packer, and the previous image are checked first (the previous image is
-//! read whole), so a run that would fail for any of them fails before the stages' work.
+//! The run's name, the packer, and the previous image are checked first (the packer by packing
+//! a small tree as a run's is packed, the previous image by reading it whole), so a run that
+//! would fail for any of them fails before the stages' work.
 //!
 //! The files are written in the order stage 4's are, for the same reasons: an earlier run's
-//! image (of either name) and its tree are removed first, then the tree is written, then the
-//! reports and checks, and the image last, under the name the checks give it. So the run's
-//! directory never holds both `priors.sqfs` and `priors.refused.sqfs`, and a run that stops
-//! partway leaves no image at all.
+//! image and tree (of any name) are removed first, then the tree is written as
+//! `image.partial/`, then the reports and checks, then the tree is named, and the image last,
+//! under the name the checks give it. So the run's directory never holds both `priors.sqfs` and
+//! `priors.refused.sqfs`, or both trees; a refused image's tree doesn't pass for a good one;
+//! and a run that stops partway leaves no image at all, and no tree but `image.partial/`.
 //!
 //! Everything goes to `IMAGE_OUT/<name>/`. The same stored results and options always give the
 //! same tree and the same image, byte for byte: nothing in them is about the run.
@@ -170,6 +174,8 @@ pub struct ImageRunOutput {
     /// The image written, and whether the checks refused it.
     pub path: PathBuf,
     pub refused: bool,
+    /// The image's tree, as packed.
+    pub tree: PathBuf,
     pub checks: ImageChecks,
     pub written: Written,
     /// The image's size.
@@ -179,12 +185,12 @@ pub struct ImageRunOutput {
 /// Packs an image's tree into one file, and unpacks one: [`Squashfs`] for a run, something
 /// simpler where a test needs it.
 pub trait Packer {
-    /// Checks the packer can be run at all, so that a run without it fails before any work.
+    /// Checks the packer works, so that a run it would fail fails before any work.
     ///
     /// # Errors
     ///
-    /// If it can't be run.
-    fn check_installed(&self) -> Result<(), ImageRunError>;
+    /// If it can't be run, or doesn't pack and unpack as a run needs.
+    fn check_works(&self) -> Result<(), ImageRunError>;
 
     /// Packs the tree `dir` into `file` (any file there is replaced), and checks the packed
     /// file.
@@ -206,27 +212,34 @@ pub trait Packer {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Squashfs;
 
+/// The variable reproducible builds set their times by.
+const SOURCE_DATE_EPOCH: &str = "SOURCE_DATE_EPOCH";
+/// The one file of the tree [`Squashfs`] tries itself on, and its contents.
+const PROBE_FILE: &str = "probe";
+
 impl Squashfs {
-    /// Runs a tool with its output captured: an error if it can't be run, or (when `checked`)
-    /// if it fails, with what it wrote to stderr.
-    fn run(
-        tool: &'static str,
-        args: &[&std::ffi::OsStr],
-        checked: bool,
-    ) -> Result<Output, ImageRunError> {
-        let output =
-            Command::new(tool)
-                .args(args)
-                .output()
-                .map_err(|error| ImageRunError::Tool {
-                    tool,
-                    message: if error.kind() == io::ErrorKind::NotFound {
-                        "it isn't installed (it is in squashfs-tools)".to_owned()
-                    } else {
-                        error.to_string()
-                    },
-                })?;
-        if checked && !output.status.success() {
+    /// A tool's command. `SOURCE_DATE_EPOCH` is taken out of its environment: the image's
+    /// times are set by flags, and `mksquashfs` refuses to run with both.
+    fn command(tool: &'static str, args: &[&std::ffi::OsStr]) -> Command {
+        let mut command = Command::new(tool);
+        command.args(args).env_remove(SOURCE_DATE_EPOCH);
+        command
+    }
+
+    /// Runs a tool with its output captured: an error if it can't be run or if it fails, with
+    /// what it wrote to stderr.
+    fn run(tool: &'static str, args: &[&std::ffi::OsStr]) -> Result<Output, ImageRunError> {
+        let output = Self::command(tool, args)
+            .output()
+            .map_err(|error| ImageRunError::Tool {
+                tool,
+                message: if error.kind() == io::ErrorKind::NotFound {
+                    "it isn't installed (it is in squashfs-tools)".to_owned()
+                } else {
+                    error.to_string()
+                },
+            })?;
+        if !output.status.success() {
             return Err(ImageRunError::Tool {
                 tool,
                 message: format!(
@@ -241,12 +254,34 @@ impl Squashfs {
 }
 
 impl Packer for Squashfs {
-    fn check_installed(&self) -> Result<(), ImageRunError> {
-        // Whether `-version` succeeds differs between the two; that they run is enough.
-        for tool in ["mksquashfs", "unsquashfs"] {
-            Self::run(tool, &["-version".as_ref()], false)?;
+    /// Packs a tree of one small file and unpacks it, with the flags a run uses: an old
+    /// squashfs-tools (before 4.4) doesn't know them all, and would otherwise fail the run
+    /// only once the stages' work is done.
+    fn check_works(&self) -> Result<(), ImageRunError> {
+        let tool = |error: io::Error| ImageRunError::Tool {
+            tool: "mksquashfs",
+            message: format!("make a directory to try it in: {error}"),
+        };
+        let temporary = tempfile::Builder::new()
+            .prefix("valinor-schedule-priors-packer")
+            .tempdir()
+            .map_err(tool)?;
+        let (tree, packed, unpacked) = (
+            temporary.path().join("tree"),
+            temporary.path().join("packed.sqfs"),
+            temporary.path().join("unpacked"),
+        );
+        fs::create_dir(&tree).map_err(tool)?;
+        fs::write(tree.join(PROBE_FILE), PROBE_FILE).map_err(tool)?;
+        self.pack(&tree, &packed)?;
+        self.unpack(&packed, &unpacked)?;
+        match fs::read(unpacked.join(PROBE_FILE)) {
+            Ok(bytes) if bytes == PROBE_FILE.as_bytes() => Ok(()),
+            _ => Err(ImageRunError::Tool {
+                tool: "unsquashfs",
+                message: "a tree packed and unpacked isn't the tree".to_owned(),
+            }),
         }
-        Ok(())
     }
 
     /// With the flags `data_pipeline/main.go`'s `SquashfsImage` packs the routing image with,
@@ -275,12 +310,11 @@ impl Packer for Squashfs {
             ]
             .map(std::ffi::OsStr::new),
         );
-        Self::run("mksquashfs", &args, true)?;
-        Self::run("unsquashfs", &["-s".as_ref(), file.as_os_str()], true)?;
+        Self::run("mksquashfs", &args)?;
+        Self::run("unsquashfs", &["-s".as_ref(), file.as_os_str()])?;
         Self::run(
             "unsquashfs",
             &["-l".as_ref(), "-no-progress".as_ref(), file.as_os_str()],
-            true,
         )?;
         Ok(())
     }
@@ -296,7 +330,6 @@ impl Packer for Squashfs {
                 "-no-xattrs".as_ref(),
                 file.as_os_str(),
             ],
-            true,
         )?;
         Ok(())
     }
@@ -345,8 +378,11 @@ pub fn read_previous(path: &Path, packer: &dyn Packer) -> Result<PreviousImage, 
     })
 }
 
-/// The image's tree in a run's directory.
+/// The image's tree's names in a run's directory: as passed, as refused by a check, and until
+/// the run ends.
 const IMAGE_DIR: &str = "image";
+const REFUSED_IMAGE_DIR: &str = "image.refused";
+const WRITING_DIR: &str = "image.partial";
 /// The image's names in a run's directory: as passed, as refused by a check, and while it is
 /// being packed.
 const IMAGE_FILE: &str = "priors.sqfs";
@@ -366,7 +402,7 @@ fn remove_file(path: &Path) -> Result<(), RunError> {
 }
 
 /// Starts writing a run's directory: removes an earlier run's image (of either name, or half
-/// packed) and its tree.
+/// packed) and its tree (of either name, or of a run that didn't end).
 ///
 /// # Errors
 ///
@@ -375,12 +411,15 @@ fn start_run(dir: &Path) -> Result<(), RunError> {
     for name in [IMAGE_FILE, REFUSED_IMAGE_FILE, PACKING_FILE] {
         remove_file(&dir.join(name))?;
     }
-    let tree = dir.join(IMAGE_DIR);
-    match fs::remove_dir_all(&tree) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(RunError::Remove { path: tree, source }),
+    for name in [IMAGE_DIR, REFUSED_IMAGE_DIR, WRITING_DIR] {
+        let tree = dir.join(name);
+        match fs::remove_dir_all(&tree) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => return Err(RunError::Remove { path: tree, source }),
+        }
     }
+    Ok(())
 }
 
 /// Makes a directory of the tree, if it isn't there, and gives it the tree's permissions.
@@ -441,28 +480,31 @@ fn write_tree(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Finishes a run's directory: writes the reports, then packs the tree into the image, under
-/// the name the checks give it. Returns the image's path.
+/// Finishes a run's directory: writes the reports, packs the tree (written as
+/// [`WRITING_DIR`]) into the image, then gives the tree and the image the names the checks give
+/// them. Returns the image's path and the tree's.
 ///
-/// [`start_run`] removes an earlier image first, so the directory never holds both names, and a
-/// run that stops before this ends leaves no image: an image is there only once the reports
-/// beside it are its own.
+/// [`start_run`] removes an earlier image and tree first, so the directory never holds both
+/// names of either, and a run that stops before this ends leaves no image and no tree under a
+/// finished name: they are there only once the reports beside them are their own.
 ///
 /// # Errors
 ///
-/// If a report can't be written, or the tree can't be packed or the packed file renamed.
+/// If a report can't be written, or the tree can't be packed, or it or the packed file can't
+/// be renamed.
 fn finish_run(
     dir: &Path,
     refused: bool,
     reports: &[(&str, Vec<u8>)],
     packer: &dyn Packer,
-) -> Result<PathBuf, ImageRunError> {
+) -> Result<(PathBuf, PathBuf), ImageRunError> {
     for (name, bytes) in reports {
         write_atomically(&dir.join(name), bytes)?;
     }
+    let writing = dir.join(WRITING_DIR);
     let packing = dir.join(PACKING_FILE);
     remove_file(&packing)?;
-    if let Err(error) = packer.pack(&dir.join(IMAGE_DIR), &packing) {
+    if let Err(error) = packer.pack(&writing, &packing) {
         // Half a file is no image.
         let _ = fs::remove_file(&packing);
         return Err(error);
@@ -474,13 +516,15 @@ fn finish_run(
     fs::File::open(&packing)
         .and_then(|f| f.sync_all())
         .map_err(|e| write_error(&packing, e))?;
-    let path = dir.join(if refused {
-        REFUSED_IMAGE_FILE
+    let (tree, path) = if refused {
+        (REFUSED_IMAGE_DIR, REFUSED_IMAGE_FILE)
     } else {
-        IMAGE_FILE
-    });
+        (IMAGE_DIR, IMAGE_FILE)
+    };
+    let (tree, path) = (dir.join(tree), dir.join(path));
+    fs::rename(&writing, &tree).map_err(|e| write_error(&tree, e))?;
     fs::rename(&packing, &path).map_err(|e| write_error(&path, e))?;
-    Ok(path)
+    Ok((path, tree))
 }
 
 /// Reads the tree back as an image, and checks its files together are `grid` (check (a) in the
@@ -543,8 +587,11 @@ fn region_files(
     Ok((tree, listed))
 }
 
-/// The run's reports, by name: the fit's (as `fit` writes them), the feed report, and the
-/// checks.
+/// What the fit's `report.txt` says of an image the checks refused.
+const REFUSED_BY_THE_CHECKS: &str = "REFUSED by the image's checks (see checks.txt).";
+
+/// The run's reports, by name: the fit's (as `fit` writes them, but refused when the image is),
+/// the feed report, and the checks.
 ///
 /// # Errors
 ///
@@ -559,9 +606,15 @@ fn reports(
         let path = dir.join(name);
         move |source| RunError::Table { path, source }
     };
-    // Stage 4's reports rest on its one file, which the image holds split by region.
+    // Stage 4's reports rest on its one file, which the image holds split by region. The
+    // verdict they carry is the image's, not the held-out check's alone.
     let (file_json, _) = fitted.file(config, Some(&checks.held_out))?;
-    let mut reports = fitted.reports(config, &checks.held_out, &file_json)?;
+    let mut reports = fitted.reports(
+        config,
+        &checks.held_out,
+        &file_json,
+        checks.refused.then_some(REFUSED_BY_THE_CHECKS),
+    )?;
     reports.push((
         "feeds.csv",
         feeds_csv(&fitted.run, &fitted.feeds, &fitted.out).map_err(table_error("feeds.csv"))?,
@@ -601,7 +654,7 @@ pub fn run_image_with(
 ) -> Result<ImageRunOutput, ImageRunError> {
     let fit_config = &config.fit;
     check_name(&fit_config.name)?;
-    packer.check_installed()?;
+    packer.check_works()?;
     let previous = config
         .previous
         .as_deref()
@@ -609,7 +662,7 @@ pub fn run_image_with(
         .transpose()?;
     let fitted = fit_stages(fit_config)?;
     let dir = fit_config.out.join(&fit_config.name);
-    let tree_root = dir.join(IMAGE_DIR);
+    let tree_root = dir.join(WRITING_DIR);
 
     // 1. The files by region, and the manifest.
     let feed_set = FeedSet::of(&fitted.run);
@@ -681,7 +734,7 @@ pub fn run_image_with(
     let reports = reports(&fitted, fit_config, &checks)?;
 
     // 5. The image, last.
-    let path = finish_run(&dir, checks.refused, &reports, packer)?;
+    let (path, tree) = finish_run(&dir, checks.refused, &reports, packer)?;
     let bytes = fs::metadata(&path)
         .map_err(|source| RunError::Write {
             path: path.clone(),
@@ -691,6 +744,7 @@ pub fn run_image_with(
     Ok(ImageRunOutput {
         path,
         refused: checks.refused,
+        tree,
         checks,
         written: fitted.written,
         bytes,
@@ -707,7 +761,7 @@ mod tests {
     }
 
     impl Packer for Fake {
-        fn check_installed(&self) -> Result<(), ImageRunError> {
+        fn check_works(&self) -> Result<(), ImageRunError> {
             Ok(())
         }
 
@@ -745,10 +799,15 @@ mod tests {
     ) -> Result<PathBuf, ImageRunError> {
         start_run(dir)?;
         write_tree(
-            &dir.join(IMAGE_DIR),
+            &dir.join(WRITING_DIR),
             &[(MANIFEST_FILE.to_owned(), run.as_bytes().to_vec())],
         )?;
-        finish_run(dir, refused, reports, packer)
+        finish_run(dir, refused, reports, packer).map(|(image, _)| image)
+    }
+
+    /// The trees in a run's directory, by name: passed, refused, and being written.
+    fn trees(dir: &Path) -> [bool; 3] {
+        [IMAGE_DIR, REFUSED_IMAGE_DIR, WRITING_DIR].map(|name| dir.join(name).exists())
     }
 
     #[test]
@@ -794,18 +853,26 @@ mod tests {
             passed
         );
         assert!(passed.exists() && !refused.exists());
-        // A rerun refused removes the image that passed before.
+        assert_eq!(trees(dir.path()), [true, false, false]);
+        // A rerun refused removes the image that passed before, and its tree: a refused
+        // image's tree is never under the name a good one's has.
         assert_eq!(
             write(dir.path(), true, "b", reports, &PASSES).expect("written"),
             refused
         );
         assert!(!passed.exists() && refused.exists());
+        assert_eq!(trees(dir.path()), [false, true, false]);
+        assert_eq!(
+            fs::read(dir.path().join(REFUSED_IMAGE_DIR).join(MANIFEST_FILE)).expect("reads"),
+            b"b"
+        );
         // And the reverse.
         assert_eq!(
             write(dir.path(), false, "c", reports, &PASSES).expect("written"),
             passed
         );
         assert!(passed.exists() && !refused.exists());
+        assert_eq!(trees(dir.path()), [true, false, false]);
         assert_eq!(fs::read(&passed).expect("reads"), b"c");
         assert!(!dir.path().join(PACKING_FILE).exists());
     }
@@ -823,22 +890,26 @@ mod tests {
             ("checks.txt", b"x".to_vec()),
         ];
         assert!(write(dir.path(), false, "b", &failing, &PASSES).is_err());
-        // The earlier image is gone, and this run's was never written.
+        // The earlier image and its tree are gone, and this run's were never finished: its
+        // tree is there only under the name of one being written.
         assert!(!passed.exists());
         assert!(!dir.path().join(REFUSED_IMAGE_FILE).exists());
+        assert_eq!(trees(dir.path()), [false, false, true]);
         // Packing that fails partway leaves no image either, not even the half it packed.
         fs::remove_dir(dir.path().join("checks.txt")).expect("removed");
         write(dir.path(), true, "c", &reports, &PASSES).expect("written");
+        assert_eq!(trees(dir.path()), [false, true, false]);
         assert!(write(dir.path(), false, "d", &reports, &Fake { fails: true }).is_err());
         for name in [IMAGE_FILE, REFUSED_IMAGE_FILE, PACKING_FILE] {
             assert!(!dir.path().join(name).exists(), "{name}");
         }
+        assert_eq!(trees(dir.path()), [false, false, true]);
     }
 
     #[test]
     fn an_earlier_tree_is_replaced_whole() {
         let dir = tempfile::tempdir().expect("a directory");
-        let root = dir.path().join(IMAGE_DIR);
+        let root = dir.path().join(WRITING_DIR);
         write_tree(
             &root,
             &[
@@ -967,6 +1038,89 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn the_packer_runs_without_a_source_date_epoch() {
+        // `mksquashfs` refuses to run with both the variable and the flags that set times.
+        let command = Squashfs::command("mksquashfs", &["-version".as_ref()]);
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        assert_eq!(removed, [SOURCE_DATE_EPOCH]);
+    }
+
+    #[test]
+    fn the_fits_reports_are_refused_when_the_image_is() {
+        use valinor_trace_report::CalendarDate;
+
+        use crate::image_check::{Mismatch, SelfSufficiency};
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let published = CalendarDate::new(2026, 12, 5).expect("a date");
+        let fitted = Fitted {
+            run: TimesRun {
+                entries: Vec::new(),
+                tiles: "t".to_owned(),
+                settings: "s".to_owned(),
+            },
+            feeds: Vec::new(),
+            out: crate::fit::fit(&[], &crate::fit::FitOptions::design(15.0)),
+            grid: small_tree(&dir.path().join("tree")),
+            written: Written::default(),
+            published,
+        };
+        let config = config(None).fit;
+        // The check on held-out patterns passes; whether each file is enough on its own is
+        // what differs.
+        let report = |differing: usize| {
+            let checks = ImageChecks::new(
+                published,
+                FeedSet::of(&fitted.run),
+                Vec::new(),
+                SelfSufficiency {
+                    regions: 1,
+                    points: 1,
+                    compared: 1,
+                    mismatches: differing,
+                    first_mismatches: (0..differing)
+                        .map(|_| Mismatch {
+                            region: CurveRegion::try_new(34 * 90 + 14).expect("a region"),
+                            class: "primary",
+                            lon: 0.0,
+                            lat: 0.0,
+                            seconds_of_week: 0,
+                            alone: 1.0,
+                            together: 0.9,
+                        })
+                        .collect(),
+                },
+                HoldoutCheck {
+                    passes: true,
+                    ..HoldoutCheck::default()
+                },
+                PreviousCheck::NotGiven,
+            );
+            let reports = reports(&fitted, &config, &checks).expect("reports");
+            let of = |name: &str| {
+                let (_, bytes) = reports.iter().find(|(n, _)| *n == name).expect(name);
+                String::from_utf8(bytes.clone()).expect("text")
+            };
+            let json: serde_json::Value =
+                serde_json::from_str(&of("report.json")).expect("report.json");
+            let checks_json: serde_json::Value =
+                serde_json::from_str(&of("checks.json")).expect("checks.json");
+            assert_eq!(json["refused"], checks_json["refused"]);
+            (
+                checks.refused,
+                json["refused"] == true,
+                of("report.txt").contains(REFUSED_BY_THE_CHECKS),
+            )
+        };
+        assert_eq!(report(0), (false, false, false));
+        assert_eq!(report(1), (true, true, true));
+    }
+
     // Tests with the real packer: CI doesn't install squashfs-tools.
 
     /// A small image's tree: two adjacent regions' files, with their rims, and the manifest.
@@ -1030,7 +1184,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1100));
         small_tree(&dir.path().join("second"));
         let (a, b) = (dir.path().join("a.sqfs"), dir.path().join("b.sqfs"));
-        Squashfs.check_installed().expect("installed");
+        Squashfs.check_works().expect("works");
         Squashfs
             .pack(&dir.path().join("first"), &a)
             .expect("packed");
@@ -1040,6 +1194,12 @@ mod tests {
         let bytes = fs::read(&a).expect("reads");
         assert!(!bytes.is_empty());
         assert_eq!(bytes, fs::read(&b).expect("reads"));
+    }
+
+    #[test]
+    #[ignore = "needs mksquashfs and unsquashfs"]
+    fn the_packer_is_tried_before_any_work() {
+        Squashfs.check_works().expect("works");
     }
 
     #[test]

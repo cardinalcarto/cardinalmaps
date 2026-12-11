@@ -435,8 +435,9 @@ Before the image is offered for publishing, the job checks:
   their week's shape better than files with no time of day.
   Patterns are chosen by where they run, not by feed, so a timetable that two feeds both hold is kept out of both.
 
-An image that fails is written under another name (`priors.refused.sqfs`, not `priors.sqfs`)
-and never replaces a published one, as in the nightly job.
+An image that fails is written under another name (`priors.refused.sqfs`, not `priors.sqfs`),
+and so is its unpacked tree (`image.refused/`, not `image/`).
+It never replaces a published one, as in the nightly job.
 A flagged change in depth does not fail the image. It is for a person to read before publishing.
 
 The command is `valinor-schedule-priors image`. It runs stages 2 to 4 first, keeping their stored results.
