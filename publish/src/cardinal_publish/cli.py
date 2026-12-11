@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import geocoder, latest, mapfile, poi, routing, server_image, transit, wof
+from . import geocoder, latest, mapfile, poi, priors, routing, server_image, transit, wof
 from .common import PublishError, check_date
 from .target import DirTarget, Publisher, State, parse_target
 
@@ -93,6 +93,26 @@ def parser():
                                        "(e.g. whosonfirst-data-admin-latest of 2026-11-01)")
     step.add_argument("--part-size-mib", type=int, default=128, help="multipart part size (default: 128 MiB)")
 
+    step = steps.add_parser("schedule-priors",
+                            help="publish the traffic priors image `valinor-schedule-priors image` wrote, "
+                                 "if its checks passed, for routing servers")
+    add_target_args(step)
+    step.add_argument("--run", type=Path, required=True,
+                      help="the job's run directory (IMAGE_OUT/NAME), holding priors.sqfs, checks.json and image/")
+    step.add_argument("--date", required=True, help="the release date, YYYY-MM-DD[.N]")
+    step.add_argument("--build-commit", help="the Cardinal commit the job was built from, for release.json")
+    step.add_argument("--accept-flagged", action="store_true",
+                      help="publish although depths moved far from the previous image: a person has read checks.txt")
+    step.add_argument("--accept-uncompared", action="store_true",
+                      help="publish although the run wasn't compared with the latest release's image")
+    step.add_argument("--part-size-mib", type=int, default=128, help="multipart part size (default: 128 MiB)")
+
+    step = steps.add_parser("schedule-priors-latest",
+                            help="point schedule-priors/latest.json at a published release; servers load it "
+                                 "when they next start")
+    add_target_args(step)
+    step.add_argument("--date", required=True, help="the release to point at, YYYY-MM-DD[.N]")
+
     step = steps.add_parser("map-convert", help="convert the MBTiles tileset to PMTiles (local only)")
     step.add_argument("--mbtiles", type=Path, required=True)
     step.add_argument("--out", type=Path, required=True)
@@ -174,7 +194,7 @@ def run(args):
     state = State(state_path)
     try:
         jobs = args.jobs
-        if args.step in ("map", "geocoder", "wof", "image"):
+        if args.step in ("map", "geocoder", "wof", "image", "schedule-priors"):
             # Parts are large; a few in flight fill the uplink.
             jobs = min(jobs, 8)
         publisher = Publisher(target, args.prefix, state, jobs, args.dry_run)
@@ -195,6 +215,11 @@ def run(args):
                              args.build_commit, args.part_size_mib << 20)
         elif args.step == "wof":
             wof.run(publisher, args.database.resolve(), check_date(args.date), args.source, args.part_size_mib << 20)
+        elif args.step == "schedule-priors":
+            priors.run(publisher, args.run.resolve(), check_date(args.date), args.build_commit,
+                       args.part_size_mib << 20, args.accept_flagged, args.accept_uncompared)
+        elif args.step == "schedule-priors-latest":
+            priors.point(publisher, check_date(args.date))
         elif args.step == "map":
             mapfile.publish(publisher, args.pmtiles.resolve(), check_date(args.date), args.source,
                             args.build_commit, args.part_size_mib << 20)

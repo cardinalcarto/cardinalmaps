@@ -230,6 +230,20 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_may_name_an_image_in_a_dated_directory() {
+        // As `cardinal-publish schedule-priors-latest` writes it (publish/README.md): the
+        // release's directory, then the image, relative to the pointer.
+        let json = r#"{
+ "file": "2026-12-05.1/priors.sqfs",
+ "format": "valinor_speed_profile_pointer",
+ "version": 1
+}
+"#;
+        let pointer = SpeedProfilePointer::from_json(json).expect("a pointer");
+        assert_eq!(pointer.file(), "2026-12-05.1/priors.sqfs");
+    }
+
+    #[test]
     fn pointers_are_read_strictly() {
         let good = json!({"format": POINTER_FORMAT, "version": 1, "file": "a.json"});
         let read = |v: &serde_json::Value| SpeedProfilePointer::from_json(&v.to_string());

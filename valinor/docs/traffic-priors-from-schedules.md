@@ -4,6 +4,7 @@ Status: proposal. Stage 1 (the survey) is built and has run on the planet's feed
 Stages 2 to 4 are built and have run on the two cities with bus positions and on the planet's feeds;
 see "What the two cities showed" and "What the planet run showed".
 Stage 5 is built in the job: it writes the per-region files and the image, and checks them.
+The script that publishes an image is built (`cardinal-publish schedule-priors`, in `publish/`); no image has been published.
 The routing server and the nightly job do not read an image yet.
 
 ## Summary
@@ -437,7 +438,7 @@ Before the image is offered for publishing, the job checks:
 
 An image that fails is written under another name (`priors.refused.sqfs`, not `priors.sqfs`),
 and so is its unpacked tree (`image.refused/`, not `image/`).
-It never replaces a published one, as in the nightly job.
+It never replaces a published one, as in the nightly job: the publishing script takes only a run that passed.
 A flagged change in depth does not fail the image. It is for a person to read before publishing.
 
 The command is `valinor-schedule-priors image`. It runs stages 2 to 4 first, keeping their stored results.
@@ -451,6 +452,10 @@ The command is `valinor-schedule-priors image`. It runs stages 2 to 4 first, kee
 
 **Both jobs publish the same thing:** a dated squashfs image of per-region files in Tigris,
 and a `latest` pointer to it, written by a repo script a person runs.
+For this job the script is `cardinal-publish schedule-priors` (see `publish/README.md`):
+it uploads an image only from a run whose checks passed, as `schedule-priors/DATE/priors.sqfs`,
+and asks a person before publishing one with a flagged change in depth or one not compared with the latest.
+A second step, `schedule-priors-latest`, moves the pointer (`schedule-priors/latest.json`), forward or back.
 
 **A new image is rolled out by restarting the routing server.**
 When the server starts, it downloads the image `latest` names, checks it, and only then serves.
