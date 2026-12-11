@@ -80,8 +80,9 @@ struct RawHeader {
     version: u32,
 }
 
-/// Why a pointer's `file` isn't allowed, if it isn't.
-fn file_problem(file: &str) -> Option<&'static str> {
+/// Why a pointer's `file` isn't allowed, if it isn't. An image's manifest names its files the
+/// same way.
+pub(super) fn file_problem(file: &str) -> Option<&'static str> {
     if file.is_empty() {
         return Some("is empty");
     }

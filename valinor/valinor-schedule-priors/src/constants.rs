@@ -464,3 +464,46 @@ pub const CONGESTED_LIGHT_CURVE: f64 = 0.3;
 /// pattern's shapes are held out together, the same timetable in two feeds is held out of both,
 /// and the same feeds always hold out the same patterns.
 pub const HOLDOUT_ONE_IN: u64 = 10;
+
+// Stage 5: the files by region, the image, and their checks.
+
+/// A change in a region's depth for a class and period, from the previous image to this one,
+/// above which the change is flagged for a person to read. From the design.
+///
+/// A flag does not refuse the image: a schedule change, a feed gained or lost, or a change to
+/// the fit can each move a depth this far, and only a person can tell which it was.
+pub const PREVIOUS_DEPTH_FLAG: f64 = 0.3;
+
+/// How many of the largest changes in depth from the previous image the checks list, besides
+/// every flagged one. For reading.
+pub const PREVIOUS_LARGEST_CHANGES: usize = 20;
+
+/// How far in from a region's edge, in districts, the check that each file is enough on its
+/// own compares speeds on a fine lattice (half a district apart).
+///
+/// Two districts: costing blends the four district centres around a point, so only points
+/// within half a district of the edge take a centre in the next region, and twice the rim
+/// (one district) covers them with room to spare. Further in, a coarser lattice (a point a
+/// tile) samples the rest.
+pub const SELF_CHECK_EDGE_DISTRICTS: u32 = 2;
+
+/// The times of the week (seconds from Sunday 00:00) at which that check compares speeds:
+/// Wednesday at 03:15, 08:15, 12:15, and 17:15, and Saturday at 13:15. A quiet hour, both
+/// weekday peaks, midday, and a weekend afternoon, each a quarter past the hour, so between
+/// two of the curve's hourly knots.
+pub const SELF_CHECK_TIMES: [u32; 5] = [
+    3 * 86_400 + 3 * 3_600 + 900,
+    3 * 86_400 + 8 * 3_600 + 900,
+    3 * 86_400 + 12 * 3_600 + 900,
+    3 * 86_400 + 17 * 3_600 + 900,
+    6 * 86_400 + 13 * 3_600 + 900,
+];
+
+/// How many differing speeds the check that each file is enough on its own lists. For reading.
+pub const SELF_CHECK_LISTED: usize = 8;
+
+/// The zstd level the image is compressed at.
+///
+/// Higher than the routing and transit images' (`data_pipeline/main.go`, `SquashfsImage`): the
+/// priors image is a few megabytes, so the slowest levels cost seconds.
+pub const IMAGE_ZSTD_LEVEL: u32 = 19;

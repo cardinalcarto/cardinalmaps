@@ -19,6 +19,12 @@
 //! `valinor-schedule-priors fit` runs stage 4 (after stages 2 and 3, keeping their stored
 //! results): one priors file (`valinor_speed_profile` version 4) from every feed, checked on
 //! held-out patterns, with its report, in `--fit-out/<name>/`.
+//!
+//! `valinor-schedule-priors image` runs stage 5 (after stages 2 to 4, as `fit` runs them): the
+//! same fit as one priors file per curve region, each enough on its own, packed in one squashfs
+//! image (`priors.sqfs`, or `priors.refused.sqfs` when a check refuses it) and checked, against
+//! `--previous` too if given, with stage 4's reports, the feed report, and the checks, in
+//! `--image-out/<name>/`.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -31,6 +37,7 @@ use valinor_schedule_priors::SurveyOptions;
 use valinor_schedule_priors::constants::{ASSUMED_DWELL_S, FIT_K_CURVE_HOUR_KM};
 use valinor_schedule_priors::fit::{BaselineRule, EvidenceUnit, FitOptions, FlatRule};
 use valinor_schedule_priors::fit_run::{FitConfig, WrittenAreas, run_fit};
+use valinor_schedule_priors::image_run::{ImageConfig, run_image};
 use valinor_schedule_priors::match_report::write_match_reports;
 use valinor_schedule_priors::match_run::{MatchConfig, run_match};
 use valinor_schedule_priors::report::write_reports;
@@ -91,6 +98,24 @@ enum Command {
         /// The run's directory name (letters, digits, `-`, `_`, `.`).
         #[arg(long)]
         name: String,
+        #[command(flatten)]
+        fit: FitArgs,
+    },
+    /// Stage 5: write the fit as one priors file per curve region, pack them in a squashfs
+    /// image, and check it (runs stages 2 to 4 first, as `fit` does).
+    Image {
+        #[command(flatten)]
+        stages: Stages,
+        /// Where the run's directory goes.
+        #[arg(long)]
+        image_out: PathBuf,
+        /// The run's directory name (letters, digits, `-`, `_`, `.`).
+        #[arg(long)]
+        name: String,
+        /// An earlier image to compare with: its directory (holding `manifest.json`), or its
+        /// `.sqfs` file.
+        #[arg(long)]
+        previous: Option<PathBuf>,
         #[command(flatten)]
         fit: FitArgs,
     },
@@ -255,16 +280,26 @@ fn reference(date: &str) -> anyhow::Result<valinor_schedule_priors::time::Day> {
     }
 }
 
-/// Runs `fit`.
-fn fit(stages: &Stages, fit_out: PathBuf, name: String, args: &FitArgs) -> anyhow::Result<()> {
-    let config = FitConfig {
+/// What `fit` and `image` fit with, and where the run's directory goes.
+fn fit_config(
+    stages: &Stages,
+    out: PathBuf,
+    name: String,
+    args: &FitArgs,
+) -> anyhow::Result<FitConfig> {
+    Ok(FitConfig {
         stages: stages.match_config()?,
         jobs: stages.times_jobs(),
-        out: fit_out,
+        out,
         name,
         options: args.options()?,
         areas: args.areas(),
-    };
+    })
+}
+
+/// Runs `fit`.
+fn fit(stages: &Stages, fit_out: PathBuf, name: String, args: &FitArgs) -> anyhow::Result<()> {
+    let config = fit_config(stages, fit_out, name, args)?;
     let started = Instant::now();
     let output = run_fit(&config).context("fit the priors")?;
     info!(
@@ -274,6 +309,41 @@ fn fit(stages: &Stages, fit_out: PathBuf, name: String, args: &FitArgs) -> anyho
         held_out_no_time_of_day = ?output.check.no_time_of_day,
         tiles = output.written.tile_values,
         districts = output.written.district_values,
+        seconds = started.elapsed().as_secs_f32(),
+        "done"
+    );
+    Ok(())
+}
+
+/// Runs `image`.
+fn image(
+    stages: &Stages,
+    image_out: PathBuf,
+    name: String,
+    previous: Option<PathBuf>,
+    args: &FitArgs,
+) -> anyhow::Result<()> {
+    let config = ImageConfig {
+        fit: fit_config(stages, image_out, name, args)?,
+        previous,
+    };
+    let started = Instant::now();
+    let output = run_image(&config).context("write and check the image")?;
+    let checks = &output.checks;
+    info!(
+        image = %output.path.display(),
+        refused = output.refused,
+        bytes = output.bytes,
+        regions = checks.files.len(),
+        with_rim = checks.files.iter().filter(|f| !f.rim.is_empty()).count(),
+        speeds_compared = checks.self_sufficiency.compared,
+        speeds_differing = checks.self_sufficiency.mismatches,
+        held_out_files = ?checks.held_out.file,
+        held_out_no_time_of_day = ?checks.held_out.no_time_of_day,
+        previous = %checks
+            .previous
+            .flagged()
+            .map_or_else(|| "none given".to_owned(), |n| format!("{n} flagged")),
         seconds = started.elapsed().as_secs_f32(),
         "done"
     );
@@ -330,6 +400,13 @@ fn main() -> anyhow::Result<()> {
             name,
             fit: args,
         } => fit(&stages, fit_out, name, &args)?,
+        Command::Image {
+            stages,
+            image_out,
+            name,
+            previous,
+            fit: args,
+        } => image(&stages, image_out, name, previous, &args)?,
         Command::Times { stages } => {
             let config = stages.match_config()?;
             let started = Instant::now();
@@ -376,7 +453,9 @@ mod tests {
             args.extend_from_slice(extra);
             let config = match Cli::try_parse_from(args).expect("parses").command {
                 Command::Match { matching } => matching.config(),
-                Command::Times { stages } | Command::Fit { stages, .. } => stages.match_config(),
+                Command::Times { stages }
+                | Command::Fit { stages, .. }
+                | Command::Image { stages, .. } => stages.match_config(),
                 Command::Survey { .. } => panic!("not a stage 2 command"),
             };
             format!("{:?}", config.expect("a config"))
@@ -384,6 +463,55 @@ mod tests {
         let matched = config("match", &[]);
         assert_eq!(matched, config("times", &[]));
         assert_eq!(matched, config("fit", &["--fit-out", "x", "--name", "n"]));
+        assert_eq!(
+            matched,
+            config("image", &["--image-out", "x", "--name", "n"])
+        );
+    }
+
+    #[test]
+    fn image_takes_what_fit_takes_and_a_previous_image() {
+        let parse = |command: &'static str, extra: &[&'static str]| {
+            let mut args = vec!["valinor-schedule-priors", command];
+            args.extend(STAGE_2);
+            args.extend_from_slice(extra);
+            Cli::try_parse_from(args)
+        };
+        let options = ["--dwell-s", "30", "--evidence", "trip_km", "--cells"];
+        let fit_args =
+            |args: &FitArgs| format!("{:?} {:?}", args.options().expect("options"), args.areas());
+        let mut fit_extra = vec!["--fit-out", "x", "--name", "n"];
+        fit_extra.extend(options);
+        let fitted = match parse("fit", &fit_extra).expect("parses").command {
+            Command::Fit { fit, .. } => fit_args(&fit),
+            _ => panic!("not fit"),
+        };
+        let mut image_extra = vec!["--image-out", "x", "--name", "n", "--previous", "p.sqfs"];
+        image_extra.extend(options);
+        match parse("image", &image_extra).expect("parses").command {
+            Command::Image {
+                image_out,
+                name,
+                previous,
+                fit,
+                ..
+            } => {
+                assert_eq!(fit_args(&fit), fitted);
+                assert_eq!(
+                    (image_out, name, previous),
+                    (
+                        PathBuf::from("x"),
+                        "n".to_owned(),
+                        Some(PathBuf::from("p.sqfs"))
+                    )
+                );
+            }
+            _ => panic!("not image"),
+        }
+        // `--previous` is optional; `--image-out` is not, and `--fit-out` isn't `image`'s.
+        assert!(parse("image", &["--image-out", "x", "--name", "n"]).is_ok());
+        assert!(parse("image", &["--name", "n"]).is_err());
+        assert!(parse("image", &["--fit-out", "x", "--name", "n"]).is_err());
     }
 
     #[test]

@@ -5,6 +5,8 @@
 //! agencies' bus shapes to the routing graph and places the survey's patterns on them.
 //! Stage 3 times each placed pattern by hour of the week.
 //! Stage 4 fits one priors file from those times and checks it on held-out patterns.
+//! Stage 5 writes the same fit as one file per curve region, packs them in a squashfs image, and
+//! checks it.
 //!
 //! - [`feed`]: reading a feed's bus service, streamed, into compact tables.
 //! - [`calendar`]: when services run, counted by weekday within the survey window.
@@ -28,6 +30,10 @@
 //! - [`fit`]: the priors fitted from every feed's timed placements (stage 4, [`fit::fit`]).
 //! - [`fit_run`]: the stage 4 run: the priors file, its check on held-out patterns, and its
 //!   report.
+//! - [`image_run`]: the stage 5 run: the files by region, their image, and its checks.
+//! - [`image_check`]: the image's own checks: each file is enough on its own, and what changed
+//!   from the previous image.
+//! - [`feed_report`]: the feed report, each feed's and each region's (stage 5).
 //! - [`time`]: GTFS times and dates.
 //! - [`table`]: streaming one GTFS file at a time, by column name.
 //! - [`stats`]: sparse histograms that add up across feeds, and weighted medians.
@@ -41,8 +47,11 @@ pub mod constants;
 pub mod distance;
 pub mod error;
 pub mod feed;
+pub mod feed_report;
 pub mod fit;
 pub mod fit_run;
+pub mod image_check;
+pub mod image_run;
 pub mod match_report;
 pub mod match_run;
 pub mod matching;

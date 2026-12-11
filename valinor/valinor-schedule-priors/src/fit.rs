@@ -277,6 +277,19 @@ pub enum LeftOutReason {
 }
 
 impl LeftOutReason {
+    /// Every reason, for the feed report's columns.
+    pub const ALL: [Self; 9] = [
+        Self::NotTimed,
+        Self::NoLength,
+        Self::BadCell,
+        Self::NoPriorTime,
+        Self::MixedMotorway,
+        Self::ZeroTime,
+        Self::Flat,
+        Self::NoCurve,
+        Self::NoEvidence,
+    ];
+
     /// The reason's name.
     #[must_use]
     pub const fn name(self) -> &'static str {

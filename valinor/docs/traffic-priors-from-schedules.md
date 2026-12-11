@@ -3,7 +3,8 @@
 Status: proposal. Stage 1 (the survey) is built and has run on the planet's feeds.
 Stages 2 to 4 are built and have run on the two cities with bus positions and on the planet's feeds;
 see "What the two cities showed" and "What the planet run showed".
-Stage 5 (per-region files and the image) is not built.
+Stage 5 is built in the job: it writes the per-region files and the image, and checks them.
+The routing server and the nightly job do not read an image yet.
 
 ## Summary
 
@@ -411,20 +412,34 @@ A server holding every file and a phone holding one give a road the same speed.
 
 **The files are packed in one squashfs image,** with a small manifest listing the regions,
 the format version, the date, and the feed set and tile build they came from.
+The image holds `manifest.json` and one file per region, `regions/<region>.json`,
+named by the region's number in the priors format (Valhalla's level 0 tile).
+The manifest also says how wide the rim is, and a reader refuses a width other than its own.
+The code that splits a grid into region files and puts them back together is in `valinor-sif`,
+beside the format, for the server and the nightly job to share.
+It refuses a grid with delay multipliers: those are blended between tile centres,
+and would need a rim a tile wide, which is not designed.
 
 The job also writes the feed report: each feed's survey, what share of its trips and stretches counted,
 and each region's evidence.
 
 Before the image is offered for publishing, the job checks:
 
-- Every file reads and passes every check the routing server applies on load.
+- Every file reads and passes every check the routing server applies on load,
+  and the files together are the fit, value for value.
+- Each file is enough on its own: at points across its region, closest together near the edges,
+  the file alone gives every road class the same speed as all the files together, to the bit.
 - Against the previous image: regions gained and lost, and the largest changes in depth, are listed.
   A region whose depth moved by more than 0.3 is flagged for a person to read.
 - Held-out patterns: one pattern in ten is kept out of the fit, and the files must predict
   their week's shape better than files with no time of day.
   Patterns are chosen by where they run, not by feed, so a timetable that two feeds both hold is kept out of both.
 
-An image that fails is written under another name and never replaces a published one, as in the nightly job.
+An image that fails is written under another name (`priors.refused.sqfs`, not `priors.sqfs`)
+and never replaces a published one, as in the nightly job.
+A flagged change in depth does not fail the image. It is for a person to read before publishing.
+
+The command is `valinor-schedule-priors image`. It runs stages 2 to 4 first, keeping their stored results.
 
 ## How the files are used and rolled out
 
@@ -677,7 +692,11 @@ The constants were not tuned to it.
 - **Fragmented feeds.** Where an agency's stop sequences change hour by hour, as Norway's do,
   patterns could be keyed by their end timepoints instead of every stop between. Not tried.
 - **The rim.** One district wide is what costing's blend needs today.
-  If the blend changes, the rim changes with it; the manifest should say how wide it is.
+  If the blend changes, the rim changes with it. The manifest says how wide it is.
+- **The edge of a region with no file.** A region no schedule covers gets no file.
+  A server holding every file still fades a neighbour's values in over the last half district
+  (about 3 km) inside such a region. A phone holding only the files of the regions it downloaded
+  would see that only if it also takes the neighbours' files. Which files a downloaded area needs is part of offline use, below.
 - **How the server opens the image:** mounted beside the routing image, or read directly.
 - **Offline use on the phone.** Which regions a downloaded area needs, and how the app gets them.
   Not part of this job; the split by region is what makes it possible.
@@ -686,8 +705,8 @@ The constants were not tuned to it.
 
 1. **The survey, on the planet's feeds.** Built; see "What the survey found".
 2. **Stages 2 to 4 on the two cities with positions,** and the checks above. Built; see "What the two cities showed".
-3. **Per-region files and the image:** writing them here, reading them in the server at start,
-   and the same in the nightly job. The reload machinery is removed.
+3. **Per-region files and the image:** writing them here (built), reading them in the server at start,
+   and the same in the nightly job (not built). The reload machinery is removed.
 4. **The planet run.** Stages 1 to 4 have run; see "What the planet run showed".
    The image's checks and the first published image wait on step 3.
 5. **The image as the nightly job's seed.**

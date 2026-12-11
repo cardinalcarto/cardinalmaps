@@ -297,10 +297,15 @@ pub use pointer::{
     DocumentError, MAX_POINTER_FILE_BYTES, POINTER_FORMAT, POINTER_VERSION, PointerError,
     SpeedProfileDocument, SpeedProfilePointer,
 };
+pub use regional::{
+    IMAGE_FORMAT, IMAGE_VERSION, Image, ImageError, ImageManifest, ImageRegion, MANIFEST_FILE,
+    RIM_DISTRICTS, RegionalProblem, assemble, neighbours, read_image, region_file_name, split,
+};
 
 mod grid;
 mod grid_index;
 mod pointer;
+mod regional;
 
 /// The `format` every speed profile file names.
 pub const FORMAT: &str = "valinor_speed_profile";

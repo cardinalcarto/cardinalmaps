@@ -29,6 +29,9 @@
 //!
 //! Everything goes to `OUT/<name>/`. The same stored results and options always give the same
 //! files, byte for byte: nothing in them is about the run.
+//!
+//! Stage 5 ([`crate::image_run`]) runs the same stages and fit ([`Fitted`]), and writes the same
+//! reports, before it writes the files by region.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -209,20 +212,20 @@ pub struct FitRunOutput {
 
 /// A feed that went into the fit.
 #[derive(Clone, Debug, Serialize)]
-struct FeedEntry {
-    name: String,
-    sha256: String,
+pub(crate) struct FeedEntry {
+    pub(crate) name: String,
+    pub(crate) sha256: String,
     window_weeks: f64,
-    placements: usize,
+    pub(crate) placements: usize,
     /// Trips' runs over its placements left out as too slow (stage 3's `stretches_too_slow`).
     stretches_too_slow: u64,
     /// Why a feed added nothing: not matched, not timed, or stage 3's placements don't line up
     /// with stage 2's.
-    left_out: Option<String>,
+    pub(crate) left_out: Option<String>,
 }
 
 /// The run's feeds and their placements as fit inputs.
-fn collect(run: &TimesRun) -> (Vec<FeedEntry>, Vec<PatternInput<'_>>) {
+pub(crate) fn collect(run: &TimesRun) -> (Vec<FeedEntry>, Vec<PatternInput<'_>>) {
     let mut feeds = Vec::new();
     let mut inputs = Vec::new();
     for entry in run.entries.iter().filter(|e| e.duplicate_of.is_none()) {
@@ -278,7 +281,7 @@ fn rms(sum: &ErrorSum) -> Option<f64> {
 
 /// Scores the held-out patterns with `file`, the file's ratio for a cell at an hour as costing
 /// reads it (see the module documentation).
-fn check(out: &FitOutput, file_ratio: impl Fn(&CellShare, u8) -> f64) -> HoldoutCheck {
+pub(crate) fn check(out: &FitOutput, file_ratio: impl Fn(&CellShare, u8) -> f64) -> HoldoutCheck {
     let mut file = ErrorSum::default();
     let mut none = ErrorSum::default();
     let mut file_all = ErrorSum::default();
@@ -882,32 +885,79 @@ fn write_run(
     Ok(path)
 }
 
-/// Runs stages 2 and 3 (keeping stored results) and fits the priors (see the module
-/// documentation).
+/// Every priors file's description, and every image's.
+pub(crate) const DESCRIPTION: &str = "Traffic priors from static transit schedules";
+
+/// Checks a run's name is a plain name for its directory: letters, digits, `-`, `_`, and `.`,
+/// not starting with `.`.
 ///
 /// # Errors
 ///
-/// As [`run_times`]; if there is nothing to write; if a file or report can't be written.
-pub fn run_fit(config: &FitConfig) -> Result<FitRunOutput, FitError> {
-    let plain = !config.name.is_empty()
-        && config
-            .name
+/// [`FitError::Name`] if it isn't.
+pub(crate) fn check_name(name: &str) -> Result<(), FitError> {
+    let plain = !name.is_empty()
+        && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        && !config.name.starts_with('.');
-    if !plain {
-        return Err(FitError::Name(config.name.clone()));
+        && !name.starts_with('.');
+    if plain {
+        Ok(())
+    } else {
+        Err(FitError::Name(name.to_owned()))
     }
+}
+
+/// A run's fit, before its check: what `fit` and `image` share (steps 1 and 2 of the module
+/// documentation).
+pub(crate) struct Fitted {
+    /// Stages 2 and 3's run, and its feeds as the fit took them.
+    pub(crate) run: TimesRun,
+    pub(crate) feeds: Vec<FeedEntry>,
+    pub(crate) out: FitOutput,
+    /// The fit as one grid, holding the areas the run asks for, and what it holds.
+    pub(crate) grid: Grid,
+    pub(crate) written: Written,
+    /// The reference date, which every file carries as its date.
+    pub(crate) published: CalendarDate,
+}
+
+/// Runs stages 2 and 3 (keeping stored results) and fits the priors into a grid.
+///
+/// # Errors
+///
+/// If the run's name isn't plain; as [`run_times`]; if there is nothing to write; if the
+/// reference date can't be a file's date.
+pub(crate) fn fit_stages(config: &FitConfig) -> Result<Fitted, FitError> {
+    check_name(&config.name)?;
     let run = run_times(&config.stages, config.jobs)?;
-    let (feeds, inputs) = collect(&run);
-    let out = fit(&inputs, &config.options);
+    let (feeds, out) = {
+        let (feeds, inputs) = collect(&run);
+        let out = fit(&inputs, &config.options);
+        (feeds, out)
+    };
     let (grid, written) = file_grid(&out.curves, &out.fits, &out.covered, config.areas)?;
     let reference = config.stages.survey.reference.to_string();
     let published: CalendarDate = reference
         .parse()
         .map_err(|_| FitError::Date(reference.clone()))?;
-    let source = |check: Option<&HoldoutCheck>| {
-        json!({
+    Ok(Fitted {
+        run,
+        feeds,
+        out,
+        grid,
+        written,
+        published,
+    })
+}
+
+impl Fitted {
+    /// What every file of the run says it came from: the job, the stages' versions, the
+    /// reference date, the tiles, the matcher's settings, and the fit's options.
+    pub(crate) fn provenance(
+        &self,
+        config: &FitConfig,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let value = json!({
             "job": "valinor-schedule-priors",
             "versions": {
                 "survey": SURVEY_VERSION,
@@ -915,20 +965,9 @@ pub fn run_fit(config: &FitConfig) -> Result<FitRunOutput, FitError> {
                 "times": TIMES_VERSION,
                 "fit": FIT_VERSION,
             },
-            "reference_date": reference,
-            "tiles": run.tiles,
-            "matcher_settings": run.settings,
-            "feeds": feeds
-                .iter()
-                .map(|f| json!({
-                    "name": f.name,
-                    "sha256": f.sha256,
-                    "window_weeks": round(f.window_weeks),
-                    "placements": f.placements,
-                    "stretches_too_slow": f.stretches_too_slow,
-                    "left_out": f.left_out,
-                }))
-                .collect::<Vec<_>>(),
+            "reference_date": config.stages.survey.reference.to_string(),
+            "tiles": self.run.tiles,
+            "matcher_settings": self.run.settings,
             "options": {
                 "dwell_per_stop_s": config.options.dwell_per_stop_s,
                 "evidence": config.options.evidence.name(),
@@ -937,59 +976,135 @@ pub fn run_fit(config: &FitConfig) -> Result<FitRunOutput, FitError> {
                 "baseline": config.options.baseline.name(),
                 "k_curve_hour_km": config.options.k_curve_hour_km,
             },
-            "constants": constants_json(),
-            "patterns": used_json(&out),
-            "written": written,
-            "held_out_check": check,
-        })
-    };
-    let description = Some("Traffic priors from static transit schedules".to_owned());
+        });
+        match value {
+            serde_json::Value::Object(map) => map,
+            _ => unreachable!("json! of an object is an object"),
+        }
+    }
+
+    /// The one priors file's source: the provenance, every feed, the constants, the patterns
+    /// used, what was written, and the check once there is one.
+    fn source(&self, config: &FitConfig, check: Option<&HoldoutCheck>) -> serde_json::Value {
+        let mut source = self.provenance(config);
+        let feeds: Vec<serde_json::Value> = self
+            .feeds
+            .iter()
+            .map(|f| {
+                json!({
+                    "name": f.name,
+                    "sha256": f.sha256,
+                    "window_weeks": round(f.window_weeks),
+                    "placements": f.placements,
+                    "stretches_too_slow": f.stretches_too_slow,
+                    "left_out": f.left_out,
+                })
+            })
+            .collect();
+        source.insert("feeds".to_owned(), feeds.into());
+        source.insert("constants".to_owned(), constants_json());
+        source.insert("patterns".to_owned(), used_json(&self.out));
+        source.insert("written".to_owned(), json!(self.written));
+        source.insert("held_out_check".to_owned(), json!(check));
+        source.into()
+    }
+
+    /// The one priors file as JSON, and as read back from it through every check `valinor-sif`
+    /// applies on load.
+    ///
+    /// # Errors
+    ///
+    /// If the file doesn't pass those checks.
+    pub(crate) fn file(
+        &self,
+        config: &FitConfig,
+        check: Option<&HoldoutCheck>,
+    ) -> Result<(String, SpeedProfile), FitError> {
+        let json = SpeedProfile::from_grid(
+            self.published,
+            Some(DESCRIPTION.to_owned()),
+            Some(self.source(config, check)),
+            self.grid.clone(),
+        )
+        .to_json_pretty()?;
+        let profile = SpeedProfile::from_json(&json)?;
+        Ok((json, profile))
+    }
+
+    /// The fit's reports, by name: `report.json`, `report.txt`, and `patterns.csv`, for the
+    /// one priors file `file_json` and its check.
+    ///
+    /// # Errors
+    ///
+    /// If a report can't be encoded.
+    pub(crate) fn reports(
+        &self,
+        config: &FitConfig,
+        check: &HoldoutCheck,
+        file_json: &str,
+    ) -> Result<Vec<(&'static str, Vec<u8>)>, FitError> {
+        let refused = !check.passes;
+        let out = &self.out;
+        let report = json!({
+            "run": self.source(config, Some(check)),
+            "left_out": left_out_json(out),
+            "used": used_json(out),
+            "tables": tables_json(out, &written_cells(file_json)),
+            "refused": refused,
+        });
+        let report_json = serde_json::to_string_pretty(&report)?;
+        let text = report_text(
+            config,
+            &self.run,
+            &self.feeds,
+            out,
+            check,
+            &self.written,
+            refused,
+        );
+        let csv = patterns_csv(&self.feeds, out).map_err(|source| RunError::Table {
+            path: config.out.join(&config.name).join("patterns.csv"),
+            source,
+        })?;
+        Ok(vec![
+            ("report.json", report_json.into_bytes()),
+            ("report.txt", text.into_bytes()),
+            ("patterns.csv", csv),
+        ])
+    }
+}
+
+/// Runs stages 2 and 3 (keeping stored results) and fits the priors (see the module
+/// documentation).
+///
+/// # Errors
+///
+/// As [`run_times`]; if there is nothing to write; if a file or report can't be written.
+pub fn run_fit(config: &FitConfig) -> Result<FitRunOutput, FitError> {
+    let fitted = fit_stages(config)?;
     // Scored as written: built, read back through every check, then scored.
-    let draft = SpeedProfile::from_grid(
-        published,
-        description.clone(),
-        Some(source(None)),
-        grid.clone(),
-    )
-    .to_json_pretty()?;
-    let draft = SpeedProfile::from_json(&draft)?;
-    let check = check(&out, |c, hour| {
+    let (_, draft) = fitted.file(config, None)?;
+    let check = check(&fitted.out, |c, hour| {
         predict(&draft, Cell::District(c.tile, c.district), c.class, hour)
     });
-    let profile = SpeedProfile::from_grid(published, description, Some(source(Some(&check))), grid);
-    let file_json = profile.to_json_pretty()?;
-    // Every check `valinor-sif` applies on load.
-    SpeedProfile::from_json(&file_json)?;
+    let (file_json, _) = fitted.file(config, Some(&check))?;
     let refused = !check.passes;
-    let dir = config.out.join(&config.name);
-    let report = json!({
-        "run": source(Some(&check)),
-        "left_out": left_out_json(&out),
-        "used": used_json(&out),
-        "tables": tables_json(&out, &written_cells(&file_json)),
-        "refused": refused,
-    });
-    let report_json = serde_json::to_string_pretty(&report)?;
-    let text = report_text(config, &run, &feeds, &out, &check, &written, refused);
-    let csv = patterns_csv(&feeds, &out).map_err(|source| RunError::Table {
-        path: dir.join("patterns.csv"),
-        source,
-    })?;
+    let reports = fitted.reports(config, &check, &file_json)?;
+    let reports: Vec<(&str, &[u8])> = reports
+        .iter()
+        .map(|(name, bytes)| (*name, bytes.as_slice()))
+        .collect();
     let path = write_run(
-        &dir,
+        &config.out.join(&config.name),
         refused,
         file_json.as_bytes(),
-        &[
-            ("report.json", report_json.as_bytes()),
-            ("report.txt", text.as_bytes()),
-            ("patterns.csv", &csv),
-        ],
+        &reports,
     )?;
     Ok(FitRunOutput {
         path,
         refused,
         check,
-        written,
+        written: fitted.written,
     })
 }
 
