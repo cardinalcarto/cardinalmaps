@@ -1,0 +1,18 @@
+[package]
+name = "nav_replay"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Replays recorded navigation session logs through the app's own navigation code, headless, to see what it makes of each fix."
+
+[dependencies]
+nav_log = { version = "0.1.0", path = "../nav_log" }
+routing_flutter = { version = "0.1.0", path = "../routing_flutter" }
+# `float_roundtrip` is for `routing_flutter`, not for this crate's own JSON: cargo unifies
+# features, so it makes the logged route JSON that `NavigableRoute::from_log_json` parses in
+# this build read back bit for bit, and the replayed route is exactly the one recorded.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
