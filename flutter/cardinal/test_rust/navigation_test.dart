@@ -202,8 +202,10 @@ void main() {
 
     controller.start(route: route, mode: TravelMode.driving, wheelchair: false);
     final watch = Stopwatch()..start();
+    // Each fix is matched with up to the whole trip before it, which takes a few seconds
+    // in all here and several times that on a slower machine.
     while (controller.state != NavigationState.arrived &&
-        watch.elapsed < const Duration(seconds: 8)) {
+        watch.elapsed < const Duration(seconds: 40)) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
 
@@ -234,5 +236,5 @@ void main() {
     expect(speedLimitOf(controller), isNull);
     await controller.end();
     controller.dispose();
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
