@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:routing/routing.dart';
 
+import '../developer/developer_mode.dart';
 import '../directions/route_source.dart';
 import '../l10n/lookup.dart';
 import '../store/store.dart';
@@ -125,7 +126,7 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// | | arrived | the session says the trip is complete |
 /// | | idle | [end] |
 /// | [NavigationState.offRoute] | on route | the session says you're back on the line (and, if that update also completes the trip, on to arrived) |
-/// | | rerouting | still off after [offRouteHold], and at least [minRerouteInterval] since the last new route was asked for |
+/// | | rerouting | still off after [offRouteHold], or at once if experimental off-route detection put you off ([NavUpdate.decidedByEstimate]); either way, only once [minRerouteInterval] has passed since the last new route was asked for |
 /// | | idle | [end] |
 /// | [NavigationState.rerouting] | on route | a new route came, and the session follows it |
 /// | | off route | no new route came: tried again after a backoff, from [rerouteBackoff] doubling to [maxRerouteBackoff], with [rerouteFailure] saying why |
@@ -197,9 +198,20 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 ///
 /// Each route goes to the session with its context from the offline tiles, asked of the
 /// [RoadMatcher] just before the session starts or replaces its route, so the session's
-/// off-route estimate, which it only records, is always of the route it follows. Without
-/// a context, for want of tiles or because reading them failed, the route goes alone and
-/// navigation is just the same.
+/// off-route estimate is always of the route it follows. Without a context, for want of
+/// tiles or because reading them failed, the route goes alone and navigation is just the
+/// same.
+///
+/// ## Experimental off-route detection
+///
+/// In developer mode, the [experimentalOffRouteDetection] setting has the session say
+/// you're off the route by that estimate, the probability that you've left it, rather than
+/// by how far from the route's line you are; otherwise the estimate is only recorded. The
+/// session is told as it starts and whenever the setting changes during the trip, and the
+/// recording says which it was, from the trip's start and at each change. Off the route
+/// by the estimate, a new route is asked for without [offRouteHold]: the estimate has
+/// already waited for enough fixes to be sure, where a distance can be one fix thrown off
+/// by buildings.
 class NavigationController extends ChangeNotifier {
   NavigationController({
     required this._routes,
@@ -213,7 +225,19 @@ class NavigationController extends ChangeNotifier {
     this._recorder,
   }) {
     unawaited(_readMuted());
+    _watchSettings = [
+      _settings.watch(developerMode).listen((on) {
+        _developerModeOn = on;
+        _offRouteDetectionChanged();
+      }, onError: _ignore),
+      _settings.watch(experimentalOffRouteDetection).listen((on) {
+        _experimentalStored = on;
+        _offRouteDetectionChanged();
+      }, onError: _ignore),
+    ];
   }
+
+  static void _ignore(Object _) {}
 
   final RouteSource _routes;
   final SharedFixes _location;
@@ -304,6 +328,45 @@ class NavigationController extends ChangeNotifier {
   /// Whether [setMuted] has been called, so the stored setting, read late, doesn't undo
   /// it.
   bool _mutedSet = false;
+
+  late final List<StreamSubscription<bool>> _watchSettings;
+
+  /// The [developerMode] and [experimentalOffRouteDetection] settings; null until read.
+  bool? _developerModeOn;
+  bool? _experimentalStored;
+
+  /// Whether navigation uses experimental off-route detection: off until both settings
+  /// have been read ([effectiveExperimentalOffRouteDetection]).
+  bool _experimentalOffRouteDetection = false;
+
+  /// Follows a change to either setting: during a trip, it's recorded, and the session,
+  /// once there is one, is told.
+  void _offRouteDetectionChanged() {
+    final on = switch ((_developerModeOn, _experimentalStored)) {
+      (final developer?, final stored?) =>
+        effectiveExperimentalOffRouteDetection(
+          developerMode: developer,
+          stored: stored,
+        ),
+      _ => false,
+    };
+    if (on == _experimentalOffRouteDetection) return;
+    _experimentalOffRouteDetection = on;
+    if (_state == NavigationState.idle) return;
+    _recordOffRouteDetection();
+    final session = _session;
+    if (session != null) {
+      unawaited(_call(() => session.setExperimentalOffRouteDetection(on)));
+    }
+  }
+
+  /// Records whether experimental off-route detection is on.
+  void _recordOffRouteDetection() => _recording?.text(
+    SessionLogLevel.info,
+    SessionLogSource.dart,
+    'navigation: experimental off-route detection: '
+    '${_experimentalOffRouteDetection ? 'on' : 'off'}',
+  );
 
   Future<void> _readMuted() async {
     final muted = await _settings.get(navigationMuted);
@@ -475,6 +538,7 @@ class NavigationController extends ChangeNotifier {
     _nextFixId = 1;
     _recorder?.start(mode: navigation, wheelchair: byWheelchair);
     _recording?.command(SessionCommand.start);
+    _recordOffRouteDetection();
     _trip++;
     _mode = mode;
     _wheelchair = byWheelchair;
@@ -622,6 +686,7 @@ class NavigationController extends ChangeNotifier {
         final route = _route!.navigable;
         final mode = _navigationMode!;
         final context = await _routeContext(route, trip);
+        final experimental = _experimentalOffRouteDetection;
         final session = await _call<TripSession?>(() async {
           // The previous trip may still have a worker in flight. Check again
           // before capturing this trip's route and recording on dispatch.
@@ -631,12 +696,16 @@ class NavigationController extends ChangeNotifier {
           }
           // A more recent good fix may have arrived during setup.
           final latest = _pending;
-          if (latest != null &&
-              latest.horizontalAccuracy <= acquiringAccuracy) {
-            _pending = null;
-            return _startSession(route, mode, latest, context);
-          }
-          return _startSession(route, mode, fix, context);
+          final useLatest =
+              latest != null && latest.horizontalAccuracy <= acquiringAccuracy;
+          if (useLatest) _pending = null;
+          return _startSession(
+            route,
+            mode,
+            useLatest ? latest : fix,
+            context,
+            experimentalOffRouteDetection: experimental,
+          );
         });
         if (session == null) return;
         if (trip != _trip) {
@@ -644,6 +713,11 @@ class NavigationController extends ChangeNotifier {
           return;
         }
         _session = session;
+        // A change while the session was starting, which had no session to tell.
+        final now = _experimentalOffRouteDetection;
+        if (now != experimental) {
+          unawaited(_call(() => session.setExperimentalOffRouteDetection(now)));
+        }
         _setState(NavigationState.onRoute);
         _apply(session.current());
       case NavigationState.arrived:
@@ -701,7 +775,7 @@ class NavigationController extends ChangeNotifier {
           );
     } on Object catch (e) {
       if (trip == _trip) {
-        _recorder?.text(
+        _recording?.text(
           SessionLogLevel.warning,
           SessionLogSource.dart,
           'navigation: route context: $e',
@@ -725,7 +799,7 @@ class NavigationController extends ChangeNotifier {
         if (update.status == TripStatus.complete) {
           _arrive();
         } else if (update.deviation == NavDeviation.offRoute) {
-          _leave();
+          _leave(atOnce: update.decidedByEstimate);
         }
       case NavigationState.offRoute:
         if (update.deviation != NavDeviation.offRoute) {
@@ -772,7 +846,9 @@ class NavigationController extends ChangeNotifier {
     }
   }
 
-  void _leave() {
+  /// Off the route, a new route is asked for after [offRouteHold], or [atOnce], each
+  /// subject to [minRerouteInterval].
+  void _leave({required bool atOnce}) {
     _setState(NavigationState.offRoute);
     // Whatever is being said, or waiting to be, is about the route you just left: cut it
     // off rather than let it run on while you're heading somewhere else.
@@ -786,7 +862,12 @@ class NavigationController extends ChangeNotifier {
       unawaited(_speaker.speak(rerouting));
     }
     _hold?.cancel();
-    _hold = Timer(offRouteHold, _holdEnded);
+    if (atOnce) {
+      _hold = null;
+      _holdEnded();
+    } else {
+      _hold = Timer(offRouteHold, _holdEnded);
+    }
   }
 
   void _backOn() {
@@ -928,6 +1009,9 @@ class NavigationController extends ChangeNotifier {
 
   @override
   void dispose() {
+    for (final subscription in _watchSettings) {
+      unawaited(subscription.cancel());
+    }
     setFreeDrive(false);
     if (_state != NavigationState.idle) unawaited(_stop());
     _freeDrive.dispose();

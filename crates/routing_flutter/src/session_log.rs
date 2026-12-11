@@ -358,6 +358,7 @@ pub(crate) fn outcome(
         distance_remaining: update.progress.map(|p| p.distance_remaining),
         duration_remaining: update.progress.map(|p| p.duration_remaining),
         off_route: off_route.map(|estimate| Box::new(estimate.into())),
+        estimate_decides: update.decided_by_estimate,
     })
 }
 

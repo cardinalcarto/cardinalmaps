@@ -201,6 +201,7 @@ void main() {
       route: route.navigable,
       mode: NavigationMode.driving,
       location: simulation.current(),
+      estimateDecides: false,
     );
     expect(session.current().status, TripStatus.navigating);
     var update = session.current();
@@ -264,6 +265,7 @@ void main() {
       mode: NavigationMode.driving,
       location: fix,
       recording: id,
+      estimateDecides: false,
     );
     sessionLogFix(fix: fix);
     final session = await start();

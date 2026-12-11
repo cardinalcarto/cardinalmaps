@@ -169,12 +169,14 @@ const OFF_ROUTE_LAT: f64 = 0.003;
 /// logged but not processed, as the app skips fixes when they come faster than navigation
 /// takes them; the last fix is always processed.
 fn drive() -> Drive {
-    drive_with(false)
+    drive_with(false, false)
 }
 
 /// [`drive`], each route navigated with its [`context_of`] if `contexts` is set, so the
-/// recording holds the off-route detector's estimates.
-fn drive_with(contexts: bool) -> Drive {
+/// recording holds the off-route detector's estimates, and with experimental off-route
+/// detection on if `decides` is, so that those estimates say when the drive is off the
+/// route.
+fn drive_with(contexts: bool, decides: bool) -> Drive {
     let context = |route: &NavigableRoute| contexts.then(|| context_of(route));
     let route = capture("ferrostar_auto");
     let reroute = capture("ferrostar_auto_via");
@@ -189,8 +191,13 @@ fn drive_with(contexts: bool) -> Drive {
     let mut fixes = Vec::new();
     let bytes = record(NavigationMode::Driving, || {
         session_log_fix(first[0]);
-        let mut session =
-            NavigationSession::start(&route, NavigationMode::Driving, first[0], context(&route));
+        let mut session = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            first[0],
+            context(&route),
+            decides,
+        );
         fixes.push((first[0], true));
         let rest = first[1..].iter().chain(&second[1..]);
         let count = first.len() - 1 + second.len() - 1;
@@ -350,7 +357,7 @@ fn logged_route() -> (Vec<u8>, NavLocation) {
     let route = capture("ferrostar_auto");
     let start = along(&route, 20.0, 1, T0)[0];
     let bytes = record(NavigationMode::Driving, || {
-        NavigationSession::start(&route, NavigationMode::Driving, start, None);
+        NavigationSession::start(&route, NavigationMode::Driving, start, None, false);
     });
     let navigable = payloads(&bytes)
         .into_iter()
@@ -624,7 +631,7 @@ fn agreement_allows_a_centimetre_of_deviation() {
     }
 }
 
-const KEYS: [&str; 21] = [
+const KEYS: [&str; 22] = [
     "fix_id",
     "starts_route",
     "elapsed_s",
@@ -643,6 +650,7 @@ const KEYS: [&str; 21] = [
     "step_index",
     "off_route",
     "estimate_retained",
+    "estimate_decides",
     "recorded",
     "recorded_probability",
     "agrees",
@@ -695,6 +703,10 @@ fn the_command_writes_a_line_per_fix_and_a_summary() {
         let deviation = line["deviation"].as_str().unwrap();
         assert!(["on_route", "off_step", "off_route"].contains(&deviation));
         assert_eq!(line["recorded"]["deviation"], deviation);
+        // Recorded with experimental off-route detection off, and no estimates to judge
+        // by in any case.
+        assert_eq!(line["estimate_decides"], false);
+        assert_eq!(line["recorded"]["estimate_decides"], false);
     }
     assert!(lines.iter().any(|line| line["deviation"] == "off_route"));
     assert!(stderr.contains("no --tiles"), "{stderr}");
@@ -824,7 +836,8 @@ fn a_drive_matched_over_seattle_replays_exactly() {
     let mut matcher = nav_replay::TileMatcher::open(vec![tiles.clone()]).unwrap();
     let bytes = record(NavigationMode::Driving, || {
         session_log_fix(fixes[0]);
-        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
+        let mut session =
+            NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None, false);
         for (i, fix) in fixes.iter().enumerate().skip(1) {
             session_log_fix(*fix);
             // A fix a second, so the app's window is the last 30.
@@ -885,7 +898,8 @@ fn arrivals_during_initialization_and_replacement_follow_the_new_route() {
         let bytes = record(NavigationMode::Driving, || {
             session_log_fix(f[0]);
             session_log_fix(f[1]);
-            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
+            let mut nav =
+                NavigationSession::start(&route, NavigationMode::Driving, f[0], None, false);
             nav.update_location(f[1], None);
             session_log_fix(f[2]);
             session_log_fix(f[3]);
@@ -923,7 +937,8 @@ fn the_off_route_update_and_the_reroute_can_share_a_fix() {
         }
         let bytes = record(NavigationMode::Driving, || {
             session_log_fix(f[0]);
-            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
+            let mut nav =
+                NavigationSession::start(&route, NavigationMode::Driving, f[0], None, false);
             for &fix in &f[1..] {
                 session_log_fix(fix);
                 nav.update_location(fix, None);
@@ -957,7 +972,8 @@ fn explicit_references_never_fall_back_to_the_last_arrival() {
         for reroute in [true, false] {
             let bytes = record(NavigationMode::Driving, || {
                 session_log_fix(f[0]);
-                let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
+                let mut nav =
+                    NavigationSession::start(&route, NavigationMode::Driving, f[0], None, false);
                 // The writer dropped f[1], but the outcome made it to disk.
                 if reroute {
                     nav.replace_route(&route, f[1], None);
@@ -992,7 +1008,8 @@ fn equal_timestamps_use_ids_or_legacy_arrival_order() {
         }
         let bytes = record(NavigationMode::Driving, || {
             session_log_fix(f[0]);
-            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
+            let mut nav =
+                NavigationSession::start(&route, NavigationMode::Driving, f[0], None, false);
             session_log_fix(f[1]);
             session_log_fix(f[2]);
             // Only IDs can distinguish a skipped arrival with the same timestamp.
@@ -1024,7 +1041,7 @@ fn missing_route_outcome_does_not_steal_the_next_update() {
     let bytes = record(NavigationMode::Driving, || {
         session_log_fix(f[0]);
         session_log_fix(f[1]);
-        let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
+        let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None, false);
         nav.update_location(f[1], None);
     });
     let mut events = payloads(&bytes);
@@ -1042,7 +1059,7 @@ fn missing_route_outcome_does_not_steal_the_next_update() {
 #[test]
 fn a_recording_with_estimates_replays_to_the_same_estimates() {
     let _lock = lock();
-    let drive = drive_with(true);
+    let drive = drive_with(true, false);
     let recorded = outcomes(&drive.bytes);
     // Every fix navigation was given has an estimate; the fixes routes started from don't.
     let starts = [T0, drive.reroute_from.timestamp_ms];
@@ -1113,6 +1130,7 @@ fn skipped_observations_retain_state_without_repeating_evidence() {
             NavigationMode::Driving,
             f[0],
             Some(context_of(&route)),
+            true,
         );
         for fix in &f[1..=4] {
             session_log_fix(*fix);
@@ -1127,6 +1145,7 @@ fn skipped_observations_retain_state_without_repeating_evidence() {
     assert_eq!(results.len(), 5);
     for (i, result) in results.iter().enumerate() {
         assert_eq!(result.recorded.as_ref(), Some(&result.replayed));
+        assert_eq!(result.replayed.estimate_decides, i > 0);
         assert_eq!(result.replayed.estimate_retained, matches!(i, 2 | 3));
         assert_eq!(result.replayed.off_route.is_some(), matches!(i, 1 | 4));
     }
@@ -1239,7 +1258,7 @@ fn estimates_agree_within_a_millionth_and_only_of_the_same_model() {
 fn the_command_counts_recorded_estimates_it_could_not_replay() {
     let drive = {
         let _lock = lock();
-        drive_with(true)
+        drive_with(true, false)
     };
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("drive.cnavlog");
@@ -1311,10 +1330,12 @@ fn seattle_route(
 
 /// Records a drive along `driven`'s line while navigating `navigated`, with its context
 /// from the tiles, each fix matched as the app matches it: about 54 km/h, a fix a second.
+/// Experimental off-route detection is on if `decides` is.
 fn record_seattle_drive(
     tiles: &str,
     navigated: &NavigableRoute,
     driven: &NavigableRoute,
+    decides: bool,
 ) -> Vec<u8> {
     let router = routing_flutter::api::router::OfflineRouter::open(vec![tiles.to_owned()], None)
         .ok()
@@ -1327,8 +1348,13 @@ fn record_seattle_drive(
     let mut matcher = nav_replay::TileMatcher::open(vec![tiles.to_owned()]).unwrap();
     record(NavigationMode::Driving, || {
         session_log_fix(fixes[0]);
-        let mut session =
-            NavigationSession::start(navigated, NavigationMode::Driving, fixes[0], context);
+        let mut session = NavigationSession::start(
+            navigated,
+            NavigationMode::Driving,
+            fixes[0],
+            context,
+            decides,
+        );
         for (i, fix) in fixes.iter().enumerate().skip(1) {
             session_log_fix(*fix);
             // A fix a second, so the app's window is the last 30.
@@ -1403,7 +1429,7 @@ fn seattle_drives_replay_their_estimates() {
 
     // Pioneer Square to South Lake Union, driven as navigated.
     let route = seattle_route(&router, (47.6016, -122.3343), (47.6250, -122.3370));
-    let bytes = record_seattle_drive(&tiles, &route, &route);
+    let bytes = record_seattle_drive(&tiles, &route, &route, false);
     let replayed = replay_seattle_drive(&tiles, &bytes);
     let estimates: Vec<&proto::OffRouteEstimate> = replayed
         .results
@@ -1421,7 +1447,7 @@ fn seattle_drives_replay_their_estimates() {
     let westlake = (47.6114, -122.3375);
     let navigated = seattle_route(&router, westlake, (47.7062, -122.3255));
     let driven = seattle_route(&router, westlake, (47.6553, -122.3035));
-    let bytes = record_seattle_drive(&tiles, &navigated, &driven);
+    let bytes = record_seattle_drive(&tiles, &navigated, &driven, false);
     let replayed = replay_seattle_drive(&tiles, &bytes);
     let results = &replayed.results;
     let first = |found: &dyn Fn(&nav_replay::FixResult) -> bool| {
@@ -1460,4 +1486,120 @@ fn seattle_drives_replay_their_estimates() {
         first(&|r| rank(r) >= 2),
     );
     assert!(results.iter().any(|r| off_route(&r.replayed)));
+}
+
+#[test]
+fn a_recording_with_experimental_detection_on_replays_exactly() {
+    let _lock = lock();
+    let drive = drive_with(true, true);
+    let recorded = outcomes(&drive.bytes);
+    let logging_only = outcomes(&drive_with(true, false).bytes);
+    // The estimates said when the drive left the route, and that changed what navigation
+    // did from the recording with experimental off-route detection off.
+    assert!(recorded.iter().any(|o| o.estimate_decides && off_route(o)));
+    assert!(logging_only.iter().all(|o| !o.estimate_decides));
+    assert_ne!(
+        recorded
+            .iter()
+            .map(|o| (o.deviation, o.step_index, o.geometry_index))
+            .collect::<Vec<_>>(),
+        logging_only
+            .iter()
+            .map(|o| (o.deviation, o.step_index, o.geometry_index))
+            .collect::<Vec<_>>(),
+    );
+    // Every fix navigation was given was judged by its estimate; the routes' starts weren't.
+    let starts = [T0, drive.reroute_from.timestamp_ms];
+    for outcome in &recorded {
+        assert_eq!(
+            outcome.estimate_decides,
+            !starts.contains(&outcome.fix_timestamp_ms),
+            "{outcome:?}"
+        );
+    }
+
+    let mut matcher = Recording {
+        contexts: true,
+        ..Default::default()
+    };
+    let replayed = replay_bytes(&drive.bytes, &mut matcher, Fixes::Recorded);
+    assert_eq!(replayed.results.len(), recorded.len());
+    for (result, outcome) in replayed.results.iter().zip(&recorded) {
+        assert_eq!(&result.replayed, outcome, "at {}", result.fix.timestamp_ms);
+    }
+
+    // The flag comes from each recorded outcome, so the recording with experimental
+    // detection off replays as it was made too, by the same replay.
+    let drive = drive_with(true, false);
+    let replayed = replay_bytes(&drive.bytes, &mut matcher, Fixes::Recorded);
+    for (result, outcome) in replayed.results.iter().zip(&outcomes(&drive.bytes)) {
+        assert_eq!(&result.replayed, outcome, "at {}", result.fix.timestamp_ms);
+    }
+}
+
+#[test]
+fn the_command_says_which_fixes_experimental_detection_judged() {
+    let drive = {
+        let _lock = lock();
+        drive_with(true, true)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("drive.cnavlog");
+    std::fs::write(&log, &drive.bytes).unwrap();
+    let output = nav_replay(&[log.to_str().unwrap(), "--fixes", "recorded"]);
+    assert!(output.status.success());
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let recorded = outcomes(&drive.bytes);
+    assert_eq!(lines.len(), recorded.len());
+    for (line, outcome) in lines.iter().zip(&recorded) {
+        assert_eq!(
+            line["recorded"]["estimate_decides"],
+            outcome.estimate_decides
+        );
+        // No tiles, so no context, no estimate, and nothing for one to judge.
+        assert_eq!(line["estimate_decides"], false);
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["recorded"]["estimate_decides"] == true)
+    );
+}
+
+/// The Seattle drive that leaves the route it navigates, recorded with experimental
+/// off-route detection on over real tiles and replayed with a fresh matcher: every
+/// outcome exactly as recorded, every fix after the start judged by its estimate.
+#[test]
+#[ignore = "needs CARDINAL_SEATTLE_TILES"]
+fn a_seattle_drive_with_experimental_detection_on_replays_exactly() {
+    let _lock = lock();
+    let tiles = std::env::var("CARDINAL_SEATTLE_TILES").expect("CARDINAL_SEATTLE_TILES");
+    let router = routing_flutter::api::router::OfflineRouter::open(vec![tiles.clone()], None)
+        .ok()
+        .expect("the tiles open");
+    // Navigating Westlake to Northgate, driving Westlake to the University of Washington.
+    let westlake = (47.6114, -122.3375);
+    let navigated = seattle_route(&router, westlake, (47.7062, -122.3255));
+    let driven = seattle_route(&router, westlake, (47.6553, -122.3035));
+    let bytes = record_seattle_drive(&tiles, &navigated, &driven, true);
+    let replayed = replay_seattle_drive(&tiles, &bytes);
+    let recorded = outcomes(&bytes);
+    for (i, (result, outcome)) in replayed.results.iter().zip(&recorded).enumerate() {
+        assert_eq!(outcome.estimate_decides, i > 0);
+        assert_eq!(&result.replayed, outcome, "at {}", result.fix.timestamp_ms);
+    }
+    let first_off = replayed
+        .results
+        .iter()
+        .find(|r| off_route(&r.replayed))
+        .map_or_else(
+            || "never".to_owned(),
+            |r| format!("{:.0} s", drive_seconds(r)),
+        );
+    eprintln!("with experimental off-route detection on, first off-route outcome {first_off}");
+    assert!(replayed.results.iter().any(|r| off_route(&r.replayed)));
 }

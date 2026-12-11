@@ -1068,7 +1068,11 @@ impl Detector {
     /// leave the estimate unchanged. A possible relocation waits for confirmation.
     pub fn update(&mut self, observation: &Observation) -> Estimate {
         self.try_update(observation)
-            .unwrap_or_else(|| self.last.unwrap_or_else(|| self.initial()))
+            .unwrap_or_else(|| self.current_estimate())
+    }
+
+    pub(crate) fn current_estimate(&self) -> Estimate {
+        self.last.unwrap_or_else(|| self.initial())
     }
 
     /// Returns only fresh evidence, leaving retained state out of per-fix logs.

@@ -339,7 +339,8 @@ class _AboutSectionState extends State<_AboutSection> {
 }
 
 /// Developer mode's settings, while it's on: its switch, which turns it off, how many
-/// session logs are kept, and the session logs.
+/// session logs are kept, the session logs, and experimental off-route detection's
+/// switch.
 class _DeveloperSection extends StatefulWidget {
   const _DeveloperSection();
 
@@ -349,23 +350,32 @@ class _DeveloperSection extends StatefulWidget {
 
 class _DeveloperSectionState extends State<_DeveloperSection> {
   StreamSubscription<int>? _watchWindow;
+  StreamSubscription<bool>? _watchOffRouteDetection;
 
   /// [sessionLogWindow], or null until it's been read.
   int? _window;
 
+  /// [experimentalOffRouteDetection], or null until it's been read.
+  bool? _offRouteDetection;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _watchWindow ??= StoreScope.of(context).settings
-        .watch(sessionLogWindow)
-        .listen((window) {
-          if (window != _window) setState(() => _window = window);
+    final settings = StoreScope.of(context).settings;
+    _watchWindow ??= settings.watch(sessionLogWindow).listen((window) {
+      if (window != _window) setState(() => _window = window);
+    });
+    _watchOffRouteDetection ??= settings
+        .watch(experimentalOffRouteDetection)
+        .listen((on) {
+          if (on != _offRouteDetection) setState(() => _offRouteDetection = on);
         });
   }
 
   @override
   void dispose() {
     _watchWindow?.cancel();
+    _watchOffRouteDetection?.cancel();
     super.dispose();
   }
 
@@ -384,6 +394,14 @@ class _DeveloperSectionState extends State<_DeveloperSection> {
     final muted = TextStyle(
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
+    final offRouteDetection = _offRouteDetection;
+    // Disabled, at off, until the setting's been read.
+    final setOffRouteDetection = offRouteDetection == null
+        ? null
+        : (bool on) => unawaited(
+            StoreScope.of(context).settings
+                .set(experimentalOffRouteDetection, on),
+          );
     return AppListSection(
       header: 'Developer',
       children: [
@@ -402,6 +420,23 @@ class _DeveloperSectionState extends State<_DeveloperSection> {
           title: const Text('Session logs'),
           chevron: true,
           onTap: () => unawaited(context.push(sessionLogsLocation)),
+        ),
+        AppListTile(
+          title: const Text('Experimental off-route detection'),
+          // Wraps: its own maxLines overrides iOS rows' one-line subtitle.
+          subtitle: const Text(
+            'Reroute using the new probability-based detector. When off, its '
+            'estimates are only saved to the navigation log.',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: AppSwitch(
+            value: offRouteDetection ?? false,
+            onChanged: setOffRouteDetection,
+          ),
+          onTap: setOffRouteDetection == null
+              ? null
+              : () => setOffRouteDetection(!offRouteDetection!),
         ),
       ],
     );

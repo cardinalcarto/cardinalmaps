@@ -13,7 +13,10 @@
 //! ([`NoMatcher`]), in which case navigation follows the raw fixes, as the app does where it
 //! has no tiles. Routes start and change where the log says they did, each with its
 //! context from the same matcher's tiles, as the app asks its own for it, so that the
-//! off-route detector's estimates are replayed too where the tiles allow. There is no clock:
+//! off-route detector's estimates are replayed too where the tiles allow. Experimental
+//! off-route detection, which lets those estimates say when the trip is off the route, is
+//! on or off for each fix as the app recorded it (`estimate_decides` in its outcome), so a
+//! drive recorded either way replays as it went. There is no clock:
 //! a replay only puts events in their recorded order, so it runs as fast as navigation can.
 //!
 //! Replay sessions are detached from any active recording. Older recordings lack fix IDs,
@@ -302,6 +305,7 @@ fn outcome(
         distance_remaining: update.progress.map(|p| p.distance_remaining),
         duration_remaining: update.progress.map(|p| p.duration_remaining),
         off_route: off_route.map(|estimate| Box::new(estimate.into())),
+        estimate_decides: update.decided_by_estimate,
     }
 }
 
@@ -568,7 +572,8 @@ pub fn replay<R: std::io::Read>(
                     .replace_route(&navigable, at, context)
             } else {
                 // A replay must never append to a live trip in the same process.
-                let start = NavigationSession::start_recorded(&navigable, mode, at, context, None);
+                let start =
+                    NavigationSession::start_recorded(&navigable, mode, at, context, false, None);
                 let update = start.current();
                 session = Some(start);
                 update
@@ -589,6 +594,10 @@ pub fn replay<R: std::io::Read>(
             while next <= call.fix {
                 window.add(location(plan.inputs[next].1));
                 next += 1;
+            }
+            // Unprocessed arrivals keep the setting from the previous update.
+            if let Some(outcome) = call.recorded {
+                session.set_estimate_decides(outcome.estimate_decides);
             }
             let matched = matcher.match_position(mode, header.wheelchair, &window.fixes);
             (
