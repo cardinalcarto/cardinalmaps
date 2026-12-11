@@ -8,18 +8,20 @@
 //! so the more inviting that way is next to the route's own; and a traveler off the route
 //! may come back to it. Past a way off, the chance of having taken it stands until the way
 //! has had room to separate from the route, since until then no fix can tell them apart.
-//! Then the fix's evidence, five kinds of it, each a log-likelihood ratio (positive for OFF)
+//! Then the fix's evidence, four kinds of it, each a log-likelihood ratio (positive for OFF)
 //! that is kept and given back by name so a trip's log can say why the estimate moved:
 //!
-//! - distance: how far the fix is from the route;
-//! - drift: how fast it is moving away from the route;
+//! - lateral: where the fix is across the route, against where a traveler on it would be
+//!   (somewhere on the road, in a lane held from fix to fix) and where one off it would be
+//!   (wherever the last fix put them, give or take the trip's pace);
 //! - heading: which way the traveler is going, against the route's direction and the ways
 //!   off it nearby;
 //! - identity: whether the map matcher put the fix on one of the route's own edges;
 //! - matched: whether the matcher's position for the fix is far from the route.
 //!
-//! GPS error persists from fix to fix, so evidence that repeats while the traveler is on the
-//! route (the distance term always, the heading and drift terms when they speak for ON)
+//! GPS error persists from fix to fix. The lateral term follows it: on the route, the fix's
+//! offset is a lane position plus a bias that both change slowly, tracked from fix to fix, so
+//! a steady offset stops counting once it is known. The heading term, when it speaks for ON,
 //! counts as a fraction of an independent fix's when fixes come faster than that error
 //! changes.
 //!
@@ -99,35 +101,45 @@ pub struct Params {
     pub branch_angle_scale_deg: f64,
     /// The chance per second that a traveler off the route comes back to it.
     pub rejoin_per_second: f64,
-    /// The spread of an on-route traveler's true position about the route's line, in
-    /// meters: road width and map error.
-    pub map_sigma: f64,
-    /// The mean distance of an off-route traveler from the route, in meters; three times
-    /// the on-route spread if that is more, so a poor fix on the line never counts for OFF.
+    /// The width of a lane, in meters.
+    pub lane_width: f64,
+    /// The lanes an edge is taken to have, each way it may be traveled, when the tiles
+    /// don't say (or say none).
+    pub lane_count_unknown: f64,
+    /// Added to the road's half-width, in meters, for travel beside the lanes: a bike lane or
+    /// shoulder, a sidewalk.
+    pub side_allowance: f64,
+    /// The spread of a fix's slowly changing bias across the route, as a fraction of its
+    /// accuracy.
+    pub bias_per_accuracy: f64,
+    /// How far beyond the road's half-width that bias may carry the tracked position, as a
+    /// fraction of the accuracy.
+    pub bias_bound_per_accuracy: f64,
+    /// A fix's own error across the route, from fix to fix, as a fraction of its accuracy.
+    pub lateral_noise_per_accuracy: f64,
+    /// That error beyond the accuracy's share, in meters.
+    pub lateral_noise_floor: f64,
+    /// How long the lane position and bias persist, in seconds.
+    pub lane_seconds: f64,
+    /// The share of fixes, on the route or off it, that are wild.
+    pub outlier_share: f64,
+    /// The mean distance from the route of a wild fix, in meters.
+    pub outlier_scale: f64,
+    /// The mean distance of an off-route traveler from the route, in meters, with no recent
+    /// fix to say where they were.
     pub off_distance_scale: f64,
+    /// How fast an off-route traveler's distance from the route wanders, beyond the fixes'
+    /// error, in meters per second, when it keeps to it.
+    pub off_wander_rate: f64,
+    /// The share of off-route travel that keeps its distance from the route; the rest
+    /// moves toward or away from it at up to the traveler's pace.
+    pub off_parallel: f64,
+    /// The gap between fixes, in seconds, beyond which the last fix says nothing of where an
+    /// off-route traveler is now.
+    pub lateral_reset_seconds: f64,
     /// How long a fix's error persists, in seconds: a fix this soon after the last is only
     /// a fraction of an independent one.
     pub correlation_seconds: f64,
-    /// The most the distance term may count for ON, in log-odds.
-    pub distance_cap_on: f64,
-    /// The most the distance term may count for OFF, in log-odds.
-    pub distance_cap_off: f64,
-    /// The longest time between fixes, in seconds, for which the change in distance from the
-    /// route says anything.
-    pub drift_dt_max: f64,
-    /// A fix's distance error, as a fraction of its accuracy.
-    pub drift_noise_per_accuracy: f64,
-    /// A fix's distance error beyond its accuracy's share, in meters.
-    pub drift_noise_floor: f64,
-    /// The sideways wander allowed on the route, in meters per second.
-    pub drift_on_rate: f64,
-    /// The least growth in distance from the route, in meters, that the drift term reads;
-    /// less is rounding and noise.
-    pub drift_min_meters: f64,
-    /// The share of off-route travel that keeps its distance from the route.
-    pub drift_parallel: f64,
-    /// The most the drift term may count for OFF, in log-odds.
-    pub drift_cap_off: f64,
     /// The least speed at which a fix's course is trusted, in meters per second; slower, the
     /// direction of travel comes from the fixes' displacement.
     pub heading_min_speed: f64,
@@ -177,15 +189,15 @@ pub struct Params {
 }
 
 impl Params {
-    /// The constants for traveling `mode`: the same for all but the spread about the road,
-    /// the least speed whose course is trusted, how far a matched position may be from the
-    /// route, and how often the matcher misses the route's edges (measured on a simulated
-    /// Seattle drive, ride and walk).
+    /// The constants for traveling `mode`: the same for all but the room beside the road's
+    /// lanes, the least speed whose course is trusted, how far a matched position may be
+    /// from the route, and how often the matcher misses the route's edges (measured on a
+    /// simulated Seattle drive, ride and walk).
     pub fn for_mode(mode: NavigationMode) -> Self {
-        let (map_sigma, heading_min_speed, matched_far_meters, identity) = match mode {
-            NavigationMode::Driving => (4.0, 2.0, 10.0, [0.002, 0.08, 0.80, 0.50, 0.95]),
-            NavigationMode::Cycling => (3.0, 2.0, 10.0, [0.01, 0.10, 0.90, 0.40, 0.95]),
-            NavigationMode::Walking => (3.0, 0.7, 20.0, [0.03, 0.10, 0.90, 0.30, 0.90]),
+        let (side_allowance, heading_min_speed, matched_far_meters, identity) = match mode {
+            NavigationMode::Driving => (0.0, 2.0, 10.0, [0.002, 0.08, 0.80, 0.50, 0.95]),
+            NavigationMode::Cycling => (2.0, 2.0, 10.0, [0.01, 0.10, 0.90, 0.40, 0.95]),
+            NavigationMode::Walking => (4.0, 0.7, 20.0, [0.03, 0.10, 0.90, 0.30, 0.90]),
         };
         Self {
             p_initial: 0.01,
@@ -212,18 +224,21 @@ impl Params {
             miss_probability: 0.05,
             branch_angle_scale_deg: 45.0,
             rejoin_per_second: 0.02,
-            map_sigma,
+            lane_width: 3.7,
+            lane_count_unknown: 1.0,
+            side_allowance,
+            bias_per_accuracy: 0.5,
+            bias_bound_per_accuracy: 0.5,
+            lateral_noise_per_accuracy: 0.3,
+            lateral_noise_floor: 1.0,
+            lane_seconds: 30.0,
+            outlier_share: 0.05,
+            outlier_scale: 100.0,
             off_distance_scale: 75.0,
+            off_wander_rate: 0.5,
+            off_parallel: 0.5,
+            lateral_reset_seconds: 30.0,
             correlation_seconds: 5.0,
-            distance_cap_on: 0.5,
-            distance_cap_off: 3.0,
-            drift_dt_max: 5.0,
-            drift_noise_per_accuracy: 0.3,
-            drift_noise_floor: 1.0,
-            drift_on_rate: 0.5,
-            drift_min_meters: 0.5,
-            drift_parallel: 0.5,
-            drift_cap_off: 3.0,
             heading_min_speed,
             heading_sigma_base: 10.0,
             heading_sigma_speed: 30.0,
@@ -301,14 +316,11 @@ pub enum HeadingSource {
 /// where the term had nothing to go on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Terms {
-    /// From how far the fix is from the route.
-    pub distance: f64,
-    /// From how fast the fix moved away from the route since the last; none without a
-    /// recent fix, a known speed, or a move away of at least [`Params::drift_min_meters`].
-    /// Discounted, as the distance term is, when it speaks for ON.
-    pub drift: Option<f64>,
+    /// From where the fix is across the route: against the tracked lane position for ON,
+    /// against the last fix's distance from the route for OFF.
+    pub lateral: f64,
     /// From the direction of travel; none without one, or without a route direction there.
-    /// Discounted, as the distance term is, when it speaks for ON.
+    /// Discounted when it speaks for ON.
     pub heading: Option<f64>,
     /// From whether the matched edge is one of the route's; none without a matched edge.
     pub identity: Option<f64>,
@@ -335,6 +347,14 @@ pub struct Estimate {
     pub evidence: f64,
     /// Meters from the fix to the route (within the progress window).
     pub distance_meters: f64,
+    /// The same, signed: positive to the right of the route's direction there.
+    pub lateral_meters: f64,
+    /// Where the fix's offset is taken to come from on the route (lane position and bias),
+    /// in meters right of the line, after this fix.
+    pub lane_offset_meters: f64,
+    /// Half the width of the road here as this trip may use it, in meters: the lanes the
+    /// traveler may be in either side of the line, and the room beside them.
+    pub half_width_meters: f64,
     /// Meters along the route of the nearest point.
     pub along_meters: f64,
     /// Whether a node with a traversable way off the route is near (see "near nodes").
@@ -456,6 +476,9 @@ struct Nearest {
     distance: f64,
     /// Meters along the line.
     along: f64,
+    /// The fix's side of the segment it is nearest: positive right of the segment's
+    /// direction, negative left, 0 on its line or for a segment of no length.
+    side: f64,
 }
 
 impl Line {
@@ -527,11 +550,16 @@ impl Line {
                 Nearest {
                     distance: (ax + t * dx).hypot(ay + t * dy),
                     along: start + t * length,
+                    // The fix is at the frame's origin, (−ax, −ay) from the segment's start.
+                    // East and north make a right-handed pair, so the cross product of the
+                    // direction with that is negative on the right: this is its negation.
+                    side: dx * ay - dy * ax,
                 }
             } else if (lo..=hi).contains(&start) {
                 Nearest {
                     distance: ax.hypot(ay),
                     along: start,
+                    side: 0.0,
                 }
             } else {
                 continue;
@@ -545,6 +573,7 @@ impl Line {
         best.unwrap_or_else(|| Nearest {
             distance: frame.distance(self.points[0].lat, self.points[0].lng),
             along: 0.0,
+            side: 0.0,
         })
     }
 }
@@ -562,6 +591,18 @@ struct Node {
     separation_deg: f64,
     /// Where its ways off are in [`Detector::branch_headings`].
     branches: Range<usize>,
+}
+
+/// The stretch of the route's line one of its edges covers, and how wide the road is there.
+#[derive(Clone, Copy, Debug)]
+struct Stretch {
+    /// Meters along the route of the edge's start and end.
+    begin: f64,
+    end: f64,
+    /// The lanes the tiles count for it, each way it may be traveled; none if they don't say.
+    lane_count: Option<u32>,
+    /// Whether the trip may travel it both ways, so the line is the middle of the road.
+    two_way: bool,
 }
 
 /// The chance of leaving the route at a node reached heading `incoming`, where the route
@@ -587,18 +628,13 @@ fn hazard(params: &Params, meters: f64, p_leaves: impl IntoIterator<Item = f64>)
     -stay.exp_m1()
 }
 
-/// The spread, in meters, of an on-route fix of accuracy `acc` about the route's line.
-fn sigma_on(params: &Params, acc: f64) -> f64 {
-    ((acc / 1.5).powi(2) + params.map_sigma.powi(2)).sqrt()
-}
-
 /// What a fix `dt` seconds after the last counts for, as a fraction of an independent one.
 fn kappa(params: &Params, dt: f64) -> f64 {
     (dt / params.correlation_seconds).min(1.0)
 }
 
-/// A heading or drift term's value as counted: in full for OFF, discounted by `kappa` for
-/// ON, since agreement with the route repeats from fix to fix as the distance does.
+/// A heading term's value as counted: in full for OFF, discounted by `kappa` for ON, since
+/// agreement with the route repeats from fix to fix as the fix's error does.
 fn discounted(value: f64, kappa: f64) -> f64 {
     if value < 0.0 { kappa * value } else { value }
 }
@@ -614,41 +650,125 @@ fn undecided_zone(params: &Params, sigma_on: f64, margin: f64, separation_deg: f
     )
 }
 
-/// The distance term for a fix `d` meters from the route, of accuracy `acc`, `dt` seconds
-/// after the last.
-fn distance_llr(params: &Params, d: f64, acc: f64, dt: f64) -> f64 {
-    let sigma_on = sigma_on(params, acc);
-    let ln_on = std::f64::consts::LN_2 + ln_normal(d, sigma_on);
-    let scale = params.off_distance_scale.max(3.0 * sigma_on);
-    let ln_off = -d / scale - scale.ln();
-    let kappa = kappa(params, dt);
-    clamp(
-        kappa * (ln_off - ln_on),
-        -params.distance_cap_on,
-        params.distance_cap_off,
-    )
+/// Half the road's width, in meters, on an edge with `lane_count` lanes each way it may be
+/// traveled, two-way or not: the line is the middle of the road, so a two-way road's lanes
+/// one way lie wholly to one side of it and a one-way road's half to each. The room beside
+/// the lanes is added.
+fn half_width(params: &Params, lane_count: Option<u32>, two_way: bool) -> f64 {
+    let lanes = match lane_count {
+        Some(lanes) if lanes > 0 => f64::from(lanes),
+        _ => params.lane_count_unknown,
+    };
+    let share = if two_way { 1.0 } else { 0.5 };
+    params.lane_width * lanes * share + params.side_allowance
 }
 
-/// The drift term, before any discount, for a fix whose distance from the route grew by
-/// `delta` meters in `dt` seconds, of accuracy `acc`, at `speed`; none unless it grew by at
-/// least [`Params::drift_min_meters`].
-fn drift_llr(params: &Params, delta: f64, acc: f64, dt: f64, speed: f64) -> Option<f64> {
-    if delta.is_nan() || delta < params.drift_min_meters {
-        return None;
+/// The spreads across the route of one fix of accuracy `acc` on a road of half-width `h`.
+#[derive(Clone, Copy, Debug)]
+struct Spreads {
+    /// The variance of the lane position and bias together, in square meters.
+    lane_variance: f64,
+    /// The most the tracked lane position may be from the line, in meters.
+    bound: f64,
+    /// The fix's own error, from fix to fix, in meters.
+    noise: f64,
+}
+
+impl Spreads {
+    fn new(params: &Params, h: f64, acc: f64) -> Self {
+        let bias = params.bias_per_accuracy * acc;
+        Self {
+            lane_variance: h * h / 3.0 + bias * bias,
+            bound: h + params.bias_bound_per_accuracy * acc,
+            noise: params.lateral_noise_per_accuracy * acc + params.lateral_noise_floor,
+        }
     }
-    let sigma_e = params.drift_noise_per_accuracy * acc + params.drift_noise_floor;
-    let sigma = (2.0 * sigma_e * sigma_e + (params.drift_on_rate * dt).powi(2)).sqrt();
-    let half = speed * dt + 2.0 * sigma;
-    let ln_parallel = params.drift_parallel.ln();
-    let value = if delta <= half {
-        // ln((1 − parallel) × u / n), in logs so an underflowing n gives the cap.
-        let ln_rest =
-            (-params.drift_parallel).ln_1p() - (2.0 * half).ln() - ln_normal(delta, sigma);
-        ln_add_exp(ln_parallel, ln_rest)
-    } else {
-        ln_parallel
+
+    /// The spread, in meters, of an on-route fix about the line.
+    fn sigma_on(&self) -> f64 {
+        (self.lane_variance + self.noise * self.noise).sqrt()
+    }
+}
+
+/// The tracked lane position (lane and bias together), in meters right of the line, and
+/// its variance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lane {
+    offset: f64,
+    variance: f64,
+}
+
+/// The logarithm of a wild fix's density `d` meters from the route, either side.
+fn ln_outlier(params: &Params, d: f64) -> f64 {
+    -d / params.outlier_scale - (2.0 * params.outlier_scale).ln()
+}
+
+/// `ln((1 − ε) × exp(ln_core) + ε × exp(ln_outlier))`: a density with a share ε of wild fixes.
+fn ln_with_outliers(params: &Params, ln_core: f64, ln_outlier: f64) -> f64 {
+    let share = params.outlier_share;
+    ln_add_exp((-share).ln_1p() + ln_core, share.ln() + ln_outlier)
+}
+
+/// The on-route side of the lateral term for a fix `y` meters right of the route, `d` from
+/// it: the logarithm of its density, and the lane position after it. `lane` is the position
+/// after the last fix, `dt` seconds before, or none for the first.
+fn lateral_on(
+    params: &Params,
+    spreads: &Spreads,
+    lane: Option<Lane>,
+    dt: f64,
+    y: f64,
+    d: f64,
+) -> (f64, Lane) {
+    let (offset, variance) = match lane {
+        None => (0.0, spreads.lane_variance),
+        Some(lane) => {
+            let a = (-dt / params.lane_seconds).exp();
+            (
+                a * lane.offset,
+                a * a * lane.variance + spreads.lane_variance * (1.0 - a * a),
+            )
+        }
     };
-    Some(value.min(params.drift_cap_off))
+    let s = variance + spreads.noise * spreads.noise;
+    let innovation = y - offset;
+    let ln_fits = (-params.outlier_share).ln_1p() + ln_normal(innovation, s.sqrt());
+    let ln_on = ln_add_exp(ln_fits, params.outlier_share.ln() + ln_outlier(params, d));
+    // The chance the fix is not wild, given it; 0 when neither explains it at all.
+    let fits = if ln_on == f64::NEG_INFINITY {
+        0.0
+    } else {
+        (ln_fits - ln_on).exp()
+    };
+    let gain = fits * variance / s;
+    let lane = Lane {
+        offset: clamp(offset + gain * innovation, -spreads.bound, spreads.bound),
+        variance: (1.0 - gain) * variance,
+    };
+    (ln_on, lane)
+}
+
+/// The off-route side of the lateral term for a fix `d` meters from the route: its density's
+/// logarithm. `last` is the last fix's distance from the route and how long before it was,
+/// at `speed` (0 if unknown), or none when there is no last fix to go by; `noise` is the
+/// fix's own error across the route.
+fn lateral_off(params: &Params, d: f64, last: Option<(f64, f64)>, speed: f64, noise: f64) -> f64 {
+    let ln_core = match last {
+        None => -d / params.off_distance_scale - (2.0 * params.off_distance_scale).ln(),
+        Some((last_d, dt)) => {
+            let change = d - last_d;
+            let sigma = (2.0 * noise * noise + (params.off_wander_rate * dt).powi(2)).sqrt();
+            let reach = speed * dt + 2.0 * sigma;
+            let ln_parallel = params.off_parallel.ln() + ln_normal(change, sigma);
+            let ln_moving = if change.abs() <= reach {
+                (-params.off_parallel).ln_1p() - (2.0 * reach).ln()
+            } else {
+                f64::NEG_INFINITY
+            };
+            ln_add_exp(ln_parallel, ln_moving)
+        }
+    };
+    ln_with_outliers(params, ln_core, ln_outlier(params, d))
 }
 
 /// The heading term, before any discount, for travel heading `travel`, `delta_on` degrees from the nearest of the
@@ -720,8 +840,20 @@ pub struct Detector {
     branch_headings: Vec<f64>,
     /// The IDs of the route's edges.
     route_edges: HashSet<u64>,
+    /// The stretch of the line each of the route's edges covers, in order; one for the whole
+    /// line, of unknown lanes and not two-way, if the context has no edges.
+    stretches: Vec<Stretch>,
+    /// The stretch the last fix's place is on.
+    stretch: usize,
     /// The first node not yet reached.
     next_node: usize,
+    /// For each node, whether a fix has been far enough past it for its nearest way off to
+    /// have parted from the route; once so, for good.
+    decided: Vec<bool>,
+    /// Every node before this one is decided.
+    decided_below: usize,
+    /// The tracked lane position after the last fix; none before the first.
+    lane: Option<Lane>,
     /// Meters along the route of the last fix's place.
     along: f64,
     previous: Option<Previous>,
@@ -783,6 +915,25 @@ impl Detector {
         // In route order already for any context `parse_context` accepts; sorted anyway, so
         // that one made otherwise can't stall the forward-only pointer.
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let along_at =
+            |index: u32| line.cum[usize::try_from(index).unwrap_or(usize::MAX).min(last_point)];
+        let mut stretches: Vec<Stretch> = edges
+            .iter()
+            .map(|edge| Stretch {
+                begin: along_at(edge.begin_shape_index),
+                end: along_at(edge.end_shape_index),
+                lane_count: edge.lane_count,
+                two_way: edge.two_way,
+            })
+            .collect();
+        if stretches.is_empty() {
+            stretches.push(Stretch {
+                begin: 0.0,
+                end: line.length(),
+                lane_count: None,
+                two_way: false,
+            });
+        }
         let mut nodes = Vec::with_capacity(found.len());
         let mut branch_headings = Vec::new();
         for (along, p_leave, separation_deg, headings) in found {
@@ -800,10 +951,15 @@ impl Detector {
             probability: params.p_initial,
             params,
             line,
+            decided: vec![false; nodes.len()],
             nodes,
             branch_headings,
             route_edges: edges.iter().map(|edge| edge.id).collect(),
+            stretches,
+            stretch: 0,
             next_node: 0,
+            decided_below: 0,
+            lane: None,
             along: 0.0,
             previous: None,
             previous_hit: true,
@@ -821,19 +977,33 @@ impl Detector {
             hazard: 0.0,
             floor: 0.0,
             terms: Terms {
-                distance: 0.0,
-                drift: None,
+                lateral: 0.0,
                 heading: None,
                 identity: None,
                 matched: None,
             },
             evidence: 0.0,
             distance_meters: 0.0,
+            lateral_meters: 0.0,
+            lane_offset_meters: 0.0,
+            half_width_meters: 0.0,
             along_meters: 0.0,
             near_branch: false,
             edge_on_route: None,
             heading_source: None,
             matched_distance_meters: None,
+        }
+    }
+
+    /// Moves the stretch pointer to the stretch whose part of the line holds `along`: the
+    /// later of two where they meet, and the first or last if it is beyond them all.
+    fn move_to_stretch(&mut self, along: f64) {
+        let last = self.stretches.len() - 1;
+        while self.stretch < last && along >= self.stretches[self.stretch].end {
+            self.stretch += 1;
+        }
+        while self.stretch > 0 && along < self.stretches[self.stretch].begin {
+            self.stretch -= 1;
         }
     }
 
@@ -870,15 +1040,16 @@ impl Detector {
         };
         let frame = Frame::at(o.lat, o.lng);
         let first = self.previous.is_none();
-        let (dt, moved) = match self.previous {
+        let (dt, gap, moved) = match self.previous {
             Some(previous) => {
-                let millis = o.timestamp_ms.saturating_sub(previous.fix.timestamp_ms);
+                let gap = o.timestamp_ms.saturating_sub(previous.fix.timestamp_ms) as f64 / 1000.0;
                 (
-                    clamp(millis as f64 / 1000.0, 0.0, params.dt_max),
+                    clamp(gap, 0.0, params.dt_max),
+                    gap,
                     Some(frame.distance(previous.fix.lat, previous.fix.lng)),
                 )
             }
-            None => (1.0, None),
+            None => (1.0, 0.0, None),
         };
         let speed = match o.speed {
             Some(speed) if speed.is_finite() && speed >= 0.0 => Some(speed),
@@ -904,6 +1075,13 @@ impl Detector {
             }
         }
         let (d, along) = (nearest.distance, nearest.along);
+        // Right of the route's direction is positive; on its line, right.
+        let y = if nearest.side < 0.0 { -d } else { d };
+        self.move_to_stretch(along);
+        let params = &self.params;
+        let stretch = self.stretches[self.stretch];
+        let h = half_width(params, stretch.lane_count, stretch.two_way);
+        let spreads = Spreads::new(params, h, acc);
 
         // 2. Transition.
         let margin = clamp(acc, params.margin_min, params.margin_max);
@@ -931,21 +1109,30 @@ impl Detector {
         let p = self.probability;
         let prior = p * (1.0 - rejoin) + (1.0 - p) * hazard;
 
-        // Undecided nodes: reached, and not yet far enough past for their nearest way off to
-        // have parted from the route by two spreads. No zone is longer than `near_back`.
-        let sigma_on = sigma_on(params, acc);
-        let undecided_from = self
-            .nodes
-            .partition_point(|node| node.along <= along - params.near_back)
-            .min(self.next_node);
-        let stay: f64 = self.nodes[undecided_from..self.next_node]
+        // Undecided nodes: reached, and never yet far enough past for their nearest way off
+        // to have parted from the route by two spreads. No zone is longer than `near_back`,
+        // so every node that far behind is decided; and once decided, a node stays so.
+        let sigma_on = spreads.sigma_on();
+        self.decided_below = self.decided_below.max(
+            self.nodes
+                .partition_point(|node| node.along <= along - params.near_back)
+                .min(self.next_node),
+        );
+        let mut stay = 0.0;
+        for (node, decided) in self.nodes[self.decided_below..self.next_node]
             .iter()
-            .filter(|node| {
-                along - node.along < undecided_zone(params, sigma_on, margin, node.separation_deg)
-            })
-            .map(|node| (-node.p_leave).ln_1p())
-            .sum();
-        let floor = -stay.exp_m1();
+            .zip(&mut self.decided[self.decided_below..self.next_node])
+        {
+            if *decided {
+                continue;
+            }
+            if along - node.along >= undecided_zone(params, sigma_on, margin, node.separation_deg) {
+                *decided = true;
+            } else {
+                stay += (-node.p_leave).ln_1p();
+            }
+        }
+        let floor = -f64::exp_m1(stay);
         let prior = prior.max(floor);
 
         // 3. Near nodes.
@@ -964,18 +1151,15 @@ impl Detector {
             &[]
         };
 
-        // 4. Distance.
-        let distance = distance_llr(params, d, acc, dt);
+        // 4. Lateral.
+        let (ln_on, lane) = lateral_on(params, &spreads, self.lane, dt, y, d);
+        let last = self
+            .previous
+            .filter(|_| gap <= params.lateral_reset_seconds)
+            .map(|previous| (previous.distance, dt));
+        let ln_off = lateral_off(params, d, last, speed.unwrap_or(0.0), spreads.noise);
+        let lateral = ln_off - ln_on;
         let kappa = kappa(params, dt);
-
-        // 5. Drift.
-        let drift = match (self.previous, speed) {
-            (Some(previous), Some(speed)) if dt > 0.0 && dt <= params.drift_dt_max => {
-                drift_llr(params, d - previous.distance, acc, dt, speed)
-                    .map(|value| discounted(value, kappa))
-            }
-            _ => None,
-        };
 
         // 6. Heading.
         let course = o
@@ -1043,11 +1227,8 @@ impl Detector {
         });
 
         // 8. Posterior.
-        let sum = distance
-            + drift.unwrap_or(0.0)
-            + heading.unwrap_or(0.0)
-            + identity.unwrap_or(0.0)
-            + matched.unwrap_or(0.0);
+        let sum =
+            lateral + heading.unwrap_or(0.0) + identity.unwrap_or(0.0) + matched.unwrap_or(0.0);
         let evidence = clamp(sum, -params.evidence_cap_on, params.evidence_cap_off);
         let log_odds = clamp(
             logit(prior) + evidence,
@@ -1063,14 +1244,16 @@ impl Detector {
             hazard,
             floor,
             terms: Terms {
-                distance,
-                drift,
+                lateral,
                 heading,
                 identity,
                 matched,
             },
             evidence,
             distance_meters: d,
+            lateral_meters: y,
+            lane_offset_meters: lane.offset,
+            half_width_meters: h,
             along_meters: along,
             near_branch,
             edge_on_route: hit,
@@ -1083,6 +1266,7 @@ impl Detector {
             timestamp_ms: o.timestamp_ms,
         };
         self.along = along;
+        self.lane = Some(lane);
         self.previous = Some(Previous { fix, distance: d });
         if let Some(hit) = hit {
             self.previous_hit = hit;
@@ -1130,21 +1314,37 @@ mod tests {
         bearing(b.0 - a.0, b.1 - a.1)
     }
 
-    /// One edge of a synthetic route: its ID, the points it runs between, and the ways off
-    /// at its end (heading, traversable).
+    /// One edge of a synthetic route: its ID, the points it runs between, the ways off at
+    /// its end (heading, traversable), its lane count and whether it is two-way.
     struct EdgeSpec {
         id: u64,
         begin: u32,
         end: u32,
         branches: Vec<(f64, bool)>,
+        lane_count: Option<u32>,
+        two_way: bool,
     }
 
+    /// An edge of a two-way road with one lane each way.
     fn edge(id: u64, begin: u32, end: u32, branches: &[(f64, bool)]) -> EdgeSpec {
         EdgeSpec {
             id,
             begin,
             end,
             branches: branches.to_vec(),
+            lane_count: Some(1),
+            two_way: true,
+        }
+    }
+
+    impl EdgeSpec {
+        /// The same edge with this lane count and two-way-ness.
+        fn lanes(self, lane_count: Option<u32>, two_way: bool) -> Self {
+            Self {
+                lane_count,
+                two_way,
+                ..self
+            }
         }
     }
 
@@ -1178,6 +1378,8 @@ mod tests {
                         end_heading,
                         road_class: "residential".into(),
                         road_use: "road".into(),
+                        lane_count: e.lane_count,
+                        two_way: e.two_way,
                         branches: e
                             .branches
                             .iter()
@@ -1451,19 +1653,20 @@ mod tests {
     /// The per-fix table printed when a scenario fails, or asked for.
     fn table(fixes: &[Fix], estimates: &[Estimate], rows: Range<usize>) -> String {
         let mut out = String::from(
-            "  fix    path    proj      d    prior  floor  dist  drift  head  ident match   evid     prob  level\n",
+            "  fix    path    proj      y   lane     h    prior  floor   lat  head  ident match   evid     prob  level\n",
         );
         for (i, e) in estimates.iter().enumerate().take(rows.end).skip(rows.start) {
             let _ = writeln!(
                 out,
-                "{i:>5} {:>7.1} {:>7.1} {:>6.1} {:>8.5} {:>6.4} {:>5.2} {} {} {} {}  {:>5.2} {:>8.5}  {:?}",
+                "{i:>5} {:>7.1} {:>7.1} {:>6.1} {:>6.1} {:>5.1} {:>8.5} {:>6.4} {:>5.2} {} {} {}  {:>5.2} {:>8.5}  {:?}",
                 fixes.get(i).map_or(f64::NAN, |f| f.along),
                 e.along_meters,
-                e.distance_meters,
+                e.lateral_meters,
+                e.lane_offset_meters,
+                e.half_width_meters,
                 e.prior,
                 e.floor,
-                e.terms.distance,
-                term(e.terms.drift),
+                e.terms.lateral,
                 term(e.terms.heading),
                 term(e.terms.identity),
                 term(e.terms.matched),
@@ -1485,9 +1688,11 @@ mod tests {
             e.floor,
             e.evidence,
             e.distance_meters,
+            e.lateral_meters,
+            e.lane_offset_meters,
+            e.half_width_meters,
             e.along_meters,
-            e.terms.distance,
-            e.terms.drift.unwrap_or(0.0),
+            e.terms.lateral,
             e.terms.heading.unwrap_or(0.0),
             e.terms.identity.unwrap_or(0.0),
             e.terms.matched.unwrap_or(0.0),
@@ -1502,8 +1707,20 @@ mod tests {
         if e.terms.matched.is_some() != e.matched_distance_meters.is_some() {
             return Err("a matched term without a matched distance, or the other way".into());
         }
-        let sum = e.terms.distance
-            + e.terms.drift.unwrap_or(0.0)
+        if e.lateral_meters.abs() != e.distance_meters {
+            return Err(format!(
+                "lateral {} isn't the distance {} either side",
+                e.lateral_meters, e.distance_meters
+            ));
+        }
+        let bound = e.half_width_meters + params.bias_bound_per_accuracy * params.accuracy_max;
+        if e.lane_offset_meters.abs() > bound {
+            return Err(format!(
+                "lane offset {} beyond any bound {bound}",
+                e.lane_offset_meters
+            ));
+        }
+        let sum = e.terms.lateral
             + e.terms.heading.unwrap_or(0.0)
             + e.terms.identity.unwrap_or(0.0)
             + e.terms.matched.unwrap_or(0.0);
@@ -1572,109 +1789,281 @@ mod tests {
 
     // A. The terms, one at a time.
 
+    /// The road's half-width: a two-way road's lanes one way lie to one side of the line, a
+    /// one-way road's half to each; an unknown or zero count is one lane; riders and walkers
+    /// have room beside the lanes.
     #[test]
-    fn the_distance_term_is_for_on_near_the_line_and_off_far_from_it() {
-        let params = Params::for_mode(NavigationMode::Driving);
-        assert!(distance_llr(&params, 0.0, 5.0, 1.0) < 0.0);
-        assert!(distance_llr(&params, 40.0, 5.0, 1.0) > 0.0);
-        // Capped both ways, a whole independent fix's worth.
-        assert_eq!(
-            distance_llr(&params, 0.0, 5.0, 5.0),
-            -params.distance_cap_on
-        );
-        assert_eq!(
-            distance_llr(&params, 1000.0, 5.0, 5.0),
-            params.distance_cap_off
-        );
-        assert_eq!(
-            distance_llr(&params, 1e7, 3.0, 10.0),
-            params.distance_cap_off
-        );
-        // No time since the last fix, no evidence.
-        assert_eq!(distance_llr(&params, 500.0, 5.0, 0.0), 0.0);
-        // At d = 0 with the full weight, the uncapped value is ln(p_off) − ln(p_on).
-        let sigma: f64 = ((5.0f64 / 1.5).powi(2) + 16.0).sqrt();
-        let raw = -(75.0f64.ln()) - (2.0 / (sigma * (2.0 * std::f64::consts::PI).sqrt())).ln();
-        let uncapped = Params {
-            distance_cap_on: 100.0,
-            ..params.clone()
-        };
-        assert!((distance_llr(&uncapped, 0.0, 5.0, 5.0) - raw).abs() < 1e-12);
-        // Expected non-decreasing in d by design estimate; the provisional model gives a term
-        // that falls from d = 0 to d = σ_on² / scale, where scale = max(off_distance_scale,
-        // 3 σ_on) and p_off's slope, −1/scale, stops outrunning the half-normal's, and rises
-        // from there on. Before κ the dip is σ_on² / (2 scale²): 0.0024 at 5 m accuracy
-        // (lowest at 0.36 m), 0.017 at 20 m (2.6 m), and 1/18 = 0.056 wherever 3 σ_on is the
-        // scale (σ_on > 25 m: 50 m accuracy, lowest at 11.2 m; 100 m, at 22.3 m). A fix on
-        // the line now always counts for ON: at least ln(√(2π) / 6) = −0.87 before κ.
-        for acc in [3.0, 5.0, 20.0, 50.0, 100.0] {
-            let sigma = sigma_on(&params, acc);
-            let scale = params.off_distance_scale.max(3.0 * sigma);
-            let lowest = sigma * sigma / scale;
-            let dip = sigma * sigma / (2.0 * scale * scale);
-            let at = |d: f64| distance_llr(&uncapped, d, acc, 5.0);
-            assert!(at(0.0) <= (2.0 * std::f64::consts::PI).sqrt().ln() - 6.0f64.ln() + 1e-12);
-            assert!((at(0.0) - at(lowest) - dip).abs() < 1e-9, "acc {acc}");
-            for dt in [0.2, 1.0, 5.0, 10.0] {
-                let mut last = distance_llr(&params, 0.0, acc, dt);
-                for step in 1..=4000 {
-                    let d = step as f64 * 0.25;
-                    let value = distance_llr(&params, d, acc, dt);
-                    if d <= lowest {
-                        assert!(value <= last + 1e-12, "acc {acc}, dt {dt}, d {d}");
-                    } else if d - 0.25 >= lowest {
-                        assert!(value >= last - 1e-12, "acc {acc}, dt {dt}, d {d}");
-                    }
-                    last = value;
-                }
-            }
-        }
-        for (acc, lowest, dip) in [
-            (5.0, 0.36, 0.0024),
-            (20.0, 2.58, 0.0172),
-            (50.0, 11.19, 0.0556),
-            (100.0, 22.26, 0.0556),
-        ] {
-            let sigma = sigma_on(&params, acc);
-            let scale = params.off_distance_scale.max(3.0 * sigma);
-            assert!((sigma * sigma / scale - lowest).abs() < 0.01, "acc {acc}");
-            assert!(
-                (sigma * sigma / (2.0 * scale * scale) - dip).abs() < 1e-4,
-                "acc {acc}"
-            );
-        }
+    fn the_half_width_is_the_lanes_one_way_beside_the_line() {
+        let driving = Params::for_mode(NavigationMode::Driving);
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        assert!(close(half_width(&driving, Some(1), true), 3.7));
+        assert!(close(half_width(&driving, Some(2), true), 7.4));
+        assert!(close(half_width(&driving, Some(4), false), 7.4));
+        assert!(close(half_width(&driving, Some(1), false), 1.85));
+        assert!(close(half_width(&driving, None, true), 3.7));
+        assert!(close(half_width(&driving, Some(0), true), 3.7));
+        assert!(close(half_width(&driving, None, false), 1.85));
+        let cycling = Params::for_mode(NavigationMode::Cycling);
+        assert!(close(half_width(&cycling, Some(1), true), 5.7));
+        let walking = Params::for_mode(NavigationMode::Walking);
+        assert!(close(half_width(&walking, Some(1), true), 7.7));
+        // At 5 m accuracy on a two-way road, one lane each way: σ_ℓ² = 3.7²/3 + 2.5²,
+        // bound = 3.7 + 2.5, σ_e = 2.5, and σ_on = √(σ_ℓ² + σ_e²) = 4.13 m.
+        let spreads = Spreads::new(&driving, 3.7, 5.0);
+        assert!(close(spreads.lane_variance, 3.7 * 3.7 / 3.0 + 6.25));
+        assert!(close(spreads.bound, 6.2));
+        assert!(close(spreads.noise, 2.5));
+        assert!((spreads.sigma_on() - 4.131).abs() < 1e-3);
     }
 
+    /// Fixes a second apart going north along `straight()` at `speed`, the `i`th `offsets[i]`
+    /// meters east (right of the route), with a course, at 5 m accuracy, unmatched.
+    fn sideways(offsets: &[f64], speed: f64) -> Vec<Fix> {
+        offsets
+            .iter()
+            .enumerate()
+            .map(|(i, &east)| {
+                let north = 100.0 + speed * i as f64;
+                let point = at((east, north));
+                Fix {
+                    observation: Observation {
+                        lat: point.lat,
+                        lng: point.lng,
+                        horizontal_accuracy: 5.0,
+                        course: Some(0.0),
+                        speed: Some(speed),
+                        timestamp_ms: START_MS + 1000 * i as i64,
+                        matched: None,
+                    },
+                    along: north,
+                    position: (east, north),
+                }
+            })
+            .collect()
+    }
+
+    fn lateral_terms(estimates: &[Estimate]) -> Vec<f64> {
+        estimates.iter().map(|e| e.terms.lateral).collect()
+    }
+
+    /// The side of the route a fix is on: right of its direction is positive, and a fix on
+    /// the line counts as right.
     #[test]
-    fn the_drift_term_counts_a_move_away_at_the_travelers_pace() {
-        let params = Params::for_mode(NavigationMode::Driving);
-        // Coming nearer, or keeping the distance, says nothing.
-        assert_eq!(drift_llr(&params, -5.0, 5.0, 1.0, 15.0), None);
-        assert_eq!(drift_llr(&params, 0.0, 5.0, 1.0, 15.0), None);
-        assert_eq!(drift_llr(&params, f64::NAN, 5.0, 1.0, 15.0), None);
-        // Nor does a move away of less than drift_min_meters, half a meter.
-        assert_eq!(drift_llr(&params, 1e-13, 5.0, 1.0, 15.0), None);
-        assert_eq!(drift_llr(&params, 0.49, 5.0, 1.0, 15.0), None);
-        assert!(drift_llr(&params, 0.5, 5.0, 1.0, 15.0).is_some());
-        // A small move away is noise, so for ON; a move away at the traveler's pace is for
-        // OFF, capped.
-        assert!(drift_llr(&params, 0.5, 5.0, 1.0, 15.0).unwrap() < 0.0);
-        assert!(drift_llr(&params, 12.0, 5.0, 1.0, 15.0).unwrap() > 0.0);
-        assert_eq!(
-            drift_llr(&params, 20.0, 3.0, 1.0, 15.0),
-            Some(params.drift_cap_off)
+    fn the_lateral_offset_is_signed_right_of_the_route() {
+        let world = straight();
+        let estimates = run(&world, &sideways(&[0.0, 6.0, -6.0], 15.0));
+        assert_eq!(estimates[0].lateral_meters, estimates[0].distance_meters);
+        assert!(estimates[0].lateral_meters >= 0.0);
+        assert!((estimates[1].lateral_meters - 6.0).abs() < 0.01);
+        assert!((estimates[2].lateral_meters + 6.0).abs() < 0.01);
+        // Going the other way round: a route due south, a fix to the west is on its right.
+        let points = [(0.0, 2400.0), (0.0, 0.0)];
+        let south = World::new(&points, &[edge(1, 0, 1, &[])]);
+        let mut detector = south.detector();
+        let e = detector.update(&sideways(&[-6.0], 15.0)[0].observation);
+        assert!((e.lateral_meters - 6.0).abs() < 0.01, "{e:?}");
+    }
+
+    /// The lateral term, fix by fix, on a two-way street with one lane each way (h = 3.7 m)
+    /// at 5 m accuracy (bound 6.2 m).
+    #[test]
+    fn the_lateral_term_reads_a_steady_offset_as_a_lane_and_a_move_as_leaving() {
+        let world = straight();
+        let params = world.params();
+        let h = 3.7;
+        let bound = h + params.bias_bound_per_accuracy * 5.0;
+
+        // The first fix, on the line: for ON.
+        let first = run(&world, &sideways(&[0.0], 15.0))[0];
+        println!("first fix at y = 0: lateral {:.4}", first.terms.lateral);
+        assert!(first.terms.lateral < 0.0);
+        assert_eq!(first.half_width_meters, h);
+
+        // 100 m out for 200 fixes: the lane position never leaves the bound.
+        let far = run(&world, &sideways(&[100.0; 200], 15.0));
+        let widest = far
+            .iter()
+            .map(|e| e.lane_offset_meters.abs())
+            .fold(0.0, f64::max);
+        println!(
+            "y = 100 for 200 fixes: largest |lane offset| {widest:.4} (bound {bound}); lateral \
+             first {:.3}, second {:.3}, last {:.3}",
+            far[0].terms.lateral, far[1].terms.lateral, far[199].terms.lateral
         );
-        // Faster than the traveler moves, a jump: ln(drift_parallel).
-        assert_eq!(
-            drift_llr(&params, 40.0, 5.0, 1.0, 15.0),
-            Some(params.drift_parallel.ln())
+        assert!(widest <= bound + 1e-12);
+
+        // 0.8 h out for 120 fixes: a lane; after the first ten, no evidence for OFF on
+        // average, and the lane position comes to the offset.
+        let y = 0.8 * h;
+        let lane = run(&world, &sideways(&[y; 120], 15.0));
+        let terms = lateral_terms(&lane);
+        let mean = terms[10..].iter().sum::<f64>() / (terms.len() - 10) as f64;
+        let last = lane[119];
+        println!(
+            "y = 0.8 h = {y:.2} for 120 fixes: lateral at fixes 0..12 {:?}; mean from fix 10 \
+             {mean:.4}; lane offset at 10 {:.3}, at 119 {:.3}",
+            terms[..12]
+                .iter()
+                .map(|t| format!("{t:.3}"))
+                .collect::<Vec<_>>(),
+            lane[10].lane_offset_meters,
+            last.lane_offset_meters,
         );
-        // Never below ln(drift_parallel).
-        for step in 5..400 {
-            let value = drift_llr(&params, step as f64 * 0.1, 5.0, 1.0, 15.0).unwrap();
-            assert!(value >= params.drift_parallel.ln() - 1e-12);
-            assert!(value <= params.drift_cap_off);
+        assert!(mean <= 0.0);
+        assert!((last.lane_offset_meters - y).abs() < 0.5, "{last:?}");
+
+        // 8 m beyond the bound: for OFF from the fourth fix on.
+        let y = bound + 8.0;
+        let beyond = run(&world, &sideways(&vec![y; 60], 15.0));
+        let terms = lateral_terms(&beyond);
+        println!(
+            "y = bound + 8 = {y:.1}: lateral at fixes 0..8 {:?}, at 30 {:.4}, at 59 {:.4}",
+            terms[..8]
+                .iter()
+                .map(|t| format!("{t:.3}"))
+                .collect::<Vec<_>>(),
+            terms[30],
+            terms[59],
+        );
+        for (i, &term) in terms.iter().enumerate().skip(3) {
+            assert!(term > 0.0, "fix {i}: {term}");
         }
+
+        // One fix 40 m out at 15 m/s, among fixes on the line: hardly anything either way.
+        let mut offsets = [0.0; 30];
+        offsets[20] = 40.0;
+        let outlier = run(&world, &sideways(&offsets, 15.0));
+        let terms = lateral_terms(&outlier);
+        println!(
+            "a 40 m outlier at fix 20: lateral at 18..24 {:?}; lane offset at 20 {:.3}, 21 {:.3}",
+            terms[18..24]
+                .iter()
+                .map(|t| format!("{t:.3}"))
+                .collect::<Vec<_>>(),
+            outlier[20].lane_offset_meters,
+            outlier[21].lane_offset_meters,
+        );
+        assert!(terms[20].abs() <= 0.7, "{}", terms[20]);
+
+        // A 12 m step in a second at 12 m/s, to stay there: for OFF.
+        let mut offsets = [0.0; 30];
+        for offset in &mut offsets[20..] {
+            *offset = 12.0;
+        }
+        let step = run(&world, &sideways(&offsets, 12.0));
+        let terms = lateral_terms(&step);
+        println!(
+            "a 12 m step at fix 20: lateral at 18..26 {:?}",
+            terms[18..26]
+                .iter()
+                .map(|t| format!("{t:.3}"))
+                .collect::<Vec<_>>(),
+        );
+        assert!(terms[20] > 0.0, "{}", terms[20]);
+    }
+
+    /// The lateral term's two sides, against the formulas written out.
+    #[test]
+    fn the_lateral_terms_sides_are_the_formulas() {
+        let params = Params::for_mode(NavigationMode::Driving);
+        let spreads = Spreads::new(&params, 3.7, 5.0);
+        let e = params.outlier_share;
+        let g = |d: f64| (-d / params.outlier_scale).exp() / (2.0 * params.outlier_scale);
+        let n = |x: f64, sigma: f64| normal(x, sigma);
+        // The first fix: ℓ⁻ = 0, P⁻ = σ_ℓ².
+        let (y, d) = (2.0, 2.0);
+        let (ln_on, lane) = lateral_on(&params, &spreads, None, 1.0, y, d);
+        let s = spreads.lane_variance + spreads.noise * spreads.noise;
+        let p_on = (1.0 - e) * n(y, s.sqrt()) + e * g(d);
+        assert!((ln_on - p_on.ln()).abs() < 1e-12);
+        let r = (1.0 - e) * n(y, s.sqrt()) / p_on;
+        let k = r * spreads.lane_variance / s;
+        assert!((lane.offset - k * y).abs() < 1e-12);
+        assert!((lane.variance - (1.0 - k) * spreads.lane_variance).abs() < 1e-12);
+        // A later fix, 2 s on: ℓ⁻ = aℓ, P⁻ = a²P + σ_ℓ²(1 − a²).
+        let a = (-2.0 / params.lane_seconds).exp();
+        let (y2, d2) = (-1.0, 1.0);
+        let (ln_on2, lane2) = lateral_on(&params, &spreads, Some(lane), 2.0, y2, d2);
+        let prior = a * lane.offset;
+        let p = a * a * lane.variance + spreads.lane_variance * (1.0 - a * a);
+        let s2 = p + spreads.noise * spreads.noise;
+        let p_on2 = (1.0 - e) * n(y2 - prior, s2.sqrt()) + e * g(d2);
+        assert!((ln_on2 - p_on2.ln()).abs() < 1e-12);
+        let r2 = (1.0 - e) * n(y2 - prior, s2.sqrt()) / p_on2;
+        let k2 = r2 * p / s2;
+        assert!((lane2.offset - (prior + k2 * (y2 - prior))).abs() < 1e-12);
+        assert!((lane2.variance - (1.0 - k2) * p).abs() < 1e-12);
+        // Held to the bound.
+        let (_, held) = lateral_on(&params, &spreads, None, 1.0, 30.0, 30.0);
+        assert!(held.offset <= spreads.bound);
+        // OFF with no last fix: a two-sided exponential.
+        let scale = params.off_distance_scale;
+        let core = (-d / scale).exp() / (2.0 * scale);
+        let off = lateral_off(&params, d, None, 15.0, spreads.noise);
+        assert!((off - ((1.0 - e) * core + e * g(d)).ln()).abs() < 1e-12);
+        // OFF after a fix 1 s before, 1.5 m nearer, at 15 m/s.
+        let sigma_w = (2.0 * 2.5f64.powi(2) + 0.25).sqrt();
+        let w = 15.0 + 2.0 * sigma_w;
+        let core = 0.5 * n(1.5, sigma_w) + 0.5 / (2.0 * w);
+        let off = lateral_off(&params, 3.5, Some((2.0, 1.0)), 15.0, 2.5);
+        assert!((off - ((1.0 - e) * core + e * g(3.5)).ln()).abs() < 1e-12);
+        // A change past the traveler's reach: only the parallel part.
+        let core = 0.5 * n(60.0, sigma_w);
+        let off = lateral_off(&params, 62.0, Some((2.0, 1.0)), 15.0, 2.5);
+        assert!((off - ((1.0 - e) * core + e * g(62.0)).ln()).abs() < 1e-9);
+        // Far out, where the densities underflow, still finite.
+        let (ln_on, _) = lateral_on(&params, &spreads, None, 1.0, 1e6, 1e6);
+        let off = lateral_off(&params, 1e6, Some((0.0, 1.0)), 0.0, 2.5);
+        assert!(ln_on.is_finite() && off.is_finite());
+    }
+
+    /// The current edge is the one whose stretch of the line holds the fix's place, the
+    /// later where two meet, and back again when the place moves back.
+    #[test]
+    fn the_half_width_is_the_current_edges() {
+        let points = [(0.0, 0.0), (0.0, 300.0), (0.0, 600.0)];
+        let world = World::new(
+            &points,
+            &[edge(1, 0, 1, &[]), edge(2, 1, 2, &[]).lanes(Some(4), false)],
+        );
+        let mut detector = world.detector();
+        let mut at_north = |north: f64, i: i64| {
+            let point = at((0.0, north));
+            detector.update(&Observation {
+                lat: point.lat,
+                lng: point.lng,
+                horizontal_accuracy: 5.0,
+                course: Some(0.0),
+                speed: Some(10.0),
+                timestamp_ms: START_MS + 1000 * i,
+                matched: None,
+            })
+        };
+        assert_eq!(at_north(290.0, 0).half_width_meters, 3.7);
+        let boundary = at_north(300.0, 1);
+        assert_eq!(boundary.along_meters, detector_along_of(&points, 1));
+        assert_eq!(boundary.half_width_meters, 7.4);
+        assert_eq!(at_north(310.0, 2).half_width_meters, 7.4);
+        assert_eq!(at_north(290.0, 3).half_width_meters, 3.7);
+        // No edges at all: one lane, not two-way.
+        let bare = World::new(&points, &[]);
+        let mut detector = bare.detector();
+        let point = at((0.0, 10.0));
+        let e = detector.update(&Observation {
+            lat: point.lat,
+            lng: point.lng,
+            horizontal_accuracy: 5.0,
+            course: None,
+            speed: None,
+            timestamp_ms: START_MS,
+            matched: None,
+        });
+        assert_eq!(e.half_width_meters, 1.85);
+    }
+
+    /// Meters along the detector's line of `points` to its `index`th point.
+    fn detector_along_of(points: &[(f64, f64)], index: usize) -> f64 {
+        Line::new(&line(points)).unwrap().cum[index]
     }
 
     #[test]
@@ -1705,8 +2094,7 @@ mod tests {
         assert!(heading_llr(&params, 0.0, 0.0, sigma, &[90.0]) < 0.0);
     }
 
-    /// Heading and drift values for ON are discounted as the distance term is; values for
-    /// OFF count in full.
+    /// Heading values for ON are discounted; values for OFF count in full.
     #[test]
     fn agreement_with_the_route_is_discounted_and_disagreement_is_not() {
         assert_eq!(discounted(-0.6, 0.2), -0.6 * 0.2);
@@ -1731,7 +2119,7 @@ mod tests {
             assert!((heading - kappa * along).abs() < 1e-9, "{heading} {along}");
         }
 
-        // Turning off mid-block (H): the heading and drift terms for OFF are untouched.
+        // Turning off mid-block (H): the heading term for OFF is untouched.
         let path = [(0.0, 0.0), (0.0, 900.0), (1000.0, 900.0)];
         let trip = fixes(
             &Trip::along(&path, &|s| if s < 900.0 { 15.0 } else { 10.0 }, 64),
@@ -1740,27 +2128,20 @@ mod tests {
         let estimates = run(&world, &trip);
         let e = &estimates[62];
         assert_eq!(e.terms.heading, Some(params.heading_cap_off));
-        let delta = e.distance_meters - estimates[61].distance_meters;
-        assert!((delta - 10.0).abs() < 0.01);
-        let expected = drift_llr(&params, delta, 5.0, 1.0, 10.0).unwrap();
-        assert!(expected > 0.0);
-        assert!((e.terms.drift.unwrap() - expected).abs() < 1e-6);
-        // A move away of under half a meter isn't read at all: on the route, no fix of C has
-        // a drift term.
-        let trip = fixes(&Trip::along(&world.points, &|_| 15.0, 60), &|_| None);
-        assert!(run(&world, &trip).iter().all(|e| e.terms.drift.is_none()));
     }
 
     /// A way off at 10° from a straight-on route stands as a floor under the prior until
     /// the traveler is two spreads' worth past it; one at 90° stands for only the margin.
+    /// The spread is σ_on = √(σ_ℓ² + σ_e²) for the edge the fix is on: a two-way road with a
+    /// lane each way, at 5 m accuracy, 4.13 m.
     #[test]
     fn a_shallow_way_off_holds_the_prior_up_until_it_has_parted() {
         let params = Params::for_mode(NavigationMode::Driving);
-        let sigma = sigma_on(&params, 5.0);
+        let sigma = Spreads::new(&params, 3.7, 5.0).sigma_on();
         let zone = undecided_zone(&params, sigma, 10.0, 10.0);
         let expected = 2.0 * sigma / 10.0f64.to_radians().sin();
         assert!((zone - expected).abs() < 1e-12);
-        assert!((zone - 59.97).abs() < 0.01, "{zone}");
+        assert!((zone - 47.58).abs() < 0.01, "{zone}");
 
         let points = [(0.0, 0.0), (0.0, 1000.0), (0.0, 2000.0)];
         let world = World::new(
@@ -1789,21 +2170,24 @@ mod tests {
                 assert_eq!(e.floor, 0.0, "fix {i}\n{}", show());
             }
         }
-        // From 10 m before the node to 60 m past it, at 14 m a fix: 994 m to 1050 m.
-        assert_eq!(inside, 5, "{}", show());
+        // From 10 m before the node to 47.6 m past it, at 14 m a fix: 994 m to 1036 m.
+        assert_eq!(inside, 4, "{}", show());
         assert!(after > 0);
         println!("floor: zone {zone:.2} m, p_leave {p_leave:.5}\n{}", show());
 
-        // At 90°, the zone is the margin where two spreads are less than it; at 5 m
-        // accuracy two spreads are 10.4 m, more than the 10 m margin.
-        // Expected the margin (10 m) by design estimate; the provisional model gives 2 σ_on
-        // = 10.41 m at 5 m accuracy, since 2 σ_on > margin there.
-        let at_five = undecided_zone(&params, sigma, 10.0, 90.0);
-        assert!((at_five - 2.0 * sigma).abs() < 1e-12);
-        assert!((at_five - 10.41).abs() < 0.01, "{at_five}");
-        assert_eq!(
-            undecided_zone(&params, sigma_on(&params, 3.0), 10.0, 90.0),
-            10.0
+        // At 90°, the zone is the margin where two spreads are less than it, as at 5 m
+        // accuracy (8.26 m) and 3 m (6.46 m); at 10 m, two spreads (12.8 m) are more.
+        assert_eq!(undecided_zone(&params, sigma, 10.0, 90.0), 10.0);
+        let at_three = Spreads::new(&params, 3.7, 3.0).sigma_on();
+        assert!((2.0 * at_three - 6.46).abs() < 0.01, "{at_three}");
+        assert_eq!(undecided_zone(&params, at_three, 10.0, 90.0), 10.0);
+        let at_ten = Spreads::new(&params, 3.7, 10.0).sigma_on();
+        assert!((undecided_zone(&params, at_ten, 10.0, 90.0) - 2.0 * at_ten).abs() < 1e-12);
+        println!(
+            "2 σ_on at 3, 5, 10 m: {:.2} {:.2} {:.2}",
+            2.0 * at_three,
+            2.0 * sigma,
+            2.0 * at_ten
         );
         // The least separation holds a way off drawn along the route to 5°.
         let world = World::new(
@@ -2292,13 +2676,12 @@ mod tests {
             assert!(logit(e.probability) >= -9.0 - 1e-9, "fix {i}\n{}", show());
         }
         println!(
-            "K: peak {:.6}; heading terms {}, drift terms {}",
+            "K: peak {:.6}; heading terms {}",
             peak(&estimates),
             estimates
                 .iter()
                 .filter(|e| e.terms.heading.is_some())
                 .count(),
-            estimates.iter().filter(|e| e.terms.drift.is_some()).count(),
         );
     }
 
@@ -2361,8 +2744,7 @@ mod tests {
         assert_eq!(
             e.terms,
             Terms {
-                distance: 0.0,
-                drift: None,
+                lateral: 0.0,
                 heading: None,
                 identity: None,
                 matched: None,
@@ -2611,6 +2993,258 @@ mod tests {
         );
     }
 
+    /// A node once decided stays so: a 10° way off at 1000 m, passed at 5 m accuracy to
+    /// well beyond its zone (47.6 m); then the fixes worsen to 50 m, which makes the zone
+    /// 100 m, and step back 20 m. A traveler stopped short of the zone keeps the floor.
+    #[test]
+    fn a_decided_node_stays_decided() {
+        let points = [(0.0, 0.0), (0.0, 1000.0), (0.0, 2000.0)];
+        let world = World::new(
+            &points,
+            &[edge(1, 0, 1, &[(10.0, true)]), edge(2, 1, 2, &[])],
+        );
+        let params = world.params();
+        let p_leave = leave_probability(&params, 0.0, 0.0, &[10.0]);
+        let fix = |north: f64, accuracy: f64, i: i64| {
+            let point = at((0.0, north));
+            Observation {
+                lat: point.lat,
+                lng: point.lng,
+                horizontal_accuracy: accuracy,
+                course: Some(0.0),
+                speed: Some(10.0),
+                timestamp_ms: START_MS + 1000 * i,
+                matched: None,
+            }
+        };
+        let mut detector = world.detector();
+        let mut i = 0;
+        let mut feed = |detector: &mut Detector, north: f64, accuracy: f64| {
+            i += 1;
+            detector.update(&fix(north, accuracy, i))
+        };
+        let mut north = 900.0;
+        while north < 1060.0 {
+            let e = feed(&mut detector, north, 5.0);
+            let past = e.along_meters - 1000.0;
+            if (-10.0..47.0).contains(&past) {
+                assert!((e.floor - p_leave).abs() < 1e-15, "{e:?}");
+            }
+            north += 10.0;
+        }
+        // At 1060 m: decided.
+        assert_eq!(feed(&mut detector, 1060.0, 5.0).floor, 0.0);
+        // Worse fixes, still moving on: the zone would be 100 m, but the node is decided.
+        let worse = feed(&mut detector, 1070.0, 50.0);
+        assert_eq!(worse.floor, 0.0, "{worse:?}");
+        // Back 20 m, inside even the 5 m zone: still decided.
+        let back = feed(&mut detector, 1040.0, 5.0);
+        assert!(back.along_meters < 1047.0);
+        assert_eq!(back.floor, 0.0, "{back:?}");
+        println!(
+            "C (decided): at 1070 m with 50 m accuracy, floor {}; back at {:.1} m, floor {}",
+            worse.floor, back.along_meters, back.floor
+        );
+
+        // Stopped 20 m past the node: undecided for as long as the traveler stays.
+        let mut detector = world.detector();
+        let mut last = None;
+        for (i, north) in (0..60).map(|i| (i, (900.0 + 10.0 * i as f64).min(1020.0))) {
+            last = Some(detector.update(&fix(north, 5.0, i)));
+        }
+        let last = last.unwrap();
+        assert!((last.floor - p_leave).abs() < 1e-15, "{last:?}");
+    }
+
+    /// The fixes of a trip along `path` at `speed`, matched as `matched` says, with no
+    /// noise.
+    fn trip_fixes(
+        path: &[(f64, f64)],
+        speed: f64,
+        count: usize,
+        matched: &dyn Fn(&Seen) -> Option<Matched>,
+    ) -> Vec<Fix> {
+        fixes(&Trip::along(path, &|_| speed, count), matched)
+    }
+
+    /// How a scenario that leaves the route went, from fix `from`: the fixes to `Suspect`
+    /// and `OffRoute` after it (none if never), and the table from it to `OffRoute` (or 30
+    /// fixes).
+    fn leaving(
+        name: &str,
+        fixes: &[Fix],
+        estimates: &[Estimate],
+        from: usize,
+    ) -> (Option<usize>, Option<usize>) {
+        let suspect = first_at(estimates, from, Level::Suspect).map(|i| i - from);
+        let off = first_at(estimates, from, Level::OffRoute).map(|i| i - from);
+        let end = (from + off.map_or(30, |off| off + 1)).min(estimates.len());
+        println!(
+            "{name}: Suspect {suspect:?} fixes from fix {from}, OffRoute {off:?}; peak before \
+             {:.5}\n{}",
+            peak(&estimates[..from]),
+            table(fixes, estimates, from.saturating_sub(2)..end)
+        );
+        (suspect, off)
+    }
+
+    /// P: a frontage road beside a street. A straight two-way street with a lane each way,
+    /// no node within 500 m; at 12 m/s, the traveler moves over 5 s to 15 m right, then runs
+    /// along there for 60 fixes. Matched onto another road once 8 m out, or never matched.
+    #[test]
+    fn a_frontage_road_beside_a_street() {
+        let world = straight();
+        let speed = 12.0;
+        let start = 30;
+        let lead = speed * start as f64;
+        let path = [
+            (0.0, 0.0),
+            (0.0, lead),
+            (15.0, lead + 5.0 * speed),
+            (15.0, lead + 65.0 * speed),
+        ];
+        let count = start + 5 + 60;
+        let mut outcomes = Vec::new();
+        for (name, matched) in [("P (matched)", true), ("P (unmatched)", false)] {
+            let fixes = trip_fixes(&path, speed, count, &|seen| {
+                if !matched {
+                    None
+                } else if seen.truth.0 < 8.0 {
+                    matched_onto(&world.points, seen, 1)
+                } else {
+                    matched_at(seen.truth, OFF_EDGE)
+                }
+            });
+            let estimates = run(&world, &fixes);
+            outcomes.push(leaving(name, &fixes, &estimates, start));
+        }
+        println!("P: {outcomes:?}");
+        // What the provisional model does: off the route 5 fixes (60 m) after the move
+        // begins, the fix after it is 14.6 m out, when matched; a fix later unmatched.
+        assert_eq!(
+            outcomes,
+            [(Some(4), Some(5)), (Some(5), Some(6))],
+            "(Suspect, OffRoute) fixes after the move begins"
+        );
+    }
+
+    /// Q: a frontage road beside a motorway. A one-way edge with 4 lanes, at 28 m/s, a node
+    /// with a way off at 8°; the traveler takes it and settles 20 m right. Matched onto the
+    /// route's edges until 8 m out, then another road; or never matched.
+    #[test]
+    fn a_frontage_road_beside_a_motorway() {
+        let points = [(0.0, 0.0), (0.0, 1000.0), (0.0, 3000.0)];
+        let world = World::new(
+            &points,
+            &[
+                edge(1, 0, 1, &[(8.0, true)]).lanes(Some(4), false),
+                edge(2, 1, 2, &[]).lanes(Some(4), false),
+            ],
+        );
+        let speed = 28.0;
+        let up = 20.0 / 8.0f64.to_radians().tan();
+        let path = [
+            (0.0, 0.0),
+            (0.0, 1000.0),
+            (20.0, 1000.0 + up),
+            (20.0, 3000.0),
+        ];
+        let count = (Path::new(&path).length() / speed) as usize;
+        let mut outcomes = Vec::new();
+        for (name, matched) in [("Q (matched)", true), ("Q (unmatched)", false)] {
+            let fixes = trip_fixes(&path, speed, count, &|seen| {
+                if !matched {
+                    None
+                } else if seen.along <= 1000.0 {
+                    matched_onto(&points, seen, 1)
+                } else if seen.truth.0 < 8.0 {
+                    matched_onto(&points, seen, 2)
+                } else {
+                    matched_at(seen.truth, OFF_EDGE)
+                }
+            });
+            let estimates = run(&world, &fixes);
+            let node = fixes.iter().position(|f| f.along > 1000.0).unwrap();
+            outcomes.push(leaving(name, &fixes, &estimates, node));
+        }
+        println!("Q: {outcomes:?}");
+        // What the provisional model does: off the route 4 fixes (110 m) past the node when
+        // matched, 5 unmatched.
+        assert_eq!(
+            outcomes,
+            [(Some(3), Some(4)), (Some(4), Some(5))],
+            "(Suspect, OffRoute) fixes after the node"
+        );
+    }
+
+    /// R: lane position on the same 4-lane one-way road: 5.5 m right for 60 fixes, a lane
+    /// change over 4 s to 5.5 m left, 60 more; ±3 m of noise, matched onto the route.
+    #[test]
+    fn changing_lanes_stays_on_the_route() {
+        let points = [(0.0, 0.0), (0.0, 5000.0)];
+        let world = World::new(&points, &[edge(1, 0, 1, &[]).lanes(Some(4), false)]);
+        let speed = 28.0;
+        let path = [
+            (5.5, 0.0),
+            (5.5, 60.0 * speed),
+            (-5.5, 64.0 * speed),
+            (-5.5, 130.0 * speed),
+        ];
+        let at_speed = |_| speed;
+        let trip = Trip {
+            noise: Some(11),
+            ..Trip::along(&path, &at_speed, 124)
+        };
+        let fixes = fixes(&trip, &|seen| matched_onto(&points, seen, 1));
+        let estimates = run(&world, &fixes);
+        let terms = lateral_terms(&estimates);
+        let mean = terms.iter().sum::<f64>() / terms.len() as f64;
+        let top = peak(&estimates);
+        let at = estimates.iter().position(|e| e.probability == top);
+        println!(
+            "R: peak {top:.6} at fix {at:?}; lateral mean {mean:.4}, during the change and 5 \
+             after (fixes 58..70) {:?}\n{}",
+            terms[58..70]
+                .iter()
+                .map(|t| format!("{t:.2}"))
+                .collect::<Vec<_>>(),
+            table(&fixes, &estimates, 56..72)
+        );
+        assert!(
+            estimates.iter().all(|e| e.level == Level::OnRoute),
+            "{}",
+            table(&fixes, &estimates, 0..fixes.len())
+        );
+    }
+
+    /// S: 12 m to the side of the two-way street for 60 fixes, no node near; matched onto
+    /// the route's edge with the matched position on the route, or not matched.
+    #[test]
+    fn twelve_meters_beside_the_street() {
+        let world = straight();
+        let speed = 12.0;
+        let path = [(12.0, 0.0), (12.0, 2400.0)];
+        let mut outcomes = Vec::new();
+        for (name, matched) in [("S (matched)", true), ("S (unmatched)", false)] {
+            let fixes = trip_fixes(&path, speed, 60, &|seen| {
+                matched
+                    .then(|| matched_onto(&world.points, seen, 1))
+                    .flatten()
+            });
+            let estimates = run(&world, &fixes);
+            outcomes.push(leaving(name, &fixes, &estimates, 0));
+        }
+        println!("S: {outcomes:?}");
+        // What the provisional model does: 12 m out is 5.8 m past the bound, and counts for
+        // OFF every fix (1.42 at steady state); matched onto the route, the identity term
+        // (−0.69) holds it to OffRoute at the 16th fix, unmatched at the 7th.
+        assert_eq!(
+            outcomes,
+            [(Some(9), Some(15)), (Some(4), Some(6))],
+            "(Suspect, OffRoute) fixes from the first"
+        );
+    }
+
     /// Fixes along the route `points` at `speed`, matched as `matched` says.
     fn fixes_on_route(
         points: &[(f64, f64)],
@@ -2845,14 +3479,15 @@ mod tests {
             let row = |i: usize| {
                 let e = &estimates[i];
                 format!(
-                    "  fix {i:>5} shape {:>5} ({}) d {:>6.1} dist {:>5.2} drift {} head {} ({:?}) \
-                     ident {} (on route {:?}, near branch {}) match {} ({:?} m) prior {:.5} \
-                     floor {:.5} p {:.5} {:?}",
+                    "  fix {i:>5} shape {:>5} ({}) y {:>6.1} lane {:>5.1} h {:>4.1} lat {:>5.2} \
+                     head {} ({:?}) ident {} (on route {:?}, near branch {}) match {} ({:?} m) \
+                     prior {:.5} floor {:.5} p {:.5} {:?}",
                     shape_index(&line, e.along_meters),
                     edge_at(e.along_meters),
-                    e.distance_meters,
-                    e.terms.distance,
-                    term(e.terms.drift),
+                    e.lateral_meters,
+                    e.lane_offset_meters,
+                    e.half_width_meters,
+                    e.terms.lateral,
                     term(e.terms.heading),
                     e.heading_source,
                     term(e.terms.identity),
@@ -2895,6 +3530,28 @@ mod tests {
                  longest run {longest}; fixes {:?}",
                 fired.iter().filter(|&&f| f).count(),
                 (0..fired.len()).filter(|&i| fired[i]).collect::<Vec<_>>(),
+            );
+            // The road's half-width as the fixes found it, and the farthest the lane position
+            // went from the line.
+            let mut widths: std::collections::BTreeMap<String, usize> = Default::default();
+            for e in &estimates {
+                *widths
+                    .entry(format!("{:.2}", e.half_width_meters))
+                    .or_default() += 1;
+            }
+            let (widest, at) = estimates
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (e.lane_offset_meters.abs(), i))
+                .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a });
+            let terms: Vec<f64> = estimates.iter().map(|e| e.terms.lateral).collect();
+            println!(
+                "  half-width (m): fixes {widths:?}; largest |lane offset| {widest:.2} m at fix \
+                 {at}; lateral term mean {:.3}, most {:.3}, fixes with it above 0: {}\n{}",
+                terms.iter().sum::<f64>() / terms.len().max(1) as f64,
+                terms.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                terms.iter().filter(|&&t| t > 0.0).count(),
+                row(at),
             );
             assert!(on * 100 >= estimates.len() * 97);
         }
@@ -2970,33 +3627,32 @@ mod tests {
         /// the parting, and when (none: not within 1500 m).
         const LATE: [(&str, Option<f64>); 0] = [];
 
-        /// When the first version of the model (before the discount of agreement, the floor
-        /// at ways off, the matched term and the wider OFF scale) put each spliced trip off
-        /// the route, in seconds from the parting.
-        const FIRST_VERSION: [(&str, f64); 20] = [
-            ("Northgate -> Sea-Tac / Pike Place", 31.0),
-            ("Northgate -> Sea-Tac / Seattle Center", 27.8),
-            ("Sea-Tac -> Northgate / Pike Place", 36.3),
-            ("Sea-Tac -> Northgate / Seattle Center", 47.8),
+        /// When revision 1 of the model (distance and drift terms, before the lateral term)
+        /// put each spliced trip off the route, in seconds from the parting.
+        const REVISION_1: [(&str, f64); 20] = [
+            ("Northgate -> Sea-Tac / Pike Place", 11.0),
+            ("Northgate -> Sea-Tac / Seattle Center", 11.8),
+            ("Sea-Tac -> Northgate / Pike Place", 10.3),
+            ("Sea-Tac -> Northgate / Seattle Center", 7.8),
             ("Pike Place -> Northgate / Sea-Tac", 2.0),
-            ("Pike Place -> Northgate / University of Washington", 5.8),
+            ("Pike Place -> Northgate / University of Washington", 1.8),
             (
                 "Seattle Center -> Northgate / University of Washington",
-                5.7,
+                1.7,
             ),
-            ("Seattle Center -> Northgate / Green Lake", 24.4),
+            ("Seattle Center -> Northgate / Green Lake", 9.4),
             ("Fremont -> Northgate / Sea-Tac", 2.6),
-            ("Fremont -> Northgate / Green Lake", 3.7),
-            ("University of Washington -> Northgate / Sea-Tac", 4.2),
+            ("Fremont -> Northgate / Green Lake", 2.7),
+            ("University of Washington -> Northgate / Sea-Tac", 2.2),
             ("University of Washington -> Northgate / Green Lake", 1.7),
-            ("Green Lake -> Northgate / Sea-Tac", 4.8),
-            ("Green Lake -> Sea-Tac / Pike Place", 32.1),
+            ("Green Lake -> Northgate / Sea-Tac", 1.8),
+            ("Green Lake -> Sea-Tac / Pike Place", 10.1),
             ("Wallingford -> Northgate / Sea-Tac", 1.6),
-            ("Wallingford -> Northgate / University of Washington", 3.2),
-            ("Westlake -> Northgate / Sea-Tac", 6.4),
-            ("Westlake -> Northgate / University of Washington", 7.6),
-            ("Cal Anderson Park -> Northgate / Sea-Tac", 7.0),
-            ("Cal Anderson Park -> Northgate / Seattle Center", 17.7),
+            ("Wallingford -> Northgate / University of Washington", 2.2),
+            ("Westlake -> Northgate / Sea-Tac", 2.4),
+            ("Westlake -> Northgate / University of Washington", 2.6),
+            ("Cal Anderson Park -> Northgate / Sea-Tac", 5.0),
+            ("Cal Anderson Park -> Northgate / Seattle Center", 4.7),
         ];
 
         /// R2: navigating one route while driving another that leaves it.
@@ -3015,6 +3671,7 @@ mod tests {
                         let found = route(
                             &router,
                             NavigationMode::Driving,
+                            false,
                             point(lat, lng),
                             point(to_lat, to_lng),
                         )?;
@@ -3223,7 +3880,7 @@ mod tests {
                 value.map_or_else(|| "never".to_owned(), |v| format!("{v:.1}"))
             };
             let first = |name: &str| {
-                FIRST_VERSION
+                REVISION_1
                     .iter()
                     .find(|(n, _)| *n == name)
                     .map(|&(_, off)| off)
@@ -3235,7 +3892,7 @@ mod tests {
                 "Suspect",
                 "OffRoute",
                 "(m)",
-                "first",
+                "rev 1",
                 "peak",
                 "today"
             );
@@ -3266,6 +3923,17 @@ mod tests {
             }
             println!(
                 "OffRoute before today's reroute: {sooner}; after: {later}; at the same time: {same}"
+            );
+            let against_first: Vec<f64> = results
+                .iter()
+                .filter_map(|r| Some(r.off? - first(&r.name)?))
+                .collect();
+            println!(
+                "against revision 1: {} sooner, {} later, {} within 0.05 s; mean {:+.2} s",
+                against_first.iter().filter(|&&d| d < -0.05).count(),
+                against_first.iter().filter(|&&d| d > 0.05).count(),
+                against_first.iter().filter(|&&d| d.abs() <= 0.05).count(),
+                against_first.iter().sum::<f64>() / against_first.len().max(1) as f64,
             );
             for (name, sharp) in [("sharp (≥ 30°)", true), ("shallow (< 30°)", false)] {
                 let differences: Vec<f64> = results
