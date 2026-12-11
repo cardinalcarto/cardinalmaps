@@ -39,10 +39,10 @@ use std::collections::{HashMap, VecDeque};
 const MATCH_GAP_MS: i64 = 10_000;
 
 /// How far back the fixes matched with each new one go, in milliseconds (`matchWindow`).
-const MATCH_WINDOW_MS: i64 = 30_000;
+const MATCH_WINDOW_MS: i64 = 300_000;
 
 /// The most fixes matched together (`maxMatchFixes`).
-const MAX_MATCH_FIXES: usize = 30;
+const MAX_MATCH_FIXES: usize = 300;
 
 /// Which of a session's fixes a replay gives to navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

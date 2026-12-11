@@ -429,32 +429,32 @@ fn the_window_starts_over_after_a_gap_of_more_than_ten_seconds() {
 }
 
 #[test]
-fn the_window_drops_fixes_more_than_thirty_seconds_older() {
+fn the_window_drops_fixes_more_than_three_hundred_seconds_older() {
     let _lock = lock();
-    // Every 2 s, so the 30-fix cap never comes into it.
-    let times: Vec<i64> = (1..=16).map(|i| T0 + 2_000 * i).collect();
+    // Every 10 s, so the 300-fix cap never comes into it, and no gap starts the window over.
+    let times: Vec<i64> = (1..=31).map(|i| T0 + 10_000 * i).collect();
     let windows = windows(&times);
-    let span = |from: i64, to: i64| -> Vec<i64> { (from..=to).step_by(2_000).collect() };
-    // 30,000 ms after the first: it is kept.
-    assert_eq!(windows[14], span(T0, T0 + 30_000));
-    // 32,000 ms after it: it goes.
-    assert_eq!(windows[15], span(T0 + 2_000, T0 + 32_000));
+    let span = |from: i64, to: i64| -> Vec<i64> { (from..=to).step_by(10_000).collect() };
+    // 300,000 ms after the first: it is kept.
+    assert_eq!(windows[29], span(T0, T0 + 300_000));
+    // 310,000 ms after it: it goes.
+    assert_eq!(windows[30], span(T0 + 10_000, T0 + 310_000));
 }
 
 #[test]
-fn the_window_holds_at_most_thirty_fixes() {
+fn the_window_holds_at_most_three_hundred_fixes() {
     let _lock = lock();
-    // Every half second, so 41 fixes are within 20 s.
-    let times: Vec<i64> = (1..=40).map(|i| T0 + 500 * i).collect();
+    // Every half second, so 401 fixes are within 200 s.
+    let times: Vec<i64> = (1..=400).map(|i| T0 + 500 * i).collect();
     let windows = windows(&times);
     let span = |from: i64, to: i64| -> Vec<i64> { (from..=to).step_by(500).collect() };
-    assert_eq!(windows[28], span(T0, T0 + 14_500), "30 fixes, all kept");
+    assert_eq!(windows[298], span(T0, T0 + 149_500), "300 fixes, all kept");
     assert_eq!(
-        windows[29],
-        span(T0 + 500, T0 + 15_000),
-        "31: the oldest goes"
+        windows[299],
+        span(T0 + 500, T0 + 150_000),
+        "301: the oldest goes"
     );
-    assert_eq!(windows[39], span(T0 + 5_500, T0 + 20_000));
+    assert_eq!(windows[399], span(T0 + 50_500, T0 + 200_000));
 }
 
 #[test]

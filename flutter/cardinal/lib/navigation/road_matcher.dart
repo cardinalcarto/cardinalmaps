@@ -6,17 +6,27 @@ import '../directions/route_source.dart';
 /// How far back the fixes matched with each new one go.
 ///
 /// A fix alone can't tell two roads 15 m apart; the fixes before it can, since only one
-/// of the roads goes where they went. 30 s is 400 m at city driving speed and 40 m on
-/// foot: enough to tell a parallel street or a frontage road from the route, and short
-/// enough that a turn a block back doesn't still pull the match. Matching 60 s took
-/// about one and a half to two and a half times as long over Seattle's tiles
-/// (`match_latency` in the routing library).
-const matchWindow = Duration(seconds: 30);
+/// of the roads goes where they went. That holds only while some of them were moving: a
+/// car standing at a light gives fixes that wander around one spot, and once the window
+/// holds nothing else the match can settle on a turn lane or a ramp beside it, which
+/// reads as leaving the route. In simulated stops beside turn lanes and ramps over
+/// Seattle's tiles that began about when the stop outlasted the window, and not before,
+/// whatever the window's length (`window_stop_grid` in the routing library), so the
+/// window is as long as the longest stop it should ride out: 300 s is longer than most
+/// red lights.
+///
+/// A stop longer than this (a drawbridge, a train, a ferry queue) can still do it: an
+/// open item.
+///
+/// A match's time grows with the window: at 300 s it is four to seven times a 30 s
+/// window's, 6 to 13 ms at the 95th percentile on a desktop (`window_cost` in the routing
+/// library). It hasn't been measured on a phone.
+const matchWindow = Duration(seconds: 300);
 
 /// The most fixes matched together: a second's apart over [matchWindow], as phones give
 /// them while navigating, so a location service that gives them faster doesn't make each
 /// match take longer.
-const maxMatchFixes = 30;
+const maxMatchFixes = 300;
 
 /// How long fixes may stop before the window starts over.
 ///

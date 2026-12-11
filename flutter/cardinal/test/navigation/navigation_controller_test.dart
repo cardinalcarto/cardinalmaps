@@ -885,28 +885,28 @@ void main() {
       });
     });
 
-    test('the window keeps the last 30 s, starting over after a gap', () {
+    test('the window keeps the last 300 s, starting over after a gap', () {
       final window = MatchWindow();
-      for (var s = 0; s < 40; s++) {
+      for (var s = 0; s < 310; s++) {
         window.add(at(s));
       }
       expect(window.fixes.first, at(10));
-      expect(window.fixes.last, at(39));
-      expect(window.fixes, hasLength(30));
+      expect(window.fixes.last, at(309));
+      expect(window.fixes, hasLength(300));
 
       // Fixes faster than a second apart: only the newest [maxMatchFixes].
       final fast = MatchWindow();
-      for (var i = 0; i < 100; i++) {
+      for (var i = 0; i < 1000; i++) {
         fast.add(fakeFix(42.5, 1.52, timestampMs: t0 + i * 200));
       }
       expect(fast.fixes, hasLength(maxMatchFixes));
-      expect(fast.fixes.last.timestampMs.toInt(), t0 + 99 * 200);
+      expect(fast.fixes.last.timestampMs.toInt(), t0 + 999 * 200);
 
       // Over 10 s without one, the window starts over.
-      window.add(at(39 + 11));
-      expect(window.fixes, [at(50)]);
-      window.add(at(60));
-      expect(window.fixes, [at(50), at(60)]);
+      window.add(at(309 + 11));
+      expect(window.fixes, [at(320)]);
+      window.add(at(330));
+      expect(window.fixes, [at(320), at(330)]);
     });
 
     test('a fix replaced before it was handled is still in the window', () {
