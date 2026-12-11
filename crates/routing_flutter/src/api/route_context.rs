@@ -63,7 +63,7 @@ pub struct RouteContext {
 
 impl RouteContext {
     /// The context of a route traveling `edges`, in order.
-    fn new(edges: Vec<RouteEdge>) -> Self {
+    pub(crate) fn new(edges: Vec<RouteEdge>) -> Self {
         let mut positions: HashMap<u64, Vec<usize>> = HashMap::new();
         for (position, edge) in edges.iter().enumerate() {
             positions.entry(edge.id).or_default().push(position);
@@ -257,7 +257,7 @@ fn branches(end_node: &Value, key: &str) -> Option<Vec<RouteBranch>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn line(points: &[(f64, f64)]) -> Vec<GeographicCoordinate> {
@@ -626,7 +626,7 @@ mod tests {
     /// Over Seattle's tiles, from `CARDINAL_SEATTLE_TILES` (real data, so not in the
     /// repository): routes from the router itself, their contexts, and simulated trips along
     /// them matched as navigation matches them.
-    mod seattle {
+    pub(crate) mod seattle {
         use super::super::*;
         use crate::api::directions::{
             DirectionsAdapter, DirectionsPoint, DistanceUnits, NavigableRoute,
@@ -638,18 +638,18 @@ mod tests {
         use valhalla_graphtile::tile_provider::GraphTileProvider;
         use valhalla_graphtile::{Access, GraphId};
 
-        fn router() -> OfflineRouter {
+        pub(crate) fn router() -> OfflineRouter {
             let tiles = std::env::var("CARDINAL_SEATTLE_TILES").expect("CARDINAL_SEATTLE_TILES");
             OfflineRouter::open(vec![tiles], None).ok().unwrap()
         }
 
-        fn point(lat: f64, lng: f64) -> DirectionsPoint {
+        pub(crate) fn point(lat: f64, lng: f64) -> DirectionsPoint {
             DirectionsPoint { lat, lng }
         }
 
         /// The router's first route from `from` to `to`, asked for as the app asks; none if
         /// there's no route.
-        fn route(
+        pub(crate) fn route(
             router: &OfflineRouter,
             mode: NavigationMode,
             wheelchair: bool,
@@ -712,7 +712,7 @@ mod tests {
         }
 
         /// Northgate to Sea-Tac by car: city streets, then I-5.
-        fn drive(router: &OfflineRouter) -> NavigableRoute {
+        pub(crate) fn drive(router: &OfflineRouter) -> NavigableRoute {
             route(
                 router,
                 NavigationMode::Driving,
@@ -740,7 +740,7 @@ mod tests {
         /// Fixes a second apart along `route` at `speed` meters per second, set 3 m to the
         /// left (Ferrostar's simulation bias) and thrown up to 3 m more each way at random,
         /// each claiming 5 m of accuracy: as `matching`'s Seattle tests make them.
-        fn fixes(route: &NavigableRoute, speed: f64) -> Vec<NavLocation> {
+        pub(crate) fn fixes(route: &NavigableRoute, speed: f64) -> Vec<NavLocation> {
             let mut simulation =
                 LocationSimulation::new(route, Some(speed), SimulationBias::Left, 3.0).unwrap();
             let mut noise = Noise(7);
