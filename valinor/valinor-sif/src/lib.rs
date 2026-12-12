@@ -67,7 +67,7 @@ pub use auto::{AutoCost, TRAFFIC_LIGHT_PENALTY};
 pub use bicycle::{BicycleCost, BicycleType};
 pub use control_scales::{ControlScales, ControlScalesError};
 pub use cost::{Cost, InternalTurn, SHORT_INTERNAL_LENGTH, TravelMode};
-pub use costing::{AnyCosting, Costing, CostingError, EdgeCostResult};
+pub use costing::{AnyCosting, CongestionSpeeds, Costing, CostingError, EdgeCostResult};
 pub use dynamic::{
     DisallowMask, DynamicCost, EdgeAccess, INVALID_RESTRICTION, TimeContext, UNLIMITED_TRANSITIONS,
     stop_expanding, stop_expanding_bidirectional, tile_is_closed,

@@ -1,6 +1,5 @@
 ---
 source: valhalla-proto/src/lib.rs
-assertion_line: 137
 expression: api
 ---
 Api {
@@ -51,7 +50,7 @@ Api {
                                 hierarchy_limits: {},
                                 ignore_construction: false,
                                 cost_factor_edges: [],
-                                valinor_control_delays: Off,
+                                valinor_control_delays: None,
                                 has_maneuver_penalty: Some(
                                     ManeuverPenalty(
                                         5.0,

@@ -1,5 +1,7 @@
 //! Intersection control delay by movement: a Valinor extension to auto costing
 //! (not in mainline), behind the `valinor_control_delays` costing option.
+//! The costing itself charges nothing unless the option says so; a router fills the option
+//! in by movement for a request that names no mode (see "Extensions" in `docs/routing.md`).
 //!
 //! Mainline charges a flat [`TRAFFIC_LIGHT_PENALTY`](crate::TRAFFIC_LIGHT_PENALTY)
 //! for passing a traffic signal, plus OSRM's turn-angle time, to the elapsed time only.
@@ -35,6 +37,9 @@
 //! regional data. A speed profile's region may carry a table of its own
 //! (see "Control delays" in [`crate::speed_profile`]), which nodes in the region take instead,
 //! in both modes, so a refit needs no release.
+//!
+//! A delay charged here also shows in a leg's congestion, on the approach to the control
+//! (see "Modelled congestion" in `docs/routing.md`).
 
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, NodeInfo, NodeTransition};
 use valhalla_graphtile::tile_provider::{GraphTileProvider, GraphTileProviderError};
@@ -225,9 +230,14 @@ fn bigger_road_crosses<T: GraphTile>(
 ///
 /// This is `valinor-traffic`'s `crosses_major`, which the separated speed model uses.
 ///
+/// A level whose tile isn't in the tile set (the edge of a regional extract, such as a
+/// phone's download) has no roads to cross: the graph ends there, as it does for path search.
+/// So next to a missing tile, a signal's approach may read as crossing only minor roads
+/// where the whole tile set would say a major one crosses.
+///
 /// # Errors
 ///
-/// Fails if a tile on another level can't be read.
+/// Fails if a tile on another level is there but can't be read.
 ///
 /// # Performance
 ///
@@ -266,9 +276,13 @@ fn secondary_or_bigger_crosses<T: GraphTile, P: GraphTileProvider>(
                     .iter()
                     .any(|e| major(e, other_node.heading(e.local_edge_index())))
             })
-        })?;
-        if found {
-            return Ok(true);
+        });
+        match found {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            // The tile set ends here: no road on that level is there to cross.
+            Err(error) if error.is_not_available() => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(false)
@@ -284,7 +298,8 @@ fn secondary_or_bigger_crosses<T: GraphTile, P: GraphTileProvider>(
 ///
 /// # Errors
 ///
-/// Fails if a tile on another level can't be read.
+/// Fails if a tile on another level is there but can't be read
+/// (one missing from the tile set has no roads; see [`secondary_or_bigger_crosses`]).
 ///
 /// # Performance
 ///

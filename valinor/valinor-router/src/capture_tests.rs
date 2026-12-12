@@ -90,7 +90,7 @@ pub(crate) fn without_voice(value: &mut Value) {
 #[test]
 fn matches_mainline_on_every_capture() {
     let router = Router::open(
-        RouterConfig::default(),
+        RouterConfig::mainline(),
         &[PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../valhalla-graphtile/fixtures/andorra-tiles.tar")],
     )

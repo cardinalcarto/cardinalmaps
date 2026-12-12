@@ -3875,6 +3875,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "valhalla-graphtile",
+ "valhalla-proto",
  "valinor-gtfs",
  "valinor-gtfs-rt",
  "valinor-router",

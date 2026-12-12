@@ -16,7 +16,16 @@ fn tiles() -> PathBuf {
     fixtures().join("andorra-tiles")
 }
 
+/// A router that costs as mainline does, for the tests that hold it to mainline's answers
+/// (Valinor's own default charges control delays by movement; see
+/// [`RouterConfig::control_delays`]).
 fn router() -> Router {
+    Router::open(RouterConfig::mainline(), &[tiles()]).unwrap()
+}
+
+/// A router with Valinor's own defaults over the whole fixture,
+/// for the tests that hold other tile sets to its answers.
+fn default_router() -> Router {
     Router::open(RouterConfig::default(), &[tiles()]).unwrap()
 }
 
@@ -393,7 +402,7 @@ fn opens_sets_from_one_build_as_one() {
     assert_eq!(router.tiles().tile_ids().count(), ALL_TILES.len());
     assert_eq!(
         router.route(FERROSTAR.as_bytes()),
-        self::router().route(FERROSTAR.as_bytes())
+        default_router().route(FERROSTAR.as_bytes())
     );
 
     let west = TempDir::new("west").with_tiles(&tiles(), &ALL_TILES[..5]);
@@ -402,7 +411,7 @@ fn opens_sets_from_one_build_as_one() {
     assert_eq!(halves.tiles().tile_ids().count(), ALL_TILES.len());
     assert_eq!(
         halves.route(FERROSTAR.as_bytes()),
-        self::router().route(FERROSTAR.as_bytes())
+        default_router().route(FERROSTAR.as_bytes())
     );
 }
 
@@ -488,7 +497,9 @@ fn refuses_what_it_cannot_open() {
 /// as in mainline, not an error (see `docs/offline-regions.md`).
 #[test]
 fn tiles_missing_from_every_set_are_dead_ends() {
-    let full = router();
+    // With Valinor's defaults: classifying a signal for its control delay reads the
+    // intersection on every level, and a level whose tile is missing is the edge of the graph.
+    let full = default_router();
     // Drop the two local (level 2) tiles south of 42.5°N, keeping the highways there
     // (levels 0 and 1), as a region that ends at 42.5°N would.
     let region = TempDir::new("region").with_tiles(
@@ -561,7 +572,7 @@ fn tiles_missing_from_every_set_are_dead_ends() {
 /// answers as if they had been there at open (including Loki's connectivity check).
 #[test]
 fn tiles_that_arrive_are_routed_after_a_refresh() {
-    let full = router();
+    let full = default_router();
     let kept = [
         ALL_TILES[0],
         ALL_TILES[1],

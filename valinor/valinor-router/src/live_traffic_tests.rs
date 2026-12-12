@@ -15,13 +15,13 @@
 
 use crate::capture_tests::without_statistics;
 use crate::tiles::TileSets;
-use crate::{HttpRequest, Method, Router, RouterConfig};
+use crate::{HttpRequest, Method, Router, RouterConfig, ValinorControlDelays};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use valhalla_graphtile::GraphId;
 use valhalla_graphtile::graph_tile::GraphTile;
 use valhalla_graphtile::tile_provider::{GraphTileProvider, TrafficTileProvider};
-use valhalla_graphtile::traffic_tile::TrafficSpeed;
+use valhalla_graphtile::traffic_tile::{CongestionValue, SpeedValue, TrafficSpeed};
 use valhalla_proto::Api;
 use valhalla_proto::prost::Message;
 
@@ -71,18 +71,20 @@ impl Extract {
 
     /// Zeroes every record and every tile's `last_update`.
     fn reset(&self) {
+        self.fill(TrafficSpeed::from_bits(0.into()), 0);
+    }
+
+    /// Writes one record for every edge, and one `last_update` for every tile.
+    fn fill(&self, record: TrafficSpeed, last_update: u64) {
         for tile in self.tiles() {
             // SAFETY: Only this test writes the copy, a whole record at a time.
             let count = unsafe { self.writer.tile_header(tile) }
                 .unwrap()
                 .directed_edge_count();
             for index in 0..count {
-                self.set(
-                    tile.with_feature_index(u64::from(index)).unwrap(),
-                    TrafficSpeed::from_bits(0.into()),
-                );
+                self.set(tile.with_feature_index(u64::from(index)).unwrap(), record);
             }
-            self.stamp(tile, 0);
+            self.stamp(tile, last_update);
         }
     }
 
@@ -130,13 +132,21 @@ fn tiles() -> PathBuf {
     graphtile_fixtures().join("andorra-tiles.tar")
 }
 
-/// The router mainline's config describes (its paths are the container's),
-/// over the fixture tiles and an extract.
+/// The config mainline's oracle ran with (its paths are the container's),
+/// with control delays off, as mainline costs.
+fn config() -> RouterConfig {
+    RouterConfig {
+        control_delays: ValinorControlDelays::Off,
+        ..RouterConfig::from_valhalla_json(
+            &std::fs::read_to_string(fixture().join("valhalla.json")).unwrap(),
+        )
+        .unwrap()
+    }
+}
+
+/// The router mainline's config describes, over the fixture tiles and an extract.
 fn router(extract: &Extract, max_age_secs: Option<u64>) -> Router {
-    let mut config = RouterConfig::from_valhalla_json(
-        &std::fs::read_to_string(fixture().join("valhalla.json")).unwrap(),
-    )
-    .unwrap();
+    let mut config = config();
     config.traffic_max_age_secs = max_age_secs;
     Router::open_with_traffic(config, &[tiles()], None, Some(&extract.path)).unwrap()
 }
@@ -251,14 +261,7 @@ fn matches_mainline_with_live_traffic() {
     let extract = Extract::new("replay");
     let router = router(&extract, None);
     // The same router without a traffic extract.
-    let plain = Router::open(
-        RouterConfig::from_valhalla_json(
-            &std::fs::read_to_string(fixture().join("valhalla.json")).unwrap(),
-        )
-        .unwrap(),
-        &[tiles()],
-    )
-    .unwrap();
+    let plain = Router::open(config(), &[tiles()]).unwrap();
     let (mut matched, mut verbose_status) = (0, 0);
     // Cases with another costing than auto, and how many of those mainline's traffic changed.
     let (mut others, mut others_unlike_mainline) = (0, 0);
@@ -757,4 +760,74 @@ fn live_closures_apply_within_a_day_of_now() {
         });
         assert!((length(&ignoring) - open).abs() < 1e-9, "{minutes}");
     }
+}
+
+/// Modelled congestion ("Modelled congestion" in `docs/routing.md`) fills in only where live
+/// traffic has no record: an edge with a record keeps the record's numbers, unknown ones too,
+/// and a costing that doesn't read live traffic gets the model's whatever the extract holds.
+#[test]
+fn a_live_record_s_congestion_stands_and_the_model_fills_in_where_there_is_none() {
+    let extract = Extract::new("modelled");
+    // Valinor's own defaults: control delays by movement, which the model reads.
+    let router = Router::open_with_traffic(
+        RouterConfig::default(),
+        &[tiles()],
+        None,
+        Some(&extract.path),
+    )
+    .unwrap();
+    let now: i64 = 1_796_778_272;
+    let congestion = |costing: &str| -> Vec<u64> {
+        let body = serde_json::json!({
+            "costing": costing,
+            "locations": [{"lat": 42.5078, "lon": 1.5211}, {"lat": 42.5355, "lon": 1.583}],
+            "date_time": {"type": 1, "value": andorra_time(now, 0)},
+            "format": "osrm",
+            "filters": {"action": "include", "attributes": ["shape_attributes.congestion"]},
+        });
+        let response = router
+            .handle_at(
+                &HttpRequest {
+                    method: &Method::POST,
+                    target: b"/route",
+                    content_type: None,
+                    body: body.to_string().as_bytes(),
+                },
+                &|| false,
+                jiff::Timestamp::from_second(now).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(response.status.as_u16(), 200, "{costing}");
+        serde_json::from_slice::<Value>(&response.body).unwrap()["routes"][0]["legs"][0]
+            ["annotation"]["congestion"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap())
+            .collect()
+    };
+
+    // No records: the controls on the way are the model's, with or without live traffic.
+    let modelled = congestion("auto");
+    assert!(modelled.iter().any(|value| *value > 0));
+    assert!(modelled.contains(&0));
+    assert_eq!(congestion("auto_traffic"), modelled);
+
+    // A slow record without a congestion value on every edge: unknown, as the record says,
+    // though the speed is well below the road's and the controls are still charged.
+    let speed = SpeedValue::try_new(20).unwrap();
+    let stamp = u64::try_from(now).unwrap();
+    extract.fill(TrafficSpeed::single_speed(speed, None), stamp);
+    let unknown = congestion("auto_traffic");
+    assert!(!unknown.is_empty());
+    assert!(unknown.iter().all(|value| *value == 0), "{unknown:?}");
+
+    // And one with a value: the record's, on every segment.
+    let value = CongestionValue::try_new(12).unwrap();
+    extract.fill(TrafficSpeed::single_speed(speed, Some(value)), stamp);
+    let live = congestion("auto_traffic");
+    assert!(live.iter().all(|value| *value == 12), "{live:?}");
+
+    // `auto` doesn't read the extract, so its numbers are the model's throughout.
+    assert_eq!(congestion("auto"), modelled);
 }

@@ -12,7 +12,9 @@ use ::http::Method;
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde_json::Value;
-use valhalla_proto::costing::options::{HasFlowMask, HasIgnoreClosures, HasUseTolls};
+use valhalla_proto::costing::options::{
+    HasFlowMask, HasIgnoreClosures, HasUseTolls, ValinorControlDelays,
+};
 use valhalla_proto::costing::{HasFilterClosures, HasName, HasOptions, Type as CostingType};
 use valhalla_proto::lat_lng::{HasLat, HasLng};
 use valhalla_proto::location::{HasHeading, HasTime, PreferredSide, Type as LocationType};
@@ -1474,7 +1476,10 @@ fn parse_live(body: &str) -> Options {
             body: body.as_bytes(),
         },
         &mut api,
-        true,
+        FrontExtensions {
+            live_traffic: true,
+            ..FrontExtensions::MAINLINE
+        },
     )
     .unwrap_or_else(|e| panic!("{body}: {e}"));
     api.options.expect("options")
@@ -1663,6 +1668,179 @@ fn only_auto_traffic_reads_live_traffic() {
     }
 }
 
+/// Parses an HTTP request to `target` for a router with `extensions`.
+fn parse_with(
+    target: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+    extensions: FrontExtensions,
+) -> Options {
+    let mut api = Api::default();
+    parse_http_request_with(
+        &HttpRequest {
+            method: &Method::POST,
+            target: target.as_bytes(),
+            content_type: content_type.map(str::as_bytes),
+            body,
+        },
+        &mut api,
+        extensions,
+    )
+    .unwrap_or_else(|e| panic!("{}: {e}", String::from_utf8_lossy(body)));
+    api.options.expect("options")
+}
+
+/// The mode a costing's options name, if they name one.
+fn control_delays_of(costing: &valhalla_proto::Costing) -> Option<ValinorControlDelays> {
+    match &costing.has_options {
+        Some(HasOptions::Options(options)) => options
+            .valinor_control_delays
+            .map(|_| options.valinor_control_delays()),
+        None => None,
+    }
+}
+
+#[test]
+fn a_routers_control_delays_fill_in_wherever_a_request_names_no_mode() {
+    use ValinorControlDelays::{ByMovement, Off, StraightThrough};
+    let router = |control_delays| FrontExtensions {
+        control_delays,
+        ..FrontExtensions::MAINLINE
+    };
+    let json = |body: &str, default| parse_with("/route", None, body.as_bytes(), router(default));
+    let auto =
+        |options: &Options| control_delays_of(&options.costings[&(CostingType::Auto as i32)]);
+
+    // A request that names no mode takes the router's, and one that names one keeps it.
+    for default in [ByMovement, StraightThrough] {
+        assert_eq!(auto(&json(&route(""), default)), Some(default));
+        for (named, mode) in [
+            ("\"off\"", Off),
+            ("false", Off),
+            ("\"by_movement\"", ByMovement),
+            ("true", ByMovement),
+            ("\"straight_through\"", StraightThrough),
+        ] {
+            let body = route(&format!(
+                r#""costing_options": {{"auto": {{"valinor_control_delays": {named}}}}}"#
+            ));
+            assert_eq!(auto(&json(&body, default)), Some(mode), "{named}");
+        }
+        // A value that can't be read names nothing.
+        for unreadable in ["\"straight\"", "null", "[true]", "\"true\""] {
+            let body = route(&format!(
+                r#""costing_options": {{"auto": {{"valinor_control_delays": {unreadable}}}}}"#
+            ));
+            assert_eq!(auto(&json(&body, default)), Some(default), "{unreadable}");
+        }
+    }
+
+    // `auto_traffic` is auto, with its own options if it has them.
+    assert_eq!(
+        auto(&json(&traffic_route(""), ByMovement)),
+        Some(ByMovement)
+    );
+    let body = traffic_route(
+        r#""costing_options": {"auto_traffic": {"valinor_control_delays": "off"},
+                               "auto": {"valinor_control_delays": "straight_through"}}"#,
+    );
+    assert_eq!(auto(&json(&body, ByMovement)), Some(Off));
+
+    // Recostings with auto's options take it too, each unless it names its own;
+    // costings without those options are left alone.
+    let body = route(
+        r#""recostings": [{"costing": "auto", "name": "unsaid"},
+                          {"costing": "auto", "name": "off", "valinor_control_delays": "off"},
+                          {"costing": "pedestrian", "name": "on foot"}]"#,
+    );
+    let options = json(&body, ByMovement);
+    let recosted: Vec<_> = options.recostings.iter().map(control_delays_of).collect();
+    assert_eq!(recosted, [Some(ByMovement), Some(Off), None]);
+    for costing in ["bicycle", "pedestrian"] {
+        let body = route("").replace(r#""auto""#, &format!("\"{costing}\""));
+        let options = json(&body, ByMovement);
+        assert!(
+            options
+                .costings
+                .values()
+                .all(|c| control_delays_of(c).is_none()),
+            "{costing}"
+        );
+    }
+    // Every action that takes a costing parses it the same way.
+    let trace = r#"{"shape": [{"lat": 42.5, "lon": 1.5}, {"lat": 42.6, "lon": 1.6}],
+                    "costing": "auto"}"#;
+    let options = parse_with(
+        "/trace_attributes",
+        None,
+        trace.as_bytes(),
+        router(ByMovement),
+    );
+    assert_eq!(auto(&options), Some(ByMovement));
+
+    // A default of off, as mainline costs, writes nothing: the options are mainline's,
+    // and so is a request parsed with no extensions at all.
+    let plain = parse_options("route", &route(""));
+    assert_eq!(auto(&plain), None);
+    assert_eq!(json(&route(""), Off), plain);
+    assert_eq!(
+        json(&route(""), ByMovement),
+        {
+            let mut filled = plain.clone();
+            let Some(HasOptions::Options(options)) = filled
+                .costings
+                .get_mut(&(CostingType::Auto as i32))
+                .and_then(|costing| costing.has_options.as_mut())
+            else {
+                panic!("auto options");
+            };
+            options.set_valinor_control_delays(ByMovement);
+            filled
+        },
+        "the default changes nothing else"
+    );
+
+    // A PBF request names a mode by setting the field, `off` included:
+    // an unset field takes the router's default, and a set one stays.
+    let pbf = |options: &Options, default| {
+        // As in `pbf_requests_round_trip`: with `ignore_closures` set as well as the
+        // locations' `exclude_closures`, the request is refused.
+        let mut options = options.clone();
+        for costing in options.costings.values_mut() {
+            if let Some(HasOptions::Options(costing_options)) = costing.has_options.as_mut() {
+                costing_options.has_ignore_closures = None;
+            }
+        }
+        let body = Api {
+            options: Some(options),
+            ..Api::default()
+        }
+        .encode_to_vec();
+        parse_with("/route", Some(PBF_CONTENT_TYPE), &body, router(default))
+    };
+    assert_eq!(auto(&pbf(&plain, ByMovement)), Some(ByMovement));
+    assert_eq!(auto(&pbf(&plain, Off)), None);
+    for named in [Off, ByMovement, StraightThrough] {
+        let body = route(&format!(
+            r#""costing_options": {{"auto": {{"valinor_control_delays": "{}"}}}}"#,
+            match named {
+                Off => "off",
+                ByMovement => "by_movement",
+                StraightThrough => "straight_through",
+            }
+        ));
+        let said = parse_options("route", &body);
+        assert_eq!(auto(&said), Some(named));
+        for default in [Off, ByMovement, StraightThrough] {
+            assert_eq!(
+                auto(&pbf(&said, default)),
+                Some(named),
+                "{named:?}, {default:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn pbf_requests_ask_for_live_traffic_with_the_field() {
     let pbf = |options: &Options, live: bool| {
@@ -1688,7 +1866,10 @@ fn pbf_requests_ask_for_live_traffic_with_the_field() {
                 body: &body,
             },
             &mut api,
-            live,
+            FrontExtensions {
+                live_traffic: live,
+                ..FrontExtensions::MAINLINE
+            },
         )
         .expect("a PBF request");
         api.options.expect("options")

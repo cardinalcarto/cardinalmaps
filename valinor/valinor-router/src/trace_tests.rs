@@ -12,7 +12,7 @@
 //! `multimodal` trace error 140).
 
 use crate::capture_tests::{send, without_statistics, without_voice};
-use crate::{Router, RouterConfig};
+use crate::{Router, RouterConfig, ValinorControlDelays};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use valhalla_proto::Api;
@@ -25,11 +25,16 @@ fn fixtures(dir: &str) -> PathBuf {
 }
 
 /// The router over the fixture tiles, with the config mainline's oracle builds used
-/// (`valhalla_build_config`'s defaults, including its `meili` section and trace limits).
+/// (`valhalla_build_config`'s defaults, including its `meili` section and trace limits),
+/// and control delays off, as mainline costs.
 fn router() -> Router {
-    let config =
-        RouterConfig::from_valhalla_json(include_str!("../../valinor-loki/fixtures/valhalla.json"))
-            .unwrap();
+    let config = RouterConfig {
+        control_delays: ValinorControlDelays::Off,
+        ..RouterConfig::from_valhalla_json(include_str!(
+            "../../valinor-loki/fixtures/valhalla.json"
+        ))
+        .unwrap()
+    };
     Router::open(
         config,
         &[PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -142,11 +142,13 @@ impl Router {
         let last_modified = sets.last_modified();
         let live_traffic = sets.has_live_traffic();
         let retention = config.thor.retention;
+        let control_delays = config.control_delays;
         let (loki, thor) = (config.loki, config.thor);
         let chain = Chain::new(sets, |sets| Stages {
             loki: Loki::new(loki, sets, Some(connectivity))
                 .with_tileset_last_modified(last_modified)
-                .with_live_traffic(live_traffic),
+                .with_live_traffic(live_traffic)
+                .with_control_delays(control_delays),
             thor: Thor::new(thor, sets),
         });
         Ok(Self {

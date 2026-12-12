@@ -14,9 +14,11 @@ Three fields (and one enum) are ours and have to be added again after copying, a
   which the front sets for a request with the `auto_traffic` costing when the router has
   a live traffic extract, and which lets the request read live traffic
   (see "Live traffic" in `docs/routing.md`);
-- `Costing.Options.valinor_control_delays` (field 1000), with its enum
+- `Costing.Options.valinor_control_delays` (field 1000, `optional`), with its enum
   `Costing.Options.ValinorControlDelays`,
   the auto costing option of the same name (see `valinor-sif`'s `control_delay` module).
+  It has presence so that a request can say `off`:
+  one that says nothing takes its router's default.
 Valinor's own fields are numbered from 1000, clear of mainline's,
 so a message with one still decodes in mainline, which keeps fields it doesn't know.
 

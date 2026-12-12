@@ -371,7 +371,10 @@ message Costing {
       valinor_control_delays_by_movement = 1;  // The bus-fitted delay for each movement, in place of the turn time
       valinor_control_delays_straight_through = 2;  // The straight-through delay for every movement, plus the turn time
     }
-    ValinorControlDelays valinor_control_delays = 1000;
+    // Optional, so that a request can say `off`: a request that says nothing takes its router's default
+    // (by_movement, unless the router is configured otherwise).
+    // On the wire it is the field it was: a sender without presence never writes `off`, which then reads as nothing said.
+    optional ValinorControlDelays valinor_control_delays = 1000;
   }
 
   oneof has_options {

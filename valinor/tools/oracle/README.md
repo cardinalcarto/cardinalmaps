@@ -788,6 +788,8 @@ On the Andorra build and corpus, all 41 responses and all 34 Thor→Odin message
 `docs/routing.md`), so it has no taps: capture its responses with an empty tap directory,
 and compare them with full mainline's using `compare-runs.py --responses-only --pbf`
 (PBF responses are compared apart from their statistics).
+Start it with `--control-delays off`: the server charges auto's control delays by movement
+unless told otherwise, a Valinor extension that mainline's captures don't have.
 The baselines are full mainline captures: `n5-captures/{andorra,seattle}` for the shared corpora,
 `ferrostar/captures` for Ferrostar, and `n4/captures/{andorra,seattle}` for the Odin corpora
 (with `capture-pbf.py` for their `odin-trips-*` cases).
@@ -795,7 +797,8 @@ The baselines are full mainline captures: `n5-captures/{andorra,seattle}` for th
 ```shell
 cargo build --release -p valinor-server
 target/release/valinor-server --config /mnt/maps/cardinal/valhalla-oracle/seattle/valhalla.json \
-  --tiles /mnt/maps/cardinal/valhalla-oracle/seattle/tiles.tar --listen 127.0.0.1:8413 &
+  --tiles /mnt/maps/cardinal/valhalla-oracle/seattle/tiles.tar --listen 127.0.0.1:8413 \
+  --control-delays off &
 mkdir -p "$work/taps"
 python3 -I tools/oracle/capture.py tools/oracle/corpus/seattle.json "$work/taps" "$work/seattle" \
   --url http://localhost:8413 --protos valhalla-proto/proto

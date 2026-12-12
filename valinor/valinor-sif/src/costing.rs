@@ -309,6 +309,49 @@ pub trait Costing {
         0
     }
 
+    /// The speeds that say how congested an edge is at a time, for a costing that tells its
+    /// paths' congestion (Valinor's; mainline's costings tell none), or `None`, the default,
+    /// for one that doesn't: see [`CongestionSpeeds`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`edge_cost`](Self::edge_cost).
+    #[inline]
+    fn congestion_speeds<T: GraphTile>(
+        &self,
+        _edge: &DirectedEdge,
+        _edge_id: GraphId,
+        _tile: &T,
+        _time: &TimeInfo,
+    ) -> Result<Option<CongestionSpeeds>, CostingError> {
+        Ok(None)
+    }
+
+    /// The seconds of control delay this costing charges for leaving `approach` onto `edge`
+    /// at a local time of week (a signal's or a stop sign's; see [`crate::control_delay`]),
+    /// or `None`, the default, where it charges none: the costing has no control delays,
+    /// or the node isn't controlled for the approach.
+    ///
+    /// The arguments are [`transition_cost_at`](Self::transition_cost_at)'s:
+    /// `node` is the intersection where `approach` ends and `edge` starts, and `tile` holds
+    /// `edge`. It is the part of that transition's seconds that is the control's.
+    ///
+    /// # Errors
+    ///
+    /// As for [`transition_cost`](Self::transition_cost).
+    #[inline]
+    fn control_delay<T: GraphTile, P: GraphTileProvider>(
+        &self,
+        _approach: &DirectedEdge,
+        _node: &NodeInfo,
+        _edge: &DirectedEdge,
+        _tile: &T,
+        _provider: &P,
+        _seconds_of_week: Option<u32>,
+    ) -> Result<Option<f32>, CostingError> {
+        Ok(None)
+    }
+
     /// The cost of a whole edge without a time (mainline's time-free `EdgeCost` overload).
     ///
     /// # Errors
@@ -345,6 +388,22 @@ pub trait Costing {
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError>;
+}
+
+/// What a costing says of an edge's speed at a time, for the congestion numbers of a trip
+/// (`shape_attributes.congestion`; see "Modelled congestion" in `docs/routing.md`).
+///
+/// An edge is congested by how far [`kph`](Self::kph) is below
+/// [`basis_kph`](Self::basis_kph), and by its share of the control delays charged after it
+/// ([`Costing::control_delay`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CongestionSpeeds {
+    /// The speed the costing gives the edge at the time, in km/h: the speed it costs it at.
+    pub kph: u32,
+    /// The speed that is no congestion at all, in km/h: the edge's default speed
+    /// (what the costing would take with no speed data for any time, and no live traffic),
+    /// under the same limits as [`kph`](Self::kph), so that a slow vehicle isn't congestion.
+    pub basis_kph: u32,
 }
 
 /// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, live traffic included,
@@ -682,6 +741,37 @@ impl Costing for AnyCosting {
     #[inline]
     fn travel_type(&self) -> u8 {
         dispatch!(self, c => c.travel_type())
+    }
+
+    #[inline]
+    fn congestion_speeds<T: GraphTile>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        time: &TimeInfo,
+    ) -> Result<Option<CongestionSpeeds>, CostingError> {
+        dispatch!(self, c => c.congestion_speeds(edge, edge_id, tile, time))
+    }
+
+    #[inline]
+    fn control_delay<T: GraphTile, P: GraphTileProvider>(
+        &self,
+        approach: &DirectedEdge,
+        node: &NodeInfo,
+        edge: &DirectedEdge,
+        tile: &T,
+        provider: &P,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Option<f32>, CostingError> {
+        dispatch!(self, c => c.control_delay(
+            approach,
+            node,
+            edge,
+            tile,
+            provider,
+            seconds_of_week
+        ))
     }
 
     #[inline]

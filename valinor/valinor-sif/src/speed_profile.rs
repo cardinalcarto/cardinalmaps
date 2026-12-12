@@ -217,7 +217,8 @@
 //!   centres around it (on the 1/16° grid), bilinearly. A centre in a curve region with the
 //!   curve of the edge's class group ([`Grid::covers`]) has the grid's values; one in a curve
 //!   region without it takes what applies at the node without the grid: a polygon region's
-//!   values, as in version 2, or else the default speed. So deep inside the curve regions the
+//!   values, as in version 2, or else the default speed (but see "Motorways without values"
+//!   below). So deep inside the curve regions the
 //!   grid covers, the grid alone applies and no polygon region does; more than half a district
 //!   outside them, polygon regions apply as before, and mainline's speeds outside those; and
 //!   across the line between, speed blends from one to the other without a jump. Like regions,
@@ -226,6 +227,37 @@
 //!   the district, else its tile, else its curve region's. The file holds each cell's own
 //!   values, unblended; costing blends the centres' time factors at the requested time (not
 //!   their levels and depths), so a cell's border is never a step in speed.
+//! - **Motorways without values.** Few curve regions have a motorway curve (a bus can't stop
+//!   on a motorway, so schedules say little about them), and a motorway at its default speed
+//!   through a city at the peak is far too fast. So in a curve region with an arterial curve
+//!   and no motorway curve, a centre gives a motorway the worst of the four arterial classes
+//!   there (trunk, primary, secondary, and tertiary): each class's time factor from its finest
+//!   cell, as above, and the largest of the four at the time asked for; likewise the largest
+//!   of their untimed factors, and of their levels for free flow. These stand in for numbers
+//!   the motorway lacks, so real numbers win over them: a centre whose curve region has a
+//!   motorway curve gives the motorway's own values, whatever the arterials', and a polygon
+//!   region's motorway row takes over from the stand-ins by its weight, as it takes over from
+//!   the default speed without a grid (`ratio = s + w · (r − s)`, for the stand-ins' speed
+//!   ratio `s`). Live traffic blends into the result as into any predicted speed, so a
+//!   motorway with a live record is the record's. Motorway ramps still never take the grid.
+//!   Only an edge in a built-up place takes stand-ins: one whose road density (the tile's,
+//!   0 to 15) is at least [`STAND_IN_MIN_DENSITY`]. The files hold one value per class for a
+//!   4° curve region, and without that every rural motorway in the region would slow as its
+//!   cities' arterials do. Against Seattle's freeway detectors, tile and district values
+//!   placed the slowdown no better than the region's (and spared no rural motorway, since a
+//!   cell without evidence takes its region's values), while density left rural motorways at
+//!   their defaults and kept the peaks unbiased over the metro. Its known misses: a motorway
+//!   over water reads as rural, and a small town as built up. [`SpeedProfile::ratio`] and the
+//!   other lookups by point have no edge, and answer as for a built-up one;
+//!   [`SpeedProfile::ratio_without_stand_ins`] answers as for a rural one, for scoring a file
+//!   against observations that have no density.
+//!   A shortcut is an edge like any other here, and its density is the length-weighted mean
+//!   of the edges it stands for (truncated), so it takes stand-ins for all of its length or
+//!   for none. Mainline's shortcuts stop at every node where a third edge of their level
+//!   meets them, which on a motorway is every interchange, so one is seldom part built up
+//!   and part rural: it is at a city's fringe, where the search costs such a shortcut a
+//!   little differently from the edges under it. The time a route reports is from those
+//!   edges either way.
 //! - **Speeds.** The predicted speed at a time is the default speed over the time factor. The
 //!   hourly factors are interpolated time-preserving, as version 2's are: linear between knots
 //!   at hour centres, whose mean over each hour is the hour's own factor, so a route doesn't
@@ -314,6 +346,11 @@ pub const FORMAT: &str = "valinor_speed_profile";
 pub const VERSION: u32 = 4;
 /// The versions this build reads.
 pub const SUPPORTED_VERSIONS: [u32; 3] = [1, 2, 4];
+
+/// The least road density (an edge's, 0 to 15) at which a motorway without values of its own
+/// takes the arterial classes' (see "Motorways without values" in the module documentation):
+/// where the tile builder's default speeds stop being rural ones (they step at 6 and at 11).
+pub const STAND_IN_MIN_DENSITY: u8 = 6;
 
 /// Hours in a week.
 const HOURS_PER_WEEK: usize = 7 * 24;
@@ -1171,6 +1208,24 @@ impl RegionFill<'_> {
     fn blend(self, ratio: f32) -> f32 {
         1.0 + self.weight * (ratio - 1.0)
     }
+
+    /// The time factor of a district centre where the grid has no values of the class's own,
+    /// given the factor `stand_in` it has there instead (1, the default speed, where it has
+    /// nothing): a ratio of the table's takes over from that by the point's weight, as
+    /// [`RegionFill::blend`] takes over from the default speed.
+    #[inline]
+    fn over(self, stand_in: f32, ratio: f32) -> f32 {
+        let base = 1.0 / stand_in;
+        1.0 / (base + self.weight * (ratio - base))
+    }
+}
+
+/// The time factor of a district centre without the class's own values in the grid:
+/// `region`'s `ratio` over `stand_in` ([`RegionFill::over`]), or `stand_in` with no region.
+#[inline]
+fn over(region: Option<RegionFill<'_>>, ratio: fn(&ClassTable) -> f32) -> impl Fn(f32) -> f32 {
+    let region = region.map(|r| (r, ratio(r.table)));
+    move |stand_in| region.map_or(stand_in, |(r, ratio)| r.over(stand_in, ratio))
 }
 
 /// Where an edge takes the speeds it lacks from: a region, or the grid, with the region (if
@@ -1191,8 +1246,9 @@ impl Fill<'_> {
         match self {
             Self::Region(r) => r.blend(r.table.ratio_at(seconds_of_week)),
             Self::Grid { grid, without } => {
-                1.0 / grid.factor_at(seconds_of_week, || {
-                    without.map_or(1.0, |r| 1.0 / r.blend(r.table.ratio_at(seconds_of_week)))
+                let ratio = without.map(|r| (r, r.table.ratio_at(seconds_of_week)));
+                1.0 / grid.factor_at(seconds_of_week, |stand_in| {
+                    ratio.map_or(stand_in, |(r, ratio)| r.over(stand_in, ratio))
                 })
             }
         }
@@ -1204,8 +1260,7 @@ impl Fill<'_> {
         match self {
             Self::Region(r) => r.blend(r.table.untimed),
             Self::Grid { grid, without } => {
-                1.0 / grid
-                    .untimed_factor(|| without.map_or(1.0, |r| 1.0 / r.blend(r.table.untimed)))
+                1.0 / grid.untimed_factor(over(*without, |table| table.untimed))
             }
         }
     }
@@ -1216,8 +1271,7 @@ impl Fill<'_> {
         match self {
             Self::Region(r) => r.blend(r.table.free_flow),
             Self::Grid { grid, without } => {
-                1.0 / grid
-                    .free_flow_factor(|| without.map_or(1.0, |r| 1.0 / r.blend(r.table.free_flow)))
+                1.0 / grid.free_flow_factor(over(*without, |table| table.free_flow))
             }
         }
     }
@@ -1522,8 +1576,14 @@ impl SpeedProfile {
     /// grid" in the module documentation): the grid where it covers the class there (never for
     /// motorway ramps), else the region that weighs the point most, else nothing.
     fn fill_at(&self, row: Row, lon: f64, lat: f64) -> Option<Fill<'_>> {
+        self.fill_at_with(row, lon, lat, true)
+    }
+
+    /// [`SpeedProfile::fill_at`], with or without the values that stand in for a motorway's
+    /// own.
+    fn fill_at_with(&self, row: Row, lon: f64, lat: f64, stand_ins: bool) -> Option<Fill<'_>> {
         let grid = match (row, &self.grid_index) {
-            (Row::Class(class), Some(grid)) => grid.fill(class.into(), lon, lat),
+            (Row::Class(class), Some(grid)) => grid.fill_with(class.into(), lon, lat, stand_ins),
             _ => None,
         };
         self.fill_with(grid, row, true, lon, lat)
@@ -1546,7 +1606,8 @@ impl SpeedProfile {
         };
         match grid {
             // Deep in the grid's curve regions, regions don't apply at all, and aren't looked
-            // for; near their edges, centres outside take what applies there.
+            // for; near their edges, centres outside take what applies there, and so do
+            // centres whose values only stand in for the class's own (a motorway's).
             Some(grid) => Some(Fill::Grid {
                 grid,
                 without: if regions && grid.is_partial() {
@@ -1578,9 +1639,33 @@ impl SpeedProfile {
         })
     }
 
+    /// [`SpeedProfile::ratio`] without the values that stand in for a motorway's own (see
+    /// "Motorways without values" in the module documentation): what the file itself says of
+    /// the row, as costing serves it to an edge that isn't in a built-up place. The same as
+    /// [`SpeedProfile::ratio`] for every other row, and for a motorway wherever the file has
+    /// numbers for motorways.
+    ///
+    /// For scoring a file against observations by cell, which have no road density to say
+    /// whether stand-ins would apply.
+    #[must_use]
+    pub fn ratio_without_stand_ins(
+        &self,
+        row: impl Into<Row>,
+        lon: f64,
+        lat: f64,
+        seconds_of_week: Option<u32>,
+    ) -> f32 {
+        self.fill_at_with(row.into(), lon, lat, false)
+            .map_or(1.0, |fill| {
+                seconds_of_week.map_or_else(|| fill.untimed_ratio(), |s| fill.ratio_at(s))
+            })
+    }
+
     /// How much of a region's ratios a row takes at a point: 1 inside a region that profiles
     /// it, less across its taper, and 0 where none applies. Regions only: where the grid
-    /// applies ([`SpeedProfile::grid_applies`]), it takes precedence whatever this says.
+    /// applies ([`SpeedProfile::grid_applies`]), it takes precedence whatever this says,
+    /// except over the values that stand in for a motorway's own, which a region's motorway
+    /// row takes over from by this weight.
     #[must_use]
     pub fn weight(&self, row: impl Into<Row>, lon: f64, lat: f64) -> f32 {
         self.region_at(row.into().index(), lon, lat)
@@ -1589,7 +1674,8 @@ impl SpeedProfile {
 
     /// Whether the grid gives a row speeds at a point, alone or, near the edges of the curve
     /// regions it covers, blended with what applies without it (see "How costing uses the
-    /// grid" in the module documentation).
+    /// grid" in the module documentation). For a motorway that includes the arterial classes'
+    /// values standing in for its own.
     #[must_use]
     pub fn grid_applies(&self, row: impl Into<Row>, lon: f64, lat: f64) -> bool {
         matches!(self.fill_at(row.into(), lon, lat), Some(Fill::Grid { .. }))
@@ -1762,12 +1848,16 @@ impl SpeedProfile {
         if edge.speed() == 0 {
             return None;
         }
-        // Tests on the tile first, so that edges away from everything the profile holds are
-        // passed over without finding their start node.
+        // Stand-ins for a motorway's own values are for built-up places (see "Motorways
+        // without values" in the module documentation).
+        let stand_ins = edge.density() >= STAND_IN_MIN_DENSITY;
+        // Tests on the tile first, so that edges away from everything the profile holds (a
+        // rural motorway near nothing but arterial curves among them) are passed over without
+        // finding their start node.
         let grid = match (row, &self.grid_index) {
             (Row::Class(class), Some(grid)) => {
                 let class = class.into();
-                grid.may_cover(edge_id.tile_base_id(), class)
+                grid.may_cover(edge_id.tile_base_id(), class, stand_ins)
                     .then_some((grid, class))
             }
             _ => None,
@@ -1778,7 +1868,7 @@ impl SpeedProfile {
             return None;
         }
         let (lon, lat) = Self::start_node_position(tile, edge_id)?;
-        let grid = grid.and_then(|(grid, class)| grid.fill(class, lon, lat));
+        let grid = grid.and_then(|(grid, class)| grid.fill_with(class, lon, lat, stand_ins));
         self.fill_with(grid, row, regions, lon, lat)
     }
 

@@ -57,6 +57,50 @@ const CLOSED_TRAFFIC_SPEED_RAW: u8 = 0;
 
 pub const UNKNOWN_CONGESTION_VAL: u8 = 0;
 pub const MAX_CONGESTION_VAL: u8 = 63;
+/// The congestion value of no congestion at all.
+pub const NO_CONGESTION_VAL: u8 = 1;
+/// The most congestion a value says of an open road:
+/// a reader takes a stretch at the top of the scale, [`MAX_CONGESTION_VAL`], as closed.
+pub const MOST_OPEN_CONGESTION_VAL: u8 = MAX_CONGESTION_VAL - 1;
+
+/// The congestion value of a road that moves at `share` of the speed it has without
+/// congestion (which is taking `1 / share` of the time): how far below that speed it is,
+/// evenly over the scale, `1 + round(62 × (1 − share))`,
+/// from [`NO_CONGESTION_VAL`] at that speed or above
+/// to [`MOST_OPEN_CONGESTION_VAL`] at a standstill.
+///
+/// Whatever writes congestion values from speeds or times uses this one scale,
+/// so that a value means the same wherever it came from:
+/// live traffic records, and the numbers a router derives from its own costing.
+/// (A reader may band the values: 1 to 15 low, 16 to 31 moderate, 32 to 47 heavy,
+/// and 48 to 63 severe.)
+/// A share that isn't a number is no congestion.
+///
+/// # Examples
+///
+/// ```
+/// # use valhalla_graphtile::traffic_tile::congestion_of_speed_share;
+/// assert_eq!(congestion_of_speed_share(1.0), 1);
+/// assert_eq!(congestion_of_speed_share(1.3), 1);
+/// assert_eq!(congestion_of_speed_share(0.5), 32);
+/// assert_eq!(congestion_of_speed_share(0.0), 62);
+/// ```
+#[inline]
+#[must_use]
+pub fn congestion_of_speed_share(share: f64) -> u8 {
+    if share.is_nan() {
+        return NO_CONGESTION_VAL;
+    }
+    let steps = f64::from(MOST_OPEN_CONGESTION_VAL - NO_CONGESTION_VAL + 1);
+    let steps = (steps * (1.0 - share.clamp(0.0, 1.0))).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0 to 62, by the clamp above"
+    )]
+    let steps = steps as u8;
+    (NO_CONGESTION_VAL + steps).min(MOST_OPEN_CONGESTION_VAL)
+}
 
 /// The Valhalla traffic tile version.
 /// See the note on the `traffic_tile_version` field.

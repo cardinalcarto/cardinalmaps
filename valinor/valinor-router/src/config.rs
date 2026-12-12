@@ -6,6 +6,7 @@ use illuvatar::{MarkupFormatter, Odin};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
+use valhalla_proto::costing::options::ValinorControlDelays;
 use valinor_loki::LokiConfig;
 use valinor_thor::ThorConfig;
 
@@ -45,6 +46,13 @@ pub struct RouterConfig {
     /// when a traffic extract is attached.
     /// Mainline uses a traffic tile however old it is.
     pub traffic_max_age_secs: Option<u64>,
+    /// What auto costing charges at signals and stop signs for a request that names no
+    /// `valinor_control_delays` of its own (a Valinor extension; see
+    /// `valinor_sif::control_delay`). By movement unless set otherwise;
+    /// [`RouterConfig::mainline`] has it off, as mainline costs.
+    /// A mainline `valhalla.json` has no key for it: [`RouterConfig::from_valhalla_json`]
+    /// leaves the default.
+    pub control_delays: ValinorControlDelays,
     /// How many path search workspaces to keep, and so how many routes run at once,
     /// and as many map matching workspaces (for `trace_route` and `trace_attributes`);
     /// requests beyond that wait for one.
@@ -57,7 +65,10 @@ pub struct RouterConfig {
 }
 
 impl Default for RouterConfig {
-    /// Mainline's defaults, with a workspace per available core.
+    /// Mainline's defaults, with a workspace per available core,
+    /// and Valinor's own default where it differs from mainline's behavior:
+    /// auto costing charges control delays by movement ([`RouterConfig::control_delays`]).
+    /// [`RouterConfig::mainline`] is the same without that.
     fn default() -> Self {
         Self {
             loki: LokiConfig::default(),
@@ -66,6 +77,7 @@ impl Default for RouterConfig {
             tile_extract: None,
             traffic_extract: None,
             traffic_max_age_secs: None,
+            control_delays: ValinorControlDelays::ByMovement,
             workspaces: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
         }
     }
@@ -101,6 +113,17 @@ struct RawMjolnir {
 }
 
 impl RouterConfig {
+    /// [`RouterConfig::default`] with every default that departs from mainline's behavior
+    /// turned off, so that a request that asks for no extension is answered as mainline
+    /// answers it: for comparing the router with mainline.
+    #[must_use]
+    pub fn mainline() -> Self {
+        Self {
+            control_delays: ValinorControlDelays::Off,
+            ..Self::default()
+        }
+    }
+
     /// Reads the stages' parts of a mainline `valhalla.json`;
     /// the router's own limits keep their defaults.
     ///
@@ -176,6 +199,16 @@ mod tests {
 
         assert_eq!(config.traffic_extract, None);
         assert_eq!(config.traffic_max_age_secs, None);
+        // Control delays are by movement whatever the config holds: it has no key for them.
+        assert_eq!(config.control_delays, ValinorControlDelays::ByMovement);
+        assert_eq!(
+            RouterConfig::default().control_delays,
+            ValinorControlDelays::ByMovement
+        );
+        assert_eq!(
+            RouterConfig::mainline().control_delays,
+            ValinorControlDelays::Off
+        );
 
         let config = RouterConfig::from_valhalla_json(
             r#"{"mjolnir": {"traffic_extract": "traffic.tar", "valinor_traffic_max_age_secs": 600}}"#,

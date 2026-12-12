@@ -43,4 +43,5 @@ pub use config::{ConfigError, RouterConfig};
 pub use http::{Method, StatusCode};
 pub use router::{HttpResponse, Interrupted, Router};
 pub use tiles::OpenError;
+pub use valhalla_proto::costing::options::ValinorControlDelays;
 pub use valinor_tyr::front::HttpRequest;

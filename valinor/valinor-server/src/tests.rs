@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 use valinor_sif::SpeedProfile;
 
+mod congestion;
+
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valhalla-graphtile/fixtures")
 }
@@ -1614,6 +1616,16 @@ fn router_with_profile_and_scales(
     Router::open(config, &[fixtures().join("andorra-tiles.tar")]).unwrap()
 }
 
+/// A router whose requests get `control_delays` where they name no mode of their own.
+fn router_with_control_delays(control_delays: ValinorControlDelays) -> Router {
+    let config = RouterConfig {
+        workspaces: NonZeroUsize::new(1).unwrap(),
+        control_delays,
+        ..RouterConfig::default()
+    };
+    Router::open(config, &[fixtures().join("andorra-tiles.tar")]).unwrap()
+}
+
 /// Raw response bodies through every kind of search (depart at, arrive by, untimed and
 /// recosted, map matching), with the given auto costing options.
 fn control_requests(router: &Router, options: &str) -> Vec<(String, Vec<u8>)> {
@@ -1667,6 +1679,101 @@ fn control_requests(router: &Router, options: &str) -> Vec<(String, Vec<u8>)> {
 
 const BY_MOVEMENT: &str = r#"{"valinor_control_delays": "by_movement"}"#;
 const STRAIGHT_THROUGH: &str = r#"{"valinor_control_delays": "straight_through"}"#;
+const OFF: &str = r#"{"valinor_control_delays": "off"}"#;
+/// Auto options that name no mode: the router's default applies.
+const UNSAID: &str = "{}";
+
+/// A request that names no mode is charged by movement, in every search and in its
+/// recostings, unless the router is set otherwise; a request that names a mode, `off`
+/// included, gets that mode whatever the router's default.
+#[test]
+fn a_request_that_names_no_mode_gets_the_routers_default_and_one_that_does_gets_its_own() {
+    let by_default = router_with_scales(None);
+    let by_movement = control_requests(&by_default, BY_MOVEMENT);
+    let straight_through = control_requests(&by_default, STRAIGHT_THROUGH);
+    let off = control_requests(&by_default, OFF);
+    // The three modes differ on this route, so equality below means the mode was taken.
+    assert_ne!(by_movement, off);
+    assert_ne!(by_movement, straight_through);
+    assert_ne!(straight_through, off);
+    assert_eq!(control_requests(&by_default, UNSAID), by_movement);
+
+    for (default, unsaid) in [
+        (ValinorControlDelays::ByMovement, &by_movement),
+        (ValinorControlDelays::StraightThrough, &straight_through),
+        (ValinorControlDelays::Off, &off),
+    ] {
+        let router = router_with_control_delays(default);
+        assert_eq!(&control_requests(&router, UNSAID), unsaid, "{default:?}");
+        assert_eq!(control_requests(&router, BY_MOVEMENT), by_movement);
+        assert_eq!(
+            control_requests(&router, STRAIGHT_THROUGH),
+            straight_through
+        );
+        assert_eq!(control_requests(&router, OFF), off);
+    }
+    // A router that costs as mainline does is one whose default is off.
+    let mainline = Router::open(
+        RouterConfig {
+            workspaces: NonZeroUsize::new(1).unwrap(),
+            ..RouterConfig::mainline()
+        },
+        &[fixtures().join("andorra-tiles.tar")],
+    )
+    .unwrap();
+    assert_eq!(control_requests(&mainline, UNSAID), off);
+}
+
+#[test]
+fn takes_the_default_control_delays_from_the_command_line() {
+    let default = cli(&["--config", "valhalla.json"]);
+    assert_eq!(default.control_delays, ValinorControlDelays::ByMovement);
+    for (name, mode) in [
+        ("off", ValinorControlDelays::Off),
+        ("by_movement", ValinorControlDelays::ByMovement),
+        ("straight_through", ValinorControlDelays::StraightThrough),
+    ] {
+        let given = cli(&["--config", "valhalla.json", "--control-delays", name]);
+        assert_eq!(given.control_delays, mode);
+    }
+    // Not a mode: start-up fails, and never falls back to a default.
+    for name in ["on", "true", "by-movement", ""] {
+        let args = [
+            "valinor-server",
+            "--config",
+            "c.json",
+            "--control-delays",
+            name,
+        ];
+        assert!(Cli::try_parse_from(args).is_err(), "{name:?}");
+    }
+    // What the command line names is what requests that name no mode get.
+    let config =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valinor-loki/fixtures/valhalla.json");
+    let tiles = fixtures().join("andorra-tiles.tar");
+    let start = |more: &[&str]| {
+        let mut args = vec![
+            "--config",
+            config.to_str().unwrap(),
+            "--tiles",
+            tiles.to_str().unwrap(),
+            "--workers",
+            "1",
+        ];
+        args.extend_from_slice(more);
+        open(&cli(&args)).expect("the server opens").0
+    };
+    let by_default = start(&[]);
+    let off = start(&["--control-delays", "off"]);
+    assert_eq!(
+        control_requests(&by_default, UNSAID),
+        control_requests(&by_default, BY_MOVEMENT)
+    );
+    assert_eq!(
+        control_requests(&off, UNSAID),
+        control_requests(&by_default, OFF)
+    );
+}
 
 #[test]
 fn control_scales_of_one_or_with_the_option_off_change_no_byte() {
@@ -1684,13 +1791,11 @@ fn control_scales_of_one_or_with_the_option_off_change_no_byte() {
             control_requests(&with_ones, options)
         );
     }
-    // Scales change nothing without the option, even scales of 0.
-    for options in ["{}", r#"{"valinor_control_delays": "off"}"#] {
-        assert_eq!(
-            control_requests(&plain, options),
-            control_requests(&with_zeros, options)
-        );
-    }
+    // Scales change nothing with the option off, even scales of 0.
+    assert_eq!(
+        control_requests(&plain, OFF),
+        control_requests(&with_zeros, OFF)
+    );
 }
 
 #[test]
@@ -1777,7 +1882,7 @@ fn a_profile_carrying_the_compiled_control_delays_changes_no_byte() {
             scales.clone(),
         );
         let without = router_with_profile_and_scales(Some(control_delay_profile(None)), scales);
-        for options in ["{}", BY_MOVEMENT, STRAIGHT_THROUGH] {
+        for options in [UNSAID, OFF, BY_MOVEMENT, STRAIGHT_THROUGH] {
             let base = control_requests(&plain, options);
             assert_eq!(base, control_requests(&same, options), "{options}");
             assert_eq!(base, control_requests(&without, options), "{options}");
@@ -1811,7 +1916,7 @@ fn a_region_s_control_delays_apply_in_every_search_and_scales_multiply_them() {
             );
         }
         // The regional table changes nothing with the option off.
-        assert_eq!(control_requests(&plain, "{}"), control_requests(&two, "{}"));
+        assert_eq!(control_requests(&plain, OFF), control_requests(&two, OFF));
     }
     // Scales of 0 take off whatever table applies: the region's doubled one too.
     let zeros = Arc::new(ControlScales::from_json(&andorra_scales(0.0, build)).unwrap());

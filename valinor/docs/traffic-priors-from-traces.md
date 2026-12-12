@@ -434,6 +434,11 @@ The priors file is the same JSON format, version 4, which adds a grid:
 A file may hold polygon regions, a grid, or both.
 Where the grid has a curve for a road's curve region and class group, the grid's values apply, and no polygon region does.
 Elsewhere polygon regions apply as before, and outside them the default speeds.
+One exception: a motorway in a built-up place (road density 6 or more), in a curve region with an arterial curve and no motorway curve,
+takes the worst of the four arterial classes' values there, which a polygon region's motorway row takes over from by its weight.
+The job's check before publishing leaves these stand-in values out, since a held-out row has no road density:
+it scores a motorway row on the file's own numbers for motorways.
+The `valinor_sif::speed_profile` module documentation has the rule in full ("Motorways without values").
 Motorway ramps never take the grid, and speeds stored on an edge in the tiles always win.
 
 Between hours, a time factor is interpolated so that each hour's mean time is the hour's own,

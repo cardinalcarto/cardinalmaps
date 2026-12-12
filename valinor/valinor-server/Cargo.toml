@@ -30,6 +30,7 @@ valinor-transit-plan = { path = "../valinor-transit-plan" }
 prost = { workspace = true }
 tempfile = { workspace = true }
 tower = { workspace = true }
+valhalla-proto = { workspace = true }
 valinor-gtfs = { path = "../valinor-gtfs" }
 valinor-transit-build = { path = "../valinor-transit-build" }
 valinor-trace-report = { workspace = true }
