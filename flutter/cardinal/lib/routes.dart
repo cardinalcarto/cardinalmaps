@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sparkle/sparkle.dart';
 
+import 'developer/session_logs_page.dart';
 import 'directions/directions.dart';
 import 'directions/directions_page.dart';
 import 'directions/followed_journey.dart';
@@ -194,22 +195,38 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
   ],
 );
 
-/// Settings, full screen over the map and its sheet: iOS's page on iOS, Material's
-/// elsewhere.
+/// Settings, full screen over the map and its sheet, and developer mode's session logs
+/// over it ([sessionLogsLocation]): iOS's pages on iOS, Material's elsewhere.
 GoRoute settingsRoute() => GoRoute(
   path: settingsLocation,
-  pageBuilder: (context, state) => isCupertinoOf(context)
-      ? CupertinoPage(
-          key: state.pageKey,
-          restorationId: state.pageKey.value,
-          child: const SettingsPage(),
-        )
-      : MaterialPage(
-          key: state.pageKey,
-          restorationId: state.pageKey.value,
-          child: const SettingsPage(),
-        ),
+  pageBuilder: (context, state) =>
+      _fullScreenPage(context, state, const SettingsPage()),
+  routes: [
+    GoRoute(
+      path: 'session-logs',
+      pageBuilder: (context, state) =>
+          _fullScreenPage(context, state, const SessionLogsPage()),
+    ),
+  ],
 );
+
+/// A full-screen page for [state]'s route, restorable: iOS's on iOS, Material's
+/// elsewhere.
+Page<void> _fullScreenPage(
+  BuildContext context,
+  GoRouterState state,
+  Widget child,
+) => isCupertinoOf(context)
+    ? CupertinoPage(
+        key: state.pageKey,
+        restorationId: state.pageKey.value,
+        child: child,
+      )
+    : MaterialPage(
+        key: state.pageKey,
+        restorationId: state.pageKey.value,
+        child: child,
+      );
 
 /// The pages of the sheet.
 List<RouteBase> sheetRoutes() => [

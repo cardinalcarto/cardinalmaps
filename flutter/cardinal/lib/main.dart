@@ -14,6 +14,7 @@ import 'car/car_destinations.dart';
 import 'car/car_link.dart';
 import 'car/car_screen.dart';
 import 'config.dart';
+import 'developer/session_logs.dart';
 import 'directions/map_requests.dart';
 import 'directions/online_routing.dart';
 import 'directions/route_source.dart';
@@ -286,6 +287,11 @@ void main() {
   );
   // What Wikipedia and Wikidata say of places, kept for the session.
   final wikimedia = HttpWikimedia();
+  // Turn-by-turn sessions as recorded, for developer mode to list and share.
+  final sessionLogs = SessionLogs(
+    directory: sessionLogDirectory,
+    sharer: const PlatformSessionLogSharer(),
+  );
   // A tap on go mode's iOS Live Activity, which opens the app with go mode's link.
   WidgetsBinding.instance.addObserver(GoLinkObserver(router: router, go: go));
   // A tap on the approach alert posted in the Live Activity's place, without one.
@@ -332,7 +338,10 @@ void main() {
                         // Wikipedia and Wikidata for the place card, never offline.
                         child: WikimediaScope(
                           wikimedia: wikimedia,
-                          child: MainApp(router: router),
+                          child: SessionLogsScope(
+                            logs: sessionLogs,
+                            child: MainApp(router: router),
+                          ),
                         ),
                       ),
                     ),

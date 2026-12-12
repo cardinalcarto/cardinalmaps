@@ -36,6 +36,7 @@ dependencies:
   purchases_flutter: ^11.0.2
   routing:
     path: ../routing
+  share_plus: ^13.3.1
   sparkle:
     path: ../sparkle
   # Below 1.8.1, which needs dbus 0.8, while every geolocator_linux needs dbus 0.7.

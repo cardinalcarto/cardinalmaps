@@ -1,5 +1,6 @@
-/// Settings: offline mode, the subscription and what the app is. A full-screen page over the map,
-/// opened from the settings button at its top start corner (`settings_button.dart`).
+/// Settings: offline mode, the subscription and what the app is, and developer mode's
+/// own while it's on. A full-screen page over the map, opened from the settings button at
+/// its top start corner (`settings_button.dart`).
 library;
 
 import 'dart:async';
@@ -7,36 +8,73 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
         CupertinoActivityIndicator,
+        CupertinoIcons,
+        CupertinoMenuAnchor,
+        CupertinoMenuItem,
         CupertinoNavigationBar,
         CupertinoPageScaffold;
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
+import '../developer/developer_mode.dart';
 import '../offline/offline_mode_tile.dart';
 import '../premium/entitlements.dart';
 import '../premium/paywall.dart';
 import '../premium/purchases.dart';
+import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
 
 /// Where the settings page is.
 const settingsLocation = '/settings';
 
+/// Where developer mode's session logs are, over Settings (`session_logs_page.dart`).
+const sessionLogsLocation = '$settingsLocation/session-logs';
+
 /// The settings page: a Material list with an app bar on Android, an iOS grouped list
-/// under a navigation bar on iOS.
-class SettingsPage extends StatelessWidget {
+/// under a navigation bar on iOS. The Developer section is last, while developer mode
+/// is on.
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  StreamSubscription<bool>? _watchDeveloperMode;
+
+  /// Whether developer mode is on, or null until the setting's been read.
+  bool? _developerMode;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _watchDeveloperMode ??= StoreScope.of(context).settings
+        .watch(developerMode)
+        .listen((on) {
+          if (on != _developerMode) setState(() => _developerMode = on);
+        });
+  }
+
+  @override
+  void dispose() {
+    _watchDeveloperMode?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final list = ListView(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
-      children: const [
-        _GeneralSection(),
-        _SubscriptionSection(),
-        _AboutSection(),
+      children: [
+        const _GeneralSection(),
+        const _SubscriptionSection(),
+        _AboutSection(developerModeOn: _developerMode),
+        if (_developerMode == true) const _DeveloperSection(),
       ],
     );
     if (isCupertinoOf(context)) {
@@ -198,9 +236,14 @@ class _SubscriptionSectionState extends State<_SubscriptionSection> {
   }
 }
 
-/// The app's version, its policies, its licenses and its source.
+/// The app's version, its policies, its licenses and its source. Tapping the version
+/// seven times turns developer mode on, as on Android: the last three taps count down.
 class _AboutSection extends StatefulWidget {
-  const _AboutSection();
+  const _AboutSection({required this.developerModeOn});
+
+  /// Whether developer mode is on, or null until that's known, when the version's
+  /// taps don't count.
+  final bool? developerModeOn;
 
   @override
   State<_AboutSection> createState() => _AboutSectionState();
@@ -209,9 +252,37 @@ class _AboutSection extends StatefulWidget {
 class _AboutSectionState extends State<_AboutSection> {
   late final Future<PackageInfo> _info = PackageInfo.fromPlatform();
 
+  /// How many taps of the version turn developer mode on.
+  static const _tapsToDeveloperMode = 7;
+
+  /// The version's taps toward developer mode since the page opened, however far
+  /// apart.
+  int _taps = 0;
+
   static void _open(String url) => unawaited(
     launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
   );
+
+  void _tapVersion(bool developerModeOn) {
+    if (developerModeOn) {
+      showToast(context, 'Developer mode is already on');
+      return;
+    }
+    _taps++;
+    final left = _tapsToDeveloperMode - _taps;
+    if (left == 0) {
+      _taps = 0;
+      unawaited(StoreScope.of(context).settings.set(developerMode, true));
+      showToast(context, 'Developer mode is on');
+    } else if (left <= 3) {
+      showToast(
+        context,
+        left == 1
+            ? '1 more tap to turn on developer mode'
+            : '$left more taps to turn on developer mode',
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -231,6 +302,10 @@ class _AboutSectionState extends State<_AboutSection> {
             AppListTile(
               title: const Text('Version'),
               trailing: Text(version, style: muted),
+              onTap: switch (widget.developerModeOn) {
+                final on? => () => _tapVersion(on),
+                null => null,
+              },
             ),
             AppListTile(
               title: const Text('Privacy policy'),
@@ -259,6 +334,138 @@ class _AboutSectionState extends State<_AboutSection> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Developer mode's settings, while it's on: its switch, which turns it off, how many
+/// session logs are kept, and the session logs.
+class _DeveloperSection extends StatefulWidget {
+  const _DeveloperSection();
+
+  @override
+  State<_DeveloperSection> createState() => _DeveloperSectionState();
+}
+
+class _DeveloperSectionState extends State<_DeveloperSection> {
+  StreamSubscription<int>? _watchWindow;
+
+  /// [sessionLogWindow], or null until it's been read.
+  int? _window;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _watchWindow ??= StoreScope.of(context).settings
+        .watch(sessionLogWindow)
+        .listen((window) {
+          if (window != _window) setState(() => _window = window);
+        });
+  }
+
+  @override
+  void dispose() {
+    _watchWindow?.cancel();
+    super.dispose();
+  }
+
+  void _turnOff() {
+    unawaited(StoreScope.of(context).settings.set(developerMode, false));
+    showToast(context, 'Developer mode is off');
+  }
+
+  void _choose(int window) {
+    if (window == _window) return;
+    unawaited(StoreScope.of(context).settings.set(sessionLogWindow, window));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = TextStyle(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return AppListSection(
+      header: 'Developer',
+      children: [
+        AppListTile(
+          title: const Text('Developer mode'),
+          trailing: AppSwitch(
+            value: true,
+            onChanged: (on) {
+              if (!on) _turnOff();
+            },
+          ),
+          onTap: _turnOff,
+        ),
+        _SessionLogWindowRow(window: _window, onChanged: _choose, style: muted),
+        AppListTile(
+          title: const Text('Session logs'),
+          chevron: true,
+          onTap: () => unawaited(context.push(sessionLogsLocation)),
+        ),
+      ],
+    );
+  }
+}
+
+/// How many session logs are kept, as a row that opens a menu of the choices, the one
+/// chosen marked: the platform's, as directions' choice of how stops are reached is
+/// (`journey_list.dart`).
+class _SessionLogWindowRow extends StatelessWidget {
+  const _SessionLogWindowRow({
+    required this.window,
+    required this.onChanged,
+    required this.style,
+  });
+
+  /// The choice, or null until it's been read, when the row does nothing.
+  final int? window;
+  final ValueChanged<int> onChanged;
+
+  /// The choice's style.
+  final TextStyle style;
+
+  Widget _row(VoidCallback? onTap) => AppListTile(
+    title: const Text('Session logs kept'),
+    trailing: Text(window == null ? '' : '$window', style: style),
+    onTap: onTap,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (isCupertinoOf(context)) {
+      return CupertinoMenuAnchor(
+        useRootOverlay: true,
+        menuChildren: [
+          for (final option in sessionLogWindows)
+            CupertinoMenuItem(
+              trailing: option == window
+                  ? const Icon(CupertinoIcons.checkmark)
+                  : null,
+              onPressed: () => onChanged(option),
+              child: Text('$option'),
+            ),
+        ],
+        builder: (context, controller, child) => _row(
+          window == null
+              ? null
+              : () =>
+                    controller.isOpen ? controller.close() : controller.open(),
+        ),
+      );
+    }
+    return PopupMenuButton<int>(
+      // The row says what it is; no tooltip.
+      tooltip: '',
+      enabled: window != null,
+      initialValue: window,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final option in sessionLogWindows)
+          PopupMenuItem(value: option, child: Text('$option')),
+      ],
+      // The menu button takes the row's taps.
+      child: _row(null),
     );
   }
 }
