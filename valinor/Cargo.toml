@@ -53,6 +53,8 @@ arrow-array = "60.2.0"
 arrow-cast = "60.2.0"
 arrow-schema = "60.2.0"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "tokio"] }
+# Reads the traffic priors image (SquashFS, zstd) in memory: the server mounts nothing.
+backhand = { version = "0.25.5", default-features = false, features = ["zstd"] }
 base64 = "0.23.1"
 bitfield-struct = "0.13.0"
 bit-twiddling-helpers = { path = "bit-twiddling-helpers" }

@@ -471,12 +471,12 @@ The routing server reloads the file on a schedule.
 Built: the pointer is a small file naming the dated file beside it,
 `{"format": "valinor_speed_profile_pointer", "version": 1, "file": "2026-11-29.json"}`
 (`valinor-sif`'s `SpeedProfilePointer`, which the nightly job writes).
-`valinor-server --speed-profile` takes a local path or a URL, of a file or a pointer,
-and `--speed-profile-reload-secs` reloads it on a schedule.
-Only a file that reads and passes every check replaces the one in service.
-A failed load is logged, and the old file stays.
-A pointer naming the file already loaded costs one small read.
-A request in flight keeps the file it started with, from the search to the response.
+`valinor-server --speed-profile` takes a local path or a URL, of a file or a pointer.
+
+Changed since, by [the schedules design](traffic-priors-from-schedules.md): the server no longer reloads.
+It reads the file once as it starts, does not come up if that fails, and a new file is rolled out by restarting it.
+It also reads an image of one file per region, which is what the schedules job publishes;
+this job still writes one file, which the server still reads.
 
 **A check before publishing.**
 Each night the job sets aside a share of the newest rows and does not learn from them.

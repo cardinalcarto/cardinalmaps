@@ -558,13 +558,27 @@ pub struct Image {
 ///
 /// # Errors
 ///
-/// Fails if the manifest or a file can't be read or isn't valid (every file gets every check
+/// As [`read_image_with`]; a file that can't be read is [`ImageError::Io`].
+pub fn read_image(dir: &Path) -> Result<Image, ImageError> {
+    read_image_with(|file| {
+        let path = dir.join(file);
+        std::fs::read_to_string(&path).map_err(|source| ImageError::Io { path, source })
+    })
+}
+
+/// Reads an image whose files `read` gives, each by its name in the image ([`MANIFEST_FILE`],
+/// then every file the manifest lists): for an image that isn't a directory, such as one
+/// unpacked in memory.
+///
+/// # Errors
+///
+/// Fails if `read` does; if the manifest or a file isn't valid (every file gets every check
 /// [`SpeedProfile::from_json`] applies); if a file isn't a version 4 grid alone of the
 /// manifest's date; or if the files don't fit together ([`assemble`]).
-pub fn read_image(dir: &Path) -> Result<Image, ImageError> {
-    let path = dir.join(MANIFEST_FILE);
-    let json = std::fs::read_to_string(&path).map_err(|source| ImageError::Io { path, source })?;
-    let manifest = ImageManifest::from_json(&json)?;
+pub fn read_image_with(
+    mut read: impl FnMut(&str) -> Result<String, ImageError>,
+) -> Result<Image, ImageError> {
+    let manifest = ImageManifest::from_json(&read(MANIFEST_FILE)?)?;
     let mut files = BTreeMap::new();
     let mut grids = BTreeMap::new();
     for r in &manifest.regions {
@@ -572,13 +586,11 @@ pub fn read_image(dir: &Path) -> Result<Image, ImageError> {
             file: r.file.clone(),
             problem: problem.to_owned(),
         };
-        let profile = SpeedProfile::read(&dir.join(&r.file)).map_err(|source| match source {
-            SpeedProfileError::Io { path, source } => ImageError::Io { path, source },
-            source => ImageError::Profile {
+        let profile =
+            SpeedProfile::from_json(&read(&r.file)?).map_err(|source| ImageError::Profile {
                 file: r.file.clone(),
                 source,
-            },
-        })?;
+            })?;
         if profile.version() != VERSION {
             return Err(unfit("it isn't of the manifest's profile version"));
         }

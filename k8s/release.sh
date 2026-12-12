@@ -6,6 +6,7 @@
 #   k8s/release.sh bootstrap-pois PLANET.osm.pbf [REPLICATION_URL]
 #   k8s/release.sh build EXTRACT.osm.pbf [--id ID] [--wof-db FILE] [--qrank FILE] [--routing-speeds FILE] [--sources DIR] [--contours CONFIG [--dem DIR]] [--categories DIR] [--tagger FILE]
 #   k8s/release.sh promote ID [--query Q]
+#   k8s/release.sh priors
 #   k8s/release.sh list
 #   k8s/release.sh prune [--keep N] [--yes]
 set -euo pipefail
@@ -24,7 +25,7 @@ releases_env=$site/releases.env
 db_port=${CARDINAL_DB_PORT:-5433}
 
 die() { echo "$*" >&2; exit 1; }
-usage() { sed -n '5,10p' "$0" | sed 's/^# //' >&2; exit 2; }
+usage() { sed -n '5,11p' "$0" | sed 's/^# //' >&2; exit 2; }
 
 valid_id() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]*$ ]]; }
 
@@ -305,6 +306,27 @@ cmd_promote() {
   fi
 }
 
+# Restarts the router so that it loads the traffic priors image its pointer names
+# now. A pod that can't load it never becomes ready, and the old pods keep serving.
+cmd_priors() {
+  [[ $# -eq 0 ]] || usage
+  local source
+  source=$(kubectl -n "$ns" get deploy/routing \
+    -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="SPEED_PROFILE")].valueFrom.configMapKeyRef.name}')
+  [[ -n $source ]] && kubectl -n "$ns" get configmap "$source" >/dev/null 2>&1 ||
+    die "the router has no traffic priors configured; see \"Traffic priors\" in k8s/README.md"
+  kubectl -n "$ns" rollout restart deploy/routing >/dev/null
+  echo "Restarting the router..."
+  kubectl -n "$ns" rollout status deploy/routing --timeout=600s >/dev/null || {
+    echo "deploy/routing didn't become ready; the previous pods are still serving their priors." >&2
+    echo "The new pod's log says why: kubectl -n $ns logs deploy/routing" >&2
+    echo "To go back, point the pointer at the earlier release and run this again." >&2
+    exit 1
+  }
+  kubectl -n "$ns" logs deploy/routing | grep -m1 'speed profile' ||
+    die "the router is ready, but its log doesn't say which speed profile it loaded"
+}
+
 # Finished releases, newest first, as "built_at id" lines.
 releases() {
   local manifest
@@ -368,6 +390,7 @@ case $command in
   bootstrap-pois) cmd_bootstrap_pois "$@" ;;
   build) cmd_build "$@" ;;
   promote) cmd_promote "$@" ;;
+  priors) cmd_priors "$@" ;;
   list) cmd_list "$@" ;;
   prune) cmd_prune "$@" ;;
   *) usage ;;

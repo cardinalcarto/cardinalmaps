@@ -347,10 +347,11 @@ speed profile pointer, naming the image relative to itself:
 ```
 
 A routing server is given the pointer's URL and loads the image it names when
-it starts, so a rollout is moving the pointer and restarting the servers, and a
-rollback is the same with the earlier date. (`valinor-server` doesn't read an
-image yet: it reads one priors file, or a pointer to one.) Phones never
-download priors, so the releases' `latest.json` doesn't name them.
+it starts (`valinor-server --speed-profile URL`), so a rollout is moving the
+pointer and restarting the servers, and a rollback is the same with the earlier
+date. In the Kubernetes example the restart is `k8s/release.sh priors` (see
+"Traffic priors" in `k8s/README.md`). Phones never download priors, so the
+releases' `latest.json` doesn't name them.
 
 ### POI identities
 

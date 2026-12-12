@@ -53,6 +53,7 @@ else for your cluster, edit the example or patch it in the overlay:
 | Database storage and memory | [cardinal/poi/database.yaml](cardinal/poi/database.yaml) |
 | Storage class | `local-path` in [cardinal/poi/database.yaml](cardinal/poi/database.yaml) and [cardinal/trace-ingest/deployment.yaml](cardinal/trace-ingest/deployment.yaml) |
 | Trace reports' bucket | the `trace-ingest-storage` secret (see "Trace reports") |
+| Traffic priors | a `routing-priors` ConfigMap in the overlay (see "Traffic priors") |
 
 The data directory is a `hostPath` volume, which only suits a single node.
 On a cluster with more, replace it with a `local` volume whose node affinity
@@ -209,6 +210,53 @@ path and passes on neither the client's address nor its user agent, and the serv
 nothing per request. Keep it that way in front of Caddy too: if you replace the Tailscale
 ingress, turn off its access logging for the path, and leave the tailnet's network flow logs
 off for this node.
+
+## Traffic priors
+
+The router can take the speeds its tiles lack from traffic priors: by region, road class,
+and time of week (see
+[valinor/docs/traffic-priors-from-schedules.md](../valinor/docs/traffic-priors-from-schedules.md)).
+Priors are published as dated images with a pointer to the one to serve
+(`cardinal-publish schedule-priors` and `schedule-priors-latest`, in
+[publish/README.md](../publish/README.md)). Without any, the router uses the tiles' speeds
+alone, which is what `k8s/cardinal` does. To serve priors, give the router the pointer's
+URL in the overlay:
+
+```yaml
+configMapGenerator:
+  - name: routing-priors
+    namespace: cardinal
+    literals:
+      - SPEED_PROFILE=https://<bucket's public host>/releases/schedule-priors/latest.json
+```
+
+and apply the overlay. The `namespace` matters: without it kustomize doesn't connect the
+ConfigMap to the router, which then starts without priors and says nothing
+(`k8s/release.sh priors` refuses to run in that state, and the router's log names the
+speed profile it loaded when it has one). The router fetches the pointer and the image it names as it starts,
+checks every file in the image, and only then answers `/status`; it holds the image in
+memory and writes nothing. It never reads the pointer again, so:
+
+- **A new image is rolled out by restarting the router,** once the pointer names it:
+
+  ```sh
+  cardinal-publish schedule-priors-latest --target s3://BUCKET --date DATE
+  k8s/release.sh priors
+  ```
+
+  `priors` restarts the router's pods one at a time and prints the image the new pod
+  loaded. If the image can't be fetched or fails a check, the new pod never becomes ready,
+  the old pods keep serving the image they have, and `priors` says so.
+- **Going back is the same:** point the pointer at the earlier release, and run
+  `k8s/release.sh priors` again.
+- **Every start of a pod needs the bucket.** A pod that starts for any other reason (a new
+  release of the tiles, a node restart) loads whatever the pointer names then, and can't
+  start while the bucket can't be reached. The pointer is cached for a minute, so wait that
+  long between moving it and restarting.
+- **To stop serving priors,** remove the ConfigMap from the overlay and apply it.
+
+The pods need to reach the bucket over HTTPS, and nothing else changes: the image is about
+half a megabyte for the planet and loads in a fraction of a second.
 
 ## Notes
 

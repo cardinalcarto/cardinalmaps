@@ -5,7 +5,8 @@ Stages 2 to 4 are built and have run on the two cities with bus positions and on
 see "What the two cities showed" and "What the planet run showed".
 Stage 5 is built in the job: it writes the per-region files and the image, and checks them.
 The script that publishes an image is built (`cardinal-publish schedule-priors`, in `publish/`); no image has been published.
-The routing server and the nightly job do not read an image yet.
+The routing server reads an image as it starts, and the Kubernetes example can give it one (`k8s/README.md`, "Traffic priors");
+no deployment serves one yet. The nightly job does not read or write an image yet.
 
 ## Summary
 
@@ -465,13 +466,27 @@ requests in flight, and the ways those could break.
 If the download or a check fails at start, the server does not come up,
 and the rolling restart stops with the old servers still serving the old image.
 
-This changes what [the traces design](traffic-priors-from-traces.md) describes and what is built today:
+This changes what [the traces design](traffic-priors-from-traces.md) describes:
 
-- The priors file becomes a file per region inside an image. Today it is one JSON file.
+- The priors file becomes a file per region inside an image. The nightly job still writes one JSON file.
 - `valinor-server --speed-profile` takes an image (a local path, or a URL of an image or a pointer),
-  and `--speed-profile-reload-secs` goes away.
-- The nightly job writes per-region files with the same rim, and its image.
-- The seed reader in the nightly job reads an image.
+  and `--speed-profile-reload-secs` goes away. (Built. The server still reads one JSON file too,
+  which is what the nightly job writes until the next two are built.)
+- The nightly job writes per-region files with the same rim, and its image. (Not built.)
+- The seed reader in the nightly job reads an image. (Not built.)
+
+**What the server does, as built.**
+It reads the packed image in memory, so it mounts nothing and writes no file.
+Every file gets every check a priors file gets, and the files must fit together into one grid:
+each file must be exactly what splitting that grid gives its region, rim included.
+A fetch has timeouts, a size limit, and no retries.
+A pod that fails to start is started again by Kubernetes, which is the retry.
+
+**What this costs.** Every start of a routing pod now needs the bucket, not only a rollout of new priors.
+A pod that starts while the bucket cannot be reached does not come up.
+During a rolling restart the old pods cover for it. After a node restart nothing does, and routing is down until the bucket answers.
+A pod that starts for another reason also loads whatever the pointer names at that moment,
+so two pods can serve different images until the next restart.
 
 Costing itself does not change: it sees the same grid, assembled from the regions' files.
 
@@ -664,6 +679,7 @@ The constants were not tuned to it.
 - **Regions no schedule covers stay at default speeds.** No country or planet-wide fallback.
 - **One file per 4° region, in a squashfs image,** for this job and the nightly job alike.
 - **Rollout is a restart of the routing server,** which downloads the latest image as it starts.
+  In the Kubernetes example the command is `k8s/release.sh priors`.
 - **Feeds without shapes are left out of the first version.**
   The later answer is map matching the stops, not routing between them.
 - **Overlapping feeds count double.** An agency in its own feed and in a national one is counted twice.

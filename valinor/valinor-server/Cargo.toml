@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 axum = { workspace = true }
+backhand = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true, features = ["net", "signal", "time"] }
 tracing = { workspace = true }
@@ -31,6 +32,7 @@ tempfile = { workspace = true }
 tower = { workspace = true }
 valinor-gtfs = { path = "../valinor-gtfs" }
 valinor-transit-build = { path = "../valinor-transit-build" }
+valinor-trace-report = { workspace = true }
 valinor-transit-plan = { path = "../valinor-transit-plan", features = ["test-support"] }
 valinor-walk = { path = "../valinor-walk" }
 zip = { workspace = true }

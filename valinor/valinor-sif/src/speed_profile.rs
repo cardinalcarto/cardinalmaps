@@ -299,7 +299,8 @@ pub use pointer::{
 };
 pub use regional::{
     IMAGE_FORMAT, IMAGE_VERSION, Image, ImageError, ImageManifest, ImageRegion, MANIFEST_FILE,
-    RIM_DISTRICTS, RegionalProblem, assemble, neighbours, read_image, region_file_name, split,
+    RIM_DISTRICTS, RegionalProblem, assemble, neighbours, read_image, read_image_with,
+    region_file_name, split,
 };
 
 mod grid;

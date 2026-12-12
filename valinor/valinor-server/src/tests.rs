@@ -1372,14 +1372,12 @@ fn a_grid_elsewhere_leaves_version_1_and_2_regions_exactly_as_they_were() {
 }
 
 #[test]
-fn reloads_a_speed_profile_only_when_asked_and_given_one() {
+fn a_speed_profile_is_a_path_or_a_url_and_is_not_reloaded() {
     let given = cli(&[
         "--config",
         "valhalla.json",
         "--speed-profile",
         "https://bucket.example/priors/latest.json",
-        "--speed-profile-reload-secs",
-        "300",
     ]);
     assert_eq!(
         given.speed_profile,
@@ -1387,20 +1385,12 @@ fn reloads_a_speed_profile_only_when_asked_and_given_one() {
             "https://bucket.example/priors/latest.json".to_owned()
         ))
     );
-    assert_eq!(
-        given.speed_profile_reload_secs.map(NonZeroU64::get),
-        Some(300)
-    );
     assert_eq!(given.speed_profile_max_bytes, 256 << 20);
-    assert_eq!(
-        cli(&["--config", "valhalla.json", "--speed-profile", "a.json"]).speed_profile_reload_secs,
-        None
-    );
     let parse = |args: &[&str]| {
         Cli::try_parse_from(core::iter::once("valinor-server").chain(args.iter().copied()))
     };
-    // Reloading needs a profile, and a schedule of at least a second.
-    assert!(parse(&["--config", "c.json", "--speed-profile-reload-secs", "60"]).is_err());
+    assert!(parse(&["--config", "c.json", "--speed-profile", "https://"]).is_err());
+    // There is no reload: a new profile is rolled out by restarting the server.
     assert!(
         parse(&[
             "--config",
@@ -1408,11 +1398,24 @@ fn reloads_a_speed_profile_only_when_asked_and_given_one() {
             "--speed-profile",
             "a.json",
             "--speed-profile-reload-secs",
-            "0"
+            "60"
         ])
         .is_err()
     );
-    assert!(parse(&["--config", "c.json", "--speed-profile", "https://"]).is_err());
+}
+
+/// The command line for the Andorra tiles with a speed profile.
+fn andorra_with_profile(profile: &Path) -> Cli {
+    let config =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valinor-loki/fixtures/valhalla.json");
+    cli(&[
+        "--config",
+        config.to_str().unwrap(),
+        "--tiles",
+        fixtures().join("andorra-tiles.tar").to_str().unwrap(),
+        "--speed-profile",
+        profile.to_str().unwrap(),
+    ])
 }
 
 #[test]
@@ -1426,32 +1429,86 @@ fn starts_from_a_pointer() {
     .unwrap();
     let pointer = valinor_sif::speed_profile::SpeedProfilePointer::new("2026-11-29.json").unwrap();
     std::fs::write(dir.path().join("latest.json"), pointer.to_json().unwrap()).unwrap();
-    let config =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valinor-loki/fixtures/valhalla.json");
-    let latest = dir.path().join("latest.json");
-    let given = cli(&[
-        "--config",
-        config.to_str().unwrap(),
-        "--tiles",
-        fixtures().join("andorra-tiles.tar").to_str().unwrap(),
-        "--speed-profile",
-        latest.to_str().unwrap(),
-    ]);
-    let (router, _, _, reloads) = open(&given).unwrap();
-    let (mut loader, slot) = reloads.expect("a profile");
-    assert_eq!(slot.load().as_deref(), Some(&*profile));
-    // Its reloads start from what start-up loaded: the same pointer is no work.
-    assert_eq!(
-        profile_source::reload(&mut loader, &slot),
-        profile_source::Reloaded::Unchanged
-    );
-    // And the router costs with the slot the reloads swap.
+    let (router, ..) = open(&andorra_with_profile(&dir.path().join("latest.json"))).unwrap();
+    // The router costs with the profile the pointer names.
     let plain = speed_profile_requests(&router);
-    slot.store(None);
-    let without = speed_profile_requests(&router);
+    let without = speed_profile_requests(&router_with(None));
     for ((kind, slow), (_, fast)) in plain.iter().zip(&without) {
         assert!(duration(slow) > 1.5 * duration(fast), "{kind}");
     }
+}
+
+#[test]
+fn starts_from_a_published_priors_image() {
+    // A release as `cardinal-publish schedule-priors` lays it out: the packed image in its
+    // dated directory, and the pointer beside the releases. The image is one file per region:
+    // Andorra's curve region and the one north of it, each with a rim of the other's values.
+    let dir = tempfile::tempdir().unwrap();
+    let grid = doubling_grid(1.5, 42.5, None);
+    let north = doubling_grid(1.5, 46.5, None);
+    let mut both: Value = serde_json::from_str(&grid.to_json().unwrap()).unwrap();
+    let other: Value = serde_json::from_str(&north.to_json().unwrap()).unwrap();
+    for rows in ["curves", "regions"] {
+        let more = other["grid"][rows].as_array().unwrap().clone();
+        both["grid"][rows].as_array_mut().unwrap().extend(more);
+    }
+    let both = SpeedProfile::from_json(&both.to_string()).unwrap();
+    let day = both.published().unwrap();
+    let files = valinor_sif::speed_profile::split(both.grid().unwrap()).unwrap();
+    assert_eq!(files.len(), 2);
+    let manifest =
+        valinor_sif::speed_profile::ImageManifest::new(day, None, None, files.keys().copied());
+    let mut tree: Vec<(String, Vec<u8>)> = files
+        .into_iter()
+        .map(|(region, g)| {
+            let json = SpeedProfile::from_grid(day, None, None, g)
+                .to_json_pretty()
+                .unwrap();
+            (
+                valinor_sif::speed_profile::region_file_name(region),
+                json.into_bytes(),
+            )
+        })
+        .collect();
+    tree.push((
+        valinor_sif::speed_profile::MANIFEST_FILE.to_owned(),
+        manifest.to_json_pretty().unwrap().into_bytes(),
+    ));
+    let release = dir.path().join("schedule-priors/2026-12-11");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::write(
+        release.join("priors.sqfs"),
+        profile_source::tests::pack(&tree),
+    )
+    .unwrap();
+    let latest = dir.path().join("schedule-priors/latest.json");
+    let pointer =
+        valinor_sif::speed_profile::SpeedProfilePointer::new("2026-12-11/priors.sqfs").unwrap();
+    std::fs::write(&latest, pointer.to_json().unwrap()).unwrap();
+
+    // Costing sees the grid the files make together: the same answers as from one file.
+    let (router, ..) = open(&andorra_with_profile(&latest)).unwrap();
+    let from_image = speed_profile_requests(&router);
+    assert_eq!(from_image, speed_profile_requests(&router_with(Some(grid))));
+    let without = speed_profile_requests(&router_with(None));
+    for ((kind, slow), (_, fast)) in from_image.iter().zip(&without) {
+        assert!(duration(slow) > 1.5 * duration(fast), "{kind}");
+    }
+
+    // An image that fails a check fails start-up: here, one cut short.
+    let packed = std::fs::read(release.join("priors.sqfs")).unwrap();
+    std::fs::write(
+        release.join("priors.sqfs"),
+        profile_source::tests::cut_short(&packed, false),
+    )
+    .unwrap();
+    let error = open(&andorra_with_profile(&latest))
+        .err()
+        .expect("an error");
+    assert!(
+        format!("{error:#}").contains("load the speed profile"),
+        "{error:#}"
+    );
 }
 
 #[test]
