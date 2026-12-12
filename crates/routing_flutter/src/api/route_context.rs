@@ -98,8 +98,9 @@ impl RouteContext {
 
 /// What the answer is asked to include: each edge's ID, length, headings, place in the
 /// shape, class and use, and of the roads leaving its end node, their headings, classes,
-/// uses and whether each way of traveling may take them.
-const ATTRIBUTES: [&str; 14] = [
+/// uses and whether this trip may take them.
+const ATTRIBUTES: [&str; 12] = [
+    "shape",
     "edge.id",
     "edge.length",
     "edge.begin_heading",
@@ -111,9 +112,6 @@ const ATTRIBUTES: [&str; 14] = [
     "node.intersecting_edge.begin_heading",
     "node.intersecting_edge.road_class",
     "node.intersecting_edge.use",
-    "node.intersecting_edge.driveability",
-    "node.intersecting_edge.cyclability",
-    "node.intersecting_edge.walkability",
 ];
 
 /// The `trace_attributes` request body walking `line` (a route's geometry) over the tiles,
@@ -121,9 +119,8 @@ const ATTRIBUTES: [&str; 14] = [
 /// set: the same costing and costing options as the trip's fixes are matched with
 /// ([`matching::match_body`]).
 ///
-/// `edge_walk`, since the line is a route's own shape, made of the tiles' edges: the walk
-/// follows them point for point, so each edge's shape indexes are indexes into `line`. The
-/// line is given as it is; a line the walk can't follow has no context.
+/// Ask for the shape reconstructed by `edge_walk` so [`parse_context`] can verify
+/// that each returned shape index refers to the same point in `line`.
 pub(crate) fn context_body(
     mode: NavigationMode,
     wheelchair: bool,
@@ -133,12 +130,18 @@ pub(crate) fn context_body(
         .iter()
         .map(|point| json!({"lat": point.lat, "lon": point.lng}))
         .collect();
+    let mut attributes = ATTRIBUTES.to_vec();
+    let access = format!(
+        "node.intersecting_edge.{}",
+        traversability_key(mode, wheelchair)
+    );
+    attributes.push(&access);
     let mut body = json!({
         "costing": mode.costing(),
         "shape_match": "edge_walk",
         "shape": shape,
         "units": "kilometers",
-        "filters": {"attributes": ATTRIBUTES, "action": "include"},
+        "filters": {"attributes": attributes, "action": "include"},
     });
     if let Some(options) = matching::costing_options(mode, wheelchair) {
         body["costing_options"] = options;
@@ -147,16 +150,17 @@ pub(crate) fn context_body(
 }
 
 /// The answer's key for whether a road may be traveled by `mode`.
-fn traversability_key(mode: NavigationMode) -> &'static str {
+fn traversability_key(mode: NavigationMode, wheelchair: bool) -> &'static str {
     match mode {
         NavigationMode::Driving => "driveability",
         NavigationMode::Cycling => "cyclability",
+        NavigationMode::Walking if wheelchair => "valinor_wheelchair_access",
         NavigationMode::Walking => "walkability",
     }
 }
 
-/// The context in a `trace_attributes` answer to [`context_body`] for a line of `points`
-/// points, for a trip traveling by `mode`; none for an error (any status but 200), an
+/// The context in a `trace_attributes` answer to [`context_body`] for the route's line.
+/// Returns none for an error (any status but 200), an
 /// answer that isn't what was asked for, or one without edges.
 ///
 /// The edges' shape indexes must cover the line exactly, in order: the first edge begins
@@ -170,12 +174,22 @@ fn traversability_key(mode: NavigationMode) -> &'static str {
 pub(crate) fn parse_context(
     status: u16,
     body: &[u8],
-    points: usize,
+    line: &[GeographicCoordinate],
     mode: NavigationMode,
+    wheelchair: bool,
 ) -> Option<RouteContext> {
     let answer = matching::parse_answer(status, body)?;
+    // A lenient walk may skip a vertex and restore another elsewhere. Compare
+    // the full shape at the router's polyline6 precision before using its indexes.
+    let coords = line.iter().map(|p| geo::Coord { x: p.lng, y: p.lat });
+    if answer["shape"].as_str()? != polyline::encode_coordinates(coords, 6).ok()? {
+        return None;
+    }
+    parse_edges(&answer, line.len(), traversability_key(mode, wheelchair))
+}
+
+fn parse_edges(answer: &Value, points: usize, key: &str) -> Option<RouteContext> {
     let edges = answer["edges"].as_array()?;
-    let key = traversability_key(mode);
     let mut parsed = Vec::with_capacity(edges.len());
     let mut next_begin = 0;
     for edge in edges {
@@ -262,6 +276,7 @@ mod tests {
         assert_eq!(
             body["filters"]["attributes"],
             json!([
+                "shape",
                 "edge.id",
                 "edge.length",
                 "edge.begin_heading",
@@ -274,8 +289,6 @@ mod tests {
                 "node.intersecting_edge.road_class",
                 "node.intersecting_edge.use",
                 "node.intersecting_edge.driveability",
-                "node.intersecting_edge.cyclability",
-                "node.intersecting_edge.walkability",
             ])
         );
         assert!(body["costing_options"].is_null());
@@ -353,7 +366,64 @@ mod tests {
     }
 
     fn parse(answer: &Value, points: usize, mode: NavigationMode) -> Option<RouteContext> {
-        parse_context(200, &serde_json::to_vec(answer).unwrap(), points, mode)
+        parse_edges(answer, points, traversability_key(mode, false))
+    }
+
+    #[test]
+    fn the_walk_must_preserve_the_position_of_each_vertex() {
+        let mut route = line(&[
+            (0., 0.),
+            (0., 0.001),
+            (0., 0.002),
+            (0., 0.003),
+            (0., 0.004),
+            (0., 0.005),
+            (0., 0.006),
+        ]);
+        let mut response = answer();
+        response["shape"] = polyline::encode_coordinates(
+            route.iter().map(|p| geo::Coord { x: p.lng, y: p.lat }),
+            6,
+        )
+        .unwrap()
+        .into();
+        let body = serde_json::to_vec(&response).unwrap();
+        let context = |route: &[GeographicCoordinate]| {
+            parse_context(200, &body, route, NavigationMode::Driving, false)
+        };
+        assert!(context(&route).is_some());
+        // Inserting one point and removing another keeps the length but
+        // shifts the first junction from index 2 to index 3.
+        route.remove(5);
+        route.insert(
+            1,
+            GeographicCoordinate {
+                lat: 0.,
+                lng: 0.0005,
+            },
+        );
+        assert!(context(&route).is_none());
+    }
+
+    #[test]
+    fn wheelchair_access_is_directional_and_independent_of_walking() {
+        let mut response = answer();
+        let exits = &mut response["edges"][0]["end_node"]["intersecting_edges"];
+        exits[0]["valinor_wheelchair_access"] = "backward".into();
+        exits[1]["valinor_wheelchair_access"] = "forward".into();
+        let ctx = parse_edges(
+            &response,
+            7,
+            traversability_key(NavigationMode::Walking, true),
+        )
+        .unwrap();
+        let allowed: Vec<_> = ctx
+            .edges()
+            .iter()
+            .flat_map(|edge| edge.branches.iter().map(|b| b.traversable))
+            .collect();
+        // The third exit allows walking but has no wheelchair access.
+        assert_eq!(allowed, [false, true, false]);
     }
 
     #[test]
@@ -457,9 +527,12 @@ mod tests {
         let mode = NavigationMode::Driving;
         let body = serde_json::to_vec(&answer()).unwrap();
         // An error, or not JSON.
-        assert_eq!(parse_context(400, &body, 7, mode), None);
-        assert_eq!(parse_context(400, br#"{"error_code": 443}"#, 7, mode), None);
-        assert_eq!(parse_context(200, b"not json", 7, mode), None);
+        assert_eq!(parse_context(400, &body, &[], mode, false), None);
+        assert_eq!(
+            parse_context(400, br#"{"error_code": 443}"#, &[], mode, false),
+            None
+        );
+        assert_eq!(parse_context(200, b"not json", &[], mode, false), None);
         // No edges.
         assert_eq!(parse(&json!({"edges": []}), 7, mode), None);
         assert_eq!(parse(&json!({"units": "kilometers"}), 7, mode), None);
@@ -557,6 +630,7 @@ mod tests {
         fn route(
             router: &OfflineRouter,
             mode: NavigationMode,
+            wheelchair: bool,
             from: DirectionsPoint,
             to: DirectionsPoint,
         ) -> Option<NavigableRoute> {
@@ -566,7 +640,7 @@ mod tests {
                 0,
                 "en-US".into(),
                 DistanceUnits::Kilometers,
-                false,
+                wheelchair,
             )
             .unwrap();
             let response = router.route(adapter.request(from, to).unwrap().body);
@@ -576,11 +650,51 @@ mod tests {
             Some(adapter.parse(response.body).ok()?.swap_remove(0).navigable)
         }
 
+        #[test]
+        #[ignore = "needs CARDINAL_SEATTLE_TILES"]
+        fn wheelchair_context_excludes_the_stairs_near_the_waterfront() {
+            let router = router();
+            let mode = NavigationMode::Walking;
+            let route = route(
+                &router,
+                mode,
+                true,
+                point(47.6114, -122.3375),
+                point(47.605, -122.34),
+            )
+            .unwrap();
+            let wheelchair = router.route_context(&route, mode, true).unwrap();
+            let walking = router.route_context(&route, mode, false).unwrap();
+            assert!(
+                wheelchair
+                    .edges()
+                    .iter()
+                    .flat_map(|e| &e.branches)
+                    .any(|b| b.traversable)
+            );
+            assert!(
+                walking
+                    .edges()
+                    .iter()
+                    .zip(wheelchair.edges())
+                    .any(|(foot, chair)| {
+                        foot.id == chair.id
+                            && foot.branches.iter().zip(&chair.branches).any(|(a, b)| {
+                                a.road_use == "steps"
+                                    && a.traversable
+                                    && b.road_use == "steps"
+                                    && !b.traversable
+                            })
+                    })
+            );
+        }
+
         /// Northgate to Sea-Tac by car: city streets, then I-5.
         fn drive(router: &OfflineRouter) -> NavigableRoute {
             route(
                 router,
                 NavigationMode::Driving,
+                false,
                 point(47.7062, -122.3255),
                 point(47.4502, -122.3088),
             )
@@ -1001,9 +1115,13 @@ mod tests {
             ] {
                 let mut found = false;
                 for (n, (from, to)) in trips.into_iter().enumerate() {
-                    let Some(route) =
-                        route(&router, mode, point(from.0, from.1), point(to.0, to.1))
-                    else {
+                    let Some(route) = route(
+                        &router,
+                        mode,
+                        false,
+                        point(from.0, from.1),
+                        point(to.0, to.1),
+                    ) else {
                         println!("{name} {n} {from:?} -> {to:?}: no route");
                         continue;
                     };

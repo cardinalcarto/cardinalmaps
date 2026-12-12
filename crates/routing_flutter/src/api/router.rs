@@ -221,11 +221,9 @@ impl OfflineRouter {
     /// It walks the route's geometry over the tiles as it is, with the costing the trip's
     /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
     /// `trace_attributes` call ([`route_context::context_body`],
-    /// [`route_context::parse_context`]). The walk fails where the line doesn't follow the
-    /// tiles' edges point for point, as a route from another tile build may not, and where
-    /// two of its points are too close together for the walk to tell them apart; such a
-    /// route has no context. Nothing else is tried: a context is only ever the route's own
-    /// edges.
+    /// [`route_context::parse_context`]).
+    /// The reconstructed shape must match the input at polyline6 precision.
+    /// Otherwise the edge indexes could point to the wrong intersections.
     pub fn route_context(
         &self,
         route: &NavigableRoute,
@@ -236,7 +234,13 @@ impl OfflineRouter {
         let response = self
             .router
             .trace_attributes(&route_context::context_body(mode, wheelchair, line));
-        route_context::parse_context(response.status.as_u16(), &response.body, line.len(), mode)
+        route_context::parse_context(
+            response.status.as_u16(),
+            &response.body,
+            line,
+            mode,
+            wheelchair,
+        )
     }
 }
 

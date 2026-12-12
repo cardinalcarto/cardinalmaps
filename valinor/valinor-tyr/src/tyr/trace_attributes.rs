@@ -706,6 +706,11 @@ fn node(
             let untraversable = trip_leg::Traversability::KNone as i32;
             for (attribute, key, value) in [
                 (
+                    Attribute::NodeIntersectingEdgeWheelchairAccess,
+                    "valinor_wheelchair_access",
+                    xedge.valinor_wheelchair_access,
+                ),
+                (
                     Attribute::NodeIntersectingEdgeWalkability,
                     "walkability",
                     xedge.walkability,

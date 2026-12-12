@@ -162,6 +162,7 @@ attributes! {
         "node.intersecting_edge.to_edge_name_consistency" => true,
     NodeIntersectingEdgeDriveability = "node.intersecting_edge.driveability" => true,
     NodeIntersectingEdgeCyclability = "node.intersecting_edge.cyclability" => true,
+    NodeIntersectingEdgeWheelchairAccess = "node.intersecting_edge.valinor_wheelchair_access" => false,
     NodeIntersectingEdgeWalkability = "node.intersecting_edge.walkability" => true,
     NodeIntersectingEdgeUse = "node.intersecting_edge.use" => true,
     NodeIntersectingEdgeRoadClass = "node.intersecting_edge.road_class" => true,
@@ -308,6 +309,9 @@ impl AttributesController {
             if is_strict_filter {
                 // `set_all(false)` before an include, `set_all(true)` before an exclude.
                 controller.enabled.fill(!value);
+                // Valinor extensions require an explicit include, even when
+                // an exclude filter enables all mainline attributes.
+                controller.set(Attribute::NodeIntersectingEdgeWheelchairAccess, false);
             }
             for name in &options.filter_attributes {
                 if let Some(index) = ATTRIBUTES.iter().position(|&(n, _)| n == name)
@@ -476,7 +480,15 @@ mod tests {
             .filter_map(|(&(name, _), on)| (!on).then_some(name))
             .collect();
         // Elevation still only follows the interval.
-        assert_eq!(off, ["edge.names", "edge.elevation", "node.elapsed_time"]);
+        assert_eq!(
+            off,
+            [
+                "edge.names",
+                "edge.elevation",
+                "node.intersecting_edge.valinor_wheelchair_access",
+                "node.elapsed_time"
+            ]
+        );
         assert!(exclude.get(Attribute::ShapeAttributesSpeed));
         assert!(exclude.get(Attribute::EdgeIsUrban));
         assert!(exclude.category_enabled(Category::ShapeAttributes));
