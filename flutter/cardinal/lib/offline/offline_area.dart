@@ -348,9 +348,24 @@ class OfflineAreas {
 
   OfflineArea? _area;
 
+  /// The area being opened, while it is: callers that ask meanwhile get the same one.
+  Future<OfflineArea?>? _opening;
+
   /// The offline area, or null if there's none yet.
-  Future<OfflineArea?> area() async =>
-      _area ??= await configuredOfflineArea(await downloads);
+  ///
+  /// Opened once: two callers asking before the first has its answer would otherwise
+  /// each open an area, and each area listens to the downloads for as long as they last.
+  /// Having none isn't kept, so the next call looks again.
+  Future<OfflineArea?> area() async {
+    if (_area case final area?) return area;
+    return _opening ??= () async {
+      try {
+        return _area = await configuredOfflineArea(await downloads);
+      } finally {
+        _opening = null;
+      }
+    }();
+  }
 
   /// Where the map's tiles come from. With [releasesUrl], the accelerator at [tilesUrl]
   /// serves the pinned map release (`<url>/<release>/planet.json`), read after the
