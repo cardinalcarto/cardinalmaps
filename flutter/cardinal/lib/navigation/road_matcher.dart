@@ -3,29 +3,16 @@ import 'package:routing/routing.dart';
 
 import '../directions/route_source.dart';
 
-/// How far back the fixes matched with each new one go.
-///
-/// A fix alone can't tell two roads 15 m apart; the fixes before it can, since only one
-/// of the roads goes where they went. That holds only while some of them were moving: a
-/// car standing at a light gives fixes that wander around one spot, and once the window
-/// holds nothing else the match can settle on a turn lane or a ramp beside it, which
-/// reads as leaving the route. In simulated stops beside turn lanes and ramps over
-/// Seattle's tiles that began about when the stop outlasted the window, and not before,
-/// whatever the window's length (`window_stop_grid` in the routing library), so the
-/// window is as long as the longest stop it should ride out: 300 s is longer than most
-/// red lights.
-///
-/// A stop longer than this (a drawbridge, a train, a ferry queue) can still do it: an
-/// open item.
-///
-/// A match's time grows with the window: at 300 s it is four to seven times a 30 s
-/// window's, 6 to 13 ms at the 95th percentile on a desktop (`window_cost` in the routing
-/// library). It hasn't been measured on a phone.
+/// Keep the approach to a stop in view. Once only stationary fixes remain,
+/// GPS drift can put the car on an adjacent ramp or turn lane.
 const matchWindow = Duration(seconds: 300);
 
-/// The most fixes matched together: a second's apart over [matchWindow], as phones give
-/// them while navigating, so a location service that gives them faster doesn't make each
-/// match take longer.
+/// Keep recent turns in detail. At 1 Hz this gives 20 recent fixes plus 56
+/// older samples. See crates/nav_replay/match-window.md.
+const _recentWindow = Duration(seconds: 20);
+const _sampleInterval = Duration(seconds: 5);
+
+/// Safety bound for unusually fast streams and repeated timestamps.
 const maxMatchFixes = 300;
 
 /// How long fixes may stop before the window starts over.
@@ -115,9 +102,16 @@ class MatchWindow {
       _fixes.clear();
     }
     _fixes.add(fix);
-    _fixes.removeWhere(
-      (old) => at - old.timestampMs.toInt() > matchWindow.inMilliseconds,
-    );
+    // Keep the first arrival in each older clock interval. Anchoring to
+    // timestamps keeps the samples stable as the window slides.
+    final sampled = <int>{};
+    _fixes.removeWhere((old) {
+      final time = old.timestampMs.toInt();
+      final age = at - time;
+      if (age >= matchWindow.inMilliseconds) return true;
+      if (age < _recentWindow.inMilliseconds) return false;
+      return !sampled.add(time ~/ _sampleInterval.inMilliseconds);
+    });
     if (_fixes.length > maxMatchFixes) {
       _fixes.removeRange(0, _fixes.length - maxMatchFixes);
     }

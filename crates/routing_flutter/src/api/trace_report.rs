@@ -277,9 +277,8 @@ fn totals(counted: &Counted, tiles: &BTreeMap<TileId, Option<TileCoverage>>) -> 
 
 #[cfg(test)]
 mod tests {
-    //! Simulated drives over Andorra's fixture tiles, matched and measured as navigation
-    //! does it, but for the window's length: a fix a second, each with the 30 fixes before
-    //! it, where navigation's window is 300 s, which takes this test ten times as long.
+    //! Simulated drives over Andorra's fixture tiles use a short, dense window of
+    //! 30 fixes at 1 Hz to keep the measurement tests fast.
 
     use super::*;
     use crate::api::directions::{DirectionsAdapter, DirectionsPoint, DistanceUnits};

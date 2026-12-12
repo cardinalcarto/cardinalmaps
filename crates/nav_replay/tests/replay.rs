@@ -429,32 +429,36 @@ fn the_window_starts_over_after_a_gap_of_more_than_ten_seconds() {
 }
 
 #[test]
-fn the_window_drops_fixes_more_than_three_hundred_seconds_older() {
+fn the_window_samples_older_fixes_in_stable_intervals() {
     let _lock = lock();
-    // Every 10 s, so the 300-fix cap never comes into it, and no gap starts the window over.
-    let times: Vec<i64> = (1..=31).map(|i| T0 + 10_000 * i).collect();
+    let times: Vec<_> = (1..=310).map(|i| T0 + 1000 * i).collect();
     let windows = windows(&times);
-    let span = |from: i64, to: i64| -> Vec<i64> { (from..=to).step_by(10_000).collect() };
-    // 300,000 ms after the first: it is kept.
-    assert_eq!(windows[29], span(T0, T0 + 300_000));
-    // 310,000 ms after it: it goes.
-    assert_eq!(windows[30], span(T0 + 10_000, T0 + 310_000));
+    let expected: Vec<_> = (10..290)
+        .step_by(5)
+        .chain(290..310)
+        .map(|i| T0 + 1000 * i)
+        .collect();
+    assert_eq!(windows[308], expected);
+    assert_eq!(windows[309][0], T0 + 15_000);
+    assert_eq!(windows[309].len(), 76);
 }
 
 #[test]
-fn the_window_holds_at_most_three_hundred_fixes() {
+fn sampling_follows_time_even_with_irregular_arrivals() {
     let _lock = lock();
-    // Every half second, so 401 fixes are within 200 s.
-    let times: Vec<i64> = (1..=400).map(|i| T0 + 500 * i).collect();
+    let times = [4, 5, 9, 12, 20, 24, 25, 26, 29].map(|s| T0 + 1000 * s);
     let windows = windows(&times);
-    let span = |from: i64, to: i64| -> Vec<i64> { (from..=to).step_by(500).collect() };
-    assert_eq!(windows[298], span(T0, T0 + 149_500), "300 fixes, all kept");
     assert_eq!(
-        windows[299],
-        span(T0 + 500, T0 + 150_000),
-        "301: the oldest goes"
+        windows.last().unwrap(),
+        &[0, 5, 12, 20, 24, 25, 26, 29].map(|s| T0 + 1000 * s)
     );
-    assert_eq!(windows[399], span(T0 + 50_500, T0 + 200_000));
+}
+
+#[test]
+fn a_burst_cannot_exceed_the_match_limit() {
+    let _lock = lock();
+    let windows = windows(&(1..=300).map(|i| T0 + i).collect::<Vec<_>>());
+    assert_eq!(windows[299], (T0 + 1..=T0 + 300).collect::<Vec<_>>());
 }
 
 #[test]

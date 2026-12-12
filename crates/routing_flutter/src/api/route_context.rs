@@ -909,8 +909,8 @@ pub(crate) mod tests {
             at_route_node: bool,
         }
 
-        /// Drives (or rides, or walks) `route` at `speed`, matching each fix with the app's
-        /// window (the last up to 30 fixes within 30 s, a fix a second) through
+        /// Drives (or rides, or walks) `route` at `speed`, matching each fix with a
+        /// short, dense window (up to 30 fixes at 1 Hz) through
         /// [`OfflineRouter::match_position`], and checks each matched edge against `context`.
         fn identity(
             router: &OfflineRouter,

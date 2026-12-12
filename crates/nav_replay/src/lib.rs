@@ -28,12 +28,11 @@ use routing_flutter::api::navigation::{NavLocation, NavUpdate, NavigationMode, N
 use routing_flutter::api::route_context::RouteContext;
 use routing_flutter::api::router::OfflineRouter;
 use routing_flutter::off_route::Estimate;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-// The three rules for which recent fixes are matched with each new one. They are the app's,
-// in `flutter/cardinal/lib/navigation/road_matcher.dart` (`matchGap`, `matchWindow` and
-// `maxMatchFixes`), which is the source of truth: these must be kept in step with it, or a
-// replay matches different windows than the app did.
+// Keep these rules in sync with Flutter's MatchWindow in road_matcher.dart.
+const RECENT_WINDOW_MS: i64 = 20_000;
+const SAMPLE_INTERVAL_MS: i64 = 5_000;
 
 /// How long fixes may stop, in milliseconds, before the window starts over (`matchGap`).
 const MATCH_GAP_MS: i64 = 10_000;
@@ -247,8 +246,13 @@ impl MatchWindow {
             self.fixes.clear();
         }
         self.fixes.push(fix);
-        self.fixes
-            .retain(|old| at.saturating_sub(old.timestamp_ms) <= MATCH_WINDOW_MS);
+        // Preserve every recent arrival and the first in each older clock interval.
+        let mut sampled = HashSet::new();
+        self.fixes.retain(|old| {
+            let age = at.saturating_sub(old.timestamp_ms);
+            age < MATCH_WINDOW_MS
+                && (age < RECENT_WINDOW_MS || sampled.insert(old.timestamp_ms / SAMPLE_INTERVAL_MS))
+        });
         if self.fixes.len() > MAX_MATCH_FIXES {
             self.fixes.drain(..self.fixes.len() - MAX_MATCH_FIXES);
         }
