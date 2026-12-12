@@ -4,10 +4,13 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'directions.dart';
 import 'matching.dart';
 import 'navigation.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+
+import 'route_context.dart';
 
 // These functions are ignored because they are not marked as `pub`: `device_config`, `inner`, `street_build`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
@@ -56,6 +59,23 @@ abstract class OfflineRouter implements RustOpaqueInterface {
   /// Answers a Valhalla `route` request body, as Ferrostar's request generator makes it,
   /// with what the server would have sent. Routing errors are responses, not exceptions.
   Future<RouterResponse> route({required List<int> body});
+
+  /// The route's edges and the ways off it, from this router's tiles; none if the route's
+  /// line can't be walked on them (see below).
+  ///
+  /// It walks the route's geometry over the tiles as it is, with the costing the trip's
+  /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
+  /// `trace_attributes` call ([`route_context::context_body`],
+  /// [`route_context::parse_context`]). The walk fails where the line doesn't follow the
+  /// tiles' edges point for point, as a route from another tile build may not, and where
+  /// two of its points are too close together for the walk to tell them apart; such a
+  /// route has no context. Nothing else is tried: a context is only ever the route's own
+  /// edges.
+  Future<RouteContext?> routeContext({
+    required NavigableRoute route,
+    required NavigationMode mode,
+    required bool wheelchair,
+  });
 
   /// Answers a Valhalla `trace_attributes` request body (a trace to map match, answered with
   /// the matched edges, their attributes, and where each point matched)

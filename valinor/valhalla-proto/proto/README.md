@@ -6,7 +6,13 @@ which is the Valhalla version Valinor is pinned to (see `docs/routing.md`).
 When updating, copy every file from that directory at the new tag
 and update the tag named here.
 
-Three fields (and one enum) are ours and have to be added again after copying, all in `options.proto`:
+Four fields (and one enum) are ours and have to be added again after copying.
+In `trip.proto`, `TripLeg.IntersectingEdge.valinor_wheelchair_access` (field 1000)
+carries directional wheelchair access for the optional
+`node.intersecting_edge.valinor_wheelchair_access` trace attribute.
+
+The remaining fields are in `options.proto`.
+
 - `Options.valinor_leg_details` (field 1000),
   which carries the request option of the same name from the front to Tyr
   (see `docs/osrm-leg-details.md`);

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `costing`, `last_match`, `match_body`, `parse_answer`, `parse_match`
+// These functions are ignored because they are not marked as `pub`: `costing_options`, `costing`, `last_match`, `match_body`, `parse_answer`, `parse_match`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// How a fix was matched.
@@ -31,16 +31,30 @@ class MatchedPosition {
   /// heading from (matched right at its first node).
   final double? heading;
 
+  /// The directed graph edge the fix was matched to, as the tiles number it (`edge.id`);
+  /// none if the answer didn't say. Only meaningful against the same tiles.
+  final BigInt? edgeId;
+
+  /// How far along that edge the match is, from 0 at its start to 1 at its end.
+  final double? distanceAlongEdge;
+
   const MatchedPosition({
     required this.lat,
     required this.lng,
     required this.kind,
     this.heading,
+    this.edgeId,
+    this.distanceAlongEdge,
   });
 
   @override
   int get hashCode =>
-      lat.hashCode ^ lng.hashCode ^ kind.hashCode ^ heading.hashCode;
+      lat.hashCode ^
+      lng.hashCode ^
+      kind.hashCode ^
+      heading.hashCode ^
+      edgeId.hashCode ^
+      distanceAlongEdge.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -50,5 +64,7 @@ class MatchedPosition {
           lat == other.lat &&
           lng == other.lng &&
           kind == other.kind &&
-          heading == other.heading;
+          heading == other.heading &&
+          edgeId == other.edgeId &&
+          distanceAlongEdge == other.distanceAlongEdge;
 }

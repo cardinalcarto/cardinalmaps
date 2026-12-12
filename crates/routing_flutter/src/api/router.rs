@@ -5,8 +5,10 @@
 //! No function here is `#[frb(sync)]`: flutter_rust_bridge runs them on its worker pool,
 //! off the UI isolate's thread, and concurrent calls are fine.
 
+use super::directions::NavigableRoute;
 use super::matching::{self, MatchedPosition};
 use super::navigation::{NavLocation, NavigationMode};
+use super::route_context::{self, RouteContext};
 use core::num::NonZeroUsize;
 use flutter_rust_bridge::frb;
 use valhalla_graphtile::graph_tile::BuildId;
@@ -211,6 +213,35 @@ impl OfflineRouter {
             .router
             .trace_attributes(&matching::match_body(mode, wheelchair, &fixes));
         matching::parse_match(response.status.as_u16(), &response.body)
+    }
+
+    /// The route's edges and the ways off it, from this router's tiles; none if the route's
+    /// line can't be walked on them (see below).
+    ///
+    /// It walks the route's geometry over the tiles as it is, with the costing the trip's
+    /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
+    /// `trace_attributes` call ([`route_context::context_body`],
+    /// [`route_context::parse_context`]).
+    /// The reconstructed shape must match the input at polyline6 precision,
+    /// allowing one microdegree of rounding when the endpoints snap again.
+    /// Otherwise the edge indexes could point to the wrong intersections.
+    pub fn route_context(
+        &self,
+        route: &NavigableRoute,
+        mode: NavigationMode,
+        wheelchair: bool,
+    ) -> Option<RouteContext> {
+        let line = &route.route.geometry;
+        let response = self
+            .router
+            .trace_attributes(&route_context::context_body(mode, wheelchair, line));
+        route_context::parse_context(
+            response.status.as_u16(),
+            &response.body,
+            line,
+            mode,
+            wheelchair,
+        )
     }
 }
 

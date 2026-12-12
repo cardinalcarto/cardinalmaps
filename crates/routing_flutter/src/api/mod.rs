@@ -2,6 +2,7 @@ pub mod directions;
 pub mod matching;
 pub mod navigation;
 pub mod offline;
+pub mod route_context;
 pub mod router;
 pub mod session_log;
 pub mod storage;

@@ -910,6 +910,12 @@ fn intersecting_edge<T: GraphTile>(
             rev.contains(Access::Pedestrian),
         );
     }
+    if c.get(Attribute::NodeIntersectingEdgeWheelchairAccess) {
+        out.valinor_wheelchair_access = traversability(
+            fwd.contains(Access::Wheelchair),
+            rev.contains(Access::Wheelchair),
+        );
+    }
     if c.get(Attribute::NodeIntersectingEdgeCyclability) {
         out.cyclability =
             traversability(fwd.contains(Access::Bicycle), rev.contains(Access::Bicycle));

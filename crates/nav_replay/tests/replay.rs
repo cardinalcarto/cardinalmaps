@@ -280,6 +280,8 @@ impl Matcher for Recording {
             lng: last.lng,
             kind: MatchKind::Interpolated,
             heading: Some(90.0),
+            edge_id: None,
+            distance_along_edge: None,
         })
     }
 }
