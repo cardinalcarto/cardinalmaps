@@ -266,6 +266,7 @@ mod tests {
             course_accuracy: Some(7.75),
             speed: Some(13.125),
             speed_accuracy: Some(0.625),
+            fix_id: None,
             timestamp_ms,
         }
     }
@@ -279,6 +280,7 @@ mod tests {
             course_accuracy: None,
             speed: None,
             speed_accuracy: None,
+            fix_id: None,
             timestamp_ms,
         }
     }
@@ -292,6 +294,7 @@ mod tests {
             course_accuracy: Some(7.75),
             speed: Some(13.125),
             speed_accuracy: Some(0.625),
+            fix_id: None,
             timestamp_ms,
         }
     }
@@ -305,6 +308,7 @@ mod tests {
             course_accuracy: None,
             speed: None,
             speed_accuracy: None,
+            fix_id: None,
             timestamp_ms,
         }
     }

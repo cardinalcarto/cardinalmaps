@@ -230,6 +230,7 @@ void main() {
       lng: 1.5211,
       horizontalAccuracy: 5,
       timestampMs: 1700000000000,
+      fixId: 42,
     );
     String begin(int ms) => sessionLogStart(
       dir: dir.path,
@@ -264,7 +265,9 @@ void main() {
       location: fix,
       recording: id,
     );
+    sessionLogFix(fix: fix);
     final session = await start();
+    expect(session.current().location?.fixId, 42);
     expect(await finish(first), greaterThan(empty));
 
     final second = begin(1700000000002);

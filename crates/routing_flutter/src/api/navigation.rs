@@ -60,6 +60,8 @@ pub struct NavLocation {
     pub speed_accuracy: Option<f64>,
     /// When the fix was taken, in milliseconds since the Unix epoch.
     pub timestamp_ms: i64,
+    /// Arrival order within a recorded trip. Timestamps alone need not be unique.
+    pub fix_id: Option<u32>,
 }
 
 impl From<NavLocation> for UserLocation {
@@ -113,6 +115,7 @@ impl From<UserLocation> for NavLocation {
             course_accuracy: l.course_over_ground.and_then(|c| c.accuracy).map(f64::from),
             speed: l.speed.map(|s| s.value),
             speed_accuracy: l.speed.and_then(|s| s.accuracy),
+            fix_id: None,
             timestamp_ms,
         }
     }
@@ -1264,10 +1267,7 @@ impl NavigationSession {
             .update_user_location(effective.into(), trip.state.clone());
         let update = self.update();
         if let Some(id) = self.recording {
-            session_log::append_for(
-                id,
-                session_log::outcome(location.timestamp_ms, matched, &update),
-            );
+            session_log::append_for(id, session_log::outcome(location, matched, &update, false));
         }
         update
     }
@@ -1350,14 +1350,12 @@ fn log_route(
     session_log::append_for(
         id,
         proto::record::Payload::Route(proto::Route {
+            fix_id: location.fix_id,
             reason: reason as i32,
             navigable: route.to_log_json(),
         }),
     );
-    session_log::append_for(
-        id,
-        session_log::outcome(location.timestamp_ms, None, update),
-    );
+    session_log::append_for(id, session_log::outcome(location, None, update, true));
 }
 
 /// Which side of the route a simulation's fixes are set off to.
@@ -1506,6 +1504,7 @@ mod tests {
             course_accuracy: course.map(|_| 10.0),
             speed: Some(10.0),
             speed_accuracy: None,
+            fix_id: None,
             timestamp_ms: now_ms(),
         }
     }
@@ -1962,6 +1961,7 @@ mod tests {
             course_accuracy: Some(12.4),
             speed: Some(13.2),
             speed_accuracy: Some(0.5),
+            fix_id: None,
             timestamp_ms: 1_763_000_000_123,
         };
         let back = NavLocation::from(UserLocation::from(location));
@@ -2403,10 +2403,13 @@ mod tests {
             course_accuracy: l.course_accuracy,
             speed: l.speed,
             speed_accuracy: l.speed_accuracy,
+            fix_id: l.fix_id,
             timestamp_ms: l.timestamp_ms,
         };
         proto::record::Payload::Outcome(proto::FixOutcome {
             fix_timestamp_ms,
+            fix_id: None,
+            starts_route: false,
             matched: matched.map(|m| proto::MatchedPosition {
                 lat: m.lat,
                 lng: m.lng,
@@ -2435,6 +2438,7 @@ mod tests {
 
     fn logged_route(reason: Reason, route: &NavigableRoute) -> proto::record::Payload {
         proto::record::Payload::Route(proto::Route {
+            fix_id: None,
             reason: reason as i32,
             navigable: route.to_log_json(),
         })

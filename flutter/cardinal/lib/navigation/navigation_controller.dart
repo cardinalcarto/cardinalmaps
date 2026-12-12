@@ -331,6 +331,7 @@ class NavigationController extends ChangeNotifier {
   StreamSubscription<NavLocation>? _fixes;
   NavLocation? _lastFix;
   NavLocation? _pending;
+  int _nextFixId = 1;
   bool _handling = false;
 
   /// The fixes the next one is matched with, every fix that came included, even those
@@ -460,6 +461,7 @@ class NavigationController extends ChangeNotifier {
       throw ArgumentError.value(mode, 'mode', "can't be navigated");
     }
     final byWheelchair = mode.byWheelchair(wheelchair: wheelchair);
+    _nextFixId = 1;
     _recorder?.start(mode: navigation, wheelchair: byWheelchair);
     _recording?.command(SessionCommand.start);
     _trip++;
@@ -547,7 +549,23 @@ class NavigationController extends ChangeNotifier {
 
   void _onFix(NavLocation fix) {
     if (_state == NavigationState.idle) return;
-    _recording?.fix(fix);
+    // Number arrivals before pending fixes can coalesce. Keep the same ID when a
+    // fix both updates the old route and starts a replacement.
+    final recording = _recording;
+    if (recording != null) {
+      fix = NavLocation(
+        lat: fix.lat,
+        lng: fix.lng,
+        horizontalAccuracy: fix.horizontalAccuracy,
+        course: fix.course,
+        courseAccuracy: fix.courseAccuracy,
+        speed: fix.speed,
+        speedAccuracy: fix.speedAccuracy,
+        timestampMs: fix.timestampMs,
+        fixId: _nextFixId++,
+      );
+      recording.fix(fix);
+    }
     _lastFix = fix;
     _window.add(fix);
     _lastFixAt = DateTime.fromMillisecondsSinceEpoch(fix.timestampMs.toInt());

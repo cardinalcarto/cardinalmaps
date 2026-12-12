@@ -1164,7 +1164,9 @@ void main() {
         }
         h.session.hold!.complete();
         async.flushMicrotasks();
-        expect(h.session.fixes.length, lessThan(3));
+        expect(recorder.fixes.map((f) => f.fixId), [1, 2, 3, 4]);
+        expect(h.sessions.started.single.$3.fixId, 1);
+        expect(h.session.fixes.map((f) => f.fixId), [2, 4]);
         expect(recorder.calls.where((call) => call.startsWith('fix')).skip(1), [
           'fix 5000',
           'fix 6000',
