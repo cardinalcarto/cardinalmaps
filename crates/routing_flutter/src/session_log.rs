@@ -11,7 +11,9 @@
 //! thread, so nothing here may block for long, fail or panic.
 
 use crate::api::matching::{MatchKind, MatchedPosition};
-use crate::api::navigation::{NavDeviation, NavLocation, NavUpdate, NavigationMode, TripStatus};
+use crate::api::navigation::{
+    NavDeviation, NavLocation, NavUpdate, NavigationMode, NavigationSession, TripStatus,
+};
 use crate::off_route::{self, Estimate, HeadingSource, Level};
 use nav_log::proto::{self, fix_outcome, off_route_estimate, record::Payload, text_log};
 use nav_log::{Finishing, SessionLog};
@@ -334,21 +336,23 @@ impl From<Estimate> for proto::OffRouteEstimate {
 
 /// The record of what navigation made of the input `fix`: `update`, with
 /// `matched`, where the map matcher put the fix, whether or not navigation followed it.
+/// Pass the active session for location updates and None for a route start.
 pub(crate) fn outcome(
     fix: NavLocation,
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
-    starts_route: bool,
-    off_route: Option<Estimate>,
-    estimate_retained: bool,
+    session: Option<&NavigationSession>,
 ) -> Payload {
+    let estimate_retained = session.is_some_and(NavigationSession::estimate_retained);
+    let estimate_decides = session.is_some_and(NavigationSession::estimate_decides);
+    let off_route = session.and_then(NavigationSession::off_route_estimate);
     Payload::Outcome(proto::FixOutcome {
         fix_timestamp_ms: fix.timestamp_ms,
         fix_id: fix.fix_id,
-        starts_route: starts_route && fix.fix_id.is_some(),
+        starts_route: session.is_none() && fix.fix_id.is_some(),
         estimate_retained,
         matched: matched.map(Into::into),
-        followed_match: update.matched,
+        followed_match: update.matched && !(estimate_decides && estimate_retained),
         effective: update.effective_location.map(Into::into),
         status: fix_outcome::Status::from(update.status) as i32,
         deviation: fix_outcome::Deviation::from(update.deviation) as i32,
@@ -358,7 +362,7 @@ pub(crate) fn outcome(
         distance_remaining: update.progress.map(|p| p.distance_remaining),
         duration_remaining: update.progress.map(|p| p.duration_remaining),
         off_route: off_route.map(|estimate| Box::new(estimate.into())),
-        estimate_decides: update.decided_by_estimate,
+        estimate_decides,
     })
 }
 

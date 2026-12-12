@@ -30,7 +30,6 @@ use routing_flutter::api::matching::MatchedPosition;
 use routing_flutter::api::navigation::{NavLocation, NavUpdate, NavigationMode, NavigationSession};
 use routing_flutter::api::route_context::RouteContext;
 use routing_flutter::api::router::OfflineRouter;
-use routing_flutter::off_route::Estimate;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 // Keep these rules in sync with Flutter's MatchWindow in road_matcher.dart.
@@ -232,16 +231,21 @@ pub enum ReplayError {
     InconsistentFix,
 }
 
-/// The recent fixes, which each new one is matched with: those within [`MATCH_WINDOW_MS`]
-/// of the newest, at most [`MAX_MATCH_FIXES`], starting over after a [`MATCH_GAP_MS`]. A
-/// port of the app's `MatchWindow`, rule for rule.
+/// The app's sparse five-minute history for matching each new fix.
+/// Both replay and recordings made in tests use this window.
 #[derive(Debug, Default)]
-struct MatchWindow {
+pub struct MatchWindow {
     fixes: Vec<NavLocation>,
 }
 
 impl MatchWindow {
-    fn add(&mut self, fix: NavLocation) {
+    /// The sampled fixes, oldest first.
+    pub fn fixes(&self) -> &[NavLocation] {
+        &self.fixes
+    }
+
+    /// Add a raw arrival, including fixes skipped by navigation.
+    pub fn add(&mut self, fix: NavLocation) {
         let at = fix.timestamp_ms;
         if let Some(last) = self.fixes.last()
             && at.saturating_sub(last.timestamp_ms) > MATCH_GAP_MS
@@ -281,21 +285,23 @@ fn location(fix: &proto::Fix) -> NavLocation {
 ///
 /// The same mapping as `routing_flutter`'s own (`session_log::outcome`, which isn't public),
 /// through the same conversions, which are.
+/// Pass the active session for location updates and None for a route start.
 fn outcome(
     fix: NavLocation,
-    starts_route: bool,
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
-    off_route: Option<Estimate>,
-    estimate_retained: bool,
+    session: Option<&NavigationSession>,
 ) -> proto::FixOutcome {
+    let estimate_retained = session.is_some_and(NavigationSession::estimate_retained);
+    let estimate_decides = session.is_some_and(NavigationSession::estimate_decides);
+    let off_route = session.and_then(NavigationSession::off_route_estimate);
     proto::FixOutcome {
         fix_timestamp_ms: fix.timestamp_ms,
         fix_id: fix.fix_id,
-        starts_route: starts_route && fix.fix_id.is_some(),
+        starts_route: session.is_none() && fix.fix_id.is_some(),
         estimate_retained,
         matched: matched.map(Into::into),
-        followed_match: update.matched,
+        followed_match: update.matched && !(estimate_decides && estimate_retained),
         effective: update.effective_location.map(Into::into),
         status: fix_outcome::Status::from(update.status) as i32,
         deviation: fix_outcome::Deviation::from(update.deviation) as i32,
@@ -305,7 +311,7 @@ fn outcome(
         distance_remaining: update.progress.map(|p| p.distance_remaining),
         duration_remaining: update.progress.map(|p| p.duration_remaining),
         off_route: off_route.map(|estimate| Box::new(estimate.into())),
-        estimate_decides: update.decided_by_estimate,
+        estimate_decides,
     }
 }
 
@@ -556,7 +562,7 @@ pub fn replay<R: std::io::Read>(
     for call in plan.calls {
         let (elapsed_us, fix) = plan.inputs[call.fix];
         let at = location(fix);
-        let (update, matched, estimate, retained) = if let Some(route) = call.route {
+        let (update, matched, active) = if let Some(route) = call.route {
             let reason = Reason::try_from(route.reason)
                 .map_err(|_| ReplayError::UnknownRouteReason(route.reason))?;
             if reason == Reason::Unspecified {
@@ -579,7 +585,7 @@ pub fn replay<R: std::io::Read>(
                 update
             };
             routes += 1;
-            (update, None, None, false)
+            (update, None, None)
         } else {
             let session = session
                 .as_mut()
@@ -599,12 +605,11 @@ pub fn replay<R: std::io::Read>(
             if let Some(outcome) = call.recorded {
                 session.set_estimate_decides(outcome.estimate_decides);
             }
-            let matched = matcher.match_position(mode, header.wheelchair, &window.fixes);
+            let matched = matcher.match_position(mode, header.wheelchair, window.fixes());
             (
                 session.update_location(at, matched),
                 matched,
-                session.off_route_estimate(),
-                session.estimate_retained(),
+                Some(&*session),
             )
         };
         results.push(FixResult {
@@ -613,14 +618,7 @@ pub fn replay<R: std::io::Read>(
             route_index: routes - 1,
             starts_route: call.route.is_some(),
             matched,
-            replayed: outcome(
-                at,
-                call.route.is_some(),
-                matched,
-                &update,
-                estimate,
-                retained,
-            ),
+            replayed: outcome(at, matched, &update, active),
             recorded: call.recorded.cloned(),
         });
     }

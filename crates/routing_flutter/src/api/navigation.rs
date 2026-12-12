@@ -369,19 +369,19 @@ struct FedLocations {
     /// the location before it, and those about the fix itself after a step is done. All of
     /// them go into the one update for the fix, so the update is off the route exactly
     /// when the estimate for the fix is.
-    off_route_verdict: Mutex<Option<bool>>,
+    off_route_verdict: Mutex<Option<(bool, NavLocation)>>,
 }
 
 impl FedLocations {
     /// Sets [`Self::off_route_verdict`].
-    fn set_verdict(&self, verdict: Option<bool>) {
+    fn set_verdict(&self, verdict: Option<(bool, NavLocation)>) {
         *self
             .off_route_verdict
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = verdict;
     }
 
-    fn verdict(&self) -> Option<bool> {
+    fn verdict(&self) -> Option<(bool, NavLocation)> {
         *self
             .off_route_verdict
             .lock()
@@ -447,8 +447,10 @@ impl RouteDeviationDetector for MatchAwareDeviation {
             return RouteDeviation::NoDeviation;
         };
         match self.fed.verdict() {
-            Some(true) => off_route_from_steps(Point::from(user_location), &remaining_steps),
-            Some(false) => match self.by_thresholds(user_location, &remaining_steps) {
+            // Ferrostar starts with the previous location. The verdict and
+            // its distance must both describe the current effective fix.
+            Some((true, at)) => off_route_from_steps(Point::new(at.lng, at.lat), &remaining_steps),
+            Some((false, _)) => match self.by_thresholds(user_location, &remaining_steps) {
                 RouteDeviation::Deviation {
                     kind: DeviationKind::CompletelyOffRoute { .. },
                 } => RouteDeviation::NoDeviation,
@@ -1371,6 +1373,12 @@ impl NavigationSession {
         self.estimate_retained
     }
 
+    /// Whether to replay this fix under detector control, even when it was skipped.
+    #[frb(ignore)]
+    pub fn estimate_decides(&self) -> bool {
+        self.estimate_decides && self.detector.is_some()
+    }
+
     /// Turns experimental off-route detection on or off, from the next fix on, for this
     /// route and every new one: on, whether a fix is off the route is the off-route
     /// detector's judgement of the probability that you've left it; off, it's how far from
@@ -1423,7 +1431,8 @@ impl NavigationSession {
     /// outcome in the session log. With experimental off-route detection off, it changes
     /// nothing in the update; on, the estimate says whether the fix is off the route, before
     /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
-    /// done by leaving it) follows the estimate too.
+    /// done by leaving it) follows the estimate too. When the detector controls navigation
+    /// and skips the observation, the previous navigation update is returned unchanged.
     pub fn update_location(
         &mut self,
         location: NavLocation,
@@ -1434,37 +1443,33 @@ impl NavigationSession {
             .as_mut()
             .and_then(|detector| detector.try_update(&observation(location, matched)));
         self.estimate_retained = self.detector.is_some() && self.estimate.is_none();
-        let verdict = self
-            .detector
-            .as_ref()
-            .filter(|_| self.estimate_decides)
-            .map(|detector| detector.current_estimate().level == Level::OffRoute);
-        let (effective, is_matched) = self.selection.effective(location, matched);
-        self.fed.push(effective, is_matched);
-        self.raw = location;
-        self.effective = effective;
-        self.matched = is_matched;
-        self.decided_by_estimate = verdict.is_some();
-        self.fed.set_verdict(verdict);
-        let trip = &mut self.trip;
-        trip.state = trip
-            .navigator
-            .update_user_location(effective.into(), trip.state.clone());
-        // Only this fix's: a new route's start is judged by the distance, as it has no
-        // estimate.
-        self.fed.set_verdict(None);
+        // A skipped observation cannot move the reroute origin or turn a shadow
+        // estimate into a decision when the switch has just been enabled.
+        if !(self.estimate_decides() && self.estimate_retained) {
+            let verdict = self
+                .estimate
+                .filter(|_| self.estimate_decides)
+                .map(|estimate| estimate.level == Level::OffRoute);
+            let (effective, is_matched) = self.selection.effective(location, matched);
+            self.fed.push(effective, is_matched);
+            self.raw = location;
+            self.effective = effective;
+            self.matched = is_matched;
+            self.decided_by_estimate = verdict.is_some();
+            self.fed.set_verdict(verdict.map(|off| (off, effective)));
+            let trip = &mut self.trip;
+            trip.state = trip
+                .navigator
+                .update_user_location(effective.into(), trip.state.clone());
+            // Only this fix's: a new route's start is judged by the distance, as it has no
+            // estimate.
+            self.fed.set_verdict(None);
+        }
         let update = self.update();
         if let Some(id) = self.recording {
             session_log::append_for(
                 id,
-                session_log::outcome(
-                    location,
-                    matched,
-                    &update,
-                    false,
-                    self.estimate,
-                    self.estimate_retained,
-                ),
+                session_log::outcome(location, matched, &update, Some(self)),
             );
         }
         update
@@ -1608,10 +1613,7 @@ fn log_route(
         Some(context) => format!("route context: {} edges", context.edge_count()),
         None => "route context: none".to_owned(),
     });
-    session_log::append_for(
-        id,
-        session_log::outcome(location, None, update, true, None, false),
-    );
+    session_log::append_for(id, session_log::outcome(location, None, update, None));
 }
 
 /// Which side of the route a simulation's fixes are set off to.
@@ -3388,6 +3390,64 @@ mod tests {
             assert!(on.iter().all(|u| !u.decided_by_estimate));
             assert_eq!(on, off);
         }
+    }
+
+    #[test]
+    fn skipped_observations_cannot_initiate_or_move_an_experimental_reroute() {
+        let route = capture("ferrostar_auto", "auto");
+        let f = beside_the_route(&route);
+        let mut session = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            f[0],
+            Some(context_of(&route, 1)),
+            false,
+        );
+        let mut rest = f[1..].iter();
+        for fix in rest.by_ref() {
+            session.update_location(*fix, None);
+            if session.off_route_estimate().unwrap().level == Level::OffRoute {
+                break;
+            }
+        }
+        let before = session.current();
+        let origin = session.reroute_origin();
+        assert_ne!(before.deviation, NavDeviation::OffRoute);
+        session.set_estimate_decides(true);
+        assert_eq!(session.update_location(f[1], None), before);
+        assert!(session.estimate_retained());
+        assert_eq!(session.reroute_origin(), origin);
+
+        let confirmed = session.update_location(*rest.next().unwrap(), None);
+        assert_eq!(confirmed.deviation, NavDeviation::OffRoute);
+        let origin = session.reroute_origin();
+        assert_eq!(session.update_location(f[1], None), confirmed);
+        assert_eq!(session.reroute_origin(), origin);
+    }
+
+    #[test]
+    fn experimental_deviation_measures_the_current_effective_fix() {
+        let route = capture("ferrostar_auto", "auto");
+        let mut f = beside_the_route(&route);
+        f[11] = beside(f[11], 60.0);
+        let mut session = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            f[0],
+            Some(context_of(&route, 1)),
+            true,
+        );
+        for fix in &f[1..11] {
+            session.update_location(*fix, None);
+        }
+        let snapped = beside(f[11], -5.0);
+        let update =
+            session.update_location(f[11], Some(matched_at((snapped.lat, snapped.lng), None)));
+        assert!(update.matched);
+        assert_eq!(update.deviation, NavDeviation::OffRoute);
+        let line = step_line(&route.route.steps[update.step_index as usize]);
+        let expected = deviation_from_line(&Point::new(snapped.lng, snapped.lat), &line).unwrap();
+        assert!((update.deviation_meters - expected).abs() < 1e-6);
     }
 
     #[test]

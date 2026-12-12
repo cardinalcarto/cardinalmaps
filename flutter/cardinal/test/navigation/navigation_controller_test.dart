@@ -1544,6 +1544,46 @@ void main() {
       async.flushMicrotasks();
     }
 
+    test('confirmation during a distance hold reroutes immediately', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        async.elapse(const Duration(milliseconds: 500));
+        detection(async, h, developer: true, on: true);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          decidedByEstimate: true,
+        );
+        h.fix(async);
+        expect(h.state, NavigationState.rerouting);
+        expect(h.routes.rerouted, hasLength(1));
+        async.elapse(offRouteHold);
+        expect(h.routes.rerouted, hasLength(1));
+      });
+    });
+
+    test('confirmation cannot shorten a failed reroute retry delay', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        async.elapse(rerouteBackoff);
+        h.routes.rerouted.last.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        detection(async, h, developer: true, on: true);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          decidedByEstimate: true,
+        );
+        h.fix(async);
+        async.elapse(rerouteBackoff * 2 - const Duration(milliseconds: 1));
+        expect(h.routes.rerouted, hasLength(2));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(h.routes.rerouted, hasLength(3));
+      });
+    });
+
     test('off the route by the estimate, a new route is asked for at once', () {
       fakeAsync((async, h) {
         h.onRoute(async);

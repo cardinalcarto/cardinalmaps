@@ -805,6 +805,13 @@ class NavigationController extends ChangeNotifier {
         if (update.deviation != NavDeviation.offRoute) {
           _backOn();
           if (update.status == TripStatus.complete) _arrive();
+        } else if (update.decidedByEstimate &&
+            _hold != null &&
+            _rerouteFailure == null) {
+          // A newly enabled detector confirmed the departure. End only the
+          // distance hold, preserving failure backoff and the minimum interval.
+          _hold!.cancel();
+          _holdEnded();
         }
       case NavigationState.rerouting ||
           NavigationState.acquiring ||

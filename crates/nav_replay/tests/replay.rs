@@ -838,11 +838,12 @@ fn a_drive_matched_over_seattle_replays_exactly() {
         session_log_fix(fixes[0]);
         let mut session =
             NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None, false);
-        for (i, fix) in fixes.iter().enumerate().skip(1) {
+        let mut window = nav_replay::MatchWindow::default();
+        window.add(fixes[0]);
+        for fix in &fixes[1..] {
             session_log_fix(*fix);
-            // A fix a second, so the app's window is the last 30.
-            let window = &fixes[i.saturating_sub(29)..=i];
-            let matched = matcher.match_position(NavigationMode::Driving, false, window);
+            window.add(*fix);
+            let matched = matcher.match_position(NavigationMode::Driving, false, window.fixes());
             session.update_location(*fix, matched);
         }
     });
@@ -1147,6 +1148,9 @@ fn skipped_observations_retain_state_without_repeating_evidence() {
         assert_eq!(result.recorded.as_ref(), Some(&result.replayed));
         assert_eq!(result.replayed.estimate_decides, i > 0);
         assert_eq!(result.replayed.estimate_retained, matches!(i, 2 | 3));
+        if matches!(i, 2 | 3) {
+            assert_eq!(result.replayed.effective, results[1].replayed.effective);
+        }
         assert_eq!(result.replayed.off_route.is_some(), matches!(i, 1 | 4));
     }
 }
@@ -1355,11 +1359,12 @@ fn record_seattle_drive(
             context,
             decides,
         );
-        for (i, fix) in fixes.iter().enumerate().skip(1) {
+        let mut window = nav_replay::MatchWindow::default();
+        window.add(fixes[0]);
+        for fix in &fixes[1..] {
             session_log_fix(*fix);
-            // A fix a second, so the app's window is the last 30.
-            let window = &fixes[i.saturating_sub(29)..=i];
-            let matched = matcher.match_position(NavigationMode::Driving, false, window);
+            window.add(*fix);
+            let matched = matcher.match_position(NavigationMode::Driving, false, window.fixes());
             session.update_location(*fix, matched);
         }
     })
