@@ -24,7 +24,9 @@ use valinor_trace_report::{
     Cell, CellSize, ClassGroup, CurveRegion, HourOfWeek, RoadClass as TraceClass, TileId,
 };
 
-use crate::speed_profile::{Curve, Grid, PeriodValues, Row, SpeedProfile, Values, class_name};
+use crate::speed_profile::{
+    Curve, Grid, PeriodValues, Row, STAND_IN_MIN_DENSITY, SpeedProfile, Values, class_name,
+};
 use crate::{AnyCosting, Costing};
 
 /// Tuesday 08:10 and 03:10, local time, in seconds from Sunday 00:00.
@@ -527,6 +529,21 @@ fn with_class_and_use(edge: &DirectedEdge, class: RoadClass, road_use: RoadUse) 
     out
 }
 
+/// A copy of `edge` with another road density (bits 50 to 53 of the third 64-bit field).
+fn with_density(edge: &DirectedEdge, density: u8) -> DirectedEdge {
+    let mut bytes = edge.as_bytes().to_vec();
+    let field = 16..24;
+    let mut third = u64::from_le_bytes(bytes[field.clone()].try_into().expect("8 bytes"));
+    third &= !(0xf << 50);
+    third |= u64::from(density) << 50;
+    bytes[field].copy_from_slice(&third.to_le_bytes());
+    let out = DirectedEdge::read_from_bytes(&bytes).expect("an edge's bytes");
+    assert_eq!(out.density(), density);
+    assert_eq!(out.classification(), edge.classification());
+    assert_eq!(out.speed(), edge.speed());
+    out
+}
+
 #[test]
 fn version_2_gives_motorway_ramps_their_own_row() {
     // The fixture has no motorway ramps: make them from its roads without predicted speeds.
@@ -831,29 +848,52 @@ fn motorways_without_values_take_the_worst_arterial_class() {
         if !edge.is_road() || edge.speed() == 0 || edge.has_predicted_speed() {
             continue;
         }
-        let motorway = with_class_and_use(&edge, RoadClass::Motorway, RoadUse::Road);
+        // In a built-up place, at each density from the least that counts
+        // (the fixture's own roads are all at rural densities).
+        let index = u8::try_from(id.feature_index() % 10).expect("below 10");
+        let rural = with_class_and_use(&edge, RoadClass::Motorway, RoadUse::Road);
+        let motorway = with_density(&rural, STAND_IN_MIN_DENSITY + index);
         assert_eq!(
             Row::of_edge(&motorway),
             Some(Row::Class(RoadClass::Motorway))
         );
-        let at = |profile: Option<&SpeedProfile>, seconds: Option<u32>| {
-            TILES
-                .with_tile_containing(id, |tile| {
-                    edge_speed(
-                        tile,
-                        &motorway,
-                        id,
-                        DEFAULT_FLOW_MASK.as_repr(),
-                        seconds,
-                        0,
-                        false,
-                        profile,
-                    )
-                })
-                .expect("tile")
-                .expect("speed")
-        };
+        let speed_of =
+            |motorway: &DirectedEdge, profile: Option<&SpeedProfile>, seconds: Option<u32>| {
+                TILES
+                    .with_tile_containing(id, |tile| {
+                        edge_speed(
+                            tile,
+                            motorway,
+                            id,
+                            DEFAULT_FLOW_MASK.as_repr(),
+                            seconds,
+                            0,
+                            false,
+                            profile,
+                        )
+                    })
+                    .expect("tile")
+                    .expect("speed")
+            };
         assert!(grid.grid_applies(RoadClass::Motorway, lon, lat), "{id}");
+        // A rural motorway (any density below the least) keeps mainline's speeds, or a
+        // region's row where there is one.
+        let rural = with_density(&rural, index % STAND_IN_MIN_DENSITY);
+        for s in [None, Some(PEAK), Some(NIGHT)] {
+            assert_eq!(
+                speed_of(&rural, Some(&grid), s),
+                speed_of(&rural, None, s),
+                "{id} {s:?}"
+            );
+            assert_eq!(
+                speed_of(&rural, Some(&both), s),
+                speed_of(&rural, Some(&region), s),
+                "{id} {s:?}"
+            );
+        }
+        let at = |profile: Option<&SpeedProfile>, seconds: Option<u32>| {
+            speed_of(&motorway, profile, seconds)
+        };
         for s in [None, Some(PEAK), Some(NIGHT), Some(saturday)] {
             let worst = ARTERIALS
                 .map(|class| grid.ratio(class, lon, lat, s))

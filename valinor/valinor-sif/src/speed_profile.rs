@@ -240,6 +240,15 @@
 //!   the default speed without a grid (`ratio = s + w · (r − s)`, for the stand-ins' speed
 //!   ratio `s`). Live traffic blends into the result as into any predicted speed, so a
 //!   motorway with a live record is the record's. Motorway ramps still never take the grid.
+//!   Only an edge in a built-up place takes stand-ins: one whose road density (the tile's,
+//!   0 to 15) is at least [`STAND_IN_MIN_DENSITY`]. The files hold one value per class for a
+//!   4° curve region, and without that every rural motorway in the region would slow as its
+//!   cities' arterials do. Against Seattle's freeway detectors, tile and district values
+//!   placed the slowdown no better than the region's (and spared no rural motorway, since a
+//!   cell without evidence takes its region's values), while density left rural motorways at
+//!   their defaults and kept the peaks unbiased over the metro. Its known misses: a motorway
+//!   over water reads as rural, and a small town as built up. [`SpeedProfile::ratio`] and the
+//!   other lookups by point have no edge, and answer as for a built-up one.
 //! - **Speeds.** The predicted speed at a time is the default speed over the time factor. The
 //!   hourly factors are interpolated time-preserving, as version 2's are: linear between knots
 //!   at hour centres, whose mean over each hour is the hour's own factor, so a route doesn't
@@ -328,6 +337,11 @@ pub const FORMAT: &str = "valinor_speed_profile";
 pub const VERSION: u32 = 4;
 /// The versions this build reads.
 pub const SUPPORTED_VERSIONS: [u32; 3] = [1, 2, 4];
+
+/// The least road density (an edge's, 0 to 15) at which a motorway without values of its own
+/// takes the arterial classes' (see "Motorways without values" in the module documentation):
+/// where the tile builder's default speeds stop being rural ones (they step at 6 and at 11).
+pub const STAND_IN_MIN_DENSITY: u8 = 6;
 
 /// Hours in a week.
 const HOURS_PER_WEEK: usize = 7 * 24;
@@ -1813,7 +1827,10 @@ impl SpeedProfile {
             return None;
         }
         let (lon, lat) = Self::start_node_position(tile, edge_id)?;
-        let grid = grid.and_then(|(grid, class)| grid.fill(class, lon, lat));
+        // Stand-ins for a motorway's own values are for built-up places (see "Motorways
+        // without values" in the module documentation).
+        let stand_ins = edge.density() >= STAND_IN_MIN_DENSITY;
+        let grid = grid.and_then(|(grid, class)| grid.fill_with(class, lon, lat, stand_ins));
         self.fill_with(grid, row, regions, lon, lat)
     }
 

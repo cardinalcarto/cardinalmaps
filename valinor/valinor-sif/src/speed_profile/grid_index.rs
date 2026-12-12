@@ -534,12 +534,13 @@ impl GridIndex {
         region: &'a RegionIndex,
         classes: &'a [u32; CLASSES],
         class: RoadClass,
+        stand_ins: bool,
     ) -> Option<Centre<'a>> {
         if let Some(knots) = region.knots[class.group() as usize].as_deref() {
             let prior = self.priors.get(classes[class as usize] as usize)?;
             return Some(Centre::Own(prior, knots));
         }
-        if class != RoadClass::Motorway {
+        if class != RoadClass::Motorway || !stand_ins {
             return None;
         }
         // A curve comes with its region's values for every class of its group, which every
@@ -551,7 +552,13 @@ impl GridIndex {
     /// What a district of the grid (by column and row) gives a class, or `None` where its
     /// curve region has no curve that gives the class values (see [`GridIndex::centre`]).
     #[inline]
-    fn district_centre(&self, column: u32, row: u32, class: RoadClass) -> Option<Centre<'_>> {
+    fn district_centre(
+        &self,
+        column: u32,
+        row: u32,
+        class: RoadClass,
+        stand_ins: bool,
+    ) -> Option<Centre<'_>> {
         let split = u32::from(DISTRICT_SPLIT);
         let (tile_column, tile_row) = (column / split, row / split);
         let region = self.region(region_of_tile(tile_column, tile_row))?;
@@ -562,7 +569,7 @@ impl GridIndex {
             let district = ((row % split) * split + column % split) as usize;
             &self.districts.get(tile.districts as usize)?[district]
         };
-        self.centre(region, classes, class)
+        self.centre(region, classes, class, stand_ins)
     }
 
     /// What the grid gives a class at a point, if any of the four district centres around it
@@ -575,6 +582,19 @@ impl GridIndex {
     /// few array indexes for each of the four centres near them.
     #[inline]
     pub(super) fn fill(&self, class: RoadClass, lon: f64, lat: f64) -> Option<GridFill<'_>> {
+        self.fill_with(class, lon, lat, true)
+    }
+
+    /// [`GridIndex::fill`], with or without the values that stand in for a motorway's own
+    /// ([`Centre::Worst`]): without them, a motorway takes only its own group's curve.
+    #[inline]
+    pub(super) fn fill_with(
+        &self,
+        class: RoadClass,
+        lon: f64,
+        lat: f64,
+        stand_ins: bool,
+    ) -> Option<GridFill<'_>> {
         let around = Around::of(
             lon,
             lat,
@@ -597,7 +617,7 @@ impl GridIndex {
             let region = self.region(region_of_tile(west, south))?;
             let tile = &region.tiles[tile_in_region(west, south)];
             if tile.districts == NONE {
-                let centre = self.centre(region, &tile.classes, class)?;
+                let centre = self.centre(region, &tile.classes, class, stand_ins)?;
                 return Some(GridFill {
                     centres: [Some(centre); 4],
                     uniform: Some(centre),
@@ -608,7 +628,7 @@ impl GridIndex {
         }
         let centres = around
             .centres()
-            .map(|(c, r)| self.district_centre(c, r, class));
+            .map(|(c, r)| self.district_centre(c, r, class, stand_ins));
         let [first, rest @ ..] = &centres;
         // Away from the edges of tiles with districts of their own, and of the grid's curve
         // regions, all four centres have the same priors, which blend to themselves.
@@ -1200,6 +1220,37 @@ mod tests {
             // A region's motorway values take over from both by its weight (here, all of it).
             assert_eq!(fill.free_flow_factor(|_| 1.7), 1.7);
         }
+    }
+
+    #[test]
+    fn a_fill_without_stand_ins_gives_motorways_only_their_own_values() {
+        let (_, district, region) = seattle();
+        let (lon, lat) = district.centre();
+        let index = build(uneven_arterials());
+        assert!(
+            index
+                .fill_with(RoadClass::Motorway, lon, lat, false)
+                .is_none()
+        );
+        // Arterials, and a motorway with a curve of its own, are the same either way.
+        let trunk = index
+            .fill_with(RoadClass::Trunk, lon, lat, false)
+            .expect("covered");
+        assert_eq!(trunk.free_flow_factor(one), 1.0);
+        let mut b = uneven_arterials();
+        b.insert_curve(
+            region,
+            ClassGroup::Motorway,
+            Curve::new(&peaks()).expect("curve"),
+        )
+        .expect("new");
+        b.insert_region_values(region, RoadClass::Motorway, values(1.3, 0.1, 0.1, 0.0))
+            .expect("new");
+        let index = build(b);
+        let own = index
+            .fill_with(RoadClass::Motorway, lon, lat, false)
+            .expect("own");
+        assert_eq!(own.free_flow_factor(one), 1.3);
     }
 
     #[test]
