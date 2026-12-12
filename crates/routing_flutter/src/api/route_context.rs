@@ -181,9 +181,22 @@ pub(crate) fn parse_context(
     let answer = matching::parse_answer(status, body)?;
     // A lenient walk may skip a vertex and restore another elsewhere. Compare
     // the full shape at the router's polyline6 precision before using its indexes.
-    let coords = line.iter().map(|p| geo::Coord { x: p.lng, y: p.lat });
-    if answer["shape"].as_str()? != polyline::encode_coordinates(coords, 6).ok()? {
+    let walked = polyline::decode_polyline(answer["shape"].as_str()?, 6).ok()?;
+    if walked.0.len() != line.len() {
         return None;
+    }
+    for (i, (point, original)) in walked.0.iter().zip(line).enumerate() {
+        // The router snaps the two endpoints to their edges again. Rounding
+        // the new projections can move either coordinate by one microdegree.
+        let tolerance = if i == 0 || i + 1 == line.len() {
+            1.0
+        } else {
+            0.0
+        };
+        let agrees = |a: f64, b: f64| ((a * 1e6).round() - (b * 1e6).round()).abs() <= tolerance;
+        if !agrees(point.x, original.lng) || !agrees(point.y, original.lat) {
+            return None;
+        }
     }
     parse_edges(&answer, line.len(), traversability_key(mode, wheelchair))
 }
@@ -392,6 +405,15 @@ mod tests {
             parse_context(200, &body, route, NavigationMode::Driving, false)
         };
         assert!(context(&route).is_some());
+        let mut snapped = route.clone();
+        snapped[0].lat += 1e-6;
+        snapped[6].lng -= 1e-6;
+        assert!(context(&snapped).is_some());
+        snapped[6].lng -= 1e-6;
+        assert!(context(&snapped).is_none());
+        snapped[6] = route[6];
+        snapped[2].lng += 1e-6;
+        assert!(context(&snapped).is_none());
         // Inserting one point and removing another keeps the length but
         // shifts the first junction from index 2 to index 3.
         route.remove(5);

@@ -222,7 +222,8 @@ impl OfflineRouter {
     /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
     /// `trace_attributes` call ([`route_context::context_body`],
     /// [`route_context::parse_context`]).
-    /// The reconstructed shape must match the input at polyline6 precision.
+    /// The reconstructed shape must match the input at polyline6 precision,
+    /// allowing one microdegree of rounding when the endpoints snap again.
     /// Otherwise the edge indexes could point to the wrong intersections.
     pub fn route_context(
         &self,
