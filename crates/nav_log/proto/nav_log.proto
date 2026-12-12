@@ -136,10 +136,13 @@ message FixOutcome {
   uint32 geometry_index = 9;
   optional double distance_remaining = 10;  // meters
   optional double duration_remaining = 11;  // seconds
-  // The off-route detector's estimate for the fix, recorded beside navigation's own
-  // decision and acted on by nothing; none for a fix a route started from, and none when
-  // the route had no context from the device's tiles or the detector skipped the fix.
+  // The off-route detector's estimate for the fix: the probability that the traveler has
+  // left the route. None for a fix a route started from, and none when the route had no
+  // context from the device's tiles or the detector skipped the fix.
   optional OffRouteEstimate off_route = 12;
+  // Experimental detection controls this update. If estimate_retained is also
+  // true, navigation kept its previous position and decision for this input.
+  bool estimate_decides = 13;
   // The detector skipped this observation and retained its state. No fresh off_route.
   bool estimate_retained = 16;
 }

@@ -46,7 +46,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 785428354;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 924232683;
 
 // Section: executor
 
@@ -1148,6 +1148,61 @@ fn wire__crate__api__navigation__NavigationSession_reroute_request_impl(
         },
     )
 }
+fn wire__crate__api__navigation__NavigationSession_set_estimate_decides_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "NavigationSession_set_estimate_decides",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NavigationSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_decides = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, true,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let mut api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::navigation::NavigationSession::set_estimate_decides(
+                            &mut *api_that_guard,
+                            api_decides,
+                        );
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__navigation__NavigationSession_start_recorded_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1176,6 +1231,7 @@ fn wire__crate__api__navigation__NavigationSession_start_recorded_impl(
             let api_mode = <crate::api::navigation::NavigationMode>::sse_decode(&mut deserializer);
             let api_location = <crate::api::navigation::NavLocation>::sse_decode(&mut deserializer);
             let api_context = <Option<RouteContext>>::sse_decode(&mut deserializer);
+            let api_estimate_decides = <bool>::sse_decode(&mut deserializer);
             let api_recording = <Option<u32>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -1200,6 +1256,7 @@ fn wire__crate__api__navigation__NavigationSession_start_recorded_impl(
                             api_mode,
                             api_location,
                             api_context,
+                            api_estimate_decides,
                             api_recording,
                         ))?;
                     std::result::Result::Ok(output_ok)
@@ -4327,6 +4384,7 @@ impl SseDecode for crate::api::navigation::NavUpdate {
         let mut var_geometryIndex = <u32>::sse_decode(deserializer);
         let mut var_deviation = <crate::api::navigation::NavDeviation>::sse_decode(deserializer);
         let mut var_deviationMeters = <f64>::sse_decode(deserializer);
+        let mut var_decidedByEstimate = <bool>::sse_decode(deserializer);
         let mut var_visualInstruction =
             <Option<crate::api::navigation::NavVisualInstruction>>::sse_decode(deserializer);
         let mut var_spokenInstruction =
@@ -4344,6 +4402,7 @@ impl SseDecode for crate::api::navigation::NavUpdate {
             geometry_index: var_geometryIndex,
             deviation: var_deviation,
             deviation_meters: var_deviationMeters,
+            decided_by_estimate: var_decidedByEstimate,
             visual_instruction: var_visualInstruction,
             spoken_instruction: var_spokenInstruction,
             progress: var_progress,
@@ -5065,119 +5124,125 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__navigation__NavigationSession_start_recorded_impl(
+        23 => wire__crate__api__navigation__NavigationSession_set_estimate_decides_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__navigation__NavigationSession_update_location_impl(
+        24 => wire__crate__api__navigation__NavigationSession_start_recorded_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__router__OfflineRouter_match_position_impl(
+        25 => wire__crate__api__navigation__NavigationSession_update_location_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => wire__crate__api__router__OfflineRouter_open_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__router__OfflineRouter_refresh_tiles_impl(
+        26 => wire__crate__api__router__OfflineRouter_match_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__router__OfflineRouter_route_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__router__OfflineRouter_route_context_impl(
+        27 => wire__crate__api__router__OfflineRouter_open_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__router__OfflineRouter_refresh_tiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__router__OfflineRouter_trace_attributes_impl(
+        29 => wire__crate__api__router__OfflineRouter_route_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__router__OfflineRouter_route_context_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__router__OfflineRouter_trace_route_impl(
+        31 => wire__crate__api__router__OfflineRouter_trace_attributes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__transit__OfflineTransit_departures_impl(
+        32 => wire__crate__api__router__OfflineRouter_trace_route_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => {
+        33 => wire__crate__api__transit__OfflineTransit_departures_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        34 => {
             wire__crate__api__transit__OfflineTransit_nearby_impl(port, ptr, rust_vec_len, data_len)
         }
-        34 => {
+        35 => {
             wire__crate__api__transit__OfflineTransit_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        35 => {
+        36 => {
             wire__crate__api__transit__OfflineTransit_plan_impl(port, ptr, rust_vec_len, data_len)
         }
-        36 => wire__crate__api__transit__OfflineTransit_refresh_tiles_impl(
+        37 => wire__crate__api__transit__OfflineTransit_refresh_tiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => {
+        38 => {
             wire__crate__api__transit__OfflineTransit_ride_impl(port, ptr, rust_vec_len, data_len)
         }
-        38 => {
+        39 => {
             wire__crate__api__transit__OfflineTransit_route_impl(port, ptr, rust_vec_len, data_len)
         }
-        39 => wire__crate__api__transit__OfflineTransit_stop_departures_impl(
+        40 => wire__crate__api__transit__OfflineTransit_stop_departures_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__transit__OfflineTransit_vehicle_impl(
+        41 => wire__crate__api__transit__OfflineTransit_vehicle_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__trace_report__TraceMeasurement_finish_impl(
+        43 => wire__crate__api__trace_report__TraceMeasurement_finish_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__trace_report__TraceMeasurement_match_position_impl(
+        45 => wire__crate__api__trace_report__TraceMeasurement_match_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => {
+        48 => {
             wire__crate__api__transit__TransitCancel_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        52 => {
+        53 => {
             wire__crate__api__offline__check_transfer_tile_impl(port, ptr, rust_vec_len, data_len)
         }
-        53 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__session_log__session_log_finished_impl(
+        54 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__session_log__session_log_finished_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        60 => {
+        61 => {
             wire__crate__api__session_log__session_log_prune_impl(port, ptr, rust_vec_len, data_len)
         }
-        66 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
-        67 => {
+        67 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
+        68 => {
             wire__crate__api__offline__unpack_transfer_range_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -5251,44 +5316,44 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        41 => wire__crate__api__route_context__RouteContext_edge_count_impl(
+        42 => wire__crate__api__route_context__RouteContext_edge_count_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__trace_report__TraceMeasurement_is_measuring_impl(
+        44 => wire__crate__api__trace_report__TraceMeasurement_is_measuring_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => {
+        46 => {
             wire__crate__api__trace_report__TraceMeasurement_start_impl(ptr, rust_vec_len, data_len)
         }
-        46 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
-        58 => {
+        47 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
+        59 => {
             wire__crate__api__session_log__session_log_generation_impl(ptr, rust_vec_len, data_len)
         }
-        59 => wire__crate__api__session_log__session_log_location_problem_impl(
+        60 => wire__crate__api__session_log__session_log_location_problem_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => wire__crate__api__session_log__session_log_reroute_request_impl(
+        62 => wire__crate__api__session_log__session_log_reroute_request_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6196,6 +6261,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::navigation::NavUpdate {
             self.geometry_index.into_into_dart().into_dart(),
             self.deviation.into_into_dart().into_dart(),
             self.deviation_meters.into_into_dart().into_dart(),
+            self.decided_by_estimate.into_into_dart().into_dart(),
             self.visual_instruction.into_into_dart().into_dart(),
             self.spoken_instruction.into_into_dart().into_dart(),
             self.progress.into_into_dart().into_dart(),
@@ -7631,6 +7697,7 @@ impl SseEncode for crate::api::navigation::NavUpdate {
         <u32>::sse_encode(self.geometry_index, serializer);
         <crate::api::navigation::NavDeviation>::sse_encode(self.deviation, serializer);
         <f64>::sse_encode(self.deviation_meters, serializer);
+        <bool>::sse_encode(self.decided_by_estimate, serializer);
         <Option<crate::api::navigation::NavVisualInstruction>>::sse_encode(
             self.visual_instruction,
             serializer,

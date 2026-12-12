@@ -265,6 +265,7 @@ Future<void> _latency(BuildContext context) async {
           route: route.navigable,
           mode: navigation,
           location: fixes.first,
+          estimateDecides: false,
         );
         try {
           final updates = <double>[];

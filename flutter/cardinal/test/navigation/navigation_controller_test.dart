@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cardinal/developer/developer_mode.dart';
 import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/navigation/road_matcher.dart';
@@ -1123,6 +1124,7 @@ void main() {
           expect(recorder.calls, [
             'start driving',
             'command start',
+            'text info dart navigation: experimental off-route detection: off',
             'state idle>acquiring',
             'fix 1000',
             'state acquiring>onRoute',
@@ -1417,7 +1419,7 @@ void main() {
             expect((from.lat, from.lng), (fix.lat, fix.lng));
             expect(h.sessions.contexts.single, isNull);
             expect(
-              recorder.calls.where((call) => call.startsWith('text')),
+              recorder.calls.where((call) => call.startsWith('text warning')),
               List.filled(
                 warnings,
                 'text warning dart navigation: route context: '
@@ -1498,9 +1500,12 @@ void main() {
         expect(h.session.replaced, hasLength(1));
         expect(h.session.replacedContexts.single, isNull);
         expect(h.controller.rerouteFailure, isNull);
-        expect(recorder.calls.where((call) => call.startsWith('text')), [
-          'text warning dart navigation: route context: Bad state: broken tiles',
-        ]);
+        expect(
+          recorder.calls.where((call) => call.startsWith('text warning')),
+          [
+            'text warning dart navigation: route context: Bad state: broken tiles',
+          ],
+        );
       }, recorder: recorder);
     });
 
@@ -1524,6 +1529,199 @@ void main() {
         expect(context.isDisposed, isTrue);
         expect(h.sessions.started, hasLength(1));
       });
+    });
+  });
+  group('experimental off-route detection', () {
+    /// Turns developer mode and the setting on or off, and lets the controller hear.
+    void detection(
+      FakeAsync async,
+      Harness h, {
+      required bool developer,
+      required bool on,
+    }) {
+      unawaited(h.settings.set(developerMode, developer));
+      unawaited(h.settings.set(experimentalOffRouteDetection, on));
+      async.flushMicrotasks();
+    }
+
+    test('confirmation during a distance hold reroutes immediately', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        async.elapse(const Duration(milliseconds: 500));
+        detection(async, h, developer: true, on: true);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          decidedByEstimate: true,
+        );
+        h.fix(async);
+        expect(h.state, NavigationState.rerouting);
+        expect(h.routes.rerouted, hasLength(1));
+        async.elapse(offRouteHold);
+        expect(h.routes.rerouted, hasLength(1));
+      });
+    });
+
+    test('confirmation cannot shorten a failed reroute retry delay', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        async.elapse(rerouteBackoff);
+        h.routes.rerouted.last.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        detection(async, h, developer: true, on: true);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          decidedByEstimate: true,
+        );
+        h.fix(async);
+        async.elapse(rerouteBackoff * 2 - const Duration(milliseconds: 1));
+        expect(h.routes.rerouted, hasLength(2));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(h.routes.rerouted, hasLength(3));
+      });
+    });
+
+    test('off the route by the estimate, a new route is asked for at once', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          decidedByEstimate: true,
+        );
+        h.fix(async);
+        expect(h.state, NavigationState.rerouting);
+        expect(h.routes.rerouted, hasLength(1));
+      });
+    });
+
+    test('off the route by the distance, the hold is waited out', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        async.elapse(offRouteHold - const Duration(milliseconds: 1));
+        expect(h.state, NavigationState.offRoute);
+        expect(h.routes.rerouted, isEmpty);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(h.state, NavigationState.rerouting);
+      });
+    });
+
+    test('off the route by the estimate, the least time between reroutes holds', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        final off = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          decidedByEstimate: true,
+        );
+        h.session.next = off;
+        h.fix(async);
+        expect(h.state, NavigationState.rerouting);
+        h.session.next = fakeUpdate();
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        expect(h.state, NavigationState.onRoute);
+
+        // Off the new route at once: it waits for the interval, off the route.
+        h.session.next = off;
+        h.fix(async);
+        expect(h.state, NavigationState.offRoute);
+        expect(h.routes.rerouted, hasLength(1));
+        async.elapse(minRerouteInterval - const Duration(milliseconds: 1));
+        expect(h.routes.rerouted, hasLength(1));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(h.state, NavigationState.rerouting);
+        expect(h.routes.rerouted, hasLength(2));
+      });
+    });
+
+    test('the session starts with it only in developer mode', () {
+      fakeAsync((async, h) {
+        detection(async, h, developer: false, on: true);
+        h.onRoute(async);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+
+        detection(async, h, developer: true, on: true);
+        h.onRoute(async);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+
+        detection(async, h, developer: true, on: false);
+        h.onRoute(async);
+        expect(h.sessions.experimentalOffRouteDetection, [false, true, false]);
+        for (final session in h.sessions.sessions) {
+          expect(session.experimentalOffRouteDetection, isEmpty);
+        }
+      });
+    });
+
+    test(
+      'a change while the trip is starting reaches the session as it starts',
+      () {
+        fakeAsync((async, h) {
+          h.matcher.contextHold = Completer();
+          h.start(async);
+          h.fix(async);
+          expect(h.sessions.started, isEmpty);
+          detection(async, h, developer: true, on: true);
+          h.matcher.contextHold!.complete();
+          async.flushMicrotasks();
+          expect(h.state, NavigationState.onRoute);
+          expect(h.sessions.experimentalOffRouteDetection, [true]);
+        });
+      },
+    );
+
+    test(
+      'a change during the trip reaches the session, one call at a time',
+      () {
+        final recorder = FakeSessionRecorder();
+        fakeAsync((async, h) {
+          // Outside a trip, nothing is told or recorded.
+          detection(async, h, developer: true, on: true);
+          detection(async, h, developer: true, on: false);
+          expect(recorder.calls, isEmpty);
+
+          h.onRoute(async);
+          recorder.calls.clear();
+          h.session.hold = Completer();
+          h.fix(async);
+          detection(async, h, developer: true, on: true);
+          // Developer mode off turns it off, whatever the setting.
+          unawaited(h.settings.set(developerMode, false));
+          async.flushMicrotasks();
+          expect(h.session.experimentalOffRouteDetection, isEmpty);
+          h.session.hold!.complete();
+          async.flushMicrotasks();
+          expect(h.session.experimentalOffRouteDetection, [true, false]);
+          expect(h.session.mostInFlight, 1);
+          expect(recorder.calls.where((call) => call.startsWith('text')), [
+            'text info dart navigation: experimental off-route detection: on',
+            'text info dart navigation: experimental off-route detection: off',
+          ]);
+          // No change, nothing told.
+          unawaited(h.settings.set(experimentalOffRouteDetection, false));
+          async.flushMicrotasks();
+          expect(h.session.experimentalOffRouteDetection, [true, false]);
+        }, recorder: recorder);
+      },
+    );
+
+    test('a trip started with it on is recorded so', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        detection(async, h, developer: true, on: true);
+        h.start(async);
+        expect(recorder.calls.take(3), [
+          'start driving',
+          'command start',
+          'text info dart navigation: experimental off-route detection: on',
+        ]);
+      }, recorder: recorder);
     });
   });
 }

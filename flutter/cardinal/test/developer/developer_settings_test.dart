@@ -145,6 +145,10 @@ void main() {
           top(row('Session logs')),
           greaterThan(top(row('Session logs kept'))),
         );
+        expect(
+          top(row('Experimental off-route detection')),
+          greaterThan(top(row('Session logs'))),
+        );
         await toastsGone(tester);
       });
 
@@ -216,6 +220,46 @@ void main() {
         expect(shown('30'), findsOneWidget);
         expect(find.text('100'), findsNothing);
       });
+
+      testWidgets(
+        'experimental off-route detection\'s switch turns it on and off',
+        (tester) async {
+          final store = fakeStore();
+          await store.settings.set(developerMode, true);
+          await pumpSettings(tester, store, platform: platform);
+          final detection = row('Experimental off-route detection');
+          expect(
+            find.descendant(
+              of: detection,
+              matching: find.text(
+                'Reroute using the new probability-based detector. When off, '
+                'its estimates are only saved to the navigation log.',
+              ),
+            ),
+            findsOneWidget,
+          );
+          final toggle = find.descendant(
+            of: detection,
+            matching: find.byType(AppSwitch),
+          );
+          expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expect(
+            await store.settings.get(experimentalOffRouteDetection),
+            isTrue,
+          );
+          expect(tester.widget<AppSwitch>(toggle).value, isTrue);
+          // The row flips it too.
+          await tester.tap(detection);
+          await tester.pumpAndSettle();
+          expect(
+            await store.settings.get(experimentalOffRouteDetection),
+            isFalse,
+          );
+          expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+        },
+      );
 
       testWidgets('session logs opens their page over settings', (
         tester,

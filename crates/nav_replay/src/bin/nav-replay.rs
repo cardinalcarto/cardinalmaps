@@ -7,7 +7,9 @@
 //!
 //! Each line is a navigation operation. One fix can update the old route and start
 //! its replacement. The line includes the fix, route index, match, replayed outcome
-//! and any recorded comparison. Without `--tiles` nothing is matched, so navigation follows the raw fixes.
+//! and any recorded comparison. It also reports the detector's estimate and whether
+//! it determined the off-route decision. Without `--tiles` navigation follows raw
+//! fixes and the detector makes no estimates.
 //! `--fixes` says which fixes navigation is given (see [`Fixes`]); `recorded` by default. Lines go
 //! to `--out`, or to stdout.
 //!
@@ -139,11 +141,13 @@ fn line(result: &FixResult) -> Value {
         "step_index": replayed.step_index,
         "estimate_retained": replayed.estimate_retained,
         "off_route": replayed.off_route.as_deref().map(estimate_json),
+        "estimate_decides": replayed.estimate_decides,
         "recorded": result.recorded.as_ref().map(|r| json!({
             "deviation": deviation_name(r.deviation),
             "deviation_meters": r.deviation_meters,
             "followed_match": r.followed_match,
             "estimate_retained": r.estimate_retained,
+            "estimate_decides": r.estimate_decides,
         })),
         "recorded_probability": result
             .recorded

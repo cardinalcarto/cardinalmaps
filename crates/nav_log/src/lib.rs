@@ -246,6 +246,7 @@ pub(crate) mod testdata {
                     heading_source: Some(off_route_estimate::HeadingSource::Displacement as i32),
                     matched_distance_meters: Some(11.5),
                 })),
+                estimate_decides: false,
             }),
             Payload::Outcome(proto::FixOutcome {
                 fix_id: None,
@@ -281,6 +282,8 @@ pub(crate) mod testdata {
                     matched_distance_meters: None,
                     ..Default::default()
                 })),
+                // The estimate said the traveler had left the route.
+                estimate_decides: true,
             }),
             // No estimate: the route had no context.
             Payload::Outcome(proto::FixOutcome {

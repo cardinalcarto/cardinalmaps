@@ -32,10 +32,12 @@ NavLocation fakeFix(
 );
 
 /// An update while navigating, off the route or not, with [spoken] due, showing
-/// [visual] with the maneuver [toManeuver] meters off.
+/// [visual] with the maneuver [toManeuver] meters off; [decidedByEstimate] if
+/// experimental off-route detection judged it.
 NavUpdate fakeUpdate({
   TripStatus status = TripStatus.navigating,
   NavDeviation deviation = NavDeviation.onRoute,
+  bool decidedByEstimate = false,
   NavSpokenInstruction? spoken,
   NavLocation? location,
   NavLocation? snapped,
@@ -56,6 +58,7 @@ NavUpdate fakeUpdate({
   geometryIndex: geometryIndex,
   deviation: deviation,
   deviationMeters: deviation == NavDeviation.offRoute ? 100 : 0,
+  decidedByEstimate: decidedByEstimate,
   spokenInstruction: spoken,
   visualInstruction: visual,
   progress: toManeuver == null
@@ -197,6 +200,9 @@ class FakeTripSession implements TripSession {
 
   /// The origin of each new route asked for.
   final rerouteFrom = <NavLocation>[];
+
+  /// Each time experimental off-route detection was turned on or off, in order.
+  final experimentalOffRouteDetection = <bool>[];
   bool disposed = false;
 
   /// How many calls are running now, which must never be more than one.
@@ -254,6 +260,17 @@ class FakeTripSession implements TripSession {
   }
 
   @override
+  Future<void> setExperimentalOffRouteDetection(bool on) async {
+    inFlight++;
+    if (inFlight > mostInFlight) mostInFlight = inFlight;
+    try {
+      experimentalOffRouteDetection.add(on);
+    } finally {
+      inFlight--;
+    }
+  }
+
+  @override
   void dispose() => disposed = true;
 }
 
@@ -263,6 +280,9 @@ class FakeSessions {
 
   /// The context each of [started] was given.
   final contexts = <RouteContext?>[];
+
+  /// Whether each of [started] started with experimental off-route detection on.
+  final experimentalOffRouteDetection = <bool>[];
   final sessions = <FakeTripSession>[];
 
   /// What the next session starts at.
@@ -272,10 +292,12 @@ class FakeSessions {
     NavigableRoute route,
     NavigationMode mode,
     NavLocation location,
-    RouteContext? context,
-  ) async {
+    RouteContext? context, {
+    required bool experimentalOffRouteDetection,
+  }) async {
     started.add((route, mode, location));
     contexts.add(context);
+    this.experimentalOffRouteDetection.add(experimentalOffRouteDetection);
     final session = FakeTripSession(start: start);
     sessions.add(session);
     return session;

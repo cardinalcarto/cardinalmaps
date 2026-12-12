@@ -45,4 +45,26 @@ void main() {
       expect(effectiveSessionLogWindow(developerMode: true, stored: 30), 30);
     },
   );
+
+  test(
+    'experimental off-route detection is off until it is turned on',
+    () async {
+      final settings = SettingsStore.inMemory();
+      expect(await settings.get(experimentalOffRouteDetection), isFalse);
+      await settings.set(experimentalOffRouteDetection, true);
+      expect(await settings.get(experimentalOffRouteDetection), isTrue);
+    },
+  );
+
+  test('effectiveExperimentalOffRouteDetection follows the setting only in developer mode', () {
+    bool effective({required bool developer, required bool stored}) =>
+        effectiveExperimentalOffRouteDetection(
+          developerMode: developer,
+          stored: stored,
+        );
+    expect(effective(developer: false, stored: false), isFalse);
+    expect(effective(developer: false, stored: true), isFalse);
+    expect(effective(developer: true, stored: false), isFalse);
+    expect(effective(developer: true, stored: true), isTrue);
+  });
 }
