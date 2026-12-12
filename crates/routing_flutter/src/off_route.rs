@@ -140,8 +140,7 @@ pub struct Params {
     /// How long a fix's error persists, in seconds: a fix this soon after the last is only
     /// a fraction of an independent one.
     pub correlation_seconds: f64,
-    /// The least speed at which a fix's course is trusted, in meters per second; slower, the
-    /// direction of travel comes from the fixes' displacement.
+    /// The least speed at which a course or displacement gives a reliable heading, in m/s.
     pub heading_min_speed: f64,
     /// The spread of the direction of travel about the road's at speed, in degrees.
     pub heading_sigma_base: f64,
@@ -424,6 +423,18 @@ struct Frame {
     east_per_degree: f64,
 }
 
+/// Signed eastward degrees on the shorter arc, including across ±180°.
+fn longitude_delta(from: f64, to: f64) -> f64 {
+    let delta = to - from;
+    if delta > 180.0 {
+        delta - 360.0
+    } else if delta < -180.0 {
+        delta + 360.0
+    } else {
+        delta
+    }
+}
+
 impl Frame {
     fn at(lat: f64, lng: f64) -> Self {
         Self {
@@ -436,7 +447,7 @@ impl Frame {
     /// Meters east and north of the frame's point.
     fn xy(&self, lat: f64, lng: f64) -> (f64, f64) {
         (
-            (lng - self.lng) * self.east_per_degree,
+            longitude_delta(self.lng, lng) * self.east_per_degree,
             (lat - self.lat) * METERS_PER_DEGREE,
         )
     }
@@ -524,17 +535,32 @@ impl Line {
     /// The nearest point to `frame`'s point of the part of the line with along-distance in
     /// `[lo, hi]` (held to the line), the earliest of equals.
     fn nearest(&self, frame: &Frame, lo: f64, hi: f64) -> Nearest {
+        self.nearest_by(frame, lo, hi, |_, _| (false, 0.0, 0.0))
+    }
+
+    /// Only break ties between projections with the same distance to within
+    /// a micrometer. A match must never pull a fix onto a more distant road.
+    fn nearest_by(
+        &self,
+        frame: &Frame,
+        lo: f64,
+        hi: f64,
+        rank: impl Fn(usize, f64) -> (bool, f64, f64),
+    ) -> Nearest {
         let hi = clamp(hi, 0.0, self.length());
         let lo = clamp(lo, 0.0, hi);
         let mut best: Option<Nearest> = None;
+        let mut best_segment = 0;
         for i in self.segments(lo, hi) {
             let (start, end) = (self.cum[i], self.cum[i + 1]);
             let length = end - start;
             let (a, b) = (self.points[i], self.points[i + 1]);
             let (ax, ay) = frame.xy(a.lat, a.lng);
             let candidate = if length > 0.0 {
-                let (bx, by) = frame.xy(b.lat, b.lng);
-                let (dx, dy) = (bx - ax, by - ay);
+                // Keep the endpoints on the same side of the frame's far
+                // meridian so a distant segment cannot cross the origin.
+                let dx = longitude_delta(a.lng, b.lng) * frame.east_per_degree;
+                let dy = (b.lat - a.lat) * METERS_PER_DEGREE;
                 let squared = dx * dx + dy * dy;
                 let t = if squared > 0.0 {
                     -(ax * dx + ay * dy) / squared
@@ -564,7 +590,15 @@ impl Line {
             } else {
                 continue;
             };
-            if best.is_none_or(|best| candidate.distance < best.distance) {
+            if best.is_none_or(|best| {
+                let difference = candidate.distance - best.distance;
+                if difference.abs() <= 1e-6 {
+                    rank(i, candidate.along) < rank(best_segment, best.along)
+                } else {
+                    difference < 0.0
+                }
+            }) {
+                best_segment = i;
                 best = Some(candidate);
             }
         }
@@ -596,6 +630,7 @@ struct Node {
 /// The stretch of the route's line one of its edges covers, and how wide the road is there.
 #[derive(Clone, Copy, Debug)]
 struct Stretch {
+    edge: Option<u64>,
     /// Meters along the route of the edge's start and end.
     begin: f64,
     end: f64,
@@ -856,6 +891,8 @@ pub struct Detector {
     lane: Option<Lane>,
     /// Meters along the route of the last fix's place.
     along: f64,
+    /// A jump outside the search window awaits a second, newer fix nearby.
+    pending_jump: Option<(i64, f64)>,
     previous: Option<Previous>,
     /// Whether the last fix with a matched edge was on one of the route's; true before any.
     previous_hit: bool,
@@ -920,6 +957,7 @@ impl Detector {
         let mut stretches: Vec<Stretch> = edges
             .iter()
             .map(|edge| Stretch {
+                edge: Some(edge.id),
                 begin: along_at(edge.begin_shape_index),
                 end: along_at(edge.end_shape_index),
                 lane_count: edge.lane_count,
@@ -928,6 +966,7 @@ impl Detector {
             .collect();
         if stretches.is_empty() {
             stretches.push(Stretch {
+                edge: None,
                 begin: 0.0,
                 end: line.length(),
                 lane_count: None,
@@ -961,6 +1000,7 @@ impl Detector {
             decided_below: 0,
             lane: None,
             along: 0.0,
+            pending_jump: None,
             previous: None,
             previous_hit: true,
             last: None,
@@ -1019,11 +1059,15 @@ impl Detector {
 
     /// The estimate after `observation`, the next fix of the trip.
     ///
-    /// A fix that isn't anywhere on the globe changes nothing: the last estimate comes back
-    /// (the initial belief, before any).
+    /// Invalid coordinates and observations no newer than the last one
+    /// leave the estimate unchanged. A possible relocation waits for confirmation.
     pub fn update(&mut self, observation: &Observation) -> Estimate {
         let o = observation;
-        if !on_globe(o.lat, o.lng) {
+        let last_time = self
+            .pending_jump
+            .map(|(time, _)| time)
+            .or_else(|| self.previous.map(|p| p.fix.timestamp_ms));
+        if !on_globe(o.lat, o.lng) || last_time.is_some_and(|time| o.timestamp_ms <= time) {
             return self.last.unwrap_or_else(|| self.initial());
         }
         let params = &self.params;
@@ -1051,27 +1095,77 @@ impl Detector {
             }
             None => (1.0, 0.0, None),
         };
-        let speed = match o.speed {
-            Some(speed) if speed.is_finite() && speed >= 0.0 => Some(speed),
-            _ => moved.filter(|_| dt > 0.0).map(|moved| moved / dt),
+        let reported_speed = o.speed.filter(|s| s.is_finite() && *s >= 0.0);
+        let speed = reported_speed.or_else(|| moved.filter(|_| gap > 0.0).map(|m| m / gap));
+        let travel = if reported_speed.is_some_and(|s| s < params.heading_min_speed) {
+            None
+        } else if let Some(course) = o
+            .course
+            .filter(|c| c.is_finite())
+            .filter(|_| speed.is_none_or(|s| s >= params.heading_min_speed))
+        {
+            Some((course.rem_euclid(360.0), HeadingSource::Course))
+        } else {
+            let least = params.displacement_min.max(2.0 * acc);
+            self.history.iter().rev().find_map(|earlier| {
+                let age = o.timestamp_ms.saturating_sub(earlier.timestamp_ms) as f64 / 1000.0;
+                let (x, y) = frame.xy(earlier.lat, earlier.lng);
+                (age > 0.0
+                    && age <= params.displacement_max_age_seconds
+                    && x.hypot(y) >= least.max(age * params.heading_min_speed))
+                .then(|| (bearing(-x, -y), HeadingSource::Displacement))
+            })
         };
 
-        // 1. Projection.
+        // 1. Projection. Inferred speed helps when fixes are sparse, but
+        // a GPS jump alone must not expand the search beyond the initial window.
+        let expected_movement = speed.unwrap_or(0.0) * dt;
         let forward = if first {
             params.window_forward_first
         } else {
-            params
+            let window = params
                 .window_forward_min
-                .max(2.0 * speed.unwrap_or(0.0) * dt + params.window_forward_slack + acc)
+                .max(2.0 * expected_movement + params.window_forward_slack + acc);
+            if reported_speed.is_some() {
+                window
+            } else {
+                window.min(params.window_forward_first)
+            }
         };
         let lo = self.along - params.window_back;
         let mut hi = self.along + forward;
-        let mut nearest = self.line.nearest(&frame, lo, hi);
+        let expected = self.along + expected_movement.min(forward);
+        let matched_edge = o.matched.and_then(|m| m.edge);
+        let rank = |i: usize, along: f64| {
+            // At a retraced segment, favor the matching directed edge, then
+            // the direction of travel and finally the expected progress.
+            let stretch = self
+                .stretches
+                .partition_point(|s| s.end <= self.line.cum[i]);
+            let edge = self.stretches.get(stretch).and_then(|s| s.edge);
+            let mismatch = matched_edge.is_some() && edge != matched_edge;
+            let turn = travel
+                .zip(self.line.bearings[i])
+                .map_or(180.0, |((heading, _), road)| angdiff(heading, road));
+            (mismatch, turn, (along - expected).abs())
+        };
+        let mut nearest = self.line.nearest_by(&frame, lo, hi, rank);
+        let pending = self.pending_jump.take();
         if nearest.distance > params.relocate_distance {
-            let ahead = self.line.nearest(&frame, lo, f64::INFINITY);
+            let ahead = self.line.nearest_by(&frame, lo, f64::INFINITY, rank);
             if ahead.distance < params.relocate_ratio * nearest.distance {
-                nearest = ahead;
-                hi = f64::INFINITY;
+                // Keep the old progress and node decisions intact until a
+                // second observation confirms the new stretch of road.
+                let Some((_, proposed)) = pending else {
+                    self.pending_jump = Some((o.timestamp_ms, ahead.along));
+                    return self.last.unwrap_or_else(|| self.initial());
+                };
+                // Conflicting suggestions still yield local evidence. A run
+                // of wild fixes cannot keep the detector waiting forever.
+                if (proposed - params.window_back..=proposed + forward).contains(&ahead.along) {
+                    nearest = ahead;
+                    hi = f64::INFINITY;
+                }
             }
         }
         let (d, along) = (nearest.distance, nearest.along);
@@ -1162,22 +1256,6 @@ impl Detector {
         let kappa = kappa(params, dt);
 
         // 6. Heading.
-        let course = o
-            .course
-            .filter(|course| course.is_finite())
-            .filter(|_| speed.unwrap_or(params.heading_min_speed) >= params.heading_min_speed);
-        let travel = match course {
-            Some(course) => Some((course.rem_euclid(360.0), HeadingSource::Course)),
-            None => {
-                let least = params.displacement_min.max(2.0 * acc);
-                self.history.iter().rev().find_map(|earlier| {
-                    let age = o.timestamp_ms.saturating_sub(earlier.timestamp_ms) as f64 / 1000.0;
-                    let (x, y) = frame.xy(earlier.lat, earlier.lng);
-                    (age <= params.displacement_max_age_seconds && x.hypot(y) >= least)
-                        .then(|| (bearing(-x, -y), HeadingSource::Displacement))
-                })
-            }
-        };
         let heading_source = travel.map(|(_, source)| source);
         let heading = travel.and_then(|(travel, source)| {
             let at_speed = speed.unwrap_or(params.heading_min_speed);
@@ -1272,6 +1350,13 @@ impl Detector {
             self.previous_hit = hit;
         }
         self.probability = probability;
+        // A displacement supplies one heading. Start the next baseline
+        // here so a solitary noisy fix cannot vote on every later update.
+        if heading_source == Some(HeadingSource::Displacement)
+            || reported_speed.is_some_and(|s| s < params.heading_min_speed)
+        {
+            self.history.clear();
+        }
         if self.params.history_len > 0 {
             if self.history.len() >= self.params.history_len {
                 self.history.pop_front();
@@ -1860,7 +1945,13 @@ mod tests {
         let points = [(0.0, 2400.0), (0.0, 0.0)];
         let south = World::new(&points, &[edge(1, 0, 1, &[])]);
         let mut detector = south.detector();
-        let e = detector.update(&sideways(&[-6.0], 15.0)[0].observation);
+        // Starting 2.3 km along this route needs a confirming fix.
+        let fix = sideways(&[-6.0], 15.0)[0].observation;
+        detector.update(&fix);
+        let e = detector.update(&Observation {
+            timestamp_ms: fix.timestamp_ms + 1000,
+            ..fix
+        });
         assert!((e.lateral_meters - 6.0).abs() < 0.01, "{e:?}");
     }
 
@@ -3287,6 +3378,189 @@ mod tests {
             estimates.iter().map(|e| e.along_meters).fold(0.0, f64::max),
             peak(&estimates)
         );
+    }
+
+    #[test]
+    fn one_jump_to_a_later_leg_does_not_advance_the_route() {
+        let points = [(0., 0.), (0., 400.), (100., 400.), (100., 0.), (0., 0.)];
+        let world = World::new(
+            &points,
+            &[
+                edge(1, 0, 1, &[(0., true)]),
+                edge(2, 1, 2, &[]),
+                edge(3, 2, 3, &[]),
+                edge(4, 3, 4, &[]),
+            ],
+        );
+        let mut fixes = fixes(&Trip::along(&points, &|_| 10., 41), &|seen| {
+            matched_at(seen.truth, 1)
+        });
+        displace(&mut fixes[10], 85., 0.);
+        fixes[10].observation.matched = matched_at((100., 100.), 3);
+        for speed in [Some(10.), None] {
+            fixes[10].observation.speed = speed;
+            let estimates = run(&world, &fixes);
+            assert_eq!(estimates[10], estimates[9]);
+            for (fix, e) in fixes.iter().zip(&estimates).skip(11) {
+                assert!((e.along_meters - fix.along).abs() < 0.1, "{e:?}");
+                assert_eq!(e.level, Level::OnRoute);
+            }
+            assert!(estimates[39..].iter().any(|e| e.hazard > 0.01));
+        }
+    }
+
+    #[test]
+    fn sparse_fixes_without_speed_advance_without_accepting_a_single_large_jump() {
+        let mut detector = straight().detector();
+        let mut fixes = sideways(&[0.; 10], 100.);
+        displace(&mut fixes[4], 0., 1000.);
+        for (i, fix) in fixes.iter_mut().enumerate() {
+            fix.observation.speed = None;
+            fix.observation.timestamp_ms = START_MS + i as i64 * 10_000;
+            let e = detector.update(&fix.observation);
+            let expected = if i == 4 { 400. } else { fix.along };
+            assert!((e.along_meters - expected).abs() < 0.1, "{e:?}");
+            assert_eq!(e.level, Level::OnRoute);
+        }
+    }
+
+    #[test]
+    fn only_a_newer_fix_can_confirm_a_jump() {
+        let mut detector = straight().detector();
+        let fixes = sideways(&[0., 0., 0.], 10.);
+        let before = detector.update(&fixes[0].observation);
+        let jump = Observation {
+            lat: at((0., 900.)).lat,
+            ..fixes[1].observation
+        };
+        assert_eq!(detector.update(&jump), before);
+        assert_eq!(detector.update(&jump), before);
+        let after = detector.update(&Observation {
+            lat: at((0., 910.)).lat,
+            ..fixes[2].observation
+        });
+        assert!((after.along_meters - 910.).abs() < 0.1);
+    }
+
+    #[test]
+    fn repeated_or_late_observations_leave_no_evidence() {
+        let mut detector = straight().detector();
+        let mut control = straight().detector();
+        let mut fixes = sideways(&[0.; 25], 10.);
+        fixes[20].observation.course = Some(180.);
+        for fix in &fixes[..=20] {
+            assert_eq!(
+                detector.update(&fix.observation),
+                control.update(&fix.observation)
+            );
+        }
+        let last = control.last.unwrap();
+        for i in [20, 20, 20, 3, 2, 1] {
+            assert_eq!(detector.update(&fixes[i].observation), last);
+        }
+        for fix in &fixes[21..] {
+            assert_eq!(
+                detector.update(&fix.observation),
+                control.update(&fix.observation)
+            );
+        }
+    }
+
+    #[test]
+    fn one_noisy_fix_at_a_stop_cannot_supply_a_run_of_headings() {
+        let mut fixes = sideways(&[0.; 40], 0.);
+        displace(&mut fixes[20], 0., 15.);
+        for speed in [Some(0.), None] {
+            for fix in &mut fixes {
+                fix.observation.speed = speed;
+                fix.observation.course = None;
+            }
+            let estimates = run(&straight(), &fixes);
+            assert!(estimates.iter().all(|e| e.level == Level::OnRoute));
+            assert!(estimates[22..].iter().all(|e| e.heading_source.is_none()));
+            if speed.is_some() {
+                assert!(estimates.iter().all(|e| e.heading_source.is_none()));
+            }
+        }
+        // Sustained movement without a course still produces fresh headings.
+        let mut moving = sideways(&[0.; 12], 5.);
+        for fix in &mut moving {
+            fix.observation.course = None;
+        }
+        assert!(
+            run(&straight(), &moving)
+                .iter()
+                .filter(|e| e.heading_source == Some(HeadingSource::Displacement))
+                .count()
+                >= 3
+        );
+    }
+
+    #[test]
+    fn a_planned_u_turn_follows_the_return_edge() {
+        let mut points: Vec<_> = (0..=40).map(|i| (0., f64::from(i) * 10.)).collect();
+        points.extend((0..40).rev().map(|i| (0., f64::from(i) * 10.)));
+        let world = World::new(&points, &[edge(1, 0, 40, &[]), edge(2, 40, 80, &[])]);
+        for (matched, course) in [(true, true), (true, false), (false, true), (false, false)] {
+            let trip = Trip {
+                course,
+                ..Trip::along(&points, &|_| 10., 80)
+            };
+            let fixes = fixes(&trip, &|seen| {
+                if matched {
+                    matched_at(seen.truth, if seen.i > 40 { 2 } else { 1 })
+                } else {
+                    None
+                }
+            });
+            let estimates = run(&world, &fixes);
+            for (e, fix) in estimates.iter().zip(fixes).skip(41) {
+                assert!(
+                    (e.along_meters - fix.along).abs() < 0.1,
+                    "matched {matched} course {course} {e:?}"
+                );
+                assert_eq!(e.level, Level::OnRoute);
+            }
+        }
+    }
+
+    #[test]
+    fn the_short_arc_crosses_the_antimeridian_in_both_directions() {
+        for sign in [1., -1.] {
+            let points = [
+                GeographicCoordinate {
+                    lat: 0.,
+                    lng: sign * 179.999,
+                },
+                GeographicCoordinate {
+                    lat: 0.,
+                    lng: -sign * 179.999,
+                },
+            ];
+            let mut detector =
+                Detector::new(&points, &straight().context, NavigationMode::Driving).unwrap();
+            let base = sideways(&[0.], 11.)[0].observation;
+            for i in 0..=20 {
+                let lng = 179.999 + f64::from(i) * 0.0001;
+                let e = detector.update(&Observation {
+                    lat: 0.,
+                    lng: sign * if lng > 180. { lng - 360. } else { lng },
+                    timestamp_ms: START_MS + i64::from(i) * 1000,
+                    course: None,
+                    ..base
+                });
+                assert!(e.distance_meters < 0.01, "{e:?}");
+                assert!((e.along_meters - 11.1195 * f64::from(i)).abs() < 0.1);
+                assert_eq!(e.level, Level::OnRoute);
+            }
+            assert!(
+                detector
+                    .line
+                    .nearest(&Frame::at(0., 0.), 0., f64::INFINITY)
+                    .distance
+                    > 19_000_000.
+            );
+        }
     }
 
     /// Over Seattle's tiles, from `CARDINAL_SEATTLE_TILES` (real data, so not in the
