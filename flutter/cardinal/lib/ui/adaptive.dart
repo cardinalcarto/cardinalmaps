@@ -452,9 +452,9 @@ class AppCloseButton extends StatelessWidget {
 }
 
 /// One of a row of actions, as a place card has: on iOS a rounded button with its
-/// [icon] over its [label], made to share a row equally; elsewhere a compact button with
-/// the icon before the label, filled in the accent if [kind] is filled and in the
-/// secondary container's tone otherwise.
+/// [icon] over its [label], made to share a row equally; elsewhere a button with the
+/// icon before the label, as tall as the directions sheet's (`TripButtons`), filled in
+/// the accent if [kind] is filled and in the secondary container's tone otherwise.
 class AppActionButton extends StatelessWidget {
   const AppActionButton({
     super.key,
@@ -477,7 +477,7 @@ class AppActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!isCupertinoOf(context)) {
-      const style = ButtonStyle(visualDensity: VisualDensity.compact);
+      final style = FilledButton.styleFrom(minimumSize: const Size(0, 48));
       final text = roomFor.isEmpty
           ? Text(label)
           : Builder(
