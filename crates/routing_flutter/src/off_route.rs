@@ -1067,13 +1067,19 @@ impl Detector {
     /// Invalid coordinates and observations no newer than the last one
     /// leave the estimate unchanged. A possible relocation waits for confirmation.
     pub fn update(&mut self, observation: &Observation) -> Estimate {
+        self.try_update(observation)
+            .unwrap_or_else(|| self.last.unwrap_or_else(|| self.initial()))
+    }
+
+    /// Returns only fresh evidence, leaving retained state out of per-fix logs.
+    pub(crate) fn try_update(&mut self, observation: &Observation) -> Option<Estimate> {
         let o = observation;
         let last_time = self
             .pending_jump
             .map(|(time, _)| time)
             .or_else(|| self.previous.map(|p| p.fix.timestamp_ms));
         if !on_globe(o.lat, o.lng) || last_time.is_some_and(|time| o.timestamp_ms <= time) {
-            return self.last.unwrap_or_else(|| self.initial());
+            return None;
         }
         let params = &self.params;
 
@@ -1163,7 +1169,7 @@ impl Detector {
                 // second observation confirms the new stretch of road.
                 let Some((_, proposed)) = pending else {
                     self.pending_jump = Some((o.timestamp_ms, ahead.along));
-                    return self.last.unwrap_or_else(|| self.initial());
+                    return None;
                 };
                 // Conflicting suggestions still yield local evidence. A run
                 // of wild fixes cannot keep the detector waiting forever.
@@ -1369,7 +1375,7 @@ impl Detector {
             self.history.push_back(fix);
         }
         self.last = Some(estimate);
-        estimate
+        Some(estimate)
     }
 }
 
@@ -3447,7 +3453,7 @@ pub(crate) mod tests {
             lat: at((0., 900.)).lat,
             ..fixes[1].observation
         };
-        assert_eq!(detector.update(&jump), before);
+        assert_eq!(detector.try_update(&jump), None);
         assert_eq!(detector.update(&jump), before);
         let after = detector.update(&Observation {
             lat: at((0., 910.)).lat,

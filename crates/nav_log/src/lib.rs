@@ -205,6 +205,7 @@ pub(crate) mod testdata {
             Payload::Outcome(proto::FixOutcome {
                 fix_id: None,
                 starts_route: false,
+                estimate_retained: false,
                 fix_timestamp_ms: 1000,
                 matched: Some(proto::MatchedPosition {
                     lat: 47.6001,
@@ -249,6 +250,7 @@ pub(crate) mod testdata {
             Payload::Outcome(proto::FixOutcome {
                 fix_id: None,
                 starts_route: false,
+                estimate_retained: false,
                 fix_timestamp_ms: 2000,
                 matched: Some(proto::MatchedPosition {
                     lat: 47.6101,

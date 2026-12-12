@@ -295,6 +295,7 @@ class FakeRoadMatcher implements RoadMatcher {
   RouteContext? context;
   Object? contextError;
   Completer<void>? contextHold;
+  Completer<void>? matchHold;
 
   /// The routes contexts were asked for, as asked.
   final contextsAsked = <(NavigableRoute, NavigationMode, {bool wheelchair})>[];
@@ -306,6 +307,7 @@ class FakeRoadMatcher implements RoadMatcher {
     required bool wheelchair,
   }) async {
     asked.add((mode, fixes, wheelchair: wheelchair));
+    await matchHold?.future;
     return answer;
   }
 

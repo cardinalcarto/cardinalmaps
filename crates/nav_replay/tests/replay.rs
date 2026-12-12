@@ -620,7 +620,7 @@ fn agreement_allows_a_centimetre_of_deviation() {
     }
 }
 
-const KEYS: [&str; 20] = [
+const KEYS: [&str; 21] = [
     "fix_id",
     "starts_route",
     "elapsed_s",
@@ -638,6 +638,7 @@ const KEYS: [&str; 20] = [
     "deviation_meters",
     "step_index",
     "off_route",
+    "estimate_retained",
     "recorded",
     "recorded_probability",
     "agrees",
@@ -1096,6 +1097,38 @@ fn a_recording_with_estimates_replays_to_the_same_estimates() {
 }
 
 #[test]
+fn skipped_observations_retain_state_without_repeating_evidence() {
+    let _lock = lock();
+    let (route, mut f) = numbered_drive(true);
+    f[2].timestamp_ms = f[1].timestamp_ms;
+    f[3].timestamp_ms = f[0].timestamp_ms;
+    let bytes = record(NavigationMode::Driving, || {
+        session_log_fix(f[0]);
+        let mut nav = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            f[0],
+            Some(context_of(&route)),
+        );
+        for fix in &f[1..=4] {
+            session_log_fix(*fix);
+            nav.update_location(*fix, None);
+        }
+    });
+    let mut matcher = Recording {
+        contexts: true,
+        ..Default::default()
+    };
+    let results = replay_bytes(&bytes, &mut matcher, Fixes::Recorded).results;
+    assert_eq!(results.len(), 5);
+    for (i, result) in results.iter().enumerate() {
+        assert_eq!(result.recorded.as_ref(), Some(&result.replayed));
+        assert_eq!(result.replayed.estimate_retained, matches!(i, 2 | 3));
+        assert_eq!(result.replayed.off_route.is_some(), matches!(i, 1 | 4));
+    }
+}
+
+#[test]
 fn estimates_agree_within_a_millionth_and_only_of_the_same_model() {
     use proto::off_route_estimate::Level;
     let estimate = proto::OffRouteEstimate {
@@ -1148,12 +1181,24 @@ fn estimates_agree_within_a_millionth_and_only_of_the_same_model() {
             EstimateComparison::Compared { agree: false, .. }
         ));
     }
-    // What estimates aren't compared on: the level, which follows the probability, and the
-    // figures behind the terms.
+    // A tiny probability difference can change the classification.
+    let below = with(&|e| {
+        e.probability = 0.9499999;
+        e.level = Level::Suspect as i32;
+    });
+    let above = with(&|e| {
+        e.probability = 0.9500001;
+        e.level = Level::OffRoute as i32;
+    });
+    assert!(!agrees(&below, &above));
+    assert!(matches!(
+        compare_estimates(&below, &above),
+        EstimateComparison::Compared { agree: false, .. }
+    ));
+    // The figures behind the terms are still diagnostic only.
     assert!(agrees(
         &a,
         &with(&|e| {
-            e.level = Level::Suspect as i32;
             e.prior = 0.5;
             e.distance_meters = 3.0;
         })

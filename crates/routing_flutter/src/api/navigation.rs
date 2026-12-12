@@ -1188,8 +1188,9 @@ pub struct NavigationSession {
     /// context; none when the route came without one.
     detector: Option<Detector>,
     /// The detector's estimate for the latest fix given to [`Self::update_location`]; none
-    /// before the first fix on the route being followed, or without a detector.
+    /// before the first fix on the route being followed, without a detector, or for a skipped observation.
     estimate: Option<Estimate>,
+    estimate_retained: bool,
 }
 
 impl NavigationSession {
@@ -1234,6 +1235,7 @@ impl NavigationSession {
             matched: false,
             detector: detector(route, context.as_ref(), mode),
             estimate: None,
+            estimate_retained: false,
         };
         if let Some(id) = recording {
             log_route(
@@ -1250,11 +1252,17 @@ impl NavigationSession {
 
     /// The off-route detector's estimate for the latest fix given to
     /// [`Self::update_location`], as recorded in its outcome; none before the first fix on
-    /// the route being followed, or when the route came without its context. Not for Dart:
+    /// the route being followed, without route context, or for skipped observations. Not for Dart:
     /// the estimate is only recorded, for replays and the session log to read.
     #[frb(ignore)]
     pub fn off_route_estimate(&self) -> Option<Estimate> {
         self.estimate
+    }
+
+    /// Whether the latest update retained detector state without producing evidence.
+    #[frb(ignore)]
+    pub fn estimate_retained(&self) -> bool {
+        self.estimate_retained
     }
 
     /// The trip's update, with the latest fix as it came and where navigation put you.
@@ -1303,7 +1311,8 @@ impl NavigationSession {
         self.estimate = self
             .detector
             .as_mut()
-            .map(|detector| detector.update(&observation(location, matched)));
+            .and_then(|detector| detector.try_update(&observation(location, matched)));
+        self.estimate_retained = self.detector.is_some() && self.estimate.is_none();
         let (effective, is_matched) = self.selection.effective(location, matched);
         self.fed.push(effective, is_matched);
         self.raw = location;
@@ -1317,7 +1326,14 @@ impl NavigationSession {
         if let Some(id) = self.recording {
             session_log::append_for(
                 id,
-                session_log::outcome(location, matched, &update, false, self.estimate),
+                session_log::outcome(
+                    location,
+                    matched,
+                    &update,
+                    false,
+                    self.estimate,
+                    self.estimate_retained,
+                ),
             );
         }
         update
@@ -1384,6 +1400,7 @@ impl NavigationSession {
         self.trip = Trip::new(route, self.mode, location, self.fed.clone());
         self.detector = detector(route, context.as_ref(), self.mode);
         self.estimate = None;
+        self.estimate_retained = false;
         let update = self.update();
         if let Some(id) = self.recording {
             log_route(
@@ -1457,7 +1474,10 @@ fn log_route(
         Some(context) => format!("route context: {} edges", context.edge_count()),
         None => "route context: none".to_owned(),
     });
-    session_log::append_for(id, session_log::outcome(location, None, update, true, None));
+    session_log::append_for(
+        id,
+        session_log::outcome(location, None, update, true, None, false),
+    );
 }
 
 /// Which side of the route a simulation's fixes are set off to.
@@ -2545,6 +2565,7 @@ mod tests {
             distance_remaining: update.progress.map(|p| p.distance_remaining),
             duration_remaining: update.progress.map(|p| p.duration_remaining),
             off_route: None,
+            estimate_retained: false,
         })
     }
 

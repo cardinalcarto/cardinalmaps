@@ -1267,6 +1267,86 @@ void main() {
   });
 
   group('route context', () {
+    test(
+      'a delayed lookup starts without context from the latest good fix',
+      () {
+        fakeAsync((async, h) {
+          final late = FakeRouteContext();
+          h.matcher.context = late;
+          h.matcher.contextHold = Completer();
+          h.start(async);
+          h.fix(async);
+          final newer = fakeFix(42.501, 1.52);
+          h.fix(async, newer);
+          h.fix(async, fakeFix(42.6, 1.52, accuracy: acquiringAccuracy + 1));
+          async.elapse(routeContextTimeout);
+          expect(h.state, NavigationState.onRoute);
+          expect(h.sessions.started.single.$3, same(newer));
+          expect(h.sessions.contexts.single, isNull);
+          expect(h.session.fixes, isEmpty);
+          h.matcher.contextHold!.complete();
+          async.flushMicrotasks();
+          expect(late.isDisposed, isTrue);
+          expect(h.sessions.started, hasLength(1));
+        });
+      },
+    );
+
+    test('a poor pending fix does not replace the good start fix', () {
+      fakeAsync((async, h) {
+        h.matcher.contextHold = Completer();
+        h.start(async);
+        final good = fakeFix(42.501, 1.52);
+        h.fix(async, good);
+        h.fix(async, fakeFix(42.6, 1.52, accuracy: acquiringAccuracy + 1));
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(h.sessions.started.single.$3, same(good));
+      });
+    });
+
+    test('a reroute times out and disposes late context', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        final late = FakeRouteContext();
+        h.matcher.context = late;
+        h.matcher.contextHold = Completer();
+        h.session.next = fakeUpdate();
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        async.elapse(routeContextTimeout);
+        expect(h.state, NavigationState.onRoute);
+        expect(h.session.replacedContexts.single, isNull);
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(late.isDisposed, isTrue);
+        expect(h.session.replaced, hasLength(1));
+      });
+    });
+
+    test('the replacement consumes its origin and drops the older match', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.matcher.contextHold = Completer();
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        h.matcher.matchHold = Completer();
+        h.fix(async, fakeFix(42.51, 1.53));
+        h.fix(async, fakeFix(42.52, 1.54));
+        h.session.next = fakeUpdate();
+        h.matcher.contextHold!.complete();
+        async.flushMicrotasks();
+        expect(h.session.replaced.single.$2.fixId, 4);
+        expect(h.session.fixes.map((f) => f.fixId), [2]);
+        h.fix(async, fakeFix(42.53, 1.55));
+        h.matcher.matchHold!.complete();
+        async.flushMicrotasks();
+        expect(h.session.fixes.map((f) => f.fixId), [2, 5]);
+        expect(recorder.fixes.map((f) => f.fixId), [1, 2, 3, 4, 5]);
+      }, recorder: recorder);
+    });
+
     test('is asked for once, before the session starts, and handed to it', () {
       fakeAsync((async, h) {
         final context = FakeRouteContext();

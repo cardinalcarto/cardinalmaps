@@ -340,11 +340,13 @@ pub(crate) fn outcome(
     update: &NavUpdate,
     starts_route: bool,
     off_route: Option<Estimate>,
+    estimate_retained: bool,
 ) -> Payload {
     Payload::Outcome(proto::FixOutcome {
         fix_timestamp_ms: fix.timestamp_ms,
         fix_id: fix.fix_id,
         starts_route: starts_route && fix.fix_id.is_some(),
+        estimate_retained,
         matched: matched.map(Into::into),
         followed_match: update.matched,
         effective: update.effective_location.map(Into::into),

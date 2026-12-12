@@ -280,11 +280,13 @@ fn outcome(
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
     off_route: Option<Estimate>,
+    estimate_retained: bool,
 ) -> proto::FixOutcome {
     proto::FixOutcome {
         fix_timestamp_ms: fix.timestamp_ms,
         fix_id: fix.fix_id,
         starts_route: starts_route && fix.fix_id.is_some(),
+        estimate_retained,
         matched: matched.map(Into::into),
         followed_match: update.matched,
         effective: update.effective_location.map(Into::into),
@@ -320,7 +322,7 @@ pub enum EstimateComparison {
     /// aren't expected to agree, so they aren't compared.
     OtherModels,
     /// Both have, made by the same model: how far apart their probabilities are, and
-    /// whether the probabilities and every term are within [`ESTIMATE_TOLERANCE`].
+    /// whether the levels match and probabilities and every term are within [`ESTIMATE_TOLERANCE`].
     Compared {
         probability_difference: f64,
         agree: bool,
@@ -346,7 +348,8 @@ pub fn compare_estimates(a: &proto::FixOutcome, b: &proto::FixOutcome) -> Estima
     };
     EstimateComparison::Compared {
         probability_difference: (a.probability - b.probability).abs(),
-        agree: close(a.probability, b.probability)
+        agree: a.level == b.level
+            && close(a.probability, b.probability)
             && close(a.lateral_term, b.lateral_term)
             && close_term(a.heading_term, b.heading_term)
             && close_term(a.identity_term, b.identity_term)
@@ -360,7 +363,7 @@ pub fn compare_estimates(a: &proto::FixOutcome, b: &proto::FixOutcome) -> Estima
 /// the progress figures aren't compared.
 ///
 /// Their off-route estimates are compared only where both have one, made by the same model
-/// ([`compare_estimates`]): then the probabilities, and each term, must be within
+/// ([`compare_estimates`]). Levels must match and probabilities and terms must be within
 /// [`ESTIMATE_TOLERANCE`]. An estimate on one side only isn't a disagreement.
 pub fn agrees(a: &proto::FixOutcome, b: &proto::FixOutcome) -> bool {
     a.status == b.status
@@ -545,7 +548,7 @@ pub fn replay<R: std::io::Read>(
     for call in plan.calls {
         let (elapsed_us, fix) = plan.inputs[call.fix];
         let at = location(fix);
-        let (update, matched, estimate) = if let Some(route) = call.route {
+        let (update, matched, estimate, retained) = if let Some(route) = call.route {
             let reason = Reason::try_from(route.reason)
                 .map_err(|_| ReplayError::UnknownRouteReason(route.reason))?;
             if reason == Reason::Unspecified {
@@ -567,7 +570,7 @@ pub fn replay<R: std::io::Read>(
                 update
             };
             routes += 1;
-            (update, None, None)
+            (update, None, None, false)
         } else {
             let session = session
                 .as_mut()
@@ -588,6 +591,7 @@ pub fn replay<R: std::io::Read>(
                 session.update_location(at, matched),
                 matched,
                 session.off_route_estimate(),
+                session.estimate_retained(),
             )
         };
         results.push(FixResult {
@@ -596,7 +600,14 @@ pub fn replay<R: std::io::Read>(
             route_index: routes - 1,
             starts_route: call.route.is_some(),
             matched,
-            replayed: outcome(at, call.route.is_some(), matched, &update, estimate),
+            replayed: outcome(
+                at,
+                call.route.is_some(),
+                matched,
+                &update,
+                estimate,
+                retained,
+            ),
             recorded: call.recorded.cloned(),
         });
     }

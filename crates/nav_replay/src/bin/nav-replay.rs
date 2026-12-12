@@ -137,11 +137,13 @@ fn line(result: &FixResult) -> Value {
         "deviation": deviation_name(replayed.deviation),
         "deviation_meters": replayed.deviation_meters,
         "step_index": replayed.step_index,
+        "estimate_retained": replayed.estimate_retained,
         "off_route": replayed.off_route.as_deref().map(estimate_json),
         "recorded": result.recorded.as_ref().map(|r| json!({
             "deviation": deviation_name(r.deviation),
             "deviation_meters": r.deviation_meters,
             "followed_match": r.followed_match,
+            "estimate_retained": r.estimate_retained,
         })),
         "recorded_probability": result
             .recorded

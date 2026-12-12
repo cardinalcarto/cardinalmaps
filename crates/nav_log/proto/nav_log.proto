@@ -138,8 +138,10 @@ message FixOutcome {
   optional double duration_remaining = 11;  // seconds
   // The off-route detector's estimate for the fix, recorded beside navigation's own
   // decision and acted on by nothing; none for a fix a route started from, and none when
-  // the route had no context from the device's tiles.
+  // the route had no context from the device's tiles or the detector skipped the fix.
   optional OffRouteEstimate off_route = 12;
+  // The detector skipped this observation and retained its state. No fresh off_route.
+  bool estimate_retained = 16;
 }
 
 // What the off-route detector made of one fix: the probability that the traveler has left
