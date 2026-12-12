@@ -1,9 +1,9 @@
 // Which costing the router is asked for, in the request body Ferrostar's real adapter
-// makes: driving from the hosted router with live traffic (`auto_traffic`) while
-// `premium` is active, as the entitlement is at each request; `auto` otherwise, and
-// always from the device's router. No network: the hosted router is a mock client, and
-// the device's a fake that keeps what it's asked. Every request, whatever its costing,
-// departs now (`"date_time": {"type": 0}`) with `prioritize_bidirectional`.
+// makes: driving from the hosted router with live traffic (`auto_traffic`), for
+// everyone; `auto` from the device's router. No network: the hosted router is a mock
+// client, and the device's a fake that keeps what it's asked. Every request, whatever
+// its costing, departs now (`"date_time": {"type": 0}`) with
+// `prioritize_bidirectional`.
 //
 // Build the host library first, as for `navigation_test.dart`.
 import 'dart:convert';
@@ -13,8 +13,6 @@ import 'package:cardinal/directions/online_routing.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/offline/offline_area.dart';
 import 'package:cardinal/offline/offline_mode.dart';
-import 'package:cardinal/premium/entitlements.dart';
-import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/store/store.dart' show LngLat, SettingsStore;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,8 +21,6 @@ import 'package:http/testing.dart';
 import 'package:routing/routing.dart';
 // ignore: implementation_imports
 import 'package:routing/src/rust/frb_generated.dart';
-
-import '../test/fakes/fake_purchases.dart';
 
 String library() {
   final name = Platform.isMacOS
@@ -45,23 +41,8 @@ final answer = File(
 const from = LngLat(1.5211, 42.5078);
 const to = LngLat(1.583, 42.5355);
 
-const statuses = {
-  'active': EntitlementStatus(EntitlementState.active),
-  'active, offline': EntitlementStatus(EntitlementState.active, offline: true),
-  'loading': EntitlementStatus.loading,
-  'inactive': EntitlementStatus(EntitlementState.inactive),
-  'inactive, offline': EntitlementStatus(
-    EntitlementState.inactive,
-    offline: true,
-  ),
-  'unavailable': EntitlementStatus.unavailable,
-};
-
-/// The hosted router's [OnlineRouteSource], with the entitlement [premium] says, and
-/// the bodies it posts.
-(OnlineRouteSource, List<Map<String, Object?>>) online(
-  EntitlementStatus Function() premium,
-) {
+/// The hosted router's [OnlineRouteSource], and the bodies it posts.
+(OnlineRouteSource, List<Map<String, Object?>>) online() {
   final sent = <Map<String, Object?>>[];
   final router = OnlineRouter(
     Uri.parse('https://router.test/routing'),
@@ -70,14 +51,7 @@ const statuses = {
       return http.Response.bytes(answer, 200);
     }),
   );
-  return (
-    OnlineRouteSource(
-      router,
-      settings: SettingsStore.inMemory(),
-      premium: premium,
-    ),
-    sent,
-  );
+  return (OnlineRouteSource(router, settings: SettingsStore.inMemory()), sent);
 }
 
 /// The device's router, keeping what it's asked.
@@ -137,125 +111,68 @@ void main() {
   });
 
   group('the hosted router', () {
-    for (final MapEntry(key: name, value: status) in statuses.entries) {
-      final live = status.unlocked;
-      final expected = live ? 'auto_traffic' : 'auto';
-
-      test('drives by $expected while premium is $name', () async {
-        final (source, sent) = online(() => status);
-        final routes = await source.routes(
-          mode: TravelMode.driving,
-          wheelchair: false,
-          from: from,
-          to: to,
-        );
-        expect(routes, isNotEmpty);
-        await source.reroute(
-          mode: TravelMode.driving,
-          wheelchair: false,
-          from: from,
-          to: to,
-          request: rerouteRequest,
-        );
-        expect(sent.map((body) => body['costing']), [expected, expected]);
-        // The request is otherwise as for `auto`: departing now, no other options.
-        expectDepartsNow(sent);
-        expect(sent.first['costing_options'], isNull);
-        expect(sent.first['alternates'], ValhallaAdapters.alternates);
-        expect(sent.last['alternates'], 0);
-      });
-
-      test(
-        'walks, cycles and rolls as before while premium is $name',
-        () async {
-          final (source, sent) = online(() => status);
-          for (final (mode, wheelchair) in [
-            (TravelMode.walking, false),
-            (TravelMode.walking, true),
-            (TravelMode.cycling, false),
-            // Wheelchair means nothing for cycling.
-            (TravelMode.cycling, true),
-          ]) {
-            await source.routes(
-              mode: mode,
-              wheelchair: wheelchair,
-              from: from,
-              to: to,
-            );
-            await source.reroute(
-              mode: mode,
-              wheelchair: wheelchair,
-              from: from,
-              to: to,
-              request: rerouteRequest,
-            );
-          }
-          expect(sent.map((body) => body['costing']), [
-            ...['pedestrian', 'pedestrian'],
-            ...['pedestrian', 'pedestrian'],
-            ...['bicycle', 'bicycle'],
-            ...['bicycle', 'bicycle'],
-          ]);
-          expect(
-            sent.map(
-              (body) =>
-                  (body['costing_options'] as Map?)?['pedestrian']?['type'],
-            ),
-            [null, null, 'wheelchair', 'wheelchair', null, null, null, null],
-          );
-          expectDepartsNow(sent);
-        },
-      );
-    }
-
-    test('a purchase or a lapse changes the next request', () async {
-      final store = FakePurchases(holdInfo: true);
-      final entitlements = Entitlements(store);
-      addTearDown(entitlements.dispose);
-      final (source, sent) = online(() => entitlements.status);
-      Future<void> drive() => source.routes(
+    test('drives by auto_traffic', () async {
+      final (source, sent) = online();
+      final routes = await source.routes(
         mode: TravelMode.driving,
         wheelchair: false,
         from: from,
         to: to,
       );
-      Future<void> reroute() => source.reroute(
+      expect(routes, isNotEmpty);
+      await source.reroute(
         mode: TravelMode.driving,
         wheelchair: false,
         from: from,
         to: to,
         request: rerouteRequest,
       );
-
-      // The store hasn't answered, and isn't waited for.
-      final starting = entitlements.start();
-      await drive();
-      expect(entitlements.status.state, EntitlementState.loading);
-
-      store.answerInfo(const PremiumInfo(active: false));
-      await starting;
-      await drive();
-
-      store.update(const PremiumInfo(active: true));
-      await pumpEventQueue();
-      expect(entitlements.status.unlocked, isTrue);
-      await drive();
-      // A reroute under way: the entitlement as it is now.
-      await reroute();
-
-      store.update(const PremiumInfo(active: false));
-      await pumpEventQueue();
-      await drive();
-      await reroute();
-
       expect(sent.map((body) => body['costing']), [
-        'auto',
-        'auto',
         'auto_traffic',
         'auto_traffic',
-        'auto',
-        'auto',
       ]);
+      // The request is otherwise as for `auto`: departing now, no other options.
+      expectDepartsNow(sent);
+      expect(sent.first['costing_options'], isNull);
+      expect(sent.first['alternates'], ValhallaAdapters.alternates);
+      expect(sent.last['alternates'], 0);
+    });
+
+    test('walks, cycles and rolls as before', () async {
+      final (source, sent) = online();
+      for (final (mode, wheelchair) in [
+        (TravelMode.walking, false),
+        (TravelMode.walking, true),
+        (TravelMode.cycling, false),
+        // Wheelchair means nothing for cycling.
+        (TravelMode.cycling, true),
+      ]) {
+        await source.routes(
+          mode: mode,
+          wheelchair: wheelchair,
+          from: from,
+          to: to,
+        );
+        await source.reroute(
+          mode: mode,
+          wheelchair: wheelchair,
+          from: from,
+          to: to,
+          request: rerouteRequest,
+        );
+      }
+      expect(sent.map((body) => body['costing']), [
+        ...['pedestrian', 'pedestrian'],
+        ...['pedestrian', 'pedestrian'],
+        ...['bicycle', 'bicycle'],
+        ...['bicycle', 'bicycle'],
+      ]);
+      expect(
+        sent.map(
+          (body) => (body['costing_options'] as Map?)?['pedestrian']?['type'],
+        ),
+        [null, null, 'wheelchair', 'wheelchair', null, null, null, null],
+      );
       expectDepartsNow(sent);
     });
   });
@@ -267,9 +184,7 @@ void main() {
       settings: SettingsStore.inMemory(),
     );
     // The hosted router would drive with live traffic: offline mode is on.
-    final (hosted, sentOnline) = online(
-      () => const EntitlementStatus(EntitlementState.active),
-    );
+    final (hosted, sentOnline) = online();
     final mode = OfflineMode(SettingsStore.inMemory());
     await mode.set(true);
     final source = ModeRouteSource(

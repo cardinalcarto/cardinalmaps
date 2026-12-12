@@ -10,7 +10,6 @@ import 'package:http/http.dart' as http;
 import 'package:routing/routing.dart';
 
 import '../offline/offline_mode.dart';
-import '../premium/entitlements.dart';
 import '../store/store.dart' show LngLat, SettingsStore;
 import '../user_agent.dart';
 import 'route_source.dart';
@@ -96,36 +95,26 @@ class OnlineRouter {
 }
 
 /// The hosted router's costing for driving with live traffic: live speeds and road
-/// closures, departing now. Premium only (`docs/premium.md`).
+/// closures, departing now (`docs/directions-picker.md`, "Traffic").
 const liveTrafficCosting = 'auto_traffic';
 
-/// What the hosted router is asked for [mode] while `premium` is [status]: driving with
-/// live traffic ([liveTrafficCosting]) while it's active (with or without `offline`),
-/// and otherwise [mode]'s own costing. The device's router is always asked [mode]'s own.
-String onlineCosting(TravelMode mode, EntitlementStatus status) =>
-    mode == TravelMode.driving && status.unlocked
-    ? liveTrafficCosting
-    : mode.costing!;
+/// What the hosted router is asked for [mode]: driving with live traffic
+/// ([liveTrafficCosting]), and otherwise [mode]'s own costing. The device's router is
+/// always asked [mode]'s own.
+String onlineCosting(TravelMode mode) =>
+    mode == TravelMode.driving ? liveTrafficCosting : mode.costing!;
 
 /// [RouteSource] over the hosted router's Valhalla API at [router]: Ferrostar makes the
 /// request and reads the answer, as for the device's router, with the same options.
-/// Driving is asked with live traffic while `premium` is active, as [premium] says at
-/// the moment each request is made, reroutes included ([onlineCosting]); nothing waits
-/// for the store's answer.
+/// Driving, reroutes included, is asked with live traffic ([onlineCosting]).
 class OnlineRouteSource implements RouteSource {
-  OnlineRouteSource(
-    this.router, {
-    required SettingsStore settings,
-    required this.premium,
-  }) : _adapters = ValhallaAdapters(
-         endpointUrl: router.url('/route').toString(),
-         settings: settings,
-       );
+  OnlineRouteSource(this.router, {required SettingsStore settings})
+    : _adapters = ValhallaAdapters(
+        endpointUrl: router.url('/route').toString(),
+        settings: settings,
+      );
 
   final OnlineRouter router;
-
-  /// The entitlement's status now (`Entitlements.status`).
-  final EntitlementStatus Function() premium;
 
   final ValhallaAdapters _adapters;
 
@@ -141,7 +130,7 @@ class OnlineRouteSource implements RouteSource {
       mode,
       ValhallaAdapters.alternates,
       wheelchair: mode.byWheelchair(wheelchair: wheelchair),
-      costing: onlineCosting(mode, premium()),
+      costing: onlineCosting(mode),
     );
     final made = adapter.request(
       from: directionsPoint(from),
@@ -159,13 +148,12 @@ class OnlineRouteSource implements RouteSource {
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
   }) async {
-    // Only the best, as on the device. The entitlement as it is now: the navigation
-    // session doesn't depend on the costing staying the same.
+    // Only the best, as on the device.
     final adapter = await _adapters.of(
       mode,
       0,
       wheelchair: mode.byWheelchair(wheelchair: wheelchair),
-      costing: onlineCosting(mode, premium()),
+      costing: onlineCosting(mode),
     );
     final made = await request(adapter);
     final routes = await _route(adapter, made, null, 'reroute ${mode.name}');

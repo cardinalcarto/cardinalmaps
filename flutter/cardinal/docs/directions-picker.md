@@ -639,6 +639,29 @@ Ferrostar parses it either way. A router that doesn't send it still works: the a
 routes from the annotation and classes, with two tones, no elevation and no "Toll" label
 on the profile.
 
+### Traffic
+
+The hosted router's `auto_traffic` costing is `auto` with live speeds and road closures.
+`OnlineRouteSource` (`lib/directions/online_routing.dart`) asks for it for every
+driving request, reroutes included (`onlineCosting`), in every entitlement state: it
+isn't premium. The device's router (offline mode on, or a build with
+`CARDINAL_ROUTING_URL` empty) is always asked for `auto`: it has no live traffic. Map
+matching (`trace_attributes`, on the device) stays `auto`.
+
+Every street route request, of either router and any costing, departs now
+(`"date_time": {"type": 0}`, the moment the router gets it) with
+`prioritize_bidirectional: true` (`DirectionsAdapter.valhalla` in
+`crates/routing_flutter`): with a time, `auto` gets historical speeds and
+`auto_traffic` live ones, and the bidirectional search keeps the alternates.
+
+The route model keeps congestion and draws it (`TrafficTones` in
+`lib/directions/route_tones.dart`) for routes whose answer has each leg's
+`annotation.congestion`: the line's (`DirectionsRoute.congestion`) on the map, and
+each run's `congestion` in the speed profile. A Valinor answer's runs come from its
+`valinor_details`, which say nothing of traffic: they're placed on the annotated
+segments they cover and split where the traffic changes (`router_profile` in
+`crates/routing_flutter/src/route_details.rs`), so they carry it as the line does.
+
 What the response gives for names, and its limits:
 
 - A freeway is `I 5 North` with no street name; a state route is `SR 99` with no

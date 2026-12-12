@@ -257,7 +257,7 @@ They hold nothing, so ignoring them changes nothing.
 
 | Cause | Check | Fix |
 |---|---|---|
-| The client doesn't ask for it | Only `"costing": "auto_traffic"` reads live traffic; `auto`, `bicycle`, `pedestrian`, and others never do, with or without an extract. In the app, live traffic is a premium feature: check that the request it sends says `auto_traffic` | Send `auto_traffic` |
+| The client doesn't ask for it | Only `"costing": "auto_traffic"` reads live traffic; `auto`, `bicycle`, `pedestrian`, and others never do, with or without an extract. The app asks for it for every driving route from the hosted router, for every user (never from the device's router: offline mode on, or a build with `CARDINAL_ROUTING_URL` empty): check that the request it sends says `auto_traffic` | Send `auto_traffic` |
 | The router has no extract | Start-up says `no live traffic`, or `the config's mjolnir.traffic_extract (<path>) doesn't exist: no live traffic`. Such a router takes `auto_traffic` as `auto`: no implied departure, and a request without `date_time` gets the plain `auto` route | Start it with `--traffic-extract` |
 | The request's time is an hour or more from now | Speeds fade out over the hour after now; closures still apply within 24 hours | None: that is the rule |
 | The extract is stale | The router logged `live traffic went stale` or `live traffic isn't fresh`, or the heartbeat says `stale` | See the next rows: the conflator stopped, or has nothing to write |

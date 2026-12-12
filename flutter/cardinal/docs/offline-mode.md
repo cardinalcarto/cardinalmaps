@@ -86,7 +86,7 @@ Every combination of premium and network is the same:
 | Search | On the device only. When it finds nothing, the results say "Nothing offline. Try online?" with Search online, which searches that text online once (and, with the network down, fails as an online search does today: "Search failed: …"). The next text goes to the device again. |
 | Place details | From the device. |
 | Map tiles | Downloaded MBTiles, then tiles the HTTP tile cache already holds, never revalidated. Nothing is fetched, so a place in neither is blank exactly as an unreachable tile server leaves it today (the coarser tile stretched over it, or the background), with no error logged per tile. The TileJSON is read from the cache. |
-| Directions | The device's router, over the downloaded areas; outside them, "This trip is outside the offline area", and with none, "Download an offline area to get directions offline". |
+| Directions | The device's router, over the downloaded areas, driving by `auto`: no live traffic; outside them, "This trip is outside the offline area", and with none, "Download an offline area to get directions offline". |
 | Transit | On the device. With live transit off, timetables only: no GTFS-RT fetch, and messages already received are used until they expire, as when a fetch fails. With live transit on, the area's GTFS-RT is fetched from the public cache as it is without offline mode; with the network down, plans fall back to timetables as when a fetch fails. |
 | Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
 
@@ -97,7 +97,7 @@ Every combination of premium and network is the same:
 | Search | Online geocoder; the try-online row never appears | Online geocoder fails: "Search failed: …" (no automatic switch to the device) |
 | Place details | Online geocoder (the device for `local:` IDs) | fails; the page says it's missing, as today |
 | Map tiles | As before: downloaded tiles first, then the tile server, cached and revalidated | As before: downloaded and cached tiles; the rest retried with backoff |
-| Directions | The hosted router, anywhere | Fails: "Couldn't get directions. Try again." (no automatic switch to the device) |
+| Directions | The hosted router, anywhere; driving with live traffic (`docs/directions-picker.md`, "Traffic") | Fails: "Couldn't get directions. Try again." (no automatic switch to the device) |
 | Transit | The hosted router, with its real-time data | Fails as directions do |
 | Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes straight from the provider as the view needs it, cached only as long as its HTTP headers allow | Imagery in the tile cache and not yet expired shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
 
