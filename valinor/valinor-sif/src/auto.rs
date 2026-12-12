@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 use std::sync::LazyLock;
 
 use enumset::{EnumSet, enum_set};
+use valhalla_graphtile::graph_tile::predicted_speeds::FlowSource;
 use valhalla_graphtile::graph_tile::{
     AccessRestriction, AccessRestrictionType, DirectedEdge, GraphTile, HovType, NodeInfo, TurnType,
 };
@@ -25,7 +26,8 @@ use crate::cost::{
     TRANS_DENSITY_FACTOR, TravelMode, speed_factor,
 };
 use crate::costing::{
-    CostingError, EdgeCostResult, edge_speed, edge_speed_without_live, partial_from_full,
+    CongestionSpeeds, CostingError, EdgeCostResult, edge_speed, edge_speed_without_live,
+    partial_from_full,
 };
 use crate::dynamic::{
     BaseSetup, CURRENT_FLOW_MASK, DEFAULT_FLOW_MASK, DisallowMask, DynamicCost, EdgeAccess,
@@ -168,7 +170,8 @@ impl AutoCost {
             width: get!(o, has_width, HasWidth::Width),
             length: get!(o, has_length, HasLength::Length),
             weight: get!(o, has_weight, HasWeight::Weight),
-            // An unknown value (from a newer peer) reads as off, as mainline would read it.
+            // No value (options no router's front filled in) reads as off, as mainline costs,
+            // and so does an unknown value (from a newer peer).
             control_delays: match o.valinor_control_delays() {
                 ValinorControlDelays::Off => None,
                 ValinorControlDelays::ByMovement => Some(ControlDelayMode::ByMovement),
@@ -256,6 +259,34 @@ impl AutoCost {
             || b.check_exclusions(forward, edge, pred)
     }
 
+    /// The speed an edge has at a time, before the top speed caps it, and the sources it came
+    /// from: the request's fixed speed if it has one, or else the tile's, the speed profile's,
+    /// and live traffic's, as mainline's `GetSpeed` picks among them.
+    #[inline]
+    fn speed_at<T: GraphTile>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        time: &TimeInfo,
+    ) -> Result<(u32, EnumSet<FlowSource>), CostingError> {
+        let b = &self.base;
+        if b.fixed_speed == DISABLE_FIXED_SPEED {
+            edge_speed(
+                tile,
+                edge,
+                edge_id,
+                b.flow_mask,
+                time.seconds_of_week(),
+                time.live_fade_seconds(),
+                false,
+                self.speed_profile.as_deref(),
+            )
+        } else {
+            Ok((b.fixed_speed, EnumSet::empty()))
+        }
+    }
+
     /// Mainline's `EdgeCost`, applying the user's cost factor for `factor_edge` if given.
     fn edge_cost_inner<T: GraphTile>(
         &self,
@@ -267,20 +298,7 @@ impl AutoCost {
     ) -> Result<EdgeCostResult, CostingError> {
         let b = &self.base;
         let seconds_of_week = time.seconds_of_week();
-        let (edge_speed, flow_sources) = if b.fixed_speed == DISABLE_FIXED_SPEED {
-            edge_speed(
-                tile,
-                edge,
-                edge_id,
-                b.flow_mask,
-                seconds_of_week,
-                time.live_fade_seconds(),
-                false,
-                self.speed_profile.as_deref(),
-            )?
-        } else {
-            (b.fixed_speed, EnumSet::empty())
-        };
+        let (edge_speed, flow_sources) = self.speed_at(edge, edge_id, tile, time)?;
         let final_speed = edge_speed.min(b.top_speed);
         #[expect(clippy::cast_precision_loss, reason = "edge lengths fit in 24 bits")]
         let length = edge.length() as f32;
@@ -771,6 +789,58 @@ impl Costing for AutoCost {
     fn travel_type(&self) -> u8 {
         // VehicleType::kCar
         0
+    }
+
+    /// The speed [`edge_cost`](Costing::edge_cost) costs the edge at, against its default
+    /// speed: whatever makes the edge slower than that counts as congestion, the speed
+    /// profile's priors included. A request's fixed speed is its own basis,
+    /// and the top speed caps both, so neither reads as congestion.
+    #[inline]
+    fn congestion_speeds<T: GraphTile>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        time: &TimeInfo,
+    ) -> Result<Option<CongestionSpeeds>, CostingError> {
+        let b = &self.base;
+        let (kph, _) = self.speed_at(edge, edge_id, tile, time)?;
+        let basis_kph = if b.fixed_speed == DISABLE_FIXED_SPEED {
+            u32::from(edge.speed())
+        } else {
+            b.fixed_speed
+        };
+        Ok(Some(CongestionSpeeds {
+            kph: kph.min(b.top_speed),
+            basis_kph: basis_kph.min(b.top_speed),
+        }))
+    }
+
+    #[inline]
+    fn control_delay<T: GraphTile, P: GraphTileProvider>(
+        &self,
+        approach: &DirectedEdge,
+        node: &NodeInfo,
+        edge: &DirectedEdge,
+        tile: &T,
+        provider: &P,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Option<f32>, CostingError> {
+        let Some(mode) = self.control_delays else {
+            return Ok(None);
+        };
+        let control = control_at_end(
+            mode,
+            self.control_scales.as_deref(),
+            self.speed_profile.as_deref(),
+            node,
+            approach,
+            edge.local_edge_index(),
+            tile,
+            provider,
+            seconds_of_week,
+        )?;
+        Ok(control.map(|control| control.seconds))
     }
 }
 

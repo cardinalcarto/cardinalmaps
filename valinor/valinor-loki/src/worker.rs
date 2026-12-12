@@ -46,6 +46,7 @@ use valhalla_graphtile::graph_tile::GraphTile;
 use valhalla_graphtile::midgard::PointLL;
 use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_proto::avoid_edge::{HasId, HasPercentAlong};
+use valhalla_proto::costing::options::ValinorControlDelays;
 use valhalla_proto::costing::{HasOptions, Type as CostingType};
 use valhalla_proto::location::{
     HasHeadingTolerance, HasMinimumInboundReachability, HasMinimumOutboundReachability,
@@ -66,6 +67,7 @@ use valhalla_proto::{
 use valhalla_response::{ErrorCode, ValhallaError};
 use valinor_sif::costing_options::costing_name;
 use valinor_sif::{AnyCosting, CostingError};
+use valinor_tyr::front::FrontExtensions;
 use valinor_tyr::tyr::serialize_locate;
 
 /// The default search cutoff for a location with a level filter (`kDefaultIndoorSearchCutoff`).
@@ -129,6 +131,8 @@ pub struct Loki<P> {
     tileset_last_modified: u32,
     /// Whether the tiles have live traffic, which the `auto_traffic` costing may then read.
     live_traffic: bool,
+    /// What auto costing charges at signals and stop signs for a request that doesn't say.
+    control_delays: ValinorControlDelays,
 }
 
 /// The ll of a location as a point (`to_ll`).
@@ -330,6 +334,7 @@ impl<P: GraphTileProvider> Loki<P> {
             connectivity: RwLock::new(connectivity),
             tileset_last_modified: 0,
             live_traffic: false,
+            control_delays: ValinorControlDelays::Off,
         }
     }
 
@@ -369,6 +374,25 @@ impl<P: GraphTileProvider> Loki<P> {
     #[inline]
     pub fn live_traffic(&self) -> bool {
         self.live_traffic
+    }
+
+    /// Sets what auto costing charges at signals and stop signs for a request that names no
+    /// `valinor_control_delays` of its own (a Valinor extension; see
+    /// `valinor_tyr::front::from_json_with`). Off, as mainline costs, until this is called.
+    #[must_use]
+    pub fn with_control_delays(mut self, control_delays: ValinorControlDelays) -> Self {
+        self.control_delays = control_delays;
+        self
+    }
+
+    /// What [`handle_request`](crate::handle_request) parses requests with: the extensions
+    /// [`Loki::with_live_traffic`] and [`Loki::with_control_delays`] set.
+    #[inline]
+    pub fn front_extensions(&self) -> FrontExtensions {
+        FrontExtensions {
+            live_traffic: self.live_traffic,
+            control_delays: self.control_delays,
+        }
     }
 
     /// The configuration.

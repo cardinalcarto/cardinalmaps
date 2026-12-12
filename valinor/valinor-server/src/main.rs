@@ -19,6 +19,9 @@
 //! profile file, or a pointer to either. It is read and checked once, before the port opens,
 //! and a start-up that can't read it fails: a new one is rolled out by restarting the server
 //! (see [`profile_source`]).
+//! Auto costing charges signals and stop signs a delay by movement (`valinor_control_delays`,
+//! a Valinor extension; see `valinor_sif::control_delay`) unless a request names another mode
+//! or `off`; `--control-delays` sets what a request that names none gets.
 //! With `--control-scales`, auto costing's `valinor_control_delays` scales its delays per
 //! approach (a Valinor extension; see `valinor_sif::control_scales`); the file must belong to
 //! the tiles, which start-up checks.
@@ -39,7 +42,7 @@ use tracing::{info, warn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
-use valinor_router::{Router, RouterConfig};
+use valinor_router::{Router, RouterConfig, ValinorControlDelays};
 use valinor_sif::ControlScales;
 use valinor_thor::SharedSpeedProfile;
 use valinor_transit_plan::{
@@ -63,6 +66,16 @@ fn no_reload(_: &str) -> Result<NoReload, &'static str> {
         "the speed profile is no longer reloaded: it is read once, as the server starts. \
          Remove this setting, and restart the server to load a new profile",
     )
+}
+
+/// A mode of `valinor_control_delays`, by the name requests give it.
+fn control_delays(name: &str) -> Result<ValinorControlDelays, &'static str> {
+    match name {
+        "off" => Ok(ValinorControlDelays::Off),
+        "by_movement" => Ok(ValinorControlDelays::ByMovement),
+        "straight_through" => Ok(ValinorControlDelays::StraightThrough),
+        _ => Err("expected off, by_movement, or straight_through"),
+    }
 }
 
 #[derive(Parser)]
@@ -116,6 +129,13 @@ struct Cli {
     /// where it would otherwise serve its first profile for good without a word.
     #[arg(env, long, hide = true, value_parser = no_reload)]
     speed_profile_reload_secs: Option<NoReload>,
+
+    /// What auto costing charges at signals and stop signs for a request that names no
+    /// `valinor_control_delays` of its own (a Valinor extension; see
+    /// `valinor_sif::control_delay`): `by_movement`, `straight_through`, or `off`
+    /// (mainline's light penalty and turn time). A request that names a mode gets that mode.
+    #[arg(env, long, default_value = "by_movement", value_parser = control_delays)]
+    control_delays: ValinorControlDelays,
 
     /// Per-approach scales on the control delays of auto's `valinor_control_delays`
     /// (`valinor_sif::control_scales`' JSON, a Valinor extension), written for these tiles:
@@ -360,6 +380,15 @@ fn open(cli: &Cli) -> anyhow::Result<Opened> {
         config.workspaces = workers;
     }
     let workers = config.workspaces.get();
+    config.control_delays = cli.control_delays;
+    info!(
+        "control delays: {} unless a request names a mode",
+        match config.control_delays {
+            ValinorControlDelays::Off => "off",
+            ValinorControlDelays::ByMovement => "by movement",
+            ValinorControlDelays::StraightThrough => "straight through",
+        }
+    );
     if let Some(source) = &cli.speed_profile {
         let started = std::time::Instant::now();
         let fetcher = profile_source::Fetcher::new(cli.speed_profile_max_bytes);

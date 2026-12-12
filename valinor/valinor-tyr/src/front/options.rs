@@ -18,7 +18,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use valhalla_proto::costing::Type as CostingType;
-use valhalla_proto::costing::options::{HasFlowMask, HasIgnoreClosures};
+use valhalla_proto::costing::options::{HasFlowMask, HasIgnoreClosures, ValinorControlDelays};
 use valhalla_proto::costing::{HasName, HasOptions};
 use valhalla_proto::lat_lng::{HasLat, HasLng};
 use valhalla_proto::location::{HasTime, Type as LocationType};
@@ -152,12 +152,32 @@ pub fn from_json(
     action: Option<Action>,
     api: &mut Api,
 ) -> Result<(), ValhallaError> {
-    from_json_with(doc, action, api, false)
+    from_json_with(doc, action, api, FrontExtensions::MAINLINE)
 }
 
-/// [`from_json`], for a router that has live traffic if `live_traffic` is true.
+/// What a router adds to mainline's request parsing: Valinor's extensions to the front
+/// (see [`from_json_with`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrontExtensions {
+    /// Whether the router has live traffic, which the `auto_traffic` costing may then read.
+    pub live_traffic: bool,
+    /// What auto costing charges at signals and stop signs for a request that doesn't say
+    /// (`valinor_control_delays`; see `valinor_sif::control_delay`).
+    pub control_delays: ValinorControlDelays,
+}
+
+impl FrontExtensions {
+    /// No extensions: requests are parsed exactly as mainline parses them.
+    pub const MAINLINE: Self = Self {
+        live_traffic: false,
+        control_delays: ValinorControlDelays::Off,
+    };
+}
+
+/// [`from_json`], for a router with `extensions`.
 ///
-/// Live traffic is for the `auto_traffic` costing only (a Valinor extension):
+/// Live traffic (`extensions.live_traffic`) is for the `auto_traffic` costing only
+/// (a Valinor extension):
 ///
 /// - `"costing": "auto_traffic"` is auto costing. Its options are
 ///   `costing_options.auto_traffic`, with auto's fields, or `costing_options.auto`
@@ -174,6 +194,13 @@ pub fn from_json(
 /// Without `live_traffic`, `auto_traffic` is `auto` and nothing else:
 /// the request is parsed exactly as if it had named `auto` (with the options above).
 ///
+/// Control delays (`extensions.control_delays`) are the router's default for auto costing's
+/// `valinor_control_delays` (another Valinor extension):
+/// every costing and recosting with auto's options (auto, bus, and taxi)
+/// that names no mode of its own takes it.
+/// A request overrides it by naming one, `off` included (a PBF request by setting the field).
+/// A default of `off` writes nothing, so the options stay mainline's.
+///
 /// # Errors
 ///
 /// As for [`from_json`].
@@ -181,7 +208,7 @@ pub fn from_json_with(
     doc: &mut JsonValue,
     action: Option<Action>,
     api: &mut Api,
-    live_traffic: bool,
+    extensions: FrontExtensions,
 ) -> Result<(), ValhallaError> {
     let pbf = match (&api.options, &*doc) {
         (Some(_), JsonValue::Object(members)) => members.is_empty(),
@@ -207,7 +234,7 @@ pub fn from_json_with(
         doc,
         action,
         pbf,
-        live_traffic,
+        extensions,
         options,
         warnings,
     }
@@ -226,8 +253,8 @@ struct Parser<'a> {
     /// The action from the request path (mainline's `action` argument).
     action: Option<Action>,
     pbf: bool,
-    /// Whether the router has live traffic (see [`from_json_with`]).
-    live_traffic: bool,
+    /// The router's extensions (see [`from_json_with`]).
+    extensions: FrontExtensions,
     options: &'a mut Options,
     warnings: &'a mut Vec<CodedDescription>,
 }
@@ -376,7 +403,7 @@ impl Parser<'_> {
         options.costing_type = costing_type.into();
         // Only auto costing reads live traffic, and only if the router has any
         // (a PBF request asks with the field itself).
-        options.valinor_live_traffic = self.live_traffic
+        options.valinor_live_traffic = self.extensions.live_traffic
             && costing_type == CostingType::Auto
             && (named_traffic || options.valinor_live_traffic);
 
@@ -589,6 +616,22 @@ impl Parser<'_> {
                 if let Some(HasFlowMask::FlowMask(mask)) = costing_options.has_flow_mask {
                     costing_options.has_flow_mask =
                         Some(HasFlowMask::FlowMask(mask & !CURRENT_FLOW_MASK));
+                }
+            }
+        }
+        // Auto's control delays are the router's default wherever the request names none.
+        // Off is no value at all, so a router without the extension changes no option.
+        let control_delays = self.extensions.control_delays;
+        if control_delays != ValinorControlDelays::Off {
+            for costing in options
+                .costings
+                .values_mut()
+                .chain(options.recostings.iter_mut())
+                .filter(|costing| has_auto_options(costing))
+            {
+                let costing_options = costing_options_mut(costing);
+                if costing_options.valinor_control_delays.is_none() {
+                    costing_options.set_valinor_control_delays(control_delays);
                 }
             }
         }
@@ -878,6 +921,15 @@ impl Parser<'_> {
 }
 
 /// The options of a costing, created if needed (protobuf's `mutable_options`).
+/// Whether a costing's options are auto's (`ParseAutoCostOptions` reads them),
+/// `valinor_control_delays` among them: auto, bus, and taxi.
+fn has_auto_options(costing: &Costing) -> bool {
+    matches!(
+        CostingType::try_from(costing.r#type),
+        Ok(CostingType::Auto | CostingType::Bus | CostingType::Taxi)
+    )
+}
+
 fn costing_options_mut(costing: &mut Costing) -> &mut valhalla_proto::costing::Options {
     let HasOptions::Options(options) = costing
         .has_options

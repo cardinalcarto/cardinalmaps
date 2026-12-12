@@ -7,6 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use valhalla_graphtile::traffic_tile::{
+    MOST_OPEN_CONGESTION_VAL, NO_CONGESTION_VAL, congestion_of_speed_share,
+};
 use valinor_live_traffic::{FeedKind, FlowLevel};
 
 use crate::carriageway::LineSettings;
@@ -36,16 +39,15 @@ pub const DOCUMENT_MAX_AGE_S: i64 = 5 * 60;
 
 /// The congestion value of no congestion at all
 /// (a traffic record's own scale; 0, which is never written with a speed, means unknown).
-pub const CONGESTION_NONE: u8 = 1;
-/// The steps of the scale above [`CONGESTION_NONE`]: the top of the scale is 63.
-pub const CONGESTION_STEPS: u8 = 62;
+pub const CONGESTION_NONE: u8 = NO_CONGESTION_VAL;
 /// The most congestion written with a speed.
 /// The top of the scale, 63, is never written: a reader takes a stretch with it as closed.
-pub const CONGESTION_MOST: u8 = 62;
+pub const CONGESTION_MOST: u8 = MOST_OPEN_CONGESTION_VAL;
 
 /// The congestion value written with a speed: how far the speed is below the speed the road
 /// has without live traffic (`basis_kph`: the basis of the level fractions), on the record's
-/// scale: `1 + round(62 × (1 − min(speed / basis, 1)))`, and never above [`CONGESTION_MOST`]
+/// scale ([`congestion_of_speed_share`], which the router's own congestion numbers share):
+/// `1 + round(62 × (1 − min(speed / basis, 1)))`, and never above [`CONGESTION_MOST`]
 /// (which only a speed under 1/124 of the basis would be).
 ///
 /// It is the same for every provider, whether the speed came from a level or was measured.
@@ -58,15 +60,7 @@ pub fn congestion_of(speed_kph: f64, basis_kph: f64) -> u8 {
     if speed_kph.is_nan() || basis_kph.is_nan() || basis_kph <= 0.0 {
         return CONGESTION_NONE;
     }
-    let ratio = (speed_kph / basis_kph).clamp(0.0, 1.0);
-    let steps = (f64::from(CONGESTION_STEPS) * (1.0 - ratio)).round();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "0 to 62, by the clamp above"
-    )]
-    let steps = steps as u8;
-    (CONGESTION_NONE + steps).min(CONGESTION_MOST)
+    congestion_of_speed_share(speed_kph / basis_kph)
 }
 
 /// What each [`FlowLevel`] means as a share of an edge's free-flow speed.

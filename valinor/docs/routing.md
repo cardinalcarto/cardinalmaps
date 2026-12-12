@@ -218,6 +218,10 @@ the `trip`: a route per path (the best, then each alternate) and a `TripLeg` per
   sub-segment of an edge's live record ends, and each part has that sub-segment's congestion
   and closure (`shape_attributes.congestion`, and the leg's `closures`, which
   `shape_attributes.closure` asks for); see [Live traffic](#live-traffic).
+- Where an edge's live record cuts nothing, a timed auto request's congestion is the costing's
+  own: what its speeds by time and its control delays take off the edge's default speed
+  (Valinor's; see [Modelled congestion](#modelled-congestion)).
+  It is the one more thing trip building asks the costing for.
 - Not here: landmarks (Valinor's tile builds have none), transit and bike share nodes,
   and incidents.
 
@@ -490,6 +494,8 @@ and it closes the edge if its first breakpoint isn't 0 and its overall speed is 
 - **Responses.** `shape_attributes.congestion` and `closure`, OSRM's `closures` and
   congestion annotations, `speeds_faded` and `speeds_non_faded` in `trace_attributes`,
   and `live_speed` in verbose `/locate` are mainline's.
+  An edge with a record that cuts its shape keeps the record's congestion, unknown included;
+  the costing's model fills in only the others (see [Modelled congestion](#modelled-congestion)).
   `/status`'s `has_live_traffic` is part of verbose status, which Valinor doesn't have.
 - **Consistency.** Each read copies one record out of the shared map and decodes the copy,
   so a record is never seen half-written (mainline reads a record's fields one at a time).
@@ -522,6 +528,61 @@ and the `auto` cases mainline's own answers without traffic, under every scenari
 (none of the replayed cases is outside it: they replay at mainline's clock),
 and `valhalla-graphtile`'s `select_speed_live_matches_mainline_get_speed` checks the speed
 rule against mainline's `GetSpeed` on tiles with predicted, constrained, and free flow speeds.
+
+## Modelled congestion
+
+Mainline's congestion numbers (`shape_attributes.congestion` in a leg, and OSRM's
+`annotation.congestion`) are live traffic's alone: without a record they are all unknown (0).
+Valinor fills them in from the costing wherever live traffic says nothing,
+so a route drawn by congestion shows what its own time was computed from
+(`valinor-thor`'s `trip::congestion`).
+
+- **What counts.** Everything the costing knows that makes an edge slower than its default
+  speed (the tile's speed for the edge, capped at the costing's top speed):
+  a speed below it at the request's time, whatever the speed came from
+  (a speed profile's traffic priors, a tile's own predicted speeds, live speeds blended in),
+  and the whole control delay charged on the way
+  (`valinor_control_delays`: a signal's or a stop sign's, at any hour, the night's included).
+- **The number.** How far the edge's speed over the part the leg uses, with its share of
+  a control delay in it, is below its default speed, on the scale live traffic records use:
+  `1 + round(62 × (1 − default time / time))`, from 1 (none) to 62
+  (`valhalla_graphtile::traffic_tile::congestion_of_speed_share`, which
+  `valinor-live-traffic-conflate` writes its records with).
+  A number means the same whether a provider measured it or the costing modelled it,
+  and the model never writes 63 (closed).
+- **Where the delay goes.** A control's delay belongs to the approach to it: the edges the
+  leg came along over the last 150 m before the control (`CONTROL_REACH_M`; whole edges,
+  so a little more), back to the control before it at most.
+  The delay slows every edge of the approach by the same share, so an approach at its default
+  speed is one number throughout: 8.9 s at a signal is 30 over a 170 m approach at 60 km/h,
+  and 5 over a 2 km edge.
+  Edges end at every junction and crossing, and the one before a signal is often a few meters
+  long: with the delay on that edge alone, a route would show a dash of the worst congestion
+  at every signal and nothing before it.
+  The 150 m is provisional: about a queue and the braking before it, and a city block.
+  It decides how a delay is drawn, not how long the route takes.
+- **Who gets it.** Every request with a time whose costing tells its speeds
+  (`Costing::congestion_speeds`: auto, so `auto` and `auto_traffic`),
+  on routes and matched traces alike, and with no option to ask for it:
+  the attribute itself is the request. A request without a time has no hour to speak of,
+  and gets none.
+- **What stays unknown.** An edge the costing has nothing to say about (its default speed,
+  and no share of a control delay) stays 0; the control at the end of the leg's last edge
+  is never passed, and adds nothing. An edge whose live record cuts its shape keeps the
+  record's numbers, unknown ones too, exactly as mainline writes them,
+  and no approach reaches back across it.
+  So with control delays off, on tiles without speeds by time and a router without a speed
+  profile, a response is mainline's.
+
+The speeds are the costing's at the edge's own time, in whole km/h, not the path's elapsed
+times, so that an edge at its default speed is exactly that.
+The control delay is the costing's for the transition onto the leg's next edge,
+and never more than the path charged for that transition.
+
+`valinor-server`'s `tests::congestion` holds routes of every kind of search and matched
+traces to the control delay table and a speed profile, edge by edge
+(with the approach rule written out again there), and
+`valinor-router`'s `live_traffic_tests` checks that a live record's numbers stand.
 
 ## The router and the server
 
@@ -561,6 +622,9 @@ Without `--tiles`, it opens `mjolnir.tile_extract` relative to the config's dire
 `--traffic-extract` attaches a live traffic extract; without it, the config's
 `mjolnir.traffic_extract` (relative to the config's directory) if that file exists,
 since mainline's configs name one whether or not there is one.
+`--control-delays <off|by_movement|straight_through>` (`RouterConfig::control_delays`,
+by movement unless given) is what auto costing charges at signals and stop signs for a
+request that names no `valinor_control_delays` of its own; see [Extensions](#extensions).
 Routing runs on a blocking pool behind a semaphore sized to the workspaces,
 with a request timeout (504, which interrupts the search, as a client going away does)
 and a body limit (413). `/status` doesn't wait for a worker, since it is the health probe.
@@ -612,15 +676,21 @@ and match mainline's behavior only if a client could depend on it.
 ## Extensions
 
 Things Valinor answers that mainline doesn't.
-Each is asked for by an option of its own, named `valinor_…` so that it can't be one of
-mainline's or OSRM's, and changes nothing in a response that doesn't ask for it.
+Each has an option of its own, named `valinor_…` so that it can't be one of
+mainline's or OSRM's, and changes nothing in a response that doesn't ask for it,
+with two exceptions that a router has on by default:
+control delays by movement (`valinor_control_delays`, below; a request turns them off for
+itself with `"off"`), and [modelled congestion](#modelled-congestion), which has no option.
+`RouterConfig::mainline()` is the config without the first, for holding the router to
+mainline's answers (the mainline captures all run on it);
+with it, and without a speed profile, nothing is modelled either.
 
 | Option | Adds | Where |
 |---|---|---|
 | `valinor_leg_details` | `valinor_details` on each leg of an OSRM-format response: what the road is like along the leg, edge by edge (road class, use, cycle lane, toll, tunnel, bridge), and with `elevation_interval`, the leg's elevation | [osrm-leg-details.md](osrm-leg-details.md) |
-| `costing_options.auto.valinor_control_delays` (experimental) | Auto costing charges traffic signals and stop signs a delay by approach and time of day, in time and cost, fitted on Seattle-area bus data. `"by_movement"` (or `true`) charges each movement (straight, right, or left) its own delay, in place of the light penalty, the turn-angle time, and the turn costs there; `"straight_through"` charges every movement the straight-through delay in place of the light penalty, and keeps the turn-angle time and turn costs (bus turns are slower than a car's). The delays are the compiled-in table everywhere, except at nodes inside a `--speed-profile` region that carries its own `control_delays` (blended with the compiled-in table across the region's taper), and at nodes in tiles where a version 4 profile's grid has multipliers (the compiled-in table times the tile's multiplier, blended across tiles) | `valinor-sif`'s `control_delay` module (and `speed_profile`'s for regional tables and multipliers) |
+| `costing_options.auto.valinor_control_delays` (experimental; a router's default is `"by_movement"`) | Auto costing charges traffic signals and stop signs a delay by approach and time of day, in time and cost, fitted on Seattle-area bus data. A request that names no mode (or one that can't be read) gets its router's default (`RouterConfig::control_delays`, `valinor-server --control-delays`): by movement unless the router is set otherwise, in the request's costing and its recostings alike, and `"off"` (or `false`) is mainline's costing whatever the default. `"by_movement"` (or `true`) charges each movement (straight, right, or left) its own delay, in place of the light penalty, the turn-angle time, and the turn costs there; `"straight_through"` charges every movement the straight-through delay in place of the light penalty, and keeps the turn-angle time and turn costs (bus turns are slower than a car's). The delays are the compiled-in table everywhere, except at nodes inside a `--speed-profile` region that carries its own `control_delays` (blended with the compiled-in table across the region's taper), and at nodes in tiles where a version 4 profile's grid has multipliers (the compiled-in table times the tile's multiplier, blended across tiles) | `valinor-sif`'s `control_delay` module (and `speed_profile`'s for regional tables and multipliers) |
 
-Four extensions are the server's rather than a request's, and are off unless the server is given them:
+The others are the server's rather than a request's, and are off unless the server is given them:
 
 | Setting | Changes | Where |
 |---|---|---|
@@ -655,5 +725,7 @@ Deliberate differences, each documented next to the test that covers it.
 | Who reads live traffic | Any costing, for any request with a time: live speeds, closures (motor costings), Loki's closure filtering and shape cuts (every costing, pedestrian and bicycle too), `speeds_faded` and `current_flow`, and verbose `/locate`'s `live_speed` (any request) | Only `auto_traffic` requests (see [Extensions](#extensions)). `auto` and every other costing get the responses of a router without a traffic extract | Live traffic is a paid feature. `live_traffic_tests` checks both sides: `auto_traffic` against mainline's `auto`, and everything else against a router without an extract. |
 | `none` costing near a closed edge (`/locate` without a costing) | Its flow mask is always the default, so its locations never snap to closed edges, with or without a time | Its flow mask has no current flow: closed edges are candidates like any other | As above. |
 | Live closures and the request's time | A closure applies to any request with a time and current flow, however far from now its time is | Only within 24 hours of now, either way (`LIVE_CLOSURE_WINDOW`) | Today's closure says nothing about next July; a planned trip shouldn't detour around it. |
+| Control delays at signals and stop signs | A flat light penalty and OSRM's turn-angle time, in elapsed time only | A router charges `valinor_control_delays` by movement unless the request or the router says otherwise (see [Extensions](#extensions)); `RouterConfig::mainline()` and `"off"` are mainline's | Mainline's times through a city are well short of measured ones. Every mainline capture runs on `RouterConfig::mainline()`; `valinor-server`'s `a_request_that_names_no_mode_gets_the_routers_default_and_one_that_does_gets_its_own` covers the default. |
+| Congestion without a live record | Unknown (0) everywhere live traffic has no record | A timed auto request gets the costing's own: what its speeds by time and control delays take off the default speed of an edge, or of the approach to a control (see [Modelled congestion](#modelled-congestion)); unknown where the costing has nothing to say | A route drawn by congestion should show what its time was computed from. With control delays off and no speeds by time, responses are mainline's (`valinor-server`'s `tests::congestion`). |
 | Incidents | Read from incident tiles; `/locate` lists an edge's incidents when its record has the incidents bit | No incident tiles are read: trips have no incidents, and `/locate` writes an empty `incidents` list for such an edge | Out of scope. |
 | `meili.grid.size` of 0, or above 46,000 | Accepted; with 0, every match fails, reading outside a grid of no cells, and above about 46,340 cell indexes overflow (undefined behavior) | A config error | Fails at startup instead of on every request; tested in `valinor-meili`'s `config` tests. |

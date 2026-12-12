@@ -123,8 +123,11 @@ pub(crate) fn parse_auto(
 /// a mode by name (`off`, `by_movement`, or `straight_through`),
 /// or a boolean, as the option was before it had modes (`true` is `by_movement`).
 ///
-/// Anything else, or no value, keeps `current`, as mainline's flags ignore values they can't read.
-fn control_delays_mode(value: Option<&JsonValue>, current: i32) -> i32 {
+/// Anything else, or no value, keeps `current` (what a PBF request said, if anything),
+/// as mainline's flags ignore values they can't read.
+/// `None` is a request that doesn't say: its router's default then applies
+/// (see `valinor_tyr::front::FrontExtensions`), and without one the option is off.
+fn control_delays_mode(value: Option<&JsonValue>, current: Option<i32>) -> Option<i32> {
     let mode = match value {
         None => None,
         Some(JsonValue::String(name)) if name == "off" => Some(ValinorControlDelays::Off),
@@ -142,7 +145,7 @@ fn control_delays_mode(value: Option<&JsonValue>, current: i32) -> i32 {
             }
         }),
     };
-    mode.map_or(current, Into::into)
+    mode.map(Into::into).or(current)
 }
 
 /// `ParseBusCostOptions`: the auto options under the bus type and name.

@@ -166,12 +166,14 @@ pub enum DirectionsCongestion {
 
 /// Where each level begins on Valhalla's scale of congestion, which Valinor's OSRM
 /// `annotation.congestion` is in (as mainline's is): a whole number for each segment, 0
-/// where the router has no live traffic, and 1 (none) to 63 (the most) where it has. Each
-/// level runs up to where the next begins; [`Severe`] runs up to 63.
+/// where the router has nothing to say (no live traffic, and no estimate of its own), and
+/// 1 (none) to 63 (the most) where it has. Each level runs up to where the next begins;
+/// [`Severe`] runs up to 63.
 ///
 /// Provisional: they match what our traffic conflator writes, which is 1 for free flow,
-/// 17 for moderate, 32 for heavy, and 51 for stop-and-go, and they'll want revisiting if
-/// another source fills in the scale between those.
+/// 17 for moderate, 32 for heavy, and 51 for stop-and-go. Valinor's own estimates (what
+/// its control delays and traffic priors take off a road's default speed, on the same
+/// scale) now fill in the scale between those, so the levels want revisiting.
 ///
 /// [`Severe`]: DirectionsCongestion::Severe
 const CONGESTION_LEVELS: [(u64, DirectionsCongestion); 4] = [
@@ -262,7 +264,9 @@ pub struct DirectionsRun {
     /// How heavy the traffic is on it, from a router that knows the traffic: moderate,
     /// heavy or severe all along it, or else [`Low`] if it's light all along it and
     /// [`Unknown`] if it's light or not known. None for every run of a route without
-    /// traffic data, which is every route from the device's router.
+    /// traffic data. A drive from Valinor, the device's router included, has the router's
+    /// own estimate where nothing is measured: what it expects signals, stop signs and the
+    /// hour to cost.
     ///
     /// [`Low`]: DirectionsCongestion::Low
     /// [`Unknown`]: DirectionsCongestion::Unknown
@@ -841,8 +845,8 @@ pub struct DirectionsRoute {
     pub has_stairs: bool,
     /// How heavy the traffic is along it, one for each segment of [`geometry`], segment
     /// `k` running from point `k` to point `k + 1`; from a router that knows the traffic.
-    /// Empty without traffic data, which is no data, not light traffic: every route from
-    /// the device's router, and one whose congestion doesn't line up with its line.
+    /// Empty without traffic data, which is no data, not light traffic: a route from a
+    /// router that doesn't say, and one whose congestion doesn't line up with its line.
     ///
     /// [`geometry`]: DirectionsRoute::geometry
     #[frb(default = "const []")]
@@ -3085,7 +3089,15 @@ mod tests {
         check_valinors_runs_cover(route);
         assert!(route.elevation.is_none());
         assert_eq!(valinor_run_counts(&body), [162]);
-        assert_eq!(route.runs.len(), 35);
+        // The router's own delays at the traffic signals on the way are congestion on the
+        // approach to each, which cuts a run or two more than the roads alone do.
+        assert_eq!(route.runs.len(), 37);
+        assert!(
+            route
+                .runs
+                .iter()
+                .any(|run| run.congestion == Some(DirectionsCongestion::Moderate))
+        );
         // The toll is on the tunnel and its approach, 3.3 km, and not on the 263 m of
         // free road between the two that the maneuver takes in.
         let tolled: Vec<(f64, Option<DirectionsRunKind>)> = route

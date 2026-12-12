@@ -197,7 +197,7 @@ pub fn handle_request_at<P: GraphTileProvider>(
     now: Timestamp,
 ) -> HttpOutcome {
     let mut api = Api::default();
-    if let Err(error) = parse_http_request_with(request, &mut api, loki.live_traffic()) {
+    if let Err(error) = parse_http_request_with(request, &mut api, loki.front_extensions()) {
         return HttpOutcome::Error {
             error,
             api: Box::new(api),

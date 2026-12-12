@@ -18,6 +18,7 @@
     reason = "a port of mainline's arithmetic, which compares levels and fractions exactly"
 )]
 
+use core::ops::Range;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -37,6 +38,7 @@ use valinor_sif::{
     recost_forward,
 };
 
+use super::congestion::Modelled;
 use super::edge::{TripEdgeInput, add_intersecting_edges, add_trip_edge, set_elevation, tags};
 use super::shape::{
     bounding_box, encode_polyline, heading_along_polyline, heading_at_end_of_polyline, trim_shape,
@@ -305,6 +307,11 @@ fn traffic_cuts(live: Option<TrafficSpeed>) -> ([Option<Cut>; 3], usize) {
 /// since the path was costed.
 ///
 /// There are no incidents (Valinor reads no incident tiles).
+///
+/// Returns where the edge's values are in the leg's `shape_attributes.congestion`,
+/// if it wrote any and the edge's live traffic record cut none of them
+/// (they are then all unknown): the values the costing's own model may fill in
+/// (Valinor's; see [`super::congestion`]). An edge with cuts keeps mainline's values.
 #[expect(clippy::too_many_arguments, reason = "mainline's signature")]
 fn set_shape_attributes(
     c: &AttributesController,
@@ -318,14 +325,20 @@ fn set_shape_attributes(
     edge_seconds: f64,
     cut_for_traffic: bool,
     live: Option<TrafficSpeed>,
-) {
+) -> Option<Range<usize>> {
     let wanted = c.category_enabled(Category::ShapeAttributes);
     if !cut_for_traffic && !wanted {
-        return;
+        return None;
     }
     if wanted {
         leg.shape_attributes.get_or_insert_default();
     }
+    let congestion_len = |leg: &TripLeg| {
+        leg.shape_attributes
+            .as_ref()
+            .map_or(0, |attributes| attributes.congestion.len())
+    };
+    let congestion_begin = congestion_len(leg);
     let speed = (f64::from(edge.length()) * (tgt_pct - src_pct)) / edge_seconds;
 
     let (traffic, traffic_count) = traffic_cuts(if cut_for_traffic { live } else { None });
@@ -421,6 +434,7 @@ fn set_shape_attributes(
         cut_index += shift;
         i += 1;
     }
+    (traffic_count == 0).then(|| congestion_begin..congestion_len(leg))
 }
 
 /// A shape attribute, rounded by mainline's `+ 0.5`, as a `uint32`,
@@ -538,6 +552,9 @@ pub(crate) fn build_leg<P: GraphTileProvider>(
     let mut total_distance = 0.0_f64;
     let (mut has_toll, mut has_ferry, mut has_highway) = (false, false, false);
     let costing_mode = costing.base().travel_mode();
+    // The edges whose congestion the costing models, until the leg is past the control
+    // delays that reach them (Valinor's).
+    let mut modelled = Modelled::default();
     trip.node.reserve(path.len() + 1);
 
     for (edge_index, path_edge) in path.iter().enumerate() {
@@ -828,7 +845,12 @@ pub(crate) fn build_leg<P: GraphTileProvider>(
         } else {
             None
         };
-        set_shape_attributes(
+        // The edges before this one take their share of the control delay charged for
+        // coming onto it, if there is one.
+        modelled.arrive(
+            &mut trip, costing, provider, &node, path_edge, &edge, &edge_tile, &time_info,
+        )?;
+        let unknown = set_shape_attributes(
             c,
             &edge,
             edge_info.speed_limit(),
@@ -841,6 +863,18 @@ pub(crate) fn build_leg<P: GraphTileProvider>(
             cut_for_traffic,
             live,
         );
+        // And this edge's values wait for the controls further on.
+        modelled.push(
+            &mut trip,
+            costing,
+            &edge,
+            edge_id,
+            &edge_tile,
+            &time_info,
+            f64::from(trim_start_pct),
+            f64::from(trim_end_pct),
+            unknown,
+        )?;
         // The cuts added points, so the edge ends later in the shape than it did above
         // (mainline's level changes and intermediate locations keep the index from before).
         let last_index = shape.len().saturating_sub(1);
@@ -918,6 +952,9 @@ pub(crate) fn build_leg<P: GraphTileProvider>(
         prev_edge = Some(graph::edge(&end_tile, opp)?.clone());
         prior_opp = Some(edge.opposing_local_index());
     }
+
+    // The leg's last edge goes on to nothing, so no control delay is charged at its end.
+    modelled.finish(&mut trip);
 
     // The node at the end of the leg.
     let mut end_node = trip_leg::Node::default();
