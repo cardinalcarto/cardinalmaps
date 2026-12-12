@@ -805,6 +805,183 @@ fn a_grid_fills_what_edges_lack_and_tiles_still_win() {
     assert!(blended > 20, "only {blended} blended");
 }
 
+/// The arterial classes, whose worst values a motorway without values takes.
+const ARTERIALS: [RoadClass; 4] = [
+    RoadClass::Trunk,
+    RoadClass::Primary,
+    RoadClass::Secondary,
+    RoadClass::Tertiary,
+];
+
+/// A motorway in a curve region with an arterial curve and no motorway curve takes the worst
+/// of the arterial classes at its place, for every source, and a region's motorway row (real
+/// numbers) wins over that. The fixture has no motorways: its roads are made into them.
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "one class's ratio, exactly, where every centre has the same worst class"
+)]
+fn motorways_without_values_take_the_worst_arterial_class() {
+    let grid = grid_profile(andorra_grid(&[ClassGroup::Arterial]));
+    let both = grid_and_region(&[ClassGroup::Arterial]);
+    let region = region_only();
+    let saturday = 6 * 86_400 + 13 * 3_600;
+    let (mut checked, mut exact, mut slower) = (0, 0, 0);
+    for (id, edge, (lon, lat)) in edges() {
+        if !edge.is_road() || edge.speed() == 0 || edge.has_predicted_speed() {
+            continue;
+        }
+        let motorway = with_class_and_use(&edge, RoadClass::Motorway, RoadUse::Road);
+        assert_eq!(
+            Row::of_edge(&motorway),
+            Some(Row::Class(RoadClass::Motorway))
+        );
+        let at = |profile: Option<&SpeedProfile>, seconds: Option<u32>| {
+            TILES
+                .with_tile_containing(id, |tile| {
+                    edge_speed(
+                        tile,
+                        &motorway,
+                        id,
+                        DEFAULT_FLOW_MASK.as_repr(),
+                        seconds,
+                        0,
+                        false,
+                        profile,
+                    )
+                })
+                .expect("tile")
+                .expect("speed")
+        };
+        assert!(grid.grid_applies(RoadClass::Motorway, lon, lat), "{id}");
+        for s in [None, Some(PEAK), Some(NIGHT), Some(saturday)] {
+            let worst = ARTERIALS
+                .map(|class| grid.ratio(class, lon, lat, s))
+                .into_iter()
+                .fold(f32::MAX, f32::min);
+            let ratio = grid.ratio(RoadClass::Motorway, lon, lat, s);
+            // Never better than the worst class there. Where the classes' worst changes
+            // between the district centres around the edge, the blend of each centre's worst
+            // is a little worse than the worst of the classes' blends.
+            assert!(ratio <= worst + 1e-6, "{id} {s:?}: {ratio} against {worst}");
+            exact += usize::from((ratio - worst).abs() < 1e-6);
+            if let Some(s) = s {
+                assert_eq!(
+                    at(Some(&grid), Some(s)),
+                    (expected_kph(&motorway, ratio), FlowSource::Predicted.into()),
+                    "{id} at {s}"
+                );
+            }
+            slower += usize::from(at(Some(&grid), s).0 < at(None, s).0);
+            // A region's motorway row is the motorway's own numbers: over all of the
+            // region, the grid's stand-ins give way to it.
+            assert_eq!(at(Some(&both), s), at(Some(&region), s), "{id} {s:?}");
+            checked += 1;
+        }
+        let free = ARTERIALS
+            .map(|class| grid.free_flow_ratio(class, lon, lat))
+            .into_iter()
+            .fold(f32::MAX, f32::min);
+        assert!(grid.free_flow_ratio(RoadClass::Motorway, lon, lat) <= free + 1e-6);
+        // A motorway ramp still takes nothing from the grid.
+        assert!(!grid.grid_applies(Row::MotorwayRamp, lon, lat));
+    }
+    assert!(checked > 2000, "only {checked}");
+    // (The fixture's town is at the corner of the tile with values of its own, so most of
+    // its edges are between centres whose worst class differs.)
+    assert!(exact > 500 && exact < checked, "{exact} of {checked} exact");
+    assert!(slower * 2 > checked, "{slower} of {checked} slower");
+    // With the curve region's values alone, every centre has the same worst class,
+    // and the motorway's ratio is that class's exactly.
+    let flat = grid_profile(andorra_grid_with(&[ClassGroup::Arterial], false));
+    for (id, _, (lon, lat)) in edges() {
+        for s in [None, Some(PEAK), Some(NIGHT), Some(saturday)] {
+            let worst = ARTERIALS
+                .map(|class| flat.ratio(class, lon, lat, s))
+                .into_iter()
+                .fold(f32::MAX, f32::min);
+            assert_eq!(flat.ratio(RoadClass::Motorway, lon, lat, s), worst, "{id}");
+        }
+    }
+    // A grid with a motorway curve gives motorways its own values, whatever the arterials'.
+    let own = grid_profile(andorra_grid(&[ClassGroup::Motorway, ClassGroup::Arterial]));
+    let (lon, lat) = (1.2, 42.3);
+    assert!(
+        own.ratio(RoadClass::Motorway, lon, lat, Some(PEAK))
+            > grid.ratio(RoadClass::Motorway, lon, lat, Some(PEAK)) + 0.01
+    );
+    // And one with only a local curve gives them nothing.
+    let local = grid_profile(andorra_grid(&[ClassGroup::Local]));
+    assert!(!local.grid_applies(RoadClass::Motorway, lon, lat));
+}
+
+/// A profile's speed ratio for a class at a longitude, for one of the speed sources.
+type RatioAt<'a> = &'a dyn Fn(&SpeedProfile, RoadClass, f64) -> f32;
+
+/// Across a region's taper, its motorway row takes over from the grid's stand-in values by
+/// the region's weight, as it takes over from the default speed without a grid: the region's
+/// own ratio inside, the worst arterial class's outside the band, and no step between.
+#[test]
+fn a_region_s_motorway_row_takes_over_from_stand_ins_across_its_taper() {
+    let grid = grid_profile(andorra_grid(&[ClassGroup::Arterial]));
+    // A small region away from the grid's tile and district with values of their own, so
+    // that the stand-ins are the curve region's all along the line.
+    let mut v = json_of(&grid);
+    let mut regions = andorra_region()["regions"].clone();
+    regions[0]["area"] = json!({"type": "Polygon", "coordinates": [[
+        [1.0, 42.2], [1.2, 42.2], [1.2, 42.4], [1.0, 42.4], [1.0, 42.2]
+    ]]});
+    regions[0]["taper_m"] = json!(15_000);
+    let mut alone = andorra_region();
+    alone["regions"] = regions.clone();
+    v["regions"] = regions;
+    let both = SpeedProfile::from_json(&v.to_string()).expect("valid profile");
+    let alone = SpeedProfile::from_json(&alone.to_string()).expect("valid profile");
+    let motorway = RoadClass::Motorway;
+    let lat = 42.3;
+    let sources: [(&str, RatioAt<'_>); 3] = [
+        ("peak", &|p, class, lon| {
+            p.ratio(class, lon, lat, Some(PEAK))
+        }),
+        ("untimed", &|p, class, lon| p.ratio(class, lon, lat, None)),
+        ("free flow", &|p, class, lon| {
+            p.free_flow_ratio(class, lon, lat)
+        }),
+    ];
+    for (name, ratio) in sources {
+        let region_s = ratio(&alone, motorway, 1.1);
+        let mut weights = Vec::new();
+        let mut previous: Option<f32> = None;
+        for step in 0..=300 {
+            let lon = 1.1 + 0.002 * f64::from(step);
+            let stand_in = ARTERIALS
+                .map(|class| ratio(&grid, class, lon))
+                .into_iter()
+                .fold(f32::MAX, f32::min);
+            assert!((ratio(&grid, motorway, lon) - stand_in).abs() < 1e-6);
+            let weight = both.weight(motorway, lon, lat);
+            let got = ratio(&both, motorway, lon);
+            let expected = stand_in + weight * (region_s - stand_in);
+            assert!(
+                (got - expected).abs() < 1e-5,
+                "{name} at {lon}: {got} against {expected} (weight {weight})"
+            );
+            if let Some(previous) = previous {
+                assert!((got - previous).abs() < 0.01, "{name}: a step at {lon}");
+            }
+            previous = Some(got);
+            weights.push(weight);
+        }
+        // The line runs from inside the region, across the band, to well outside it.
+        assert!(weights[0] >= 1.0 && weights.iter().any(|w| *w > 0.2 && *w < 0.8));
+        assert!(weights.last().is_some_and(|w| *w <= 0.0));
+        assert!(
+            (region_s - ratio(&grid, motorway, 1.1)).abs() > 0.01,
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn groups_without_a_curve_take_the_region() {
     // The fixture has arterial roads (trunk among them) and local roads. Beside the region, a

@@ -217,7 +217,8 @@
 //!   centres around it (on the 1/16° grid), bilinearly. A centre in a curve region with the
 //!   curve of the edge's class group ([`Grid::covers`]) has the grid's values; one in a curve
 //!   region without it takes what applies at the node without the grid: a polygon region's
-//!   values, as in version 2, or else the default speed. So deep inside the curve regions the
+//!   values, as in version 2, or else the default speed (but see "Motorways without values"
+//!   below). So deep inside the curve regions the
 //!   grid covers, the grid alone applies and no polygon region does; more than half a district
 //!   outside them, polygon regions apply as before, and mainline's speeds outside those; and
 //!   across the line between, speed blends from one to the other without a jump. Like regions,
@@ -226,6 +227,19 @@
 //!   the district, else its tile, else its curve region's. The file holds each cell's own
 //!   values, unblended; costing blends the centres' time factors at the requested time (not
 //!   their levels and depths), so a cell's border is never a step in speed.
+//! - **Motorways without values.** Few curve regions have a motorway curve (a bus can't stop
+//!   on a motorway, so schedules say little about them), and a motorway at its default speed
+//!   through a city at the peak is far too fast. So in a curve region with an arterial curve
+//!   and no motorway curve, a centre gives a motorway the worst of the four arterial classes
+//!   there (trunk, primary, secondary, and tertiary): each class's time factor from its finest
+//!   cell, as above, and the largest of the four at the time asked for; likewise the largest
+//!   of their untimed factors, and of their levels for free flow. These stand in for numbers
+//!   the motorway lacks, so real numbers win over them: a centre whose curve region has a
+//!   motorway curve gives the motorway's own values, whatever the arterials', and a polygon
+//!   region's motorway row takes over from the stand-ins by its weight, as it takes over from
+//!   the default speed without a grid (`ratio = s + w · (r − s)`, for the stand-ins' speed
+//!   ratio `s`). Live traffic blends into the result as into any predicted speed, so a
+//!   motorway with a live record is the record's. Motorway ramps still never take the grid.
 //! - **Speeds.** The predicted speed at a time is the default speed over the time factor. The
 //!   hourly factors are interpolated time-preserving, as version 2's are: linear between knots
 //!   at hour centres, whose mean over each hour is the hour's own factor, so a route doesn't
@@ -1171,6 +1185,24 @@ impl RegionFill<'_> {
     fn blend(self, ratio: f32) -> f32 {
         1.0 + self.weight * (ratio - 1.0)
     }
+
+    /// The time factor of a district centre where the grid has no values of the class's own,
+    /// given the factor `stand_in` it has there instead (1, the default speed, where it has
+    /// nothing): a ratio of the table's takes over from that by the point's weight, as
+    /// [`RegionFill::blend`] takes over from the default speed.
+    #[inline]
+    fn over(self, stand_in: f32, ratio: f32) -> f32 {
+        let base = 1.0 / stand_in;
+        1.0 / (base + self.weight * (ratio - base))
+    }
+}
+
+/// The time factor of a district centre without the class's own values in the grid:
+/// `region`'s `ratio` over `stand_in` ([`RegionFill::over`]), or `stand_in` with no region.
+#[inline]
+fn over(region: Option<RegionFill<'_>>, ratio: fn(&ClassTable) -> f32) -> impl Fn(f32) -> f32 {
+    let region = region.map(|r| (r, ratio(r.table)));
+    move |stand_in| region.map_or(stand_in, |(r, ratio)| r.over(stand_in, ratio))
 }
 
 /// Where an edge takes the speeds it lacks from: a region, or the grid, with the region (if
@@ -1191,8 +1223,9 @@ impl Fill<'_> {
         match self {
             Self::Region(r) => r.blend(r.table.ratio_at(seconds_of_week)),
             Self::Grid { grid, without } => {
-                1.0 / grid.factor_at(seconds_of_week, || {
-                    without.map_or(1.0, |r| 1.0 / r.blend(r.table.ratio_at(seconds_of_week)))
+                let ratio = without.map(|r| (r, r.table.ratio_at(seconds_of_week)));
+                1.0 / grid.factor_at(seconds_of_week, |stand_in| {
+                    ratio.map_or(stand_in, |(r, ratio)| r.over(stand_in, ratio))
                 })
             }
         }
@@ -1204,8 +1237,7 @@ impl Fill<'_> {
         match self {
             Self::Region(r) => r.blend(r.table.untimed),
             Self::Grid { grid, without } => {
-                1.0 / grid
-                    .untimed_factor(|| without.map_or(1.0, |r| 1.0 / r.blend(r.table.untimed)))
+                1.0 / grid.untimed_factor(over(*without, |table| table.untimed))
             }
         }
     }
@@ -1216,8 +1248,7 @@ impl Fill<'_> {
         match self {
             Self::Region(r) => r.blend(r.table.free_flow),
             Self::Grid { grid, without } => {
-                1.0 / grid
-                    .free_flow_factor(|| without.map_or(1.0, |r| 1.0 / r.blend(r.table.free_flow)))
+                1.0 / grid.free_flow_factor(over(*without, |table| table.free_flow))
             }
         }
     }
@@ -1546,7 +1577,8 @@ impl SpeedProfile {
         };
         match grid {
             // Deep in the grid's curve regions, regions don't apply at all, and aren't looked
-            // for; near their edges, centres outside take what applies there.
+            // for; near their edges, centres outside take what applies there, and so do
+            // centres whose values only stand in for the class's own (a motorway's).
             Some(grid) => Some(Fill::Grid {
                 grid,
                 without: if regions && grid.is_partial() {
@@ -1580,7 +1612,9 @@ impl SpeedProfile {
 
     /// How much of a region's ratios a row takes at a point: 1 inside a region that profiles
     /// it, less across its taper, and 0 where none applies. Regions only: where the grid
-    /// applies ([`SpeedProfile::grid_applies`]), it takes precedence whatever this says.
+    /// applies ([`SpeedProfile::grid_applies`]), it takes precedence whatever this says,
+    /// except over the values that stand in for a motorway's own, which a region's motorway
+    /// row takes over from by this weight.
     #[must_use]
     pub fn weight(&self, row: impl Into<Row>, lon: f64, lat: f64) -> f32 {
         self.region_at(row.into().index(), lon, lat)
@@ -1589,7 +1623,8 @@ impl SpeedProfile {
 
     /// Whether the grid gives a row speeds at a point, alone or, near the edges of the curve
     /// regions it covers, blended with what applies without it (see "How costing uses the
-    /// grid" in the module documentation).
+    /// grid" in the module documentation). For a motorway that includes the arterial classes'
+    /// values standing in for its own.
     #[must_use]
     pub fn grid_applies(&self, row: impl Into<Row>, lon: f64, lat: f64) -> bool {
         matches!(self.fill_at(row.into(), lon, lat), Some(Fill::Grid { .. }))

@@ -32,9 +32,15 @@
 //!   multipliers are per tile, with what applies without the grid for tiles without them.
 //!   Both blends wrap at the antimeridian (Fiji, Chukotka, and the Aleutians straddle it),
 //!   and stop at the poles.
+//! - **Motorways without values.** In a curve region with an arterial curve and no motorway
+//!   curve, a centre gives motorways the worst of the arterial classes' values there
+//!   ([`Centre::Worst`]; see "Motorways without values" in the parent module's
+//!   documentation): the largest of the four classes' factors, each from its finest cell,
+//!   worked out at the time asked for, so it is exactly the worst class at every second.
 //! - **Rejection.** Each curve region has a bit per class group saying whether it or one of
 //!   its neighbours has the group's curve: no point elsewhere has a centre with the grid's
-//!   values, so edges there are passed over by their graph tile alone.
+//!   values, so edges there are passed over by their graph tile alone
+//!   (for motorways, either the motorway group's bit or the arterial group's).
 
 use valhalla_graphtile::GraphId;
 use valinor_trace_report::cell::{
@@ -73,6 +79,15 @@ const MAX_FACTOR: f32 = TIME_FACTOR_RANGE.1 as f32;
 /// Mainline's daytime, whose weekday hours give the untimed factor: 07:00 to 19:00.
 const DAYTIME_HOURS: core::ops::Range<u8> = 7..19;
 
+/// The classes whose worst values motorways take in a curve region where the motorway group
+/// has no curve of its own: the arterial group's ([`ClassGroup::Arterial`]).
+const STAND_INS: [RoadClass; 4] = [
+    RoadClass::Trunk,
+    RoadClass::Primary,
+    RoadClass::Secondary,
+    RoadClass::Tertiary,
+];
+
 const _: () = assert!(TILES_PER_REGION_SIDE == 16);
 const _: () = assert!(DISTRICT_COLUMNS == 5760 && DISTRICT_ROWS == 2880);
 
@@ -100,6 +115,46 @@ impl Prior {
             congestion += self.depths[p] * (k0[p] + (k1[p] - k0[p]) * t);
         }
         (self.level * (1.0 + congestion)).clamp(1.0, MAX_FACTOR)
+    }
+}
+
+/// What a district centre gives a class: the values to evaluate, with their curve's knots.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Centre<'a> {
+    /// The class's own values (its finest cell's), under its group's curve.
+    Own(&'a Prior, &'a Knots),
+    /// No values of the class's own: the worst of each of [`STAND_INS`]'s, under their
+    /// group's curve (motorways, where only arterials have a curve). The classes' values
+    /// are named by their cell's table of indexes into [`GridIndex::priors`]
+    /// (one reference, so that a fill stays small: costing makes one for every edge).
+    Worst(&'a [u32; CLASSES], &'a Knots),
+}
+
+impl Centre<'_> {
+    /// Whether two centres evaluate the same tables, and so give the same factors.
+    #[inline]
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Own(p, k), Self::Own(q, l)) => core::ptr::eq(*p, *q) && core::ptr::eq(*k, *l),
+            (Self::Worst(p, k), Self::Worst(q, l)) => {
+                core::ptr::eq(*p, *q) && core::ptr::eq(*k, *l)
+            }
+            _ => false,
+        }
+    }
+
+    /// `value` of the centre's values: its own, or the largest of the classes that stand in
+    /// (from `priors`, the index's). Values are time factors, so never below 1.
+    #[inline]
+    fn value(&self, priors: &[Prior], value: impl Fn(&Prior, &Knots) -> f32) -> f32 {
+        match self {
+            Self::Own(prior, knots) => value(prior, knots),
+            Self::Worst(classes, knots) => STAND_INS
+                .iter()
+                .filter_map(|class| priors.get(classes[*class as usize] as usize))
+                .map(|prior| value(prior, knots))
+                .fold(1.0, f32::max),
+        }
     }
 }
 
@@ -456,37 +511,63 @@ impl GridIndex {
         };
         let (row, column) = (id / columns, id % columns);
         let region = (row >> shift) * u32::from(CURVE_REGION_COLUMNS) + (column >> shift);
-        self.is_near(region as usize, class.group())
+        self.is_near(region as usize, class)
     }
 
-    /// Whether a curve region, or one next to it, has a group's curve.
+    /// Whether a curve region, or one next to it, has a curve that gives a class values: its
+    /// group's, or for a motorway, the arterial group's (see [`Centre::Worst`]).
     #[inline]
-    fn is_near(&self, region: usize, group: ClassGroup) -> bool {
-        self.near
-            .get(region)
-            .is_some_and(|bits| bits & (1 << (group as u8)) != 0)
+    fn is_near(&self, region: usize, class: RoadClass) -> bool {
+        let mut groups = 1 << (class.group() as u8);
+        if class == RoadClass::Motorway {
+            groups |= 1 << (ClassGroup::Arterial as u8);
+        }
+        self.near.get(region).is_some_and(|bits| bits & groups != 0)
     }
 
-    /// The prior for a class at a district of the grid (by column and row), with its curve
-    /// region's knots, or `None` where the region has no curve for the class's group.
+    /// What a curve region gives a class from a table of priors by class (a tile's, or a
+    /// district's): the class's own where the region has its group's curve; for a motorway
+    /// without one, the arterial classes' where the region has theirs; or `None`.
     #[inline]
-    fn district_prior(&self, column: u32, row: u32, class: RoadClass) -> Option<(&Prior, &Knots)> {
+    fn centre<'a>(
+        &'a self,
+        region: &'a RegionIndex,
+        classes: &'a [u32; CLASSES],
+        class: RoadClass,
+    ) -> Option<Centre<'a>> {
+        if let Some(knots) = region.knots[class.group() as usize].as_deref() {
+            let prior = self.priors.get(classes[class as usize] as usize)?;
+            return Some(Centre::Own(prior, knots));
+        }
+        if class != RoadClass::Motorway {
+            return None;
+        }
+        // A curve comes with its region's values for every class of its group, which every
+        // cell's table starts from, so each of the classes has values here.
+        let knots = region.knots[ClassGroup::Arterial as usize].as_deref()?;
+        Some(Centre::Worst(classes, knots))
+    }
+
+    /// What a district of the grid (by column and row) gives a class, or `None` where its
+    /// curve region has no curve that gives the class values (see [`GridIndex::centre`]).
+    #[inline]
+    fn district_centre(&self, column: u32, row: u32, class: RoadClass) -> Option<Centre<'_>> {
         let split = u32::from(DISTRICT_SPLIT);
         let (tile_column, tile_row) = (column / split, row / split);
         let region = self.region(region_of_tile(tile_column, tile_row))?;
-        let knots = region.knots[class.group() as usize].as_deref()?;
         let tile = &region.tiles[tile_in_region(tile_column, tile_row)];
-        let i = if tile.districts == NONE {
-            tile.classes[class as usize]
+        let classes = if tile.districts == NONE {
+            &tile.classes
         } else {
             let district = ((row % split) * split + column % split) as usize;
-            self.districts[tile.districts as usize][district][class as usize]
+            &self.districts.get(tile.districts as usize)?[district]
         };
-        Some((self.priors.get(i as usize)?, knots))
+        self.centre(region, classes, class)
     }
 
     /// What the grid gives a class at a point, if any of the four district centres around it
-    /// is in a curve region with the class group's curve (see the module documentation).
+    /// is in a curve region with a curve that gives the class values (see the module
+    /// documentation).
     ///
     /// # Performance
     ///
@@ -505,7 +586,7 @@ impl GridIndex {
         // with the curve, the south-west one is in it or next to it.
         let split = u32::from(DISTRICT_SPLIT);
         let (column, row) = (around.columns[0], around.rows[0]);
-        if !self.is_near(region_of_tile(column / split, row / split), class.group()) {
+        if !self.is_near(region_of_tile(column / split, row / split), class) {
             return None;
         }
         // Most points are far enough inside a tile that all four centres are in it: then the
@@ -514,35 +595,33 @@ impl GridIndex {
         let [south, north] = around.rows.map(|r| r / split);
         if west == east && south == north {
             let region = self.region(region_of_tile(west, south))?;
-            let knots = region.knots[class.group() as usize].as_deref()?;
             let tile = &region.tiles[tile_in_region(west, south)];
             if tile.districts == NONE {
-                let prior = (
-                    self.priors.get(tile.classes[class as usize] as usize)?,
-                    knots,
-                );
+                let centre = self.centre(region, &tile.classes, class)?;
                 return Some(GridFill {
-                    centres: [Some(prior); 4],
-                    uniform: Some(prior),
+                    centres: [Some(centre); 4],
+                    uniform: Some(centre),
                     around,
+                    priors: &self.priors,
                 });
             }
         }
         let centres = around
             .centres()
-            .map(|(c, r)| self.district_prior(c, r, class));
+            .map(|(c, r)| self.district_centre(c, r, class));
         let [first, rest @ ..] = &centres;
         // Away from the edges of tiles with districts of their own, and of the grid's curve
         // regions, all four centres have the same priors, which blend to themselves.
-        let uniform = first.and_then(|(p, k)| {
+        let uniform = first.and_then(|centre| {
             rest.iter()
-                .all(|c| c.is_some_and(|(q, l)| core::ptr::eq(p, q) && core::ptr::eq(k, l)))
-                .then_some((p, k))
+                .all(|other| other.is_some_and(|other| centre.is(&other)))
+                .then_some(centre)
         });
         centres.iter().any(Option::is_some).then_some(GridFill {
             centres,
             uniform,
             around,
+            priors: &self.priors,
         })
     }
 
@@ -597,59 +676,68 @@ impl GridIndex {
     }
 }
 
-/// What the grid gives an edge: the priors at the four district centres around its start node
-/// (`None` for a centre whose curve region lacks the group's curve), and where it is between
-/// them.
+/// What the grid gives an edge: the values at the four district centres around its start node
+/// (`None` for a centre whose curve region has no curve that gives the class values), and
+/// where it is between them.
 ///
-/// A centre without priors takes what applies at the point without the grid (a polygon
-/// region's factor, or 1 for the default speed), which the caller gives as `without`; it is
-/// called only if some centre needs it.
+/// A centre without the class's own values takes what applies at the point without them,
+/// which the caller gives as `over`: it is called with the time factor the grid's stand-in
+/// values give the centre ([`Centre::Worst`]), or 1 (the default speed) for a centre with
+/// nothing, and returns the factor with whatever takes over from that (a polygon region's
+/// values, by its weight). It is called only for such centres.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GridFill<'a> {
-    centres: [Option<(&'a Prior, &'a Knots)>; 4],
-    /// The centres' priors, when all four have the same.
-    uniform: Option<(&'a Prior, &'a Knots)>,
+    centres: [Option<Centre<'a>>; 4],
+    /// The centres' values, when all four have the same.
+    uniform: Option<Centre<'a>>,
     around: Around,
+    /// The index's priors, which a centre's stand-ins are in.
+    priors: &'a [Prior],
 }
 
 impl GridFill<'_> {
-    /// Whether some centre has no priors, so takes what applies without the grid.
+    /// Whether some centre has no values of the class's own (nothing, or stand-ins), so that
+    /// what applies without the grid has a say.
     #[inline]
     pub(super) fn is_partial(&self) -> bool {
-        self.centres.iter().any(Option::is_none)
+        self.centres
+            .iter()
+            .any(|centre| !matches!(centre, Some(Centre::Own(..))))
     }
 
-    /// The centres' factors (`value` of each centre's priors, or `without`), blended.
+    /// The centres' factors (`value` of each centre's values, with `over` for the centres
+    /// without the class's own), blended.
     #[inline]
-    fn blend(&self, value: impl Fn(&Prior, &Knots) -> f32, without: impl FnOnce() -> f32) -> f32 {
-        if let Some((prior, knots)) = self.uniform {
-            return value(prior, knots);
+    fn blend(&self, value: impl Fn(&Prior, &Knots) -> f32, over: impl Fn(f32) -> f32) -> f32 {
+        let at = |centre: Option<Centre<'_>>| match centre {
+            Some(Centre::Own(prior, knots)) => value(prior, knots),
+            Some(stand_in) => over(stand_in.value(self.priors, &value)),
+            None => over(1.0),
+        };
+        if let Some(centre) = self.uniform {
+            return at(Some(centre));
         }
-        let without = if self.is_partial() { without() } else { 1.0 };
-        self.around.blend(
-            self.centres
-                .map(|c| c.map_or(without, |(prior, knots)| value(prior, knots))),
-        )
+        self.around.blend(self.centres.map(at))
     }
 
     /// The blended time factor at a local time of week (in seconds from Sunday 00:00,
     /// wrapping).
     #[inline]
-    pub(super) fn factor_at(&self, seconds_of_week: u32, without: impl FnOnce() -> f32) -> f32 {
+    pub(super) fn factor_at(&self, seconds_of_week: u32, over: impl Fn(f32) -> f32) -> f32 {
         let (h0, t) = hour_centres(seconds_of_week);
-        self.blend(|prior, knots| prior.factor(knots, h0, t), without)
+        self.blend(|prior, knots| prior.factor(knots, h0, t), over)
     }
 
     /// The blended time factor for constrained flow (and requests without a time).
     #[inline]
-    pub(super) fn untimed_factor(&self, without: impl FnOnce() -> f32) -> f32 {
-        self.blend(|prior, _| prior.untimed, without)
+    pub(super) fn untimed_factor(&self, over: impl Fn(f32) -> f32) -> f32 {
+        self.blend(|prior, _| prior.untimed, over)
     }
 
     /// The blended time factor for free flow: the levels'.
     #[inline]
-    pub(super) fn free_flow_factor(&self, without: impl FnOnce() -> f32) -> f32 {
-        self.blend(|prior, _| prior.level, without)
+    pub(super) fn free_flow_factor(&self, over: impl Fn(f32) -> f32) -> f32 {
+        self.blend(|prior, _| prior.level, over)
     }
 }
 
@@ -700,9 +788,10 @@ mod tests {
         index.fill(RoadClass::Primary, lon, lat)
     }
 
-    /// The default speed for centres without the grid's values.
-    const fn one() -> f32 {
-        1.0
+    /// Nothing takes over at centres without the class's own values: the default speed, or
+    /// the stand-ins' factor.
+    const fn one(stand_in: f32) -> f32 {
+        stand_in
     }
 
     #[test]
@@ -862,10 +951,9 @@ mod tests {
         let (_, district, region) = seattle();
         let index = build(example());
         let (lon, lat) = district.centre();
-        // Seattle has an arterial curve only.
-        for class in [RoadClass::Motorway, RoadClass::Residential] {
-            assert!(index.fill(class, lon, lat).is_none(), "{class}");
-        }
+        // Seattle has an arterial curve only: nothing for local roads
+        // (motorways take the arterials' values; see the tests of that below).
+        assert!(index.fill(RoadClass::Residential, lon, lat).is_none());
         // The next curve region east has no curve: half a district into it, nothing.
         let east = region.bounds().east;
         let half = 1.0 / 32.0;
@@ -884,16 +972,261 @@ mod tests {
             let x = x as f32;
             for without in [1.0, 1.4] {
                 let expected = 1.1 + (without - 1.1) * x;
-                let got = fill.free_flow_factor(|| without);
+                let got = fill.free_flow_factor(|_| without);
                 assert!((got - expected).abs() < 1e-5, "{got} against {expected}");
             }
         }
         // Inside, what applies without the grid is never asked for.
         let inside = index.fill(RoadClass::Primary, lon, lat).expect("covered");
         assert_eq!(
-            inside.factor_at(0, || unreachable!("no centre lacks the grid's values")),
+            inside.factor_at(0, |_| unreachable!("no centre lacks the grid's values")),
             inside.factor_at(0, one)
         );
+    }
+
+    /// A grid of Seattle's arterial curve with a different worst class in each period, and
+    /// the highest level in a fourth.
+    fn uneven_arterials() -> GridBuilder {
+        let (_, _, region) = seattle();
+        let mut b = Grid::builder();
+        b.insert_curve(
+            region,
+            ClassGroup::Arterial,
+            Curve::new(&peaks()).expect("curve"),
+        )
+        .expect("new");
+        for (class, v) in [
+            (RoadClass::Trunk, values(1.0, 0.2, 0.9, 0.1)),
+            (RoadClass::Primary, values(1.0, 0.8, 0.3, 0.2)),
+            (RoadClass::Secondary, values(1.2, 0.0, 0.0, 0.0)),
+            (RoadClass::Tertiary, values(1.0, 0.1, 0.1, 0.6)),
+        ] {
+            b.insert_region_values(region, class, v).expect("new");
+        }
+        b
+    }
+
+    #[test]
+    fn the_classes_that_stand_in_for_motorways_are_the_arterial_group() {
+        assert_eq!(STAND_INS.as_slice(), ClassGroup::Arterial.classes());
+    }
+
+    #[test]
+    fn motorways_without_values_take_the_worst_arterial_class_at_every_time() {
+        let (tile, _, region) = seattle();
+        let index = build(uneven_arterials());
+        // A district three tiles east, with the curve region's values for every class.
+        let east = TileId::from_row_column(tile.row(), tile.column() + 3).expect("tile");
+        let cell = Cell::District(east, DistrictIndex::try_new(5).expect("district"));
+        assert_eq!(cell.curve_region(), region);
+        let (lon, lat) = cell.centre();
+        let motorway = index
+            .fill(RoadClass::Motorway, lon, lat)
+            .expect("stands in");
+        let of = |class| index.fill(class, lon, lat).expect("covered");
+        let arterials = STAND_INS.map(of);
+        let worst = |value: &dyn Fn(&GridFill<'_>) -> f32| {
+            arterials.iter().map(value).fold(f32::MIN, f32::max)
+        };
+        // Every ten minutes of the week: the largest of the four classes' factors, exactly,
+        // and each class is the worst at some time.
+        let mut worst_class = [0_usize; STAND_INS.len()];
+        for s in (0..SECONDS_PER_WEEK).step_by(600) {
+            let factors = arterials.map(|fill| fill.factor_at(s, one));
+            let expected = factors.iter().copied().fold(f32::MIN, f32::max);
+            assert_eq!(motorway.factor_at(s, one), expected, "at {s}");
+            for (count, factor) in worst_class.iter_mut().zip(factors) {
+                *count += usize::from(factor == expected);
+            }
+        }
+        assert!(
+            worst_class.iter().all(|count| *count > 0),
+            "{worst_class:?}"
+        );
+        // Trunk roads at the weekday afternoon peak, primary roads in the morning.
+        assert_eq!(
+            motorway.factor_at(at(Weekday::Tuesday, 17, 30), one),
+            of(RoadClass::Trunk).factor_at(at(Weekday::Tuesday, 17, 30), one)
+        );
+        assert_eq!(
+            motorway.factor_at(at(Weekday::Tuesday, 8, 30), one),
+            of(RoadClass::Primary).factor_at(at(Weekday::Tuesday, 8, 30), one)
+        );
+        // Free flow and requests without a time take the worst class's too.
+        assert_eq!(motorway.free_flow_factor(one), 1.2);
+        assert_eq!(
+            motorway.untimed_factor(one),
+            worst(&|fill| fill.untimed_factor(one))
+        );
+        // (Here the class with the highest level, though it is never the worst at a peak:
+        // each source takes the worst class's value for that source.)
+        assert_eq!(motorway.untimed_factor(one), 1.2);
+        // The values stand in for the motorway's own, so what applies without the grid has a
+        // say, and is told the factor they give; an arterial's own values leave it out.
+        assert!(motorway.is_partial());
+        assert!(!of(RoadClass::Trunk).is_partial());
+        assert_eq!(motorway.free_flow_factor(|stand_in| stand_in + 1.0), 2.2);
+        assert_eq!(
+            of(RoadClass::Trunk).free_flow_factor(|_| unreachable!("its own values")),
+            1.0
+        );
+        // Local roads get nothing from an arterial curve.
+        assert!(index.fill(RoadClass::Residential, lon, lat).is_none());
+    }
+
+    #[test]
+    fn motorways_take_each_arterial_class_from_its_finest_cell() {
+        let (_, district, region) = seattle();
+        // Tertiary roads are far worse in one district than anywhere else in the region,
+        // and a little worse in the rest of its tile.
+        let mut b = Grid::builder();
+        b.insert_curve(
+            region,
+            ClassGroup::Arterial,
+            Curve::new(&peaks()).expect("curve"),
+        )
+        .expect("new");
+        for &class in ClassGroup::Arterial.classes() {
+            b.insert_region_values(region, class, values(1.0, 0.2, 0.2, 0.2))
+                .expect("new");
+        }
+        b.insert_cell_values(
+            Cell::Tile(district.tile()),
+            RoadClass::Tertiary,
+            values(1.0, 0.3, 0.3, 0.3),
+        )
+        .expect("new");
+        b.insert_cell_values(district, RoadClass::Tertiary, values(1.6, 1.0, 1.0, 1.0))
+            .expect("new");
+        let index = build(b);
+        let peak = at(Weekday::Thursday, 17, 30);
+        let factor = |class, cell: Cell| {
+            let (lon, lat) = cell.centre();
+            index
+                .fill(class, lon, lat)
+                .expect("covered")
+                .factor_at(peak, one)
+        };
+        // In the district, the district's tertiary roads; in the rest of its tile, the
+        // tile's; and elsewhere, the region's.
+        let tile = district.tile();
+        let other = DistrictIndex::all()
+            .find(|d| {
+                let own = district.district().expect("district");
+                d.sub_row().abs_diff(own.sub_row()) > 1
+                    || d.sub_column().abs_diff(own.sub_column()) > 1
+            })
+            .expect("a district away from it");
+        let east = TileId::from_row_column(tile.row(), tile.column() + 3).expect("tile");
+        let five = DistrictIndex::try_new(5).expect("district");
+        let mut seen = Vec::new();
+        for cell in [
+            district,
+            Cell::District(tile, other),
+            Cell::District(east, five),
+        ] {
+            let motorway = factor(RoadClass::Motorway, cell);
+            assert_eq!(motorway, factor(RoadClass::Tertiary, cell), "{cell:?}");
+            assert!(motorway >= factor(RoadClass::Primary, cell));
+            seen.push(motorway);
+        }
+        assert!(seen[0] > seen[1] && seen[1] > seen[2], "{seen:?}");
+        // Halfway between two district centres, the blend of the two districts' worst.
+        let d = district.district().expect("district");
+        let next =
+            DistrictIndex::from_sub_row_column(d.sub_row(), d.sub_column() + 1).expect("district");
+        let (lon, lat) = district.centre();
+        let (next_lon, _) = Cell::District(tile, next).centre();
+        let mid = index
+            .fill(RoadClass::Motorway, f64::midpoint(lon, next_lon), lat)
+            .expect("stands in")
+            .factor_at(peak, one);
+        let expected = f32::midpoint(
+            seen[0],
+            factor(RoadClass::Motorway, Cell::District(tile, next)),
+        );
+        assert!((mid - expected).abs() < 1e-6, "{mid} against {expected}");
+    }
+
+    #[test]
+    fn motorways_with_a_curve_of_their_own_keep_their_own_values() {
+        let (_, district, region) = seattle();
+        let mut b = uneven_arterials();
+        b.insert_curve(
+            region,
+            ClassGroup::Motorway,
+            Curve::new(&peaks()).expect("curve"),
+        )
+        .expect("new");
+        // Better than every arterial class: real numbers win all the same.
+        b.insert_region_values(region, RoadClass::Motorway, values(1.0, 0.05, 0.05, 0.0))
+            .expect("new");
+        let index = build(b);
+        let (lon, lat) = district.centre();
+        let motorway = index.fill(RoadClass::Motorway, lon, lat).expect("covered");
+        assert!(!motorway.is_partial());
+        assert_eq!(motorway.free_flow_factor(one), 1.0);
+        let peak = at(Weekday::Thursday, 17, 30);
+        let own = motorway.factor_at(peak, |_| unreachable!("its own values"));
+        assert!((own - 1.05).abs() < 0.01, "{own}");
+        let trunk = index.fill(RoadClass::Trunk, lon, lat).expect("covered");
+        assert!(trunk.factor_at(peak, one) > 1.8);
+    }
+
+    #[test]
+    fn stand_ins_blend_into_what_applies_without_them_at_their_regions_edges() {
+        let (_, district, region) = seattle();
+        let index = build(uneven_arterials());
+        let (_, lat) = district.centre();
+        let east = region.bounds().east;
+        let half = 1.0 / 32.0;
+        // Half a district into a curve region without curves: nothing, and tiles there are
+        // passed over unless they are next to the region.
+        assert!(
+            index
+                .fill(RoadClass::Motorway, east + half + 1e-9, lat)
+                .is_none()
+        );
+        // Across the line: the worst level (1.2) inside, what applies without the grid
+        // outside, where the caller is told there is nothing to stand in (a factor of 1).
+        for x in [0.1, 0.5, 0.9] {
+            let lon = east - half + x / 16.0;
+            let fill = index.fill(RoadClass::Motorway, lon, lat).expect("near");
+            #[expect(clippy::cast_possible_truncation, reason = "a weight")]
+            let x = x as f32;
+            let got = fill.free_flow_factor(one);
+            let expected = 1.2 + (1.0 - 1.2) * x;
+            assert!((got - expected).abs() < 1e-5, "{got} against {expected}");
+            // A region's motorway values take over from both by its weight (here, all of it).
+            assert_eq!(fill.free_flow_factor(|_| 1.7), 1.7);
+        }
+    }
+
+    #[test]
+    fn graph_tiles_near_an_arterial_curve_may_cover_motorways() {
+        let (_, _, region) = seattle();
+        let index = build(uneven_arterials());
+        let tile = GraphId::try_from_components(0, u64::from(region.into_inner()), 0)
+            .expect("a level 0 tile");
+        assert!(index.may_cover(tile, RoadClass::Motorway));
+        assert!(index.may_cover(tile, RoadClass::Trunk));
+        assert!(!index.may_cover(tile, RoadClass::Residential));
+        // And only arterial curves do that: a local curve gives motorways nothing.
+        let mut b = Grid::builder();
+        b.insert_curve(
+            region,
+            ClassGroup::Local,
+            Curve::new(&peaks()).expect("curve"),
+        )
+        .expect("new");
+        for &class in ClassGroup::Local.classes() {
+            b.insert_region_values(region, class, values(1.0, 0.5, 0.5, 0.5))
+                .expect("new");
+        }
+        let local = build(b);
+        assert!(!local.may_cover(tile, RoadClass::Motorway));
+        let (lon, lat) = seattle().1.centre();
+        assert!(local.fill(RoadClass::Motorway, lon, lat).is_none());
     }
 
     #[test]
@@ -1186,8 +1519,8 @@ mod tests {
             let index = GridIndex::new(&grid);
             let factor = |lon: f64, lat: f64| {
                 index.fill(RoadClass::Primary, lon, lat).map_or(without, |f| match seconds {
-                    Some(s) => f.factor_at(s, || without),
-                    None => f.untimed_factor(|| without),
+                    Some(s) => f.factor_at(s, |_| without),
+                    None => f.untimed_factor(|_| without),
                 })
             };
             // The largest factor any centre can have (at an hour centre, where the knots are),
