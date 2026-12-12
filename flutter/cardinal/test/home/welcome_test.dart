@@ -7,7 +7,7 @@ import '../fakes/fake_app.dart';
 import '../fakes/fake_downloads.dart';
 import '../fakes/fake_location.dart';
 
-const _title = 'Welcome to Cardinal Maps';
+const _title = 'Use maps safely';
 
 void main() {
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
@@ -20,31 +20,19 @@ void main() {
         platform: platform,
       );
       expect(find.text(_title), findsOneWidget);
-      expect(find.textContaining('bottom-right'), findsOneWidget);
-      expect(find.textContaining('own judgment'), findsNothing);
-      expect(await store.settings.get(welcomeAccepted), isFalse);
-
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pumpAndSettle();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text(_title), findsOneWidget);
-      expect(await store.settings.get(welcomeAccepted), isFalse);
-
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-      expect(find.text('Use maps safely'), findsOneWidget);
       expect(find.textContaining('own judgment'), findsOneWidget);
+      expect(find.textContaining('offline maps'), findsNothing);
+      expect(find.text('Next'), findsNothing);
+      expect(find.text('Back'), findsNothing);
       expect(await store.settings.get(welcomeAccepted), isFalse);
+
       await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.text('Use maps safely'), findsOneWidget);
-      await tester.tap(find.text('Back'));
-      await tester.pumpAndSettle();
       expect(find.text(_title), findsOneWidget);
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
+      expect(await store.settings.get(welcomeAccepted), isFalse);
+
       await tester.tap(find.text('I agree'));
       await tester.pumpAndSettle();
       expect(find.text(_title), findsNothing);
@@ -71,9 +59,6 @@ void main() {
       downloads: Future.value(FakeOfflineDownloads()),
     );
     expect(find.text(_title), findsOneWidget);
-    expect(find.text('Enable location?'), findsNothing);
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
     expect(find.text('Enable location?'), findsNothing);
     await tester.tap(find.text('I agree'));
     await tester.pumpAndSettle();
