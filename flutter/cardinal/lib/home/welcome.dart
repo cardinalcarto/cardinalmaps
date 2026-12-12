@@ -43,14 +43,14 @@ class _WelcomePromptState extends State<WelcomePrompt> {
 
   Future<void> _check(SettingsStore settings) async {
     if (!await settings.get(welcomeAccepted)) {
-      while (mounted) {
+      while (true) {
+        if (!mounted) return;
         final agreed = await showAdaptiveDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (context) => _WelcomeDialog(settings: settings),
         );
-        if (agreed != true) continue;
-        break;
+        if (agreed == true) break;
       }
     }
     if (mounted) setState(() => _accepted = true);
@@ -63,7 +63,7 @@ class _WelcomePromptState extends State<WelcomePrompt> {
   );
 }
 
-/// Both stages share one modal route, so nothing can open between them.
+/// The maps disclaimer, which must be agreed to before the app can be used.
 class _WelcomeDialog extends StatefulWidget {
   const _WelcomeDialog({required this.settings});
 
@@ -74,7 +74,6 @@ class _WelcomeDialog extends StatefulWidget {
 }
 
 class _WelcomeDialogState extends State<_WelcomeDialog> {
-  bool _disclaimer = false;
   bool _saving = false;
   bool _saveFailed = false;
 
@@ -87,11 +86,12 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
       await widget.settings.set(welcomeAccepted, true);
     } on Object catch (error) {
       debugPrint('welcome: saving acceptance: $error');
-      if (mounted)
+      if (mounted) {
         setState(() {
           _saving = false;
           _saveFailed = true;
         });
+      }
       return;
     }
     if (mounted) Navigator.pop(context, true);
@@ -114,32 +114,15 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
     canPop: false,
     child: AlertDialog.adaptive(
       scrollable: true,
-      title: Text(_disclaimer ? 'Use maps safely' : 'Welcome to Cardinal Maps'),
+      title: const Text('Use maps safely'),
       content: Text(
-        _disclaimer
-            ? 'Maps and directions may be inaccurate, incomplete, or out of date. '
-                  'Always use your own judgment, follow local laws and posted signs, '
-                  'and pay attention to your surroundings. Do not use the app in a '
-                  'way that distracts you while driving.'
-                  '${_saveFailed ? "\n\nCouldn't save your agreement. Please try again." : ""}'
-            : 'To use Cardinal Maps, you currently need to download offline maps. '
-                  'Tap Offline in the bottom-right corner of the screen, then choose '
-                  'Download an area to get started.',
+        'Maps and directions may be inaccurate, incomplete, or out of date. '
+        'Always use your own judgment, follow local laws and posted signs, '
+        'and pay attention to your surroundings. Do not use the app in a '
+        'way that distracts you while driving.'
+        '${_saveFailed ? "\n\nCouldn't save your agreement. Please try again." : ""}',
       ),
-      actions: [
-        if (_disclaimer) ...[
-          _action(
-            'Back',
-            _saving ? null : () => setState(() => _disclaimer = false),
-          ),
-          _action('I agree', _saving ? null : _agree, isDefault: true),
-        ] else
-          _action(
-            'Next',
-            () => setState(() => _disclaimer = true),
-            isDefault: true,
-          ),
-      ],
+      actions: [_action('I agree', _saving ? null : _agree, isDefault: true)],
     ),
   );
 }
