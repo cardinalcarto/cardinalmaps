@@ -40,6 +40,11 @@ pub enum ReadError {
 /// and [`truncated`](Self::truncated) says so afterwards. Damage anywhere else is an error,
 /// yielded once, after which iteration ends: nothing after a bad record can be trusted to
 /// start where the reader would look for it.
+///
+/// One kind of damage looks exactly like a torn tail: a length prefix that was damaged to
+/// promise more bytes than the rest of the file holds. Everything after it is then taken
+/// for the torn record, so [`torn_bytes`](Self::torn_bytes) says how much that was; a torn
+/// tail far longer than the records around it is a sign of damage, not of a crash.
 pub struct SessionReader<R: Read> {
     inner: BufReader<R>,
     /// Where the next record's length prefix starts, from the start of the file.
@@ -47,6 +52,8 @@ pub struct SessionReader<R: Read> {
     /// Iteration has ended, by end of file or by error.
     done: bool,
     truncated: bool,
+    /// How many bytes the torn record left at the end of the file.
+    torn_bytes: u64,
 }
 
 impl<R: Read> SessionReader<R> {
@@ -69,6 +76,7 @@ impl<R: Read> SessionReader<R> {
             offset: start.len() as u64,
             done: false,
             truncated: false,
+            torn_bytes: 0,
         })
     }
 
@@ -77,6 +85,13 @@ impl<R: Read> SessionReader<R> {
     /// when the file ended exactly between records.
     pub fn truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// After iteration has ended in a torn record ([`truncated`](Self::truncated)): how
+    /// many bytes it left at the end of the file, its length prefix included, which were
+    /// not read as a record. Zero otherwise.
+    pub fn torn_bytes(&self) -> u64 {
+        if self.truncated { self.torn_bytes } else { 0 }
     }
 
     /// Reads the next record, or None at the end of the file, torn or not.
@@ -98,6 +113,7 @@ impl<R: Read> SessionReader<R> {
         (&mut self.inner).take(len as u64).read_to_end(&mut body)?;
         if body.len() < len {
             self.truncated = true;
+            self.torn_bytes = prefix_bytes + body.len() as u64;
             return Ok(None);
         }
         self.offset = record_offset + prefix_bytes + len as u64;
@@ -116,6 +132,7 @@ impl<R: Read> SessionReader<R> {
             let mut byte = [0u8; 1];
             if read_up_to(&mut self.inner, &mut byte)? == 0 {
                 self.truncated = i > 0;
+                self.torn_bytes = u64::from(i);
                 return Ok(None);
             }
             let bits = u64::from(byte[0] & 0x7f);
@@ -177,13 +194,14 @@ mod tests {
     use crate::proto::record::Payload;
     use crate::testdata;
 
-    fn read_all(bytes: &[u8]) -> (Vec<proto::Record>, bool) {
+    /// The records, whether the file was truncated, and how many bytes were torn.
+    fn read_all(bytes: &[u8]) -> (Vec<proto::Record>, bool, u64) {
         let mut reader = SessionReader::new(bytes).expect("valid start");
         let records = reader
             .by_ref()
             .collect::<Result<Vec<_>, _>>()
             .expect("no errors");
-        (records, reader.truncated())
+        (records, reader.truncated(), reader.torn_bytes())
     }
 
     #[test]
@@ -199,7 +217,7 @@ mod tests {
         writer.flush().unwrap();
         let bytes = writer.into_inner();
 
-        let (records, truncated) = read_all(&bytes);
+        let (records, truncated, _) = read_all(&bytes);
         assert!(!truncated);
         assert_eq!(records.len(), payloads.len() + 1);
         assert_eq!(
@@ -252,16 +270,32 @@ mod tests {
     fn torn_tail_yields_whole_records_only() {
         let (bytes, ends) = three_records();
         assert_eq!(ends.last(), Some(&bytes.len()));
-        let (full, truncated) = read_all(&bytes);
+        let (full, truncated, torn) = read_all(&bytes);
         assert_eq!(full.len(), 4);
         assert!(!truncated);
+        assert_eq!(torn, 0);
         // From exactly the header's end, which is a boundary, to one byte short of the end.
         for cut in ends[0]..bytes.len() {
-            let (records, truncated) = read_all(&bytes[..cut]);
+            let (records, truncated, torn) = read_all(&bytes[..cut]);
             let whole = ends.iter().filter(|&&end| end <= cut).count();
             assert_eq!(records, full[..whole], "cut at {cut}");
             assert_eq!(truncated, !ends.contains(&cut), "cut at {cut}");
+            assert_eq!(torn as usize, cut - ends[whole - 1], "cut at {cut}");
         }
+    }
+
+    #[test]
+    fn length_damaged_past_the_end_shows_as_a_long_torn_tail() {
+        let (mut bytes, ends) = three_records();
+        // The second record's one-byte length prefix now promises 1 MiB.
+        let at = ends[1];
+        assert!(bytes[at] < 0x80);
+        let rest = bytes.len() - at - 1;
+        bytes.splice(at..=at, [0x80, 0x80, 0x40]);
+        let (records, truncated, torn) = read_all(&bytes);
+        assert_eq!(records.len(), 2);
+        assert!(truncated);
+        assert_eq!(torn as usize, 3 + rest);
     }
 
     #[test]

@@ -1,33 +1,52 @@
 //! Prints a navigation session file one record per line, for reading a trip by eye.
 //!
 //! Usage: `nav-log-dump <path>`. Each line is the record's time since the session started,
-//! in seconds, then its kind and a short summary. Exits 0 for a readable file, even one
-//! with a torn last record; 1 if the file can't be opened, isn't a session file, or has a
-//! damaged record (after printing the records before it); 2 for wrong usage.
+//! in seconds, then its kind and a short summary. A torn last record is reported with how
+//! many bytes it left: a few hundred is a crash mid-write, but megabytes more likely mean a
+//! damaged record length swallowed the rest of the file. Exits 0 for a readable file, even
+//! one with a torn last record, and when whatever reads the output stops early (as `head`
+//! does); 1 if the file can't be opened, isn't a session file, or has a damaged record
+//! (after printing the records before it), or the output can't be written; 2 for wrong
+//! usage.
 
 use nav_log::SessionReader;
 use nav_log::proto::{self, record::Payload, route, text_log};
 use std::fs::File;
+use std::io::{self, ErrorKind, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    match dump(&mut io::stdout().lock()) {
+        Ok(code) => code,
+        // Whatever was reading has all it wanted.
+        Err(err) if err.kind() == ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("nav-log-dump: writing the output failed: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Prints the file named on the command line to `out`; an error only when writing to
+/// `out` fails.
+fn dump(out: &mut impl Write) -> io::Result<ExitCode> {
     let args: Vec<String> = std::env::args().collect();
     let [_, path] = args.as_slice() else {
         eprintln!("usage: nav-log-dump <path>");
-        return ExitCode::from(2);
+        return Ok(ExitCode::from(2));
     };
     let file = match File::open(path) {
         Ok(file) => file,
         Err(err) => {
             eprintln!("nav-log-dump: {path}: {err}");
-            return ExitCode::from(1);
+            return Ok(ExitCode::from(1));
         }
     };
     let mut reader = match SessionReader::new(file) {
         Ok(reader) => reader,
         Err(err) => {
             eprintln!("nav-log-dump: {path}: {err}");
-            return ExitCode::from(1);
+            return Ok(ExitCode::from(1));
         }
     };
     let mut count = 0usize;
@@ -35,21 +54,26 @@ fn main() -> ExitCode {
         match record {
             Ok(record) => {
                 count += 1;
-                println!("{}", line(&record));
+                writeln!(out, "{}", line(&record))?;
             }
             Err(err) => {
+                out.flush()?;
                 eprintln!("nav-log-dump: {path}: {err} (after {count} records)");
-                return ExitCode::from(1);
+                return Ok(ExitCode::from(1));
             }
         }
     }
     let ending = if reader.truncated() {
-        "truncated: the last record was torn"
+        format!(
+            "truncated: the last record was torn, leaving {} bytes unread",
+            reader.torn_bytes()
+        )
     } else {
-        "not truncated"
+        "not truncated".to_owned()
     };
-    println!("{count} records read; {ending}");
-    ExitCode::SUCCESS
+    writeln!(out, "{count} records read; {ending}")?;
+    out.flush()?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// One record as a line: elapsed seconds, kind, summary.

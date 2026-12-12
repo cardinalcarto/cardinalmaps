@@ -1,5 +1,6 @@
 //! Finding and bounding the session files in a directory.
 
+use crate::log::is_recording;
 use crate::started_unix_ms;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -18,8 +19,9 @@ pub struct SessionFile {
 
 /// The session files in `dir`, newest first by the start time in their names. Only regular
 /// files whose names [`started_unix_ms`] accepts count, so anything else kept in the same
-/// directory is left alone. A missing `dir` is an empty list rather than an error: no
-/// session has been recorded there yet.
+/// directory is left alone. An entry that can't be read or looked at is left out rather
+/// than failing the whole list, so one bad file can't stop [`prune`] for good. A missing
+/// `dir` is an empty list rather than an error: no session has been recorded there yet.
 pub fn list(dir: &Path) -> io::Result<Vec<SessionFile>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -28,15 +30,16 @@ pub fn list(dir: &Path) -> io::Result<Vec<SessionFile>> {
     };
     let mut files = Vec::new();
     for entry in entries {
-        let entry = entry?;
+        let Ok(entry) = entry else {
+            continue;
+        };
         let Some(started) = entry.file_name().to_str().and_then(started_unix_ms) else {
             continue;
         };
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
-            // Deleted since the directory was read, as by another prune.
-            Err(err) if err.kind() == ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
+        // Fails when the file was deleted since the directory was read, as by another
+        // prune, or can't be looked at; either way it is no file to list.
+        let Ok(metadata) = entry.metadata() else {
+            continue;
         };
         if !metadata.is_file() {
             continue;
@@ -57,10 +60,18 @@ pub fn list(dir: &Path) -> io::Result<Vec<SessionFile>> {
 
 /// Deletes the oldest session files in `dir` until at most `keep` remain, so recordings
 /// can't fill the device; returns the paths it deleted. Only files [`list`] returns are
-/// ever touched. A file that disappears before it can be deleted is not an error.
+/// ever touched, and never one a [`SessionLog`](crate::SessionLog) in this process is still
+/// writing: those count toward `keep`, and while there are more of them than `keep`, they
+/// all remain. A file that disappears before it can be deleted is not an error.
 pub fn prune(dir: &Path, keep: usize) -> io::Result<Vec<PathBuf>> {
+    let (recording, finished): (Vec<_>, Vec<_>) = list(dir)?
+        .into_iter()
+        .partition(|file| is_recording(&file.path));
     let mut deleted = Vec::new();
-    for file in list(dir)?.into_iter().skip(keep) {
+    for file in finished
+        .into_iter()
+        .skip(keep.saturating_sub(recording.len()))
+    {
         match fs::remove_file(&file.path) {
             Ok(()) => deleted.push(file.path),
             Err(err) if err.kind() == ErrorKind::NotFound => {}
@@ -137,5 +148,27 @@ mod tests {
         let missing = dir.path().join("never-made");
         assert!(list(&missing).unwrap().is_empty());
         assert!(prune(&missing, 0).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn entries_that_cannot_be_looked_at_are_left_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        touch(&locked, &file_name(10), 1);
+        // Its names can be read, but nothing in it can be looked at.
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o400)).unwrap();
+        let looked_at = fs::metadata(locked.join(file_name(10))).is_ok();
+        let listed = list(&locked);
+        let pruned = prune(&locked, 0);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        // Unless the test may look anyway, as root may.
+        if !looked_at {
+            assert!(listed.unwrap().is_empty());
+            assert!(pruned.unwrap().is_empty());
+            assert!(locked.join(file_name(10)).exists());
+        }
     }
 }

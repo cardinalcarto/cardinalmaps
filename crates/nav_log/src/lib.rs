@@ -24,9 +24,9 @@ mod reader;
 mod writer;
 
 pub use files::{SessionFile, list, prune};
-pub use log::SessionLog;
+pub use log::{Finishing, SessionLog};
 pub use reader::{MAX_RECORD_BYTES, ReadError, SessionReader};
-pub use writer::SessionWriter;
+pub use writer::{RecordTooLarge, SessionWriter};
 
 /// The message types of the session log, generated from `proto/nav_log.proto`.
 pub mod proto {
@@ -106,7 +106,9 @@ impl proto::Record {
 
 #[cfg(test)]
 pub(crate) mod testdata {
-    use crate::proto::{self, record::Payload};
+    use crate::MAX_RECORD_BYTES;
+    use crate::proto::{self, record::Payload, route};
+    use prost::Message;
 
     pub fn header(started_unix_ms: i64) -> proto::SessionHeader {
         proto::SessionHeader {
@@ -147,6 +149,26 @@ pub(crate) mod testdata {
             speed_accuracy: None,
             timestamp_ms,
         }
+    }
+
+    /// A route record exactly `extra` bytes over the limit, its length prefix not counted.
+    pub fn route_over_limit_by(extra: usize) -> Payload {
+        let mut record = proto::Record {
+            elapsed_us: 1,
+            payload: Some(Payload::Route(proto::Route {
+                reason: route::Reason::Initial as i32,
+                navigable: vec![b'x'; MAX_RECORD_BYTES - 64],
+            })),
+        };
+        // Near the limit every length prefix inside keeps its size, so each byte of the
+        // route adds exactly one to the record.
+        let short = MAX_RECORD_BYTES + extra - record.encoded_len();
+        let Some(Payload::Route(route)) = &mut record.payload else {
+            unreachable!()
+        };
+        route.navigable.resize(route.navigable.len() + short, b'x');
+        assert_eq!(record.encoded_len(), MAX_RECORD_BYTES + extra);
+        record.payload.unwrap()
     }
 
     /// One payload of every kind, with every optional field both set and unset somewhere.
