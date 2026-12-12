@@ -15,8 +15,11 @@
 //! can't be used; 2 for arguments it doesn't understand.
 
 use nav_log::SessionReader;
-use nav_log::proto::{self, fix_outcome};
-use nav_replay::{FixResult, Fixes, Matcher, NoMatcher, Replay, TileMatcher, agrees, replay};
+use nav_log::proto::{self, fix_outcome, off_route_estimate};
+use nav_replay::{
+    EstimateComparison, FixResult, Fixes, Matcher, NoMatcher, Replay, TileMatcher, agrees,
+    compare_estimates, replay,
+};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -134,13 +137,64 @@ fn line(result: &FixResult) -> Value {
         "deviation": deviation_name(replayed.deviation),
         "deviation_meters": replayed.deviation_meters,
         "step_index": replayed.step_index,
+        "estimate_retained": replayed.estimate_retained,
+        "off_route": replayed.off_route.as_deref().map(estimate_json),
         "recorded": result.recorded.as_ref().map(|r| json!({
             "deviation": deviation_name(r.deviation),
             "deviation_meters": r.deviation_meters,
             "followed_match": r.followed_match,
+            "estimate_retained": r.estimate_retained,
         })),
+        "recorded_probability": result
+            .recorded
+            .as_ref()
+            .and_then(|r| r.off_route.as_ref())
+            .map(|e| e.probability),
         "agrees": result.recorded.as_ref().map(|r| agrees(replayed, r)),
     })
+}
+
+/// An off-route estimate as a line's `off_route` object: every field the log keeps.
+fn estimate_json(e: &proto::OffRouteEstimate) -> Value {
+    json!({
+        "model": e.model,
+        "probability": e.probability,
+        "level": level_name(e.level),
+        "prior": e.prior,
+        "hazard": e.hazard,
+        "floor": e.floor,
+        "evidence": e.evidence,
+        "lateral_term": e.lateral_term,
+        "heading_term": e.heading_term,
+        "identity_term": e.identity_term,
+        "matched_term": e.matched_term,
+        "distance_meters": e.distance_meters,
+        "lateral_meters": e.lateral_meters,
+        "lane_offset_meters": e.lane_offset_meters,
+        "half_width_meters": e.half_width_meters,
+        "along_meters": e.along_meters,
+        "near_branch": e.near_branch,
+        "edge_on_route": e.edge_on_route,
+        "heading_source": e.heading_source.map(heading_source_name),
+        "matched_distance_meters": e.matched_distance_meters,
+    })
+}
+
+fn level_name(level: i32) -> &'static str {
+    match off_route_estimate::Level::try_from(level) {
+        Ok(off_route_estimate::Level::OnRoute) => "on_route",
+        Ok(off_route_estimate::Level::Suspect) => "suspect",
+        Ok(off_route_estimate::Level::OffRoute) => "off_route",
+        Ok(off_route_estimate::Level::Unspecified) | Err(_) => "unspecified",
+    }
+}
+
+fn heading_source_name(source: i32) -> &'static str {
+    match off_route_estimate::HeadingSource::try_from(source) {
+        Ok(off_route_estimate::HeadingSource::Course) => "course",
+        Ok(off_route_estimate::HeadingSource::Displacement) => "displacement",
+        Ok(off_route_estimate::HeadingSource::Unspecified) | Err(_) => "unspecified",
+    }
 }
 
 fn status_name(status: i32) -> &'static str {
@@ -189,6 +243,73 @@ fn count_and_episodes(flags: impl IntoIterator<Item = bool>) -> (usize, usize) {
     (count, episodes)
 }
 
+/// How far an estimate's level goes toward off the route: 0 on it, 1 suspected off, 2 off.
+fn level_rank(estimate: &proto::OffRouteEstimate) -> u8 {
+    match off_route_estimate::Level::try_from(estimate.level) {
+        Ok(off_route_estimate::Level::Suspect) => 1,
+        Ok(off_route_estimate::Level::OffRoute) => 2,
+        Ok(off_route_estimate::Level::OnRoute | off_route_estimate::Level::Unspecified)
+        | Err(_) => 0,
+    }
+}
+
+/// The summary's lines for the off-route detector's estimates: how many fixes the replay
+/// estimated, the highest probability, when it first reached each level, and how its
+/// estimates compare with the recorded ones.
+fn estimates_summary(results: &[FixResult]) -> String {
+    let estimated: Vec<(&FixResult, &proto::OffRouteEstimate)> = results
+        .iter()
+        .filter_map(|r| Some((r, r.replayed.off_route.as_deref()?)))
+        .collect();
+    let highest = estimated
+        .iter()
+        .map(|(_, e)| e.probability)
+        .reduce(f64::max)
+        .map_or_else(|| "none".to_owned(), |p| format!("{p:.6}"));
+    let first = |rank: u8| {
+        estimated
+            .iter()
+            .find(|(_, e)| level_rank(e) >= rank)
+            .map_or_else(
+                || "never".to_owned(),
+                |(r, _)| format!("elapsed_s {:.3}", r.elapsed_us as f64 / 1e6),
+            )
+    };
+    let comparisons: Vec<EstimateComparison> = results
+        .iter()
+        .filter_map(|r| Some(compare_estimates(&r.replayed, r.recorded.as_ref()?)))
+        .collect();
+    let differences: Vec<f64> = comparisons
+        .iter()
+        .filter_map(|c| match c {
+            EstimateComparison::Compared {
+                probability_difference,
+                ..
+            } => Some(*probability_difference),
+            _ => None,
+        })
+        .collect();
+    let largest = differences
+        .iter()
+        .copied()
+        .reduce(f64::max)
+        .map_or_else(|| "none".to_owned(), |d| format!("{d:.3e}"));
+    let count =
+        |kind: fn(&EstimateComparison) -> bool| comparisons.iter().filter(|c| kind(c)).count();
+    format!(
+        "off-route estimates, replay: {} fixes, highest probability {highest}\n\
+         first suspect: {}, first off route: {}\n\
+         estimates compared with the recording: {}, largest probability difference: {largest}\n\
+         estimates on one side only: {}, of other models: {}\n",
+        estimated.len(),
+        first(1),
+        first(2),
+        differences.len(),
+        count(|c| matches!(c, EstimateComparison::OneSide)),
+        count(|c| matches!(c, EstimateComparison::OtherModels)),
+    )
+}
+
 /// The summary for stderr. Off-route episodes in the recording are counted over the fixes
 /// the app recorded an outcome for, in order, since it recorded nothing for the others.
 fn summary(replayed: &Replay) -> String {
@@ -225,6 +346,7 @@ fn summary(replayed: &Replay) -> String {
          off route, recording: {recorded_off} outcomes in {recorded_episodes} episodes\n\
          recorded outcomes: {}, agreeing: {agreeing}, disagreeing: {}\n\
          first disagreement: {first_disagreement}\n\
+         {}\
          truncated: {}\n",
         mode_name(header.mode),
         header.platform,
@@ -235,6 +357,7 @@ fn summary(replayed: &Replay) -> String {
         replayed.routes,
         compared.len(),
         compared.len() - agreeing,
+        estimates_summary(results),
         if replayed.truncated { "yes" } else { "no" },
     )
 }
@@ -299,6 +422,154 @@ mod tests {
                 "lat",
                 "lng"
             ]
+        );
+    }
+
+    fn estimate(probability: f64, level: off_route_estimate::Level) -> proto::OffRouteEstimate {
+        proto::OffRouteEstimate {
+            model: 2,
+            probability,
+            level: level as i32,
+            prior: 0.01,
+            hazard: 0.001,
+            floor: 0.0,
+            lateral_term: 0.5,
+            heading_term: Some(-0.25),
+            identity_term: None,
+            matched_term: Some(1.5),
+            evidence: 1.75,
+            distance_meters: 4.0,
+            lateral_meters: -4.0,
+            lane_offset_meters: -1.5,
+            half_width_meters: 3.5,
+            along_meters: 120.0,
+            near_branch: true,
+            edge_on_route: Some(true),
+            heading_source: Some(off_route_estimate::HeadingSource::Course as i32),
+            matched_distance_meters: None,
+        }
+    }
+
+    /// A line's `off_route` object has every field of the estimate, or is null without one;
+    /// `recorded_probability` is the recorded estimate's, or null.
+    #[test]
+    fn an_estimate_is_written_whole_or_as_null() {
+        let mut with = result(None);
+        with.replayed.off_route =
+            Some(Box::new(estimate(0.25, off_route_estimate::Level::Suspect)));
+        with.recorded = Some(proto::FixOutcome {
+            off_route: Some(Box::new(estimate(
+                0.375,
+                off_route_estimate::Level::Suspect,
+            ))),
+            ..Default::default()
+        });
+        let line = line(&with);
+        let object = line["off_route"].as_object().unwrap();
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "along_meters",
+                "distance_meters",
+                "edge_on_route",
+                "evidence",
+                "floor",
+                "half_width_meters",
+                "hazard",
+                "heading_source",
+                "heading_term",
+                "identity_term",
+                "lane_offset_meters",
+                "lateral_meters",
+                "lateral_term",
+                "level",
+                "matched_distance_meters",
+                "matched_term",
+                "model",
+                "near_branch",
+                "prior",
+                "probability"
+            ]
+        );
+        assert_eq!(object["probability"], 0.25);
+        assert_eq!(object["level"], "suspect");
+        assert_eq!(object["heading_source"], "course");
+        assert_eq!(object["heading_term"], -0.25);
+        assert_eq!(object["identity_term"], Value::Null);
+        assert_eq!(object["edge_on_route"], true);
+        assert_eq!(object["model"], 2);
+        assert_eq!(line["recorded_probability"], 0.375);
+
+        let without = line_of_nothing();
+        assert_eq!(without["off_route"], Value::Null);
+        assert_eq!(without["recorded_probability"], Value::Null);
+    }
+
+    fn line_of_nothing() -> Value {
+        let mut bare = result(None);
+        bare.recorded = Some(proto::FixOutcome::default());
+        line(&bare)
+    }
+
+    /// The summary says how many fixes were estimated, the highest probability, when each
+    /// level was first reached (at or above it), and how the estimates compare.
+    #[test]
+    fn the_summary_tells_of_the_estimates() {
+        use off_route_estimate::Level;
+        let at = |elapsed_us: u64,
+                  replayed: Option<proto::OffRouteEstimate>,
+                  recorded: Option<Option<proto::OffRouteEstimate>>| {
+            let mut r = result(None);
+            r.elapsed_us = elapsed_us;
+            r.replayed.off_route = replayed.map(Box::new);
+            r.recorded = recorded.map(|e| proto::FixOutcome {
+                off_route: e.map(Box::new),
+                ..Default::default()
+            });
+            r
+        };
+        let other_model = proto::OffRouteEstimate {
+            model: 1,
+            ..estimate(0.5, Level::OnRoute)
+        };
+        let results = [
+            // A route's start: no estimate either side.
+            at(1_000_000, None, Some(None)),
+            at(
+                2_000_000,
+                Some(estimate(0.1, Level::OnRoute)),
+                Some(Some(estimate(0.1, Level::OnRoute))),
+            ),
+            // Straight to off route: suspect is first reached here too.
+            at(
+                3_000_000,
+                Some(estimate(0.97, Level::OffRoute)),
+                Some(Some(estimate(0.9699, Level::OffRoute))),
+            ),
+            at(4_250_000, Some(estimate(0.99, Level::OffRoute)), Some(None)),
+            at(
+                5_000_000,
+                Some(estimate(0.2, Level::OnRoute)),
+                Some(Some(other_model)),
+            ),
+            at(6_000_000, Some(estimate(0.3, Level::Suspect)), None),
+        ];
+        let summary = estimates_summary(&results);
+        assert_eq!(
+            summary,
+            "off-route estimates, replay: 5 fixes, highest probability 0.990000\n\
+             first suspect: elapsed_s 3.000, first off route: elapsed_s 3.000\n\
+             estimates compared with the recording: 2, largest probability difference: 1.000e-4\n\
+             estimates on one side only: 1, of other models: 1\n"
+        );
+        assert_eq!(
+            estimates_summary(&results[..2]),
+            "off-route estimates, replay: 1 fixes, highest probability 0.100000\n\
+             first suspect: never, first off route: never\n\
+             estimates compared with the recording: 1, largest probability difference: 0.000e0\n\
+             estimates on one side only: 0, of other models: 0\n"
         );
     }
 }

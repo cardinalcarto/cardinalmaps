@@ -67,8 +67,11 @@ pub struct RouteContext {
 }
 
 impl RouteContext {
-    /// The context of a route traveling `edges`, in order.
-    pub(crate) fn new(edges: Vec<RouteEdge>) -> Self {
+    /// The context of a route traveling `edges`, in order. Contexts come from the tiles
+    /// ([`super::router::OfflineRouter::route_context`]); this is for those made by hand,
+    /// as tests make them.
+    #[frb(ignore)]
+    pub fn new(edges: Vec<RouteEdge>) -> Self {
         let mut positions: HashMap<u64, Vec<usize>> = HashMap::new();
         for (position, edge) in edges.iter().enumerate() {
             positions.entry(edge.id).or_default().push(position);

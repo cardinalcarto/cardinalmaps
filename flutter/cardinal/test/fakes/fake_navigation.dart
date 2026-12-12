@@ -192,6 +192,9 @@ class FakeTripSession implements TripSession {
   final matches = <MatchedPosition?>[];
   final replaced = <(NavigableRoute, NavLocation)>[];
 
+  /// The context given with each of [replaced].
+  final replacedContexts = <RouteContext?>[];
+
   /// The origin of each new route asked for.
   final rerouteFrom = <NavLocation>[];
   bool disposed = false;
@@ -240,8 +243,13 @@ class FakeTripSession implements TripSession {
   }
 
   @override
-  Future<NavUpdate> replaceRoute(NavigableRoute route, NavLocation location) {
+  Future<NavUpdate> replaceRoute(
+    NavigableRoute route,
+    NavLocation location,
+    RouteContext? context,
+  ) {
     replaced.add((route, location));
+    replacedContexts.add(context);
     return _answer();
   }
 
@@ -252,6 +260,9 @@ class FakeTripSession implements TripSession {
 /// Starts [FakeTripSession]s, keeping each for the test.
 class FakeSessions {
   final started = <(NavigableRoute, NavigationMode, NavLocation)>[];
+
+  /// The context each of [started] was given.
+  final contexts = <RouteContext?>[];
   final sessions = <FakeTripSession>[];
 
   /// What the next session starts at.
@@ -261,8 +272,10 @@ class FakeSessions {
     NavigableRoute route,
     NavigationMode mode,
     NavLocation location,
+    RouteContext? context,
   ) async {
     started.add((route, mode, location));
+    contexts.add(context);
     final session = FakeTripSession(start: start);
     sessions.add(session);
     return session;
@@ -272,9 +285,20 @@ class FakeSessions {
 }
 
 /// A matcher that answers [answer] (no match, by default), and records what it's asked.
+///
+/// A route's context is [context] (none, by default), or [contextError] thrown; held
+/// while [contextHold] is set, until the test completes it.
 class FakeRoadMatcher implements RoadMatcher {
   MatchedPosition? answer;
   final asked = <(NavigationMode, List<NavLocation>, {bool wheelchair})>[];
+
+  RouteContext? context;
+  Object? contextError;
+  Completer<void>? contextHold;
+  Completer<void>? matchHold;
+
+  /// The routes contexts were asked for, as asked.
+  final contextsAsked = <(NavigableRoute, NavigationMode, {bool wheelchair})>[];
 
   @override
   Future<MatchedPosition?> match(
@@ -283,8 +307,37 @@ class FakeRoadMatcher implements RoadMatcher {
     required bool wheelchair,
   }) async {
     asked.add((mode, fixes, wheelchair: wheelchair));
+    await matchHold?.future;
     return answer;
   }
+
+  @override
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
+    required bool wheelchair,
+  }) async {
+    contextsAsked.add((route, mode, wheelchair: wheelchair));
+    await contextHold?.future;
+    if (contextError case final error?) throw error;
+    return context;
+  }
+}
+
+/// A route's context with [edges] edges, which says whether it was disposed.
+class FakeRouteContext implements RouteContext {
+  FakeRouteContext([this.edges = 3]);
+
+  final int edges;
+
+  @override
+  int edgeCount() => edges;
+
+  @override
+  bool isDisposed = false;
+
+  @override
+  void dispose() => isDisposed = true;
 }
 
 /// Fixes sent by the test.

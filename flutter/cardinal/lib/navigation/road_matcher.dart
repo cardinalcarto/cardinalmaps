@@ -25,7 +25,8 @@ const maxMatchFixes = 30;
 /// sides of the gap to join them.
 const matchGap = Duration(seconds: 10);
 
-/// Matches recent fixes to the roads, so tests can fake it.
+/// Matches recent fixes to the roads, and reads routes from the same roads, so tests can
+/// fake it.
 abstract class RoadMatcher {
   /// Where on the roads the last of [fixes] (oldest first) was, matched together with
   /// those before it, for a trip traveling by [mode], by wheelchair if [mode] is walking
@@ -33,6 +34,15 @@ abstract class RoadMatcher {
   Future<MatchedPosition?> match(
     NavigationMode mode,
     List<NavLocation> fixes, {
+    required bool wheelchair,
+  });
+
+  /// What the roads say of [route], traveled as for [match]: its edges and the ways off
+  /// it, for the navigation session's off-route estimate. Null when there are no roads to
+  /// read it from, or they can't place the route. Throws what reading them throws.
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
     required bool wheelchair,
   });
 }
@@ -63,6 +73,20 @@ class OfflineRoadMatcher implements RoadMatcher {
       debugPrint('navigation: match: $e');
       return null;
     }
+  }
+
+  @override
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
+    required bool wheelchair,
+  }) async {
+    final area = await _area();
+    if (area == null) return null;
+    return area.useRouter(
+      (router) =>
+          router.routeContext(route: route, mode: mode, wheelchair: wheelchair),
+    );
   }
 }
 

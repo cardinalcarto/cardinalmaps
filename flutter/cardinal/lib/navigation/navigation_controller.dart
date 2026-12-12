@@ -76,6 +76,9 @@ NavigationMode? navigationMode(TravelMode mode) => switch (mode) {
 /// gives in its first few seconds of GPS.
 const acquiringAccuracy = 50.0;
 
+/// Keep optional detector setup below a typical one-second GPS interval.
+const routeContextTimeout = Duration(milliseconds: 500);
+
 /// How long you must stay off the route before a new one is asked for.
 ///
 /// Ferrostar already says you're off only a fix after you are, and only for a fix within
@@ -191,6 +194,12 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// A [SessionRecorder] records fixes, state changes, announcements, new routes
 /// requested and commands from [start] through arrival or [end], whichever comes
 /// first. Free drive isn't recorded.
+///
+/// Each route goes to the session with its context from the offline tiles, asked of the
+/// [RoadMatcher] just before the session starts or replaces its route, so the session's
+/// off-route estimate, which it only records, is always of the route it follows. Without
+/// a context, for want of tiles or because reading them failed, the route goes alone and
+/// navigation is just the same.
 class NavigationController extends ChangeNotifier {
   NavigationController({
     required this._routes,
@@ -327,6 +336,8 @@ class NavigationController extends ChangeNotifier {
   /// Which trip this is: each [start] and [end] moves it on, so that work for an earlier
   /// trip that finishes late is dropped.
   int _trip = 0;
+  // A replacement keeps the session but supersedes unfinished road matches.
+  int _routeRevision = 0;
   TripSession? _session;
   StreamSubscription<NavLocation>? _fixes;
   NavLocation? _lastFix;
@@ -570,6 +581,13 @@ class NavigationController extends ChangeNotifier {
     _window.add(fix);
     _lastFixAt = DateTime.fromMillisecondsSinceEpoch(fix.timestampMs.toInt());
     _locationProblem = null;
+    // While acquiring, keep the newest usable origin through a burst of fixes.
+    if (_state == NavigationState.acquiring &&
+        fix.horizontalAccuracy > acquiringAccuracy &&
+        (_pending?.horizontalAccuracy ?? double.infinity) <=
+            acquiringAccuracy) {
+      return;
+    }
     _pending = fix;
     if (!_handling) unawaited(_handlePending(_trip));
   }
@@ -601,11 +619,24 @@ class NavigationController extends ChangeNotifier {
           notifyListeners();
           return;
         }
+        final route = _route!.navigable;
+        final mode = _navigationMode!;
+        final context = await _routeContext(route, trip);
         final session = await _call<TripSession?>(() async {
           // The previous trip may still have a worker in flight. Check again
           // before capturing this trip's route and recording on dispatch.
-          if (trip != _trip) return null;
-          return _startSession(_route!.navigable, _navigationMode!, fix);
+          if (trip != _trip) {
+            context?.dispose();
+            return null;
+          }
+          // A more recent good fix may have arrived during setup.
+          final latest = _pending;
+          if (latest != null &&
+              latest.horizontalAccuracy <= acquiringAccuracy) {
+            _pending = null;
+            return _startSession(route, mode, latest, context);
+          }
+          return _startSession(route, mode, fix, context);
         });
         if (session == null) return;
         if (trip != _trip) {
@@ -622,6 +653,7 @@ class NavigationController extends ChangeNotifier {
           NavigationState.offRoute ||
           NavigationState.rerouting:
         final session = _session!;
+        final revision = _routeRevision;
         // [fix] is the newest to come, so the window ends with it.
         final measurement = _measurement;
         final matched = measurement != null
@@ -631,10 +663,51 @@ class NavigationController extends ChangeNotifier {
                 _window.fixes,
                 wheelchair: _wheelchair,
               );
-        if (trip != _trip) return;
+        if (trip != _trip || revision != _routeRevision) return;
         final update = await _call(() => session.updateLocation(fix, matched));
-        if (trip != _trip) return;
+        if (trip != _trip || revision != _routeRevision) return;
         _apply(update);
+    }
+  }
+
+  /// What the offline tiles say of [route], for the session to have with it; null when
+  /// they can't say. Never throws: a failure is recorded as a warning, unless [trip] has
+  /// ended meanwhile, and the route goes to the session without one.
+  Future<RouteContext?> _routeContext(NavigableRoute route, int trip) async {
+    try {
+      var expired = false;
+      final lookup = _matcher.routeContext(
+        route,
+        _navigationMode!,
+        wheelchair: _wheelchair,
+      );
+      // Timing out does not cancel the native worker. Free a late result here
+      // because it will never be transferred to the session.
+      return await lookup
+          .then((context) {
+            if (!expired) return context;
+            context?.dispose();
+            return null;
+          })
+          .timeout(
+            routeContextTimeout,
+            onTimeout: () {
+              expired = true;
+              throw TimeoutException(
+                'context lookup timed out',
+                routeContextTimeout,
+              );
+            },
+          );
+    } on Object catch (e) {
+      if (trip == _trip) {
+        _recorder?.text(
+          SessionLogLevel.warning,
+          SessionLogSource.dart,
+          'navigation: route context: $e',
+        );
+      }
+      return null;
     }
   }
 
@@ -768,10 +841,19 @@ class NavigationController extends ChangeNotifier {
             _call(() async => session.rerouteRequest(adapter)),
       );
       if (trip != _trip) return;
+      final context = await _routeContext(route.navigable, trip);
+      if (trip != _trip) {
+        context?.dispose();
+        return;
+      }
       // From where you are now, which may be past where the new route was asked from.
       final at = _lastFix!;
+      // Queue the replacement synchronously with taking its origin. Any match
+      // still outstanding predates it, and the pending fix is the origin itself.
+      _routeRevision++;
+      _pending = null;
       final update = await _call(
-        () => session.replaceRoute(route.navigable, at),
+        () => session.replaceRoute(route.navigable, at, context),
       );
       if (trip != _trip) return;
       _route = route;

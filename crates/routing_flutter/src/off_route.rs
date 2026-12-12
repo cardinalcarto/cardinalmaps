@@ -38,6 +38,11 @@ use ferrostar::models::GeographicCoordinate;
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 
+/// The number of this model and its constants, raised whenever either changes, so that a
+/// reader of an old log knows which model made its estimates: two estimates of the same fix
+/// are comparable only when their models are the same.
+pub const MODEL: u32 = 3;
+
 /// Every constant of the model. Provisional: set by reasoning and one simulated Seattle
 /// drive, to be calibrated from recorded drives.
 #[derive(Clone, Debug, PartialEq)]
@@ -1062,13 +1067,19 @@ impl Detector {
     /// Invalid coordinates and observations no newer than the last one
     /// leave the estimate unchanged. A possible relocation waits for confirmation.
     pub fn update(&mut self, observation: &Observation) -> Estimate {
+        self.try_update(observation)
+            .unwrap_or_else(|| self.last.unwrap_or_else(|| self.initial()))
+    }
+
+    /// Returns only fresh evidence, leaving retained state out of per-fix logs.
+    pub(crate) fn try_update(&mut self, observation: &Observation) -> Option<Estimate> {
         let o = observation;
         let last_time = self
             .pending_jump
             .map(|(time, _)| time)
             .or_else(|| self.previous.map(|p| p.fix.timestamp_ms));
         if !on_globe(o.lat, o.lng) || last_time.is_some_and(|time| o.timestamp_ms <= time) {
-            return self.last.unwrap_or_else(|| self.initial());
+            return None;
         }
         let params = &self.params;
 
@@ -1158,7 +1169,7 @@ impl Detector {
                 // second observation confirms the new stretch of road.
                 let Some((_, proposed)) = pending else {
                     self.pending_jump = Some((o.timestamp_ms, ahead.along));
-                    return self.last.unwrap_or_else(|| self.initial());
+                    return None;
                 };
                 // Conflicting suggestions still yield local evidence. A run
                 // of wild fixes cannot keep the detector waiting forever.
@@ -1364,12 +1375,12 @@ impl Detector {
             self.history.push_back(fix);
         }
         self.last = Some(estimate);
-        estimate
+        Some(estimate)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::route_context::{RouteBranch, RouteEdge};
     use std::fmt::Write as _;
@@ -1401,7 +1412,7 @@ mod tests {
 
     /// One edge of a synthetic route: its ID, the points it runs between, the ways off at
     /// its end (heading, traversable), its lane count and whether it is two-way.
-    struct EdgeSpec {
+    pub(crate) struct EdgeSpec {
         id: u64,
         begin: u32,
         end: u32,
@@ -1411,7 +1422,7 @@ mod tests {
     }
 
     /// An edge of a two-way road with one lane each way.
-    fn edge(id: u64, begin: u32, end: u32, branches: &[(f64, bool)]) -> EdgeSpec {
+    pub(crate) fn edge(id: u64, begin: u32, end: u32, branches: &[(f64, bool)]) -> EdgeSpec {
         EdgeSpec {
             id,
             begin,
@@ -1479,6 +1490,15 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    /// The context of a route along `line`, a real one's included, made of `edges`, which
+    /// must cover it, as [`context`] makes one: for tests elsewhere that navigate a route
+    /// with a context of their own making.
+    pub(crate) fn context_along(line: &[GeographicCoordinate], edges: &[EdgeSpec]) -> RouteContext {
+        let frame = Frame::at(line[0].lat, line[0].lng);
+        let points: Vec<(f64, f64)> = line.iter().map(|p| frame.xy(p.lat, p.lng)).collect();
+        context(&points, edges)
     }
 
     /// A synthetic route and how it's traveled.
@@ -3433,7 +3453,7 @@ mod tests {
             lat: at((0., 900.)).lat,
             ..fixes[1].observation
         };
-        assert_eq!(detector.update(&jump), before);
+        assert_eq!(detector.try_update(&jump), None);
         assert_eq!(detector.update(&jump), before);
         let after = detector.update(&Observation {
             lat: at((0., 910.)).lat,

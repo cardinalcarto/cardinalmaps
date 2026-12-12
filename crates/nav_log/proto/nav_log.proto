@@ -136,6 +136,49 @@ message FixOutcome {
   uint32 geometry_index = 9;
   optional double distance_remaining = 10;  // meters
   optional double duration_remaining = 11;  // seconds
+  // The off-route detector's estimate for the fix, recorded beside navigation's own
+  // decision and acted on by nothing; none for a fix a route started from, and none when
+  // the route had no context from the device's tiles or the detector skipped the fix.
+  optional OffRouteEstimate off_route = 12;
+  // The detector skipped this observation and retained its state. No fresh off_route.
+  bool estimate_retained = 16;
+}
+
+// What the off-route detector made of one fix: the probability that the traveler has left
+// the route, and how it got there. Evidence terms are log-likelihood ratios, positive for
+// off the route.
+message OffRouteEstimate {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_ON_ROUTE = 1;
+    LEVEL_SUSPECT = 2;
+    LEVEL_OFF_ROUTE = 3;
+  }
+  enum HeadingSource {
+    HEADING_SOURCE_UNSPECIFIED = 0;
+    HEADING_SOURCE_COURSE = 1;        // the fix's own course
+    HEADING_SOURCE_DISPLACEMENT = 2;  // the direction from an earlier fix to this one
+  }
+  uint32 model = 1;                  // which model and constants made it; estimates of different models don't compare
+  double probability = 2;            // P(off the route) after this fix
+  Level level = 3;
+  double prior = 4;                  // P(off the route) before this fix's evidence
+  double hazard = 5;                 // the probability of leaving the route added for this fix
+  double floor = 6;                  // the least the prior could be, for ways off not yet told from the route
+  double lateral_term = 7;           // from where the fix is across the route
+  optional double heading_term = 8;  // from the direction of travel; none without one
+  optional double identity_term = 9; // from whether the matched edge is the route's; none without one
+  optional double matched_term = 10; // from how far the match is from the route; none without a match
+  double evidence = 11;              // the terms' sum after the per-fix clamp
+  double distance_meters = 12;       // from the fix to the route
+  double lateral_meters = 13;        // the same, signed: positive right of the route
+  double lane_offset_meters = 14;    // where on the road the fix's offset is taken to come from, right of the line
+  double half_width_meters = 15;     // half the road's width as this trip may use it
+  double along_meters = 16;          // along the route, of the nearest point
+  bool near_branch = 17;             // a node with a way off the route is near
+  optional bool edge_on_route = 18;  // the matched edge is one of the route's; none without one
+  optional HeadingSource heading_source = 19;     // none when the heading term had nothing to go on
+  optional double matched_distance_meters = 20;   // from the match to the route; none without a match
 }
 
 // Output. A new route was asked for, starting from origin.

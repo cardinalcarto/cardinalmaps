@@ -26,6 +26,10 @@ fn main() -> Result<()> {
             "cargo:warning=vendored protoc unavailable ({err}); using PROTOC or protoc on PATH"
         ),
     }
+    // An outcome's off-route estimate is as large as the rest of the outcome, and most
+    // records aren't outcomes: kept inline, it would make every record as large as an
+    // outcome with one.
+    config.boxed(".cardinal.navlog.v1.FixOutcome.off_route");
     config.compile_protos(&["proto/nav_log.proto"], &["proto/"])?;
     Ok(())
 }

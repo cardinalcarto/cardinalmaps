@@ -9,10 +9,12 @@ import 'matching.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `config`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `log_route`, `match_limit`, `meters_between`, `nav_step`, `new`, `past_step`, `push`, `step_line`, `step_starts`, `update`, `update`, `was_matched`, `whole_degrees`
+import 'route_context.dart';
+
+// These functions are ignored because they are not marked as `pub`: `config`, `detector`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `log_route`, `match_limit`, `meters_between`, `nav_step`, `new`, `observation`, `past_step`, `push`, `step_line`, `step_starts`, `update`, `update`, `was_matched`, `whole_degrees`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FedLocations`, `MatchAwareDeviation`, `MatchSelection`, `PastStepOr`, `Trip`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `check_route_deviation`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `new_instance`, `should_advance_step`, `to_js`
-// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `start`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `off_route_estimate`, `start`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocationSimulation>>
@@ -60,9 +62,13 @@ abstract class NavigationSession implements RustOpaqueInterface {
 
   /// Navigates `route` instead, from `location` as it came, traveling the same way: for a
   /// new route after leaving the old one. Matching carries on with the next fix.
+  ///
+  /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
+  /// and a new one starts afresh with the new route if it came with its context.
   Future<NavUpdate> replaceRoute({
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   });
 
   /// Where a new route would start from now: the latest fix's matched position, with the
@@ -82,11 +88,13 @@ abstract class NavigationSession implements RustOpaqueInterface {
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    RouteContext? context,
     int? recording,
   }) => RustLib.instance.api.crateApiNavigationNavigationSessionStartRecorded(
     route: route,
     mode: mode,
     location: location,
+    context: context,
     recording: recording,
   );
 
@@ -100,6 +108,10 @@ abstract class NavigationSession implements RustOpaqueInterface {
   /// What it followed is the update's [`NavUpdate::effective_location`]; off-route
   /// detection holds a match to a much tighter threshold than a fix
   /// ([`MatchAwareDeviation`]), since a match has none of the fix's noise.
+  ///
+  /// With a detector for the route, the fix as it came and its match, followed or not, are
+  /// also given to the off-route detector, once, and its estimate goes into the fix's
+  /// outcome in the session log. It changes nothing in the update.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,

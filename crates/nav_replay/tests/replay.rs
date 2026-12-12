@@ -7,12 +7,18 @@
 
 use nav_log::proto::{self, fix_outcome, record::Payload, route::Reason};
 use nav_log::{SessionReader, SessionWriter};
-use nav_replay::{Fixes, Matcher, NoMatcher, Replay, ReplayError, agrees, replay};
-use routing_flutter::api::directions::{DirectionsAdapter, DistanceUnits, NavigableRoute};
+use nav_replay::{
+    EstimateComparison, Fixes, Matcher, NoMatcher, Replay, ReplayError, agrees, compare_estimates,
+    replay,
+};
+use routing_flutter::api::directions::{
+    DirectionsAdapter, DirectionsPoint, DistanceUnits, NavigableRoute,
+};
 use routing_flutter::api::matching::{MatchKind, MatchedPosition};
 use routing_flutter::api::navigation::{
     LocationSimulation, NavLocation, NavigationMode, NavigationSession, SimulationBias,
 };
+use routing_flutter::api::route_context::{RouteContext, RouteEdge};
 use routing_flutter::api::session_log::{
     SessionLogHeader, session_log_end, session_log_finished, session_log_fix, session_log_start,
 };
@@ -113,6 +119,38 @@ fn replay_bytes(bytes: &[u8], matcher: &mut dyn Matcher, fixes: Fixes) -> Replay
     replay(SessionReader::new(bytes).unwrap(), matcher, fixes).unwrap()
 }
 
+/// A context for `route` made by hand, as no tiles here can give one: one edge along its
+/// whole line, a two-way road with a lane each way and no ways off.
+fn context_of(route: &NavigableRoute) -> RouteContext {
+    // The route's line, from its steps', which share their ends.
+    let mut line: Vec<DirectionsPoint> = Vec::new();
+    for step in route.steps() {
+        let start = step.geometry_start as usize;
+        line.extend(step.geometry.iter().skip(line.len().saturating_sub(start)));
+    }
+    let length_meters = line
+        .windows(2)
+        .map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            let cos = a.lat.to_radians().cos();
+            ((b.lat - a.lat) * 111_195.0).hypot((b.lng - a.lng) * 111_195.0 * cos)
+        })
+        .sum();
+    RouteContext::new(vec![RouteEdge {
+        id: 1,
+        begin_shape_index: 0,
+        end_shape_index: line.len() as u32 - 1,
+        length_meters,
+        begin_heading: 0.0,
+        end_heading: 0.0,
+        road_class: "primary".into(),
+        road_use: "road".into(),
+        lane_count: Some(1),
+        two_way: true,
+        branches: Vec::new(),
+    }])
+}
+
 /// A recorded drive and what went into it.
 struct Drive {
     bytes: Vec<u8>,
@@ -131,6 +169,13 @@ const OFF_ROUTE_LAT: f64 = 0.003;
 /// logged but not processed, as the app skips fixes when they come faster than navigation
 /// takes them; the last fix is always processed.
 fn drive() -> Drive {
+    drive_with(false)
+}
+
+/// [`drive`], each route navigated with its [`context_of`] if `contexts` is set, so the
+/// recording holds the off-route detector's estimates.
+fn drive_with(contexts: bool) -> Drive {
+    let context = |route: &NavigableRoute| contexts.then(|| context_of(route));
     let route = capture("ferrostar_auto");
     let reroute = capture("ferrostar_auto_via");
     let mut first = along(&route, 20.0, 30, T0);
@@ -144,14 +189,15 @@ fn drive() -> Drive {
     let mut fixes = Vec::new();
     let bytes = record(NavigationMode::Driving, || {
         session_log_fix(first[0]);
-        let mut session = NavigationSession::start(&route, NavigationMode::Driving, first[0]);
+        let mut session =
+            NavigationSession::start(&route, NavigationMode::Driving, first[0], context(&route));
         fixes.push((first[0], true));
         let rest = first[1..].iter().chain(&second[1..]);
         let count = first.len() - 1 + second.len() - 1;
         for (n, fix) in rest.enumerate() {
             if n == first.len() - 1 {
                 session_log_fix(reroute_from);
-                session.replace_route(&reroute, reroute_from);
+                session.replace_route(&reroute, reroute_from, context(&reroute));
                 fixes.push((reroute_from, true));
             }
             session_log_fix(*fix);
@@ -256,11 +302,13 @@ fn an_all_fixes_replay_gives_every_fix_in_file_order() {
 }
 
 /// A matcher that keeps the windows it is given, by their fixes' times, and matches
-/// nothing; or, with `nudge`, puts each window's last fix that many degrees north.
+/// nothing; or, with `nudge`, puts each window's last fix that many degrees north. With
+/// `contexts`, each route's context is its [`context_of`].
 #[derive(Default)]
 struct Recording {
     windows: Vec<Vec<i64>>,
     nudge: Option<f64>,
+    contexts: bool,
 }
 
 impl Matcher for Recording {
@@ -284,6 +332,17 @@ impl Matcher for Recording {
             distance_along_edge: None,
         })
     }
+
+    fn route_context(
+        &mut self,
+        route: &NavigableRoute,
+        mode: NavigationMode,
+        wheelchair: bool,
+    ) -> Option<RouteContext> {
+        assert_eq!(mode, NavigationMode::Driving);
+        assert!(!wheelchair);
+        self.contexts.then(|| context_of(route))
+    }
 }
 
 /// The bytes of a genuine route record's route, as the app logs it.
@@ -291,7 +350,7 @@ fn logged_route() -> (Vec<u8>, NavLocation) {
     let route = capture("ferrostar_auto");
     let start = along(&route, 20.0, 1, T0)[0];
     let bytes = record(NavigationMode::Driving, || {
-        NavigationSession::start(&route, NavigationMode::Driving, start);
+        NavigationSession::start(&route, NavigationMode::Driving, start, None);
     });
     let navigable = payloads(&bytes)
         .into_iter()
@@ -530,7 +589,7 @@ fn agreement_allows_a_centimetre_of_deviation() {
         ..Default::default()
     };
     let with = |change: &dyn Fn(&mut proto::FixOutcome)| {
-        let mut b = a;
+        let mut b = a.clone();
         change(&mut b);
         b
     };
@@ -561,7 +620,7 @@ fn agreement_allows_a_centimetre_of_deviation() {
     }
 }
 
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 21] = [
     "fix_id",
     "starts_route",
     "elapsed_s",
@@ -578,7 +637,10 @@ const KEYS: [&str; 18] = [
     "deviation",
     "deviation_meters",
     "step_index",
+    "off_route",
+    "estimate_retained",
     "recorded",
+    "recorded_probability",
     "agrees",
 ];
 
@@ -643,6 +705,14 @@ fn the_command_writes_a_line_per_fix_and_a_summary() {
     assert!(stderr.contains("routes: 2"), "{stderr}");
     assert!(stderr.contains("disagreeing: 0"), "{stderr}");
     assert!(stderr.contains("first disagreement: none"), "{stderr}");
+    assert!(
+        stderr.contains("off-route estimates, replay: 0 fixes, highest probability none"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("estimates on one side only: 0, of other models: 0"),
+        "{stderr}"
+    );
     assert!(stderr.contains("truncated: no"), "{stderr}");
 
     // Every fix, into a file.
@@ -707,7 +777,6 @@ fn the_command_refuses_bad_arguments_and_missing_files() {
 #[test]
 #[ignore = "needs CARDINAL_SEATTLE_TILES"]
 fn a_drive_matched_over_seattle_replays_exactly() {
-    use routing_flutter::api::directions::DirectionsPoint;
     use routing_flutter::api::router::OfflineRouter;
 
     let _lock = lock();
@@ -751,7 +820,7 @@ fn a_drive_matched_over_seattle_replays_exactly() {
     let mut matcher = nav_replay::TileMatcher::open(vec![tiles.clone()]).unwrap();
     let bytes = record(NavigationMode::Driving, || {
         session_log_fix(fixes[0]);
-        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0], None);
         for (i, fix) in fixes.iter().enumerate().skip(1) {
             session_log_fix(*fix);
             // A fix a second, so the app's window is the last 30.
@@ -765,8 +834,17 @@ fn a_drive_matched_over_seattle_replays_exactly() {
     let replayed = replay_bytes(&bytes, &mut fresh, Fixes::Recorded);
     let recorded = outcomes(&bytes);
     assert_eq!(replayed.results.len(), recorded.len());
-    for (result, outcome) in replayed.results.iter().zip(&recorded) {
-        assert_eq!(&result.replayed, outcome, "at {}", result.fix.timestamp_ms);
+    for (i, (result, outcome)) in replayed.results.iter().zip(&recorded).enumerate() {
+        // Recorded without the route's context, the replay's tiles give it one: only the
+        // replay has estimates, which isn't a disagreement. All else is as recorded.
+        assert_eq!(outcome.off_route, None);
+        assert_eq!(result.replayed.off_route.is_some(), i > 0);
+        assert!(agrees(&result.replayed, outcome));
+        let replayed = proto::FixOutcome {
+            off_route: None,
+            ..result.replayed.clone()
+        };
+        assert_eq!(&replayed, outcome, "at {}", result.fix.timestamp_ms);
     }
     let matched = replayed
         .results
@@ -803,11 +881,11 @@ fn arrivals_during_initialization_and_replacement_follow_the_new_route() {
         let bytes = record(NavigationMode::Driving, || {
             session_log_fix(f[0]);
             session_log_fix(f[1]);
-            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
             nav.update_location(f[1], None);
             session_log_fix(f[2]);
             session_log_fix(f[3]);
-            nav.replace_route(&replacement, f[2]);
+            nav.replace_route(&replacement, f[2], None);
             nav.update_location(f[3], None);
         });
         for mode in [Fixes::All, Fixes::Recorded] {
@@ -818,7 +896,7 @@ fn arrivals_during_initialization_and_replacement_follow_the_new_route() {
                 assert_eq!(result.fix, f[i].into());
                 assert_eq!(result.route_index, i / 2);
                 assert_eq!(result.starts_route, i % 2 == 0);
-                assert_eq!(result.recorded, Some(result.replayed));
+                assert_eq!(result.recorded.as_ref(), Some(&result.replayed));
             }
             assert_eq!(
                 matcher.windows,
@@ -841,12 +919,12 @@ fn the_off_route_update_and_the_reroute_can_share_a_fix() {
         }
         let bytes = record(NavigationMode::Driving, || {
             session_log_fix(f[0]);
-            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
             for &fix in &f[1..] {
                 session_log_fix(fix);
                 nav.update_location(fix, None);
             }
-            nav.replace_route(&route, *f.last().unwrap());
+            nav.replace_route(&route, *f.last().unwrap(), None);
         });
         for mode in [Fixes::All, Fixes::Recorded] {
             let replayed = replay_bytes(&bytes, &mut NoMatcher, mode);
@@ -858,7 +936,11 @@ fn the_off_route_update_and_the_reroute_can_share_a_fix() {
             assert_eq!(old.fix, new.fix);
             assert_eq!((old.route_index, new.route_index), (0, 1));
             assert!(off_route(&old.replayed));
-            assert!(results.iter().all(|r| r.recorded == Some(r.replayed)));
+            assert!(
+                results
+                    .iter()
+                    .all(|r| r.recorded.as_ref() == Some(&r.replayed))
+            );
         }
     }
 }
@@ -871,10 +953,10 @@ fn explicit_references_never_fall_back_to_the_last_arrival() {
         for reroute in [true, false] {
             let bytes = record(NavigationMode::Driving, || {
                 session_log_fix(f[0]);
-                let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+                let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
                 // The writer dropped f[1], but the outcome made it to disk.
                 if reroute {
-                    nav.replace_route(&route, f[1]);
+                    nav.replace_route(&route, f[1], None);
                 } else {
                     nav.update_location(f[1], None);
                 }
@@ -906,7 +988,7 @@ fn equal_timestamps_use_ids_or_legacy_arrival_order() {
         }
         let bytes = record(NavigationMode::Driving, || {
             session_log_fix(f[0]);
-            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
             session_log_fix(f[1]);
             session_log_fix(f[2]);
             // Only IDs can distinguish a skipped arrival with the same timestamp.
@@ -918,12 +1000,16 @@ fn equal_timestamps_use_ids_or_legacy_arrival_order() {
         let recorded = replay_bytes(&bytes, &mut NoMatcher, Fixes::Recorded).results;
         assert_eq!(recorded.len(), if numbered { 2 } else { 3 });
         assert_eq!(recorded.last().unwrap().fix, f[2].into());
-        assert!(recorded.iter().all(|r| r.recorded == Some(r.replayed)));
+        assert!(
+            recorded
+                .iter()
+                .all(|r| r.recorded.as_ref() == Some(&r.replayed))
+        );
         let all = replay_bytes(&bytes, &mut NoMatcher, Fixes::All).results;
         assert_eq!(all.len(), 3);
         assert_eq!(all[1].fix, f[1].into());
         assert_eq!(all[1].recorded.is_none(), numbered);
-        assert_eq!(all[2].recorded.unwrap().fix_id, f[2].fix_id);
+        assert_eq!(all[2].recorded.as_ref().unwrap().fix_id, f[2].fix_id);
     }
 }
 
@@ -934,17 +1020,440 @@ fn missing_route_outcome_does_not_steal_the_next_update() {
     let bytes = record(NavigationMode::Driving, || {
         session_log_fix(f[0]);
         session_log_fix(f[1]);
-        let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+        let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0], None);
         nav.update_location(f[1], None);
     });
     let mut events = payloads(&bytes);
-    events.remove(3);
+    events.retain(|event| !matches!(event, Payload::Outcome(outcome) if outcome.starts_route));
     let bytes = session(events);
     for mode in [Fixes::Recorded, Fixes::All] {
         let results = replay_bytes(&bytes, &mut NoMatcher, mode).results;
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].fix, f[0].into());
         assert!(results[0].recorded.is_none());
-        assert_eq!(results[1].recorded, Some(results[1].replayed));
+        assert_eq!(results[1].recorded.as_ref(), Some(&results[1].replayed));
     }
+}
+
+#[test]
+fn a_recording_with_estimates_replays_to_the_same_estimates() {
+    let _lock = lock();
+    let drive = drive_with(true);
+    let recorded = outcomes(&drive.bytes);
+    // Every fix navigation was given has an estimate; the fixes routes started from don't.
+    let starts = [T0, drive.reroute_from.timestamp_ms];
+    for outcome in &recorded {
+        let start = starts.contains(&outcome.fix_timestamp_ms) && outcome.off_route.is_none();
+        assert!(start || outcome.off_route.is_some(), "{outcome:?}");
+    }
+    assert_eq!(
+        recorded.iter().filter(|o| o.off_route.is_some()).count(),
+        recorded.len() - 2
+    );
+    assert!(
+        recorded
+            .iter()
+            .filter_map(|o| o.off_route.as_ref())
+            .any(|e| e.probability > 0.5),
+        "the drive leaves the route, and the detector sees it"
+    );
+
+    let mut matcher = Recording {
+        contexts: true,
+        ..Default::default()
+    };
+    let replayed = replay_bytes(&drive.bytes, &mut matcher, Fixes::Recorded);
+    assert_eq!(replayed.results.len(), recorded.len());
+    for (result, outcome) in replayed.results.iter().zip(&recorded) {
+        assert_eq!(&result.replayed, outcome, "at {}", result.fix.timestamp_ms);
+        assert!(agrees(&result.replayed, outcome));
+        let comparison = compare_estimates(&result.replayed, outcome);
+        if outcome.off_route.is_some() {
+            assert_eq!(
+                comparison,
+                EstimateComparison::Compared {
+                    probability_difference: 0.0,
+                    agree: true
+                }
+            );
+        } else {
+            assert_eq!(comparison, EstimateComparison::Neither);
+        }
+    }
+
+    // Without contexts, the replay has no estimates: each recorded one is on one side only,
+    // and none is a disagreement.
+    let bare = replay_bytes(&drive.bytes, &mut NoMatcher, Fixes::Recorded);
+    for (result, outcome) in bare.results.iter().zip(&recorded) {
+        assert_eq!(result.replayed.off_route, None);
+        assert!(agrees(&result.replayed, outcome));
+        let expected = if outcome.off_route.is_some() {
+            EstimateComparison::OneSide
+        } else {
+            EstimateComparison::Neither
+        };
+        assert_eq!(compare_estimates(&result.replayed, outcome), expected);
+    }
+}
+
+#[test]
+fn skipped_observations_retain_state_without_repeating_evidence() {
+    let _lock = lock();
+    let (route, mut f) = numbered_drive(true);
+    f[2].timestamp_ms = f[1].timestamp_ms;
+    f[3].timestamp_ms = f[0].timestamp_ms;
+    let bytes = record(NavigationMode::Driving, || {
+        session_log_fix(f[0]);
+        let mut nav = NavigationSession::start(
+            &route,
+            NavigationMode::Driving,
+            f[0],
+            Some(context_of(&route)),
+        );
+        for fix in &f[1..=4] {
+            session_log_fix(*fix);
+            nav.update_location(*fix, None);
+        }
+    });
+    let mut matcher = Recording {
+        contexts: true,
+        ..Default::default()
+    };
+    let results = replay_bytes(&bytes, &mut matcher, Fixes::Recorded).results;
+    assert_eq!(results.len(), 5);
+    for (i, result) in results.iter().enumerate() {
+        assert_eq!(result.recorded.as_ref(), Some(&result.replayed));
+        assert_eq!(result.replayed.estimate_retained, matches!(i, 2 | 3));
+        assert_eq!(result.replayed.off_route.is_some(), matches!(i, 1 | 4));
+    }
+}
+
+#[test]
+fn estimates_agree_within_a_millionth_and_only_of_the_same_model() {
+    use proto::off_route_estimate::Level;
+    let estimate = proto::OffRouteEstimate {
+        model: 2,
+        probability: 0.0,
+        level: Level::OnRoute as i32,
+        lateral_term: 0.0,
+        heading_term: Some(0.0),
+        identity_term: Some(0.0),
+        matched_term: None,
+        ..Default::default()
+    };
+    let a = proto::FixOutcome {
+        fix_timestamp_ms: T0,
+        status: fix_outcome::Status::Navigating as i32,
+        deviation: fix_outcome::Deviation::OnRoute as i32,
+        off_route: Some(Box::new(estimate)),
+        ..Default::default()
+    };
+    let with = |change: &dyn Fn(&mut proto::OffRouteEstimate)| {
+        let mut b = a.clone();
+        change(b.off_route.as_mut().unwrap());
+        b
+    };
+    assert!(agrees(&a, &a));
+    // From 0, so the differences are exactly these numbers.
+    let near = with(&|e| e.probability = 1e-6);
+    assert!(agrees(&a, &near));
+    assert_eq!(
+        compare_estimates(&a, &near),
+        EstimateComparison::Compared {
+            probability_difference: 1e-6,
+            agree: true
+        }
+    );
+    let changes: [&dyn Fn(&mut proto::OffRouteEstimate); 7] = [
+        &|e| e.probability = 2e-6,
+        &|e| e.lateral_term = -2e-6,
+        &|e| e.heading_term = Some(2e-6),
+        &|e| e.identity_term = Some(-2e-6),
+        &|e| e.matched_term = Some(0.0),
+        &|e| e.heading_term = None,
+        &|e| e.identity_term = None,
+    ];
+    for change in changes {
+        let b = with(change);
+        assert!(!agrees(&a, &b), "{:?}", b.off_route);
+        assert!(matches!(
+            compare_estimates(&a, &b),
+            EstimateComparison::Compared { agree: false, .. }
+        ));
+    }
+    // A tiny probability difference can change the classification.
+    let below = with(&|e| {
+        e.probability = 0.9499999;
+        e.level = Level::Suspect as i32;
+    });
+    let above = with(&|e| {
+        e.probability = 0.9500001;
+        e.level = Level::OffRoute as i32;
+    });
+    assert!(!agrees(&below, &above));
+    assert!(matches!(
+        compare_estimates(&below, &above),
+        EstimateComparison::Compared { agree: false, .. }
+    ));
+    // The figures behind the terms are still diagnostic only.
+    assert!(agrees(
+        &a,
+        &with(&|e| {
+            e.prior = 0.5;
+            e.distance_meters = 3.0;
+        })
+    ));
+
+    // Another model's estimate, however different, isn't compared.
+    let other = with(&|e| {
+        e.model = 3;
+        e.probability = 0.9;
+    });
+    assert!(agrees(&a, &other));
+    assert_eq!(
+        compare_estimates(&a, &other),
+        EstimateComparison::OtherModels
+    );
+    // Nor is an estimate on one side only a disagreement.
+    let none = proto::FixOutcome {
+        off_route: None,
+        ..a.clone()
+    };
+    assert!(agrees(&a, &none) && agrees(&none, &a));
+    assert_eq!(compare_estimates(&a, &none), EstimateComparison::OneSide);
+    assert_eq!(compare_estimates(&none, &a), EstimateComparison::OneSide);
+    assert_eq!(compare_estimates(&none, &none), EstimateComparison::Neither);
+    // And an estimate that agrees doesn't make other differences agree.
+    let moved = proto::FixOutcome {
+        step_index: 1,
+        ..a.clone()
+    };
+    assert!(!agrees(&a, &moved));
+}
+
+#[test]
+fn the_command_counts_recorded_estimates_it_could_not_replay() {
+    let drive = {
+        let _lock = lock();
+        drive_with(true)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("drive.cnavlog");
+    std::fs::write(&log, &drive.bytes).unwrap();
+    let output = nav_replay(&[log.to_str().unwrap(), "--fixes", "recorded"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let recorded = outcomes(&drive.bytes);
+    assert_eq!(lines.len(), recorded.len());
+    for (line, outcome) in lines.iter().zip(&recorded) {
+        // No tiles, so no context and no estimate in the replay.
+        assert_eq!(line["off_route"], serde_json::Value::Null);
+        match &outcome.off_route {
+            Some(estimate) => assert_eq!(line["recorded_probability"], estimate.probability),
+            None => assert_eq!(line["recorded_probability"], serde_json::Value::Null),
+        }
+        assert_eq!(line["agrees"], true);
+    }
+    let one_sided = recorded.iter().filter(|o| o.off_route.is_some()).count();
+    assert!(
+        stderr.contains("off-route estimates, replay: 0 fixes, highest probability none"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "estimates compared with the recording: 0, largest probability difference: none"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "estimates on one side only: {one_sided}, of other models: 0"
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("disagreeing: 0"), "{stderr}");
+}
+
+/// The router's first driving route from `from` to `to`, asked for as the app asks.
+fn seattle_route(
+    router: &routing_flutter::api::router::OfflineRouter,
+    from: (f64, f64),
+    to: (f64, f64),
+) -> NavigableRoute {
+    let adapter = DirectionsAdapter::valhalla(
+        "http://router/route".into(),
+        "auto".into(),
+        0,
+        "en-US".into(),
+        DistanceUnits::Miles,
+        false,
+    )
+    .unwrap();
+    let point = |(lat, lng)| DirectionsPoint { lat, lng };
+    let request = adapter.request(point(from), point(to)).unwrap();
+    let response = router.route(request.body);
+    assert_eq!(response.status, 200);
+    adapter
+        .parse(response.body)
+        .unwrap()
+        .swap_remove(0)
+        .navigable
+}
+
+/// Records a drive along `driven`'s line while navigating `navigated`, with its context
+/// from the tiles, each fix matched as the app matches it: about 54 km/h, a fix a second.
+fn record_seattle_drive(
+    tiles: &str,
+    navigated: &NavigableRoute,
+    driven: &NavigableRoute,
+) -> Vec<u8> {
+    let router = routing_flutter::api::router::OfflineRouter::open(vec![tiles.to_owned()], None)
+        .ok()
+        .expect("the tiles open");
+    let context = router.route_context(navigated, NavigationMode::Driving, false);
+    let edges = context.as_ref().map(RouteContext::edge_count);
+    eprintln!("navigated route's context: {edges:?} edges");
+    assert!(context.is_some(), "the router's own route has a context");
+    let fixes = along(driven, 15.0, usize::MAX, T0);
+    let mut matcher = nav_replay::TileMatcher::open(vec![tiles.to_owned()]).unwrap();
+    record(NavigationMode::Driving, || {
+        session_log_fix(fixes[0]);
+        let mut session =
+            NavigationSession::start(navigated, NavigationMode::Driving, fixes[0], context);
+        for (i, fix) in fixes.iter().enumerate().skip(1) {
+            session_log_fix(*fix);
+            // A fix a second, so the app's window is the last 30.
+            let window = &fixes[i.saturating_sub(29)..=i];
+            let matched = matcher.match_position(NavigationMode::Driving, false, window);
+            session.update_location(*fix, matched);
+        }
+    })
+}
+
+/// Replays `bytes` with a fresh matcher over `tiles`: every outcome, estimates included, as
+/// recorded. Then prints the command's summary of the same log.
+fn replay_seattle_drive(tiles: &str, bytes: &[u8]) -> Replay {
+    let mut fresh = nav_replay::TileMatcher::open(vec![tiles.to_owned()]).unwrap();
+    let replayed = replay_bytes(bytes, &mut fresh, Fixes::Recorded);
+    let recorded = outcomes(bytes);
+    assert_eq!(replayed.results.len(), recorded.len());
+    for (i, (result, outcome)) in replayed.results.iter().zip(&recorded).enumerate() {
+        assert!(
+            agrees(&result.replayed, outcome),
+            "at {}",
+            result.fix.timestamp_ms
+        );
+        // The start has no estimate; every fix after it has one, on either side.
+        assert_eq!(result.replayed.off_route.is_some(), i > 0);
+        assert_eq!(outcome.off_route.is_some(), i > 0);
+        assert!(matches!(
+            compare_estimates(&result.replayed, outcome),
+            EstimateComparison::Neither | EstimateComparison::Compared { agree: true, .. }
+        ));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("drive.cnavlog");
+    std::fs::write(&log, bytes).unwrap();
+    let output = nav_replay(&[
+        log.to_str().unwrap(),
+        "--tiles",
+        tiles,
+        "--fixes",
+        "recorded",
+        "--out",
+        dir.path().join("lines.jsonl").to_str().unwrap(),
+    ]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("disagreeing: 0"), "{stderr}");
+    eprintln!(
+        "nav-replay's summary (elapsed_s is the recording's clock, not the fixes'):\n{stderr}"
+    );
+    replayed
+}
+
+/// Seconds from the drive's first fix to the fix of `result`: the fixes are a second apart,
+/// while the records' own times are only how fast the test wrote them.
+fn drive_seconds(result: &nav_replay::FixResult) -> f64 {
+    (result.fix.timestamp_ms - T0) as f64 / 1000.0
+}
+
+/// A drive along a Seattle route over real tiles, navigating it with its context from the
+/// router, recorded and replayed: every fix has an estimate, and all agree. Then a drive
+/// that leaves the route it navigates, for another sharing its start: when today's
+/// detector first says it's off the route, and when the estimate first reaches Suspect and
+/// OffRoute.
+#[test]
+#[ignore = "needs CARDINAL_SEATTLE_TILES"]
+fn seattle_drives_replay_their_estimates() {
+    let _lock = lock();
+    let tiles = std::env::var("CARDINAL_SEATTLE_TILES").expect("CARDINAL_SEATTLE_TILES");
+    let router = routing_flutter::api::router::OfflineRouter::open(vec![tiles.clone()], None)
+        .ok()
+        .expect("the tiles open");
+
+    // Pioneer Square to South Lake Union, driven as navigated.
+    let route = seattle_route(&router, (47.6016, -122.3343), (47.6250, -122.3370));
+    let bytes = record_seattle_drive(&tiles, &route, &route);
+    let replayed = replay_seattle_drive(&tiles, &bytes);
+    let estimates: Vec<&proto::OffRouteEstimate> = replayed
+        .results
+        .iter()
+        .filter_map(|r| r.replayed.off_route.as_deref())
+        .collect();
+    let peak = estimates.iter().map(|e| e.probability).fold(0.0, f64::max);
+    eprintln!(
+        "along the route: {} fixes, {} estimated, peak probability {peak:.6}",
+        replayed.results.len(),
+        estimates.len()
+    );
+
+    // Navigating Westlake to Northgate, driving Westlake to the University of Washington.
+    let westlake = (47.6114, -122.3375);
+    let navigated = seattle_route(&router, westlake, (47.7062, -122.3255));
+    let driven = seattle_route(&router, westlake, (47.6553, -122.3035));
+    let bytes = record_seattle_drive(&tiles, &navigated, &driven);
+    let replayed = replay_seattle_drive(&tiles, &bytes);
+    let results = &replayed.results;
+    let first = |found: &dyn Fn(&nav_replay::FixResult) -> bool| {
+        results.iter().find(|r| found(r)).map_or_else(
+            || "never".to_owned(),
+            |r| format!("{:.0} s", drive_seconds(r)),
+        )
+    };
+    let rank = |r: &nav_replay::FixResult| {
+        use proto::off_route_estimate::Level;
+        r.replayed
+            .off_route
+            .as_deref()
+            .map_or(0, |e| match Level::try_from(e.level) {
+                Ok(Level::Suspect) => 1,
+                Ok(Level::OffRoute) => 2,
+                _ => 0,
+            })
+    };
+    let away = |meters: f64| {
+        move |r: &nav_replay::FixResult| {
+            r.replayed
+                .off_route
+                .as_deref()
+                .is_some_and(|e| e.distance_meters > meters)
+        }
+    };
+    eprintln!(
+        "leaving the route ({} fixes): first fix 10 m from it {}, 25 m {}; today's first \
+         off-route outcome {}; the estimate's first Suspect {}, first OffRoute {}",
+        results.len(),
+        first(&away(10.0)),
+        first(&away(25.0)),
+        first(&|r| off_route(&r.replayed)),
+        first(&|r| rank(r) >= 1),
+        first(&|r| rank(r) >= 2),
+    );
+    assert!(results.iter().any(|r| off_route(&r.replayed)));
 }

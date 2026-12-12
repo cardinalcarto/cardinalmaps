@@ -12,7 +12,8 @@
 
 use crate::api::matching::{MatchKind, MatchedPosition};
 use crate::api::navigation::{NavDeviation, NavLocation, NavUpdate, NavigationMode, TripStatus};
-use nav_log::proto::{self, fix_outcome, record::Payload, text_log};
+use crate::off_route::{self, Estimate, HeadingSource, Level};
+use nav_log::proto::{self, fix_outcome, off_route_estimate, record::Payload, text_log};
 use nav_log::{Finishing, SessionLog};
 use std::io;
 use std::panic::PanicHookInfo;
@@ -167,17 +168,14 @@ pub(crate) fn append(payload: Payload) {
 
 /// Appends a line of this library's own log (source RUST). `message` is only called when a
 /// session is being recorded.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "for the library's own log lines, which nothing in it writes yet"
-    )
-)]
-pub(crate) fn text(level: text_log::Level, message: impl FnOnce() -> String) {
+pub(crate) fn text(
+    recording: Option<u32>,
+    level: text_log::Level,
+    message: impl FnOnce() -> String,
+) {
     // The message is made outside the lock, so making it can't hold up the UI thread's
     // calls, or log itself into a deadlock. A session ending in between just drops it.
-    if let Some(id) = generation() {
+    if let Some(id) = recording.filter(|id| generation() == Some(*id)) {
         append_for(
             id,
             Payload::Text(proto::TextLog {
@@ -284,6 +282,56 @@ impl From<NavDeviation> for fix_outcome::Deviation {
     }
 }
 
+impl From<Level> for off_route_estimate::Level {
+    fn from(level: Level) -> Self {
+        match level {
+            Level::OnRoute => Self::OnRoute,
+            Level::Suspect => Self::Suspect,
+            Level::OffRoute => Self::OffRoute,
+        }
+    }
+}
+
+impl From<HeadingSource> for off_route_estimate::HeadingSource {
+    fn from(source: HeadingSource) -> Self {
+        match source {
+            HeadingSource::Course => Self::Course,
+            HeadingSource::Displacement => Self::Displacement,
+        }
+    }
+}
+
+/// The estimate as the log keeps it, field for field, marked as this build's
+/// [`off_route::MODEL`].
+impl From<Estimate> for proto::OffRouteEstimate {
+    fn from(e: Estimate) -> Self {
+        Self {
+            model: off_route::MODEL,
+            probability: e.probability,
+            level: off_route_estimate::Level::from(e.level) as i32,
+            prior: e.prior,
+            hazard: e.hazard,
+            floor: e.floor,
+            lateral_term: e.terms.lateral,
+            heading_term: e.terms.heading,
+            identity_term: e.terms.identity,
+            matched_term: e.terms.matched,
+            evidence: e.evidence,
+            distance_meters: e.distance_meters,
+            lateral_meters: e.lateral_meters,
+            lane_offset_meters: e.lane_offset_meters,
+            half_width_meters: e.half_width_meters,
+            along_meters: e.along_meters,
+            near_branch: e.near_branch,
+            edge_on_route: e.edge_on_route,
+            heading_source: e
+                .heading_source
+                .map(|source| off_route_estimate::HeadingSource::from(source) as i32),
+            matched_distance_meters: e.matched_distance_meters,
+        }
+    }
+}
+
 /// The record of what navigation made of the input `fix`: `update`, with
 /// `matched`, where the map matcher put the fix, whether or not navigation followed it.
 pub(crate) fn outcome(
@@ -291,11 +339,14 @@ pub(crate) fn outcome(
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
     starts_route: bool,
+    off_route: Option<Estimate>,
+    estimate_retained: bool,
 ) -> Payload {
     Payload::Outcome(proto::FixOutcome {
         fix_timestamp_ms: fix.timestamp_ms,
         fix_id: fix.fix_id,
         starts_route: starts_route && fix.fix_id.is_some(),
+        estimate_retained,
         matched: matched.map(Into::into),
         followed_match: update.matched,
         effective: update.effective_location.map(Into::into),
@@ -306,6 +357,7 @@ pub(crate) fn outcome(
         geometry_index: update.geometry_index,
         distance_remaining: update.progress.map(|p| p.distance_remaining),
         duration_remaining: update.progress.map(|p| p.duration_remaining),
+        off_route: off_route.map(|estimate| Box::new(estimate.into())),
     })
 }
 
@@ -383,21 +435,148 @@ mod tests {
     }
 
     #[test]
+    fn an_estimate_is_recorded_field_for_field() {
+        use crate::off_route::Terms;
+        // Every number different, so a field written into the wrong one shows.
+        let full = Estimate {
+            probability: 0.125,
+            level: Level::Suspect,
+            prior: 0.0625,
+            hazard: 0.001,
+            floor: 0.03125,
+            terms: Terms {
+                lateral: 0.75,
+                heading: Some(-0.5),
+                identity: Some(1.25),
+                matched: Some(-0.25),
+            },
+            evidence: 1.5,
+            distance_meters: 6.5,
+            lateral_meters: -6.25,
+            lane_offset_meters: -1.75,
+            half_width_meters: 4.5,
+            along_meters: 812.25,
+            near_branch: true,
+            edge_on_route: Some(false),
+            heading_source: Some(HeadingSource::Displacement),
+            matched_distance_meters: Some(11.5),
+        };
+        assert_eq!(
+            proto::OffRouteEstimate::from(full),
+            proto::OffRouteEstimate {
+                model: off_route::MODEL,
+                probability: 0.125,
+                level: off_route_estimate::Level::Suspect as i32,
+                prior: 0.0625,
+                hazard: 0.001,
+                floor: 0.03125,
+                lateral_term: 0.75,
+                heading_term: Some(-0.5),
+                identity_term: Some(1.25),
+                matched_term: Some(-0.25),
+                evidence: 1.5,
+                distance_meters: 6.5,
+                lateral_meters: -6.25,
+                lane_offset_meters: -1.75,
+                half_width_meters: 4.5,
+                along_meters: 812.25,
+                near_branch: true,
+                edge_on_route: Some(false),
+                heading_source: Some(off_route_estimate::HeadingSource::Displacement as i32),
+                matched_distance_meters: Some(11.5),
+            }
+        );
+
+        let bare = Estimate {
+            terms: Terms {
+                heading: None,
+                identity: None,
+                matched: None,
+                ..full.terms
+            },
+            near_branch: false,
+            edge_on_route: None,
+            heading_source: None,
+            matched_distance_meters: None,
+            ..full
+        };
+        let recorded = proto::OffRouteEstimate::from(bare);
+        assert_eq!(
+            (
+                recorded.heading_term,
+                recorded.identity_term,
+                recorded.matched_term,
+                recorded.near_branch,
+                recorded.edge_on_route,
+                recorded.heading_source,
+                recorded.matched_distance_meters,
+            ),
+            (None, None, None, false, None, None, None)
+        );
+        assert_eq!(
+            proto::OffRouteEstimate {
+                heading_term: Some(-0.5),
+                identity_term: Some(1.25),
+                matched_term: Some(-0.25),
+                near_branch: true,
+                edge_on_route: Some(false),
+                heading_source: Some(off_route_estimate::HeadingSource::Displacement as i32),
+                matched_distance_meters: Some(11.5),
+                ..recorded
+            },
+            proto::OffRouteEstimate::from(full)
+        );
+        assert_eq!(
+            proto::OffRouteEstimate::from(Estimate {
+                edge_on_route: Some(true),
+                ..full
+            })
+            .edge_on_route,
+            Some(true)
+        );
+
+        for (level, expected) in [
+            (Level::OnRoute, off_route_estimate::Level::OnRoute),
+            (Level::Suspect, off_route_estimate::Level::Suspect),
+            (Level::OffRoute, off_route_estimate::Level::OffRoute),
+        ] {
+            let recorded = proto::OffRouteEstimate::from(Estimate { level, ..full });
+            assert_eq!(recorded.level, expected as i32, "{level:?}");
+        }
+        for (source, expected) in [
+            (
+                HeadingSource::Course,
+                off_route_estimate::HeadingSource::Course,
+            ),
+            (
+                HeadingSource::Displacement,
+                off_route_estimate::HeadingSource::Displacement,
+            ),
+        ] {
+            let recorded = proto::OffRouteEstimate::from(Estimate {
+                heading_source: Some(source),
+                ..full
+            });
+            assert_eq!(recorded.heading_source, Some(expected as i32), "{source:?}");
+        }
+    }
+
+    #[test]
     fn text_makes_its_message_only_while_recording() {
         let made = Cell::new(0);
         let message = || {
             made.set(made.get() + 1);
             "made".to_owned()
         };
-        text(text_log::Level::Info, message);
+        text(generation(), text_log::Level::Info, message);
         assert_eq!(made.get(), 0, "no session, so no message");
 
         let dir = tempfile::tempdir().unwrap();
         let path = start(dir.path().to_path_buf(), 3, header(1_000));
-        text(text_log::Level::Info, message);
+        text(generation(), text_log::Level::Info, message);
         assert_eq!(made.get(), 1);
         end();
-        text(text_log::Level::Info, message);
+        text(generation(), text_log::Level::Info, message);
         assert_eq!(made.get(), 1, "ended, so no message");
 
         assert!(wait_finished(&path).unwrap().is_ok());
