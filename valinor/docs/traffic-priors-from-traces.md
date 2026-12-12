@@ -167,9 +167,10 @@ Also built: the measurement on the phone (`crates/routing_flutter`'s `trace` mod
   within navigation's distance limit of the fix (30 m, or twice the fix's accuracy).
   An edge counts only if every fix along it was confident, the path was unbroken,
   every later match put the last fix on the same edge,
-  and every later match whose window covers the edge still holds it.
-  So an edge the matcher later moves to a parallel road is dropped,
-  and an edge isn't final until every match that could move it has passed (30 s).
+  and every later match whose window covers the edge, until the edge is final, still holds it.
+  So an edge the matcher later moves to a parallel road is dropped.
+  An edge is final 30 s after the car left it, once the trim is behind it:
+  matches reach back further than that (300 s), but waiting them out would cost every drive its last five minutes.
 - **Progress on an edge** counts only beyond the furthest point the car has been matched to on it,
   so a position wandering while the car stands adds no distance.
 - **Fixes from before the session** (free drive's, still in the match window) help the match

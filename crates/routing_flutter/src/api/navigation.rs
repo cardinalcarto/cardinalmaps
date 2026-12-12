@@ -2435,7 +2435,7 @@ mod tests {
         assert_eq!(from["street_side_tolerance"], 20);
     }
     /// A trip along a route the fixture tiles' router made, its fixes a second apart on the
-    /// line, each matched with the 30 before it as the app matches them: they're followed,
+    /// line, matched in a dense window of up to 30 fixes: they're followed,
     /// and never off the route.
     ///
     /// The fixes' times matter: Meili drops a transition between two fixes that would take

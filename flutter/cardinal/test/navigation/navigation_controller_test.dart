@@ -885,28 +885,42 @@ void main() {
       });
     });
 
-    test('the window keeps the last 30 s, starting over after a gap', () {
+    test('the window keeps the approach and every recent fix', () {
       final window = MatchWindow();
-      for (var s = 0; s < 40; s++) {
+      for (var s = 0; s < 310; s++) {
         window.add(at(s));
       }
-      expect(window.fixes.first, at(10));
-      expect(window.fixes.last, at(39));
-      expect(window.fixes, hasLength(30));
+      expect(window.fixes, [
+        for (var s = 10; s < 290; s += 5) at(s),
+        for (var s = 290; s < 310; s++) at(s),
+      ]);
+      window.add(at(310));
+      expect(window.fixes.first, at(15));
+      expect(window.fixes, hasLength(76));
 
-      // Fixes faster than a second apart: only the newest [maxMatchFixes].
-      final fast = MatchWindow();
-      for (var i = 0; i < 100; i++) {
-        fast.add(fakeFix(42.5, 1.52, timestampMs: t0 + i * 200));
+      window.add(at(321));
+      expect(window.fixes, [at(321)]);
+      window.add(at(331));
+      expect(window.fixes, [at(321), at(331)]);
+    });
+
+    test('irregular arrivals keep the first fix in each older interval', () {
+      final window = MatchWindow();
+      for (final s in [2, 4, 5, 9, 12, 20, 24, 25, 26, 29]) {
+        window.add(at(s));
       }
-      expect(fast.fixes, hasLength(maxMatchFixes));
-      expect(fast.fixes.last.timestampMs.toInt(), t0 + 99 * 200);
+      expect(window.fixes, [
+        for (final s in [2, 5, 12, 20, 24, 25, 26, 29]) at(s),
+      ]);
+    });
 
-      // Over 10 s without one, the window starts over.
-      window.add(at(39 + 11));
-      expect(window.fixes, [at(50)]);
-      window.add(at(60));
-      expect(window.fixes, [at(50), at(60)]);
+    test('a burst cannot exceed the match limit', () {
+      final window = MatchWindow();
+      for (var i = 0; i <= maxMatchFixes; i++) {
+        window.add(fakeFix(42.5, 1.52, timestampMs: t0 + i));
+      }
+      expect(window.fixes, hasLength(maxMatchFixes));
+      expect(window.fixes.first.timestampMs.toInt(), t0 + 1);
     });
 
     test('a fix replaced before it was handled is still in the window', () {

@@ -34,12 +34,13 @@
 //! ([`valinor_trace_report::reportable_class`]), it has a default speed, and it starts at least
 //! [`TRIM_METRES`] after the session's start, and no part of it is within [`TRIM_METRES`] of
 //! one of the trip's stops (see "Stops"). It then waits as
-//! *pending* until the car has driven [`TRIM_METRES`] past its end, and only then is counted
-//! for good:
+//! *pending* until the car has driven [`TRIM_METRES`] past its end and its match has settled
+//! (the car left it [`SETTLE_SECONDS`] ago, or the window no longer reaches back to it), and
+//! only then is counted for good:
 //!
 //! | Pending edge | Becomes | When |
 //! |---|---|---|
-//! | pending | counted | The car is [`TRIM_METRES`] past its end. |
+//! | pending | counted | The car is [`TRIM_METRES`] past its end, and its match has settled. |
 //! | pending | dropped | A later window's path doesn't hold it (the matcher changed its mind about it), or the session finishes. |
 //!
 //! So the first and last [`TRIM_METRES`] of a session, and as much around each stop,
@@ -63,7 +64,7 @@
 //! its hysteresis, which is about what to show, not whether the match is right.
 //! A whole edge is confidently matched when every fix along it was, the path between them was
 //! unbroken, every later window put the car's last fix on the same edge, and every later
-//! window that reaches back over the edge still holds it.
+//! window that reaches back over the edge, until it is counted, still holds it.
 //!
 //! # Timing
 //!
@@ -114,6 +115,13 @@ use valinor_trace_report::{Control, HourOfWeek, Movement, RoadClass};
 /// straight line, edges are left out. Provisional ("The start, the end, and waypoints are
 /// left out").
 pub(crate) const TRIM_METRES: f64 = 300.0;
+
+/// How long after the car left an edge its match is taken as settled, in seconds, when the
+/// window reaches back further than that: a later window can still move the edge, but one
+/// counted isn't taken back. It is the wait the measurement had when navigation's window was
+/// 30 s long and no later window could reach an edge left that long ago; without it a session
+/// would lose as much of its end as the window is long. Provisional.
+pub(crate) const SETTLE_SECONDS: f64 = 30.0;
 
 /// How long the car may stand still on an edge before the edge is left out, in seconds.
 /// Provisional ("Long stops" in "Not yet decided").
@@ -282,9 +290,10 @@ pub(crate) struct Measurement {
     slices: VecDeque<Slice>,
     next_run: u64,
     counted: Counted,
-    /// The time of the first fix of the latest window: a later window never reaches back
-    /// before it, so an edge left by then won't be matched again.
-    window_start_ms: f64,
+    /// Edges left by this time have settled: the time of the first fix of the latest window
+    /// (a later window never reaches back before it, so an edge left by then won't be matched
+    /// again), or [`SETTLE_SECONDS`] before its newest fix, if that is later.
+    settled_ms: f64,
     /// When the session started: earlier fixes (free drive's, in the window) aren't
     /// measured.
     started_ms: i64,
@@ -304,7 +313,7 @@ impl Default for Measurement {
             slices: VecDeque::new(),
             next_run: 0,
             counted: Counted::default(),
-            window_start_ms: f64::NEG_INFINITY,
+            settled_ms: f64::NEG_INFINITY,
             started_ms: i64::MIN,
         }
     }
@@ -399,7 +408,10 @@ impl Measurement {
         if first_new >= fixes.len() {
             return;
         }
-        self.window_start_ms = self.window_start_ms.max(ms(&fixes[0]));
+        self.settled_ms = self
+            .settled_ms
+            .max(ms(&fixes[0]))
+            .max(ms(newest) - SETTLE_SECONDS * 1000.0);
         let answer = answer.filter(|a| a.points.len() == fixes.len());
         if let Some(answer) = answer {
             self.agree_with(answer, ms(&fixes[0]));
@@ -785,12 +797,12 @@ impl Measurement {
         });
     }
 
-    /// Counts the pending edges the car is [`TRIM_METRES`] past, and that no later window
-    /// can match again: left no later than the latest window's first fix.
+    /// Counts the pending edges the car is [`TRIM_METRES`] past, and whose match has settled:
+    /// left [`SETTLE_SECONDS`] ago, or no later than the latest window's first fix.
     fn release(&mut self) {
         while let Some(p) = self.pending.front()
             && p.end_odo + TRIM_METRES <= self.odo
-            && p.exit_ms <= self.window_start_ms
+            && p.exit_ms <= self.settled_ms
         {
             let Some(p) = self.pending.pop_front() else {
                 break;
@@ -816,7 +828,7 @@ mod tests {
     //! Synthetic drives along a made-up graph: a straight road of 100 m edges at 36 km/h
     //! (10 m/s) along the equator, edge `k` from `100 k` m to `100 (k + 1)` m, and, where a
     //! test asks, a parallel road. Each fix is matched as navigation matches it, with a window
-    //! of the fixes before it (30 s at most, starting over after a gap of over 10 s), and the
+    //! of the fixes before it (300 s at most, starting over after a gap of over 10 s), and the
     //! answer is made from where each fix truly was.
 
     use super::*;
@@ -1037,7 +1049,7 @@ mod tests {
             }
             self.window.push(fix);
             self.window
-                .retain(|f| self.now_ms - f.timestamp_ms <= 30_000);
+                .retain(|f| self.now_ms - f.timestamp_ms <= 300_000);
             let fixes = match self.m.bridge_from(&self.window) {
                 Some(before) => core::iter::once(before)
                     .chain(self.window.iter().copied())
@@ -1635,11 +1647,11 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_waits_until_no_later_window_can_move_it() {
+    fn an_edge_waits_until_its_match_has_settled() {
         let mut d = Drive::new(Line::new(2));
-        // 30 m/s: the trim passes in 10 s, the window reaches back 30 s.
+        // 30 m/s: the trim passes in 10 s, a match settles in 30 s.
         d.drive(0.0, 1500.0, 30.0);
-        // Only edges left before the window's start (20 s, 600 m) are counted for good.
+        // Only edges left 30 s ago (by 20 s, 600 m) are counted for good.
         assert_eq!(d.counted().drives.len(), 3);
         // The matcher now puts the last 20 s (900 to 1500 m) on the parallel road.
         for (_, truth) in d.sent.iter_mut().rev().take(21) {
@@ -1659,6 +1671,49 @@ mod tests {
             d.m.pending
                 .iter()
                 .all(|p| p.edge.feature_index() < 9 || p.edge.tile_id() != 1000),
+            "{:?}",
+            d.m.pending
+        );
+    }
+
+    #[test]
+    fn a_window_longer_than_the_drive_holds_nothing_back() {
+        let mut d = Drive::new(Line::new(1));
+        // 3005 m at 10 m/s is 300 s, all of it in the window at the end: the edges from
+        // 300 m to 2700 m count all the same, the last of them left 30 s before the end.
+        d.drive(0.0, 3005.0, 10.0);
+        assert_eq!(d.window.len(), 301);
+        assert_eq!(d.finish().drives.len(), 24);
+    }
+
+    #[test]
+    fn an_edge_waiting_on_the_trim_can_still_be_moved() {
+        let mut d = Drive::new(Line::new(2));
+        // 5 m/s: the trim takes 60 s, so an edge has settled before the car is past it.
+        d.drive(0.0, 995.0, 5.0);
+        // Edges 3 to 5 (300 m to 600 m) are counted; 6 to 8 wait on the trim, and 6, left
+        // 59 s ago, has settled.
+        assert_eq!(d.counted().drives.len(), 3);
+        assert_eq!(d.m.pending.len(), 3);
+        // The matcher now puts everything from 600 m on on the parallel road.
+        for (_, truth) in d.sent.iter_mut() {
+            if let Some(t) = truth
+                && t.k >= 6
+            {
+                t.road = 1;
+            }
+        }
+        d.send(
+            1.0,
+            Some(Truth {
+                road: 1,
+                ..at(1005.0)
+            }),
+        );
+        // The edges still waiting are dropped; those counted stay.
+        assert_eq!(d.counted().drives.len(), 3);
+        assert!(
+            d.m.pending.iter().all(|p| p.edge.tile_id() != 1000),
             "{:?}",
             d.m.pending
         );
