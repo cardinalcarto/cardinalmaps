@@ -20,9 +20,16 @@
 //! # A file's prediction
 //!
 //! What costing serves: `valinor_sif`'s own evaluation of the file
-//! ([`SpeedProfile::ratio`]: the grid, blended between neighbouring districts and faded into the
-//! polygon regions or default speeds at the edge of what it covers, else the polygon regions,
-//! else 1) at the centre of the row's cell, as the hour's mean time factor.
+//! ([`SpeedProfile::ratio_without_stand_ins`]: the grid, blended between neighbouring districts
+//! and faded into the polygon regions or default speeds at the edge of what it covers, else the
+//! polygon regions, else 1) at the centre of the row's cell, as the hour's mean time factor.
+//!
+//! Except the arterial values that stand in for a motorway's own where a file has none:
+//! costing gives those only to edges in built-up places, by an edge's road density, and a row
+//! has a cell and no density. So a motorway row is scored on the file's own numbers for
+//! motorways, and at 1 where it has none, as costing serves a rural motorway there. Giving every
+//! such row the stand-ins would score a file that adds an arterial curve worse than one
+//! without, on rural motorways whose speeds it doesn't change.
 
 use valhalla_graphtile::RoadClass as TileClass;
 use valinor_sif::speed_profile::{Row, SpeedProfile};
@@ -77,7 +84,8 @@ pub fn predict(profile: &SpeedProfile, cell: Cell, class: RoadClass, hour: u8) -
     let (lon, lat) = cell.centre();
     let row = Row::from(TileClass::from(class));
     let start = u32::from(hour) * 3600;
-    let at = |s: u32| 1.0 / f64::from(profile.ratio(row, lon, lat, Some(start + s)));
+    let at =
+        |s: u32| 1.0 / f64::from(profile.ratio_without_stand_ins(row, lon, lat, Some(start + s)));
     f64::midpoint(at(900), at(2700))
 }
 

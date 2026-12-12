@@ -491,13 +491,14 @@ impl GridIndex {
 
     /// Whether some edge of a graph tile (of any level of the standard hierarchy) may take the
     /// grid's values for a class: the curve region the tile is in, or one next to it, has the
-    /// group's curve. Level 0 tiles are curve regions, and the others nest in them.
+    /// group's curve or, for a motorway that takes `stand_ins`, the arterial group's. Level 0
+    /// tiles are curve regions, and the others nest in them.
     ///
     /// # Performance
     ///
     /// Arithmetic and an array index.
     #[inline]
-    pub(super) fn may_cover(&self, graph_tile: GraphId, class: RoadClass) -> bool {
+    pub(super) fn may_cover(&self, graph_tile: GraphId, class: RoadClass, stand_ins: bool) -> bool {
         let level = graph_tile.level();
         if level > 2 {
             return false;
@@ -511,15 +512,16 @@ impl GridIndex {
         };
         let (row, column) = (id / columns, id % columns);
         let region = (row >> shift) * u32::from(CURVE_REGION_COLUMNS) + (column >> shift);
-        self.is_near(region as usize, class)
+        self.is_near(region as usize, class, stand_ins)
     }
 
     /// Whether a curve region, or one next to it, has a curve that gives a class values: its
-    /// group's, or for a motorway, the arterial group's (see [`Centre::Worst`]).
+    /// group's, or for a motorway that takes `stand_ins`, the arterial group's (see
+    /// [`Centre::Worst`]).
     #[inline]
-    fn is_near(&self, region: usize, class: RoadClass) -> bool {
+    fn is_near(&self, region: usize, class: RoadClass, stand_ins: bool) -> bool {
         let mut groups = 1 << (class.group() as u8);
-        if class == RoadClass::Motorway {
+        if stand_ins && class == RoadClass::Motorway {
             groups |= 1 << (ClassGroup::Arterial as u8);
         }
         self.near.get(region).is_some_and(|bits| bits & groups != 0)
@@ -580,7 +582,7 @@ impl GridIndex {
     ///
     /// No allocation and no hashing: an array index away from the grid's curve regions, and a
     /// few array indexes for each of the four centres near them.
-    #[inline]
+    #[cfg(test)]
     pub(super) fn fill(&self, class: RoadClass, lon: f64, lat: f64) -> Option<GridFill<'_>> {
         self.fill_with(class, lon, lat, true)
     }
@@ -606,7 +608,11 @@ impl GridIndex {
         // with the curve, the south-west one is in it or next to it.
         let split = u32::from(DISTRICT_SPLIT);
         let (column, row) = (around.columns[0], around.rows[0]);
-        if !self.is_near(region_of_tile(column / split, row / split), class) {
+        if !self.is_near(
+            region_of_tile(column / split, row / split),
+            class,
+            stand_ins,
+        ) {
             return None;
         }
         // Most points are far enough inside a tile that all four centres are in it: then the
@@ -1259,9 +1265,13 @@ mod tests {
         let index = build(uneven_arterials());
         let tile = GraphId::try_from_components(0, u64::from(region.into_inner()), 0)
             .expect("a level 0 tile");
-        assert!(index.may_cover(tile, RoadClass::Motorway));
-        assert!(index.may_cover(tile, RoadClass::Trunk));
-        assert!(!index.may_cover(tile, RoadClass::Residential));
+        assert!(index.may_cover(tile, RoadClass::Motorway, true));
+        assert!(index.may_cover(tile, RoadClass::Trunk, true));
+        assert!(!index.may_cover(tile, RoadClass::Residential, true));
+        // A motorway that takes no stand-ins is passed over by its tile, and the arterials
+        // are covered either way.
+        assert!(!index.may_cover(tile, RoadClass::Motorway, false));
+        assert!(index.may_cover(tile, RoadClass::Trunk, false));
         // And only arterial curves do that: a local curve gives motorways nothing.
         let mut b = Grid::builder();
         b.insert_curve(
@@ -1275,7 +1285,7 @@ mod tests {
                 .expect("new");
         }
         let local = build(b);
-        assert!(!local.may_cover(tile, RoadClass::Motorway));
+        assert!(!local.may_cover(tile, RoadClass::Motorway, true));
         let (lon, lat) = seattle().1.centre();
         assert!(local.fill(RoadClass::Motorway, lon, lat).is_none());
     }
@@ -1309,8 +1319,11 @@ mod tests {
         for level in STANDARD_LEVELS.iter() {
             let tiles_at = |lon: f64, lat: f64| level.tiles_intersecting_bbox(lat, lon, lat, lon);
             for tile in tiles_at(lon, lat) {
-                assert!(index.may_cover(tile, RoadClass::Primary), "{tile}");
-                assert!(!index.may_cover(tile, RoadClass::Residential), "{tile}");
+                assert!(index.may_cover(tile, RoadClass::Primary, true), "{tile}");
+                assert!(
+                    !index.may_cover(tile, RoadClass::Residential, true),
+                    "{tile}"
+                );
             }
             // The regions next to it may have edges near enough; two away, none.
             for (lon, lat, near) in [
@@ -1324,7 +1337,11 @@ mod tests {
                 (lon, b.north + 4.01, false),
             ] {
                 for tile in tiles_at(lon, lat) {
-                    assert_eq!(index.may_cover(tile, RoadClass::Primary), near, "{tile}");
+                    assert_eq!(
+                        index.may_cover(tile, RoadClass::Primary, true),
+                        near,
+                        "{tile}"
+                    );
                 }
             }
             let inside = level.tiles_intersecting_bbox(
@@ -1337,11 +1354,11 @@ mod tests {
             assert!(
                 inside
                     .iter()
-                    .all(|t| index.may_cover(*t, RoadClass::Primary))
+                    .all(|t| index.may_cover(*t, RoadClass::Primary, true))
             );
         }
         let transit = GraphId::try_from_components(3, 0, 0).expect("id");
-        assert!(!index.may_cover(transit, RoadClass::Primary));
+        assert!(!index.may_cover(transit, RoadClass::Primary, true));
     }
 
     #[test]
@@ -1456,7 +1473,7 @@ mod tests {
         // Graph tiles just east of the line may take the grid.
         for level_tiles in STANDARD_LEVELS.iter() {
             for tile in level_tiles.tiles_intersecting_bbox(-17.5, -179.99, -17.5, -179.99) {
-                assert!(index.may_cover(tile, RoadClass::Primary), "{tile}");
+                assert!(index.may_cover(tile, RoadClass::Primary, true), "{tile}");
             }
         }
         // Controls too: a tile at the line's west with multipliers, and none to the east.

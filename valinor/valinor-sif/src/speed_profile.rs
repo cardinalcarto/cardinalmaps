@@ -248,7 +248,16 @@
 //!   cell without evidence takes its region's values), while density left rural motorways at
 //!   their defaults and kept the peaks unbiased over the metro. Its known misses: a motorway
 //!   over water reads as rural, and a small town as built up. [`SpeedProfile::ratio`] and the
-//!   other lookups by point have no edge, and answer as for a built-up one.
+//!   other lookups by point have no edge, and answer as for a built-up one;
+//!   [`SpeedProfile::ratio_without_stand_ins`] answers as for a rural one, for scoring a file
+//!   against observations that have no density.
+//!   A shortcut is an edge like any other here, and its density is the length-weighted mean
+//!   of the edges it stands for (truncated), so it takes stand-ins for all of its length or
+//!   for none. Mainline's shortcuts stop at every node where a third edge of their level
+//!   meets them, which on a motorway is every interchange, so one is seldom part built up
+//!   and part rural: it is at a city's fringe, where the search costs such a shortcut a
+//!   little differently from the edges under it. The time a route reports is from those
+//!   edges either way.
 //! - **Speeds.** The predicted speed at a time is the default speed over the time factor. The
 //!   hourly factors are interpolated time-preserving, as version 2's are: linear between knots
 //!   at hour centres, whose mean over each hour is the hour's own factor, so a route doesn't
@@ -1567,8 +1576,14 @@ impl SpeedProfile {
     /// grid" in the module documentation): the grid where it covers the class there (never for
     /// motorway ramps), else the region that weighs the point most, else nothing.
     fn fill_at(&self, row: Row, lon: f64, lat: f64) -> Option<Fill<'_>> {
+        self.fill_at_with(row, lon, lat, true)
+    }
+
+    /// [`SpeedProfile::fill_at`], with or without the values that stand in for a motorway's
+    /// own.
+    fn fill_at_with(&self, row: Row, lon: f64, lat: f64, stand_ins: bool) -> Option<Fill<'_>> {
         let grid = match (row, &self.grid_index) {
-            (Row::Class(class), Some(grid)) => grid.fill(class.into(), lon, lat),
+            (Row::Class(class), Some(grid)) => grid.fill_with(class.into(), lon, lat, stand_ins),
             _ => None,
         };
         self.fill_with(grid, row, true, lon, lat)
@@ -1622,6 +1637,28 @@ impl SpeedProfile {
         self.fill_at(row.into(), lon, lat).map_or(1.0, |fill| {
             seconds_of_week.map_or_else(|| fill.untimed_ratio(), |s| fill.ratio_at(s))
         })
+    }
+
+    /// [`SpeedProfile::ratio`] without the values that stand in for a motorway's own (see
+    /// "Motorways without values" in the module documentation): what the file itself says of
+    /// the row, as costing serves it to an edge that isn't in a built-up place. The same as
+    /// [`SpeedProfile::ratio`] for every other row, and for a motorway wherever the file has
+    /// numbers for motorways.
+    ///
+    /// For scoring a file against observations by cell, which have no road density to say
+    /// whether stand-ins would apply.
+    #[must_use]
+    pub fn ratio_without_stand_ins(
+        &self,
+        row: impl Into<Row>,
+        lon: f64,
+        lat: f64,
+        seconds_of_week: Option<u32>,
+    ) -> f32 {
+        self.fill_at_with(row.into(), lon, lat, false)
+            .map_or(1.0, |fill| {
+                seconds_of_week.map_or_else(|| fill.untimed_ratio(), |s| fill.ratio_at(s))
+            })
     }
 
     /// How much of a region's ratios a row takes at a point: 1 inside a region that profiles
@@ -1811,12 +1848,16 @@ impl SpeedProfile {
         if edge.speed() == 0 {
             return None;
         }
-        // Tests on the tile first, so that edges away from everything the profile holds are
-        // passed over without finding their start node.
+        // Stand-ins for a motorway's own values are for built-up places (see "Motorways
+        // without values" in the module documentation).
+        let stand_ins = edge.density() >= STAND_IN_MIN_DENSITY;
+        // Tests on the tile first, so that edges away from everything the profile holds (a
+        // rural motorway near nothing but arterial curves among them) are passed over without
+        // finding their start node.
         let grid = match (row, &self.grid_index) {
             (Row::Class(class), Some(grid)) => {
                 let class = class.into();
-                grid.may_cover(edge_id.tile_base_id(), class)
+                grid.may_cover(edge_id.tile_base_id(), class, stand_ins)
                     .then_some((grid, class))
             }
             _ => None,
@@ -1827,9 +1868,6 @@ impl SpeedProfile {
             return None;
         }
         let (lon, lat) = Self::start_node_position(tile, edge_id)?;
-        // Stand-ins for a motorway's own values are for built-up places (see "Motorways
-        // without values" in the module documentation).
-        let stand_ins = edge.density() >= STAND_IN_MIN_DENSITY;
         let grid = grid.and_then(|(grid, class)| grid.fill_with(class, lon, lat, stand_ins));
         self.fill_with(grid, row, regions, lon, lat)
     }

@@ -955,6 +955,111 @@ fn motorways_without_values_take_the_worst_arterial_class() {
     assert!(!local.grid_applies(RoadClass::Motorway, lon, lat));
 }
 
+/// Without stand-ins a lookup by point gives a motorway only the file's own numbers for
+/// motorways, and every other class what it gets with them.
+#[test]
+#[expect(clippy::float_cmp, reason = "the same lookups, and the default's 1")]
+fn a_lookup_without_stand_ins_gives_motorways_only_their_own_numbers() {
+    let grid = grid_profile(andorra_grid(&[ClassGroup::Arterial]));
+    let own = grid_profile(andorra_grid(&[ClassGroup::Motorway, ClassGroup::Arterial]));
+    let (lon, lat) = (1.2, 42.3);
+    let peak = Some(PEAK);
+    assert!(grid.ratio(RoadClass::Motorway, lon, lat, peak) < 1.0);
+    assert_eq!(
+        grid.ratio_without_stand_ins(RoadClass::Motorway, lon, lat, peak),
+        1.0
+    );
+    assert_eq!(
+        own.ratio_without_stand_ins(RoadClass::Motorway, lon, lat, peak),
+        own.ratio(RoadClass::Motorway, lon, lat, peak)
+    );
+    for class in ARTERIALS {
+        assert_eq!(
+            grid.ratio_without_stand_ins(class, lon, lat, peak),
+            grid.ratio(class, lon, lat, peak)
+        );
+    }
+}
+
+/// A copy of `edge` as the first shortcut from its start node (the last 32-bit field: the
+/// shortcut's mask in bits 14 to 20, and the flag in bit 28).
+fn as_shortcut(edge: &DirectedEdge) -> DirectedEdge {
+    let mut bytes = edge.as_bytes().to_vec();
+    let field = 44..48;
+    let mut seventh = u32::from_le_bytes(bytes[field.clone()].try_into().expect("4 bytes"));
+    seventh &= !(0x7f << 14);
+    seventh |= 1 << 14 | 1 << 28;
+    bytes[field].copy_from_slice(&seventh.to_le_bytes());
+    let out = DirectedEdge::read_from_bytes(&bytes).expect("an edge's bytes");
+    assert!(out.is_shortcut());
+    assert_eq!(out.density(), edge.density());
+    assert_eq!(out.classification(), edge.classification());
+    assert_eq!(out.speed(), edge.speed());
+    out
+}
+
+/// A motorway shortcut takes stand-ins by its own density, as any edge does: the
+/// length-weighted mean of the edges it stands for, which the tile builder gives it. So one
+/// that is part built up and part rural takes them for all of its length or for none, by which
+/// side of the least density its mean falls.
+#[test]
+fn a_motorway_shortcut_takes_stand_ins_by_its_mean_density() {
+    let grid = grid_profile(andorra_grid(&[ClassGroup::Arterial]));
+    // 8 km at density 10 and 12 km at density 2, as the builder averages and truncates
+    // them: below the least. And 12 km at 10 and 8 km at 2: above it.
+    let mean = |built_up_km: u32, rural_km: u32| {
+        u8::try_from((built_up_km * 10 + rural_km * 2) / (built_up_km + rural_km)).expect("small")
+    };
+    let (mostly_rural, mostly_built_up) = (mean(8, 12), mean(12, 8));
+    assert!(mostly_rural < STAND_IN_MIN_DENSITY && mostly_built_up >= STAND_IN_MIN_DENSITY);
+    let (mut checked, mut slower) = (0, 0);
+    for (id, edge, _) in edges() {
+        if !edge.is_road() || edge.speed() == 0 || edge.has_predicted_speed() {
+            continue;
+        }
+        let motorway = with_class_and_use(&edge, RoadClass::Motorway, RoadUse::Road);
+        let speed_of = |edge: &DirectedEdge, profile: Option<&SpeedProfile>, seconds| {
+            TILES
+                .with_tile_containing(id, |tile| {
+                    edge_speed(
+                        tile,
+                        edge,
+                        id,
+                        DEFAULT_FLOW_MASK.as_repr(),
+                        seconds,
+                        0,
+                        false,
+                        profile,
+                    )
+                })
+                .expect("tile")
+                .expect("speed")
+        };
+        for s in [None, Some(PEAK), Some(NIGHT)] {
+            // Mostly rural: mainline's speeds over all of it, the built-up part included.
+            let rural = as_shortcut(&with_density(&motorway, mostly_rural));
+            assert_eq!(
+                speed_of(&rural, Some(&grid), s),
+                speed_of(&rural, None, s),
+                "{id} {s:?}"
+            );
+            // Mostly built up: over all of it, what an edge of that density takes.
+            let edge = with_density(&motorway, mostly_built_up);
+            let built_up = as_shortcut(&edge);
+            assert_eq!(
+                speed_of(&built_up, Some(&grid), s),
+                speed_of(&edge, Some(&grid), s),
+                "{id} {s:?}"
+            );
+            slower +=
+                usize::from(speed_of(&built_up, Some(&grid), s).0 < speed_of(&built_up, None, s).0);
+            checked += 1;
+        }
+    }
+    assert!(checked > 2000, "only {checked}");
+    assert!(slower * 2 > checked, "{slower} of {checked} slower");
+}
+
 /// A profile's speed ratio for a class at a longitude, for one of the speed sources.
 type RatioAt<'a> = &'a dyn Fn(&SpeedProfile, RoadClass, f64) -> f32;
 
