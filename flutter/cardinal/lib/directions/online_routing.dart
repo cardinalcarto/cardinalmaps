@@ -95,7 +95,7 @@ class OnlineRouter {
 }
 
 /// The hosted router's costing for driving with live traffic: live speeds and road
-/// closures, departing now (`docs/offline-mode.md`).
+/// closures, departing now (`docs/directions-picker.md`, "Traffic").
 const liveTrafficCosting = 'auto_traffic';
 
 /// What the hosted router is asked for [mode]: driving with live traffic

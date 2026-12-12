@@ -1,8 +1,9 @@
 // Which costing the router is asked for, in the request body Ferrostar's real adapter
 // makes: driving from the hosted router with live traffic (`auto_traffic`), for
-// everyone; `auto` from the device's router. No network: the hosted router is a mock client, and
-// the device's a fake that keeps what it's asked. Every request, whatever its costing,
-// departs now (`"date_time": {"type": 0}`) with `prioritize_bidirectional`.
+// everyone; `auto` from the device's router. No network: the hosted router is a mock
+// client, and the device's a fake that keeps what it's asked. Every request, whatever
+// its costing, departs now (`"date_time": {"type": 0}`) with
+// `prioritize_bidirectional`.
 //
 // Build the host library first, as for `navigation_test.dart`.
 import 'dart:convert';
