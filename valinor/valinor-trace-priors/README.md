@@ -2,7 +2,7 @@
 
 The nightly job of [traffic priors from driving traces](../docs/traffic-priors-from-traces.md) (Part 3).
 It reads the rows phones uploaded and the ingest service stored,
-and writes the priors file: a version 3 speed profile (`valinor_sif::speed_profile`) with a grid of
+and writes the priors file: a version 4 speed profile (`valinor_sif::speed_profile`) with a grid of
 curves, levels, depths, and control-delay multipliers, and a `latest.json` pointer to it.
 
 The job is a computation only. It never talks to storage:

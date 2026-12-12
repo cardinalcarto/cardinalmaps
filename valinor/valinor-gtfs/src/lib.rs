@@ -31,7 +31,8 @@ pub use format::{DEFAULT_TRANSFER_SECONDS, FORMAT_VERSION, MAGIC};
 pub use compile::{
     CompileOptions, CompiledOutput, DEFAULT_MAX_SEATED_CHAIN, DEFAULT_SEATED_WAIT_SECONDS,
     DirectorySource, DropReason, FeedId, FeedIdError, FeedInput, FeedReport, GtfsSource,
-    InMemorySource, WARNING_LIMIT, ZipSource, compile, compile_with,
+    InMemorySource, ShapePoint, WARNING_LIMIT, ZipSource, compile, compile_with,
+    project_stops_onto_shape,
 };
 #[cfg(feature = "compile")]
 pub use error::CompileError;

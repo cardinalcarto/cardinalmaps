@@ -16,6 +16,10 @@ Units scored, as in the trial: tiles and arterial classes with >= 2000 km in bot
 with >= 20 km held out (`learn.py`); districts and arterial classes in tiles with >= 2 districts,
 hours with >= 10 km held out (`district.py`).
 
+Trunk roads are not scored. The trial's arterials were primary, secondary, and tertiary roads
+(`ARTERIALS`), and this compares with the trial's numbers, so the trunk values a Rust file holds
+(in the arterial group, under its curve) are not evaluated here.
+
 Usage: score_rust.py FILE_TRAINED_ON_EVEN FILE_TRAINED_ON_ODD
 """
 import json
@@ -23,10 +27,10 @@ import sys
 
 import numpy as np
 
-from common import ARTERIALS, HOW, OUT, arterial_rows, load_rows
+from common import ARTERIALS, CLASSES, FILE_GROUP_OF, GROUPS, HOW, OUT, arterial_rows, load_rows
 
-GROUP = {0: "motorway", 1: "motorway", 2: "arterial", 3: "arterial", 4: "arterial",
-         5: "local", 6: "local", 7: "local"}
+# Class code to the group a Rust file keys its curves by.
+GROUP = {code: GROUPS[FILE_GROUP_OF[name]] for code, name in enumerate(CLASSES)}
 CLASS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
          "residential", "service_other"]
 

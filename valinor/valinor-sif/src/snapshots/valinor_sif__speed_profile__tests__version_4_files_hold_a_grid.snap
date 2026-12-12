@@ -4,7 +4,7 @@ expression: "p.to_json_pretty().expect(\"writes\")"
 ---
 {
   "format": "valinor_speed_profile",
-  "version": 3,
+  "version": 4,
   "description": "trace priors, example",
   "source": {
     "job": "nightly",
@@ -192,6 +192,16 @@ expression: "p.to_json_pretty().expect(\"writes\")"
       }
     ],
     "regions": [
+      {
+        "region": 3074,
+        "class": "trunk",
+        "level": 1.15,
+        "depths": {
+          "weekday_am": 0.4,
+          "weekday_pm": 0.6,
+          "weekend": 0.2
+        }
+      },
       {
         "region": 3074,
         "class": "primary",

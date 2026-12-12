@@ -1,9 +1,9 @@
-//! The grid section of a version 3 speed profile: traffic priors by cell of the 0.25° grid,
+//! The grid section of a version 4 speed profile: traffic priors by cell of the 0.25° grid,
 //! as the nightly job of `docs/traffic-priors-from-traces.md` writes them.
 //!
 //! The cells, road classes, groups, periods, controls, and movements are
 //! `valinor_trace_report`'s, so the file means what the phone measured.
-//! See "Version 3: the grid" in the [parent module's documentation](super) for the format,
+//! See "Version 4: the grid" in the [parent module's documentation](super) for the format,
 //! what each value means, and how costing uses it.
 //!
 //! The in-memory form ([`Grid`]) is a few hash maps keyed by what a file names (a cell and
@@ -181,7 +181,7 @@ impl Values {
     /// `level × (1 + depth for the hour's period × curve at the hour)`.
     ///
     /// This is the mean over the hour; how to interpolate within an hour is costing's to decide
-    /// (see "Version 3: the grid" in the module documentation).
+    /// (see "Version 4: the grid" in the module documentation).
     #[inline]
     #[must_use]
     pub fn time_factor(&self, curve: &Curve, hour: HourOfWeek) -> f64 {
@@ -312,7 +312,7 @@ pub enum GridProblem {
     DistrictWithoutTile { cell: Cell, class: RoadClass },
 }
 
-/// The grid section of a version 3 speed profile, checked (see [`GridBuilder::build`]).
+/// The grid section of a version 4 speed profile, checked (see [`GridBuilder::build`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
     curves: HashMap<(CurveRegion, ClassGroup), Curve>,
@@ -771,6 +771,7 @@ pub(crate) mod tests {
         )
         .expect("new");
         for (class, level) in [
+            (RoadClass::Trunk, 1.15),
             (RoadClass::Primary, 1.1),
             (RoadClass::Secondary, 1.05),
             (RoadClass::Tertiary, 1.0),
@@ -896,7 +897,7 @@ pub(crate) mod tests {
         let g = example().build().expect("valid");
         assert!(g.covers(region, ClassGroup::Arterial));
         assert!(!g.covers(region, ClassGroup::Local));
-        assert_eq!(g.counts(), (1, 3, 2, 1));
+        assert_eq!(g.counts(), (1, 4, 2, 1));
         assert_eq!(
             g.cell_values(district, RoadClass::Primary)
                 .map(Values::level),
@@ -1011,10 +1012,9 @@ pub(crate) mod tests {
             Curve::new(&peaks()).expect("curve"),
         )
         .expect("new");
-        b.insert_region_values(region, RoadClass::Primary, v)
-            .expect("new");
-        b.insert_region_values(region, RoadClass::Tertiary, v)
-            .expect("new");
+        for class in [RoadClass::Trunk, RoadClass::Primary, RoadClass::Tertiary] {
+            b.insert_region_values(region, class, v).expect("new");
+        }
         assert_eq!(
             b.build(),
             Err(GridProblem::MissingRegionValues {

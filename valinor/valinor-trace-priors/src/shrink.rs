@@ -28,6 +28,9 @@
 //!
 //! Every fitted value is clamped to what a file may hold before it becomes a parent.
 //!
+//! Other evidence can fit by other [`FitRules`] (a fixed level, a smaller largest depth); every
+//! value of such a fit keeps to them, and `k` can be estimated by them too.
+//!
 //! # Estimating `k`
 //!
 //! For tiles, then districts, each candidate `k` ([`K_TILE_CANDIDATES_KM`],
@@ -49,7 +52,9 @@ use crate::constants::{
     GROUP_CARRY, K_CURVE_HOUR_KM, K_DISTRICT_CANDIDATES_KM, K_DISTRICT_FALLBACK_KM, K_REGION_KM,
     K_SEED_KM, K_TILE_CANDIDATES_KM, K_TILE_FALLBACK_KM,
 };
-use crate::model::{Deviation, HOURS, HourObs, PERIODS, Prior, curve_of, fit_unit, shape_fit};
+use crate::model::{
+    Deviation, Fitted, HOURS, HourObs, Level, PERIODS, Prior, curve_of, fit_unit_with, shape_fit,
+};
 use crate::observe::{Units, km_of};
 use crate::score::ErrorSum;
 use crate::seed::Seed;
@@ -120,6 +125,74 @@ pub fn curves(units: &Units, seed: &Seed) -> Curves {
     Curves { global, regions }
 }
 
+/// How every unit is fitted: whether levels are estimated, and the largest depth.
+///
+/// Every value of a fit by the rules, at every level of area, keeps to them: a seeded region
+/// without driving and a class without global driving too ([`fit_all_with`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FitRules {
+    level: Level,
+    /// Every depth is clamped to at most this (and to the file's range) before it becomes a
+    /// parent or is written.
+    max_depth: f64,
+}
+
+impl Default for FitRules {
+    /// The nightly job's: levels estimated, depths up to what the file may hold.
+    fn default() -> Self {
+        Self {
+            level: Level::Fitted,
+            max_depth: MAX_DEPTH,
+        }
+    }
+}
+
+impl FitRules {
+    /// Rules with a level rule and a depth cap, or none when a fit by them couldn't keep to
+    /// them: a fixed level must be from 1 to `TIME_FACTOR_RANGE.1`, the levels a fit's value
+    /// may hold (depths are fitted relative to the level, so one clamped afterwards would change
+    /// what they predict), and the cap from 0 to [`MAX_DEPTH`].
+    #[must_use]
+    pub const fn new(level: Level, max_depth: f64) -> Option<Self> {
+        let level_holds = match level {
+            Level::Fitted => true,
+            Level::Fixed(l) => l >= 1.0 && l <= TIME_FACTOR_RANGE.1,
+        };
+        if level_holds && max_depth >= 0.0 && max_depth <= MAX_DEPTH {
+            Some(Self { level, max_depth })
+        } else {
+            None
+        }
+    }
+
+    /// The level rule.
+    #[must_use]
+    pub const fn level(&self) -> Level {
+        self.level
+    }
+
+    /// A fit's prior, clamped by the rules.
+    fn clamp(&self, prior: &Prior) -> Prior {
+        prior.clamped(TIME_FACTOR_RANGE.1, self.max_depth)
+    }
+
+    /// A unit's fit by the rules.
+    fn fit(&self, obs: &[HourObs], curve: &[f64; HOURS], parent: &Prior, k: f64) -> Fitted {
+        fit_unit_with(obs, curve, parent, k, k, self.level)
+    }
+
+    /// The values of a unit with no driving of its own, clamped: its parent's, at the fixed
+    /// level if there is one. A fit with no observations gives the same ([`Self::fit`] up to
+    /// rounding), whatever its `k`.
+    fn without_data(&self, parent: &Prior) -> Prior {
+        let prior = match self.level {
+            Level::Fitted => *parent,
+            Level::Fixed(level) => Prior { level, ..*parent },
+        };
+        self.clamp(&prior)
+    }
+}
+
 /// A unit's parent values and the `k` it is shrunk toward them with.
 #[derive(Clone, Copy, Debug)]
 struct Parent {
@@ -156,6 +229,7 @@ fn mean_deviation(devs: &[(Deviation, f64, [f64; PERIODS])]) -> Deviation {
 /// Every class of a group gets values in an area where any class of the group has driving
 /// and the group has a curve; `parent` and `curve` say where those come from.
 fn fit_level<A: Ord + Copy>(
+    rules: FitRules,
     units: &BTreeMap<(A, RoadClass), Vec<HourObs>>,
     mut parent: impl FnMut(A, RoadClass) -> Option<Parent>,
     mut curve: impl FnMut(A, ClassGroup) -> Option<[f64; HOURS]>,
@@ -173,9 +247,9 @@ fn fit_level<A: Ord + Copy>(
         for (&class, p) in classes.iter().zip(&parents) {
             first.push(match (units.get(&(area, class)), p) {
                 (Some(obs), Some(p)) => {
-                    let f = fit_unit(obs, &curve, &p.prior, p.k, p.k);
-                    let clamped = f.prior.clamped(TIME_FACTOR_RANGE.1, MAX_DEPTH);
-                    let fitted = crate::model::Fitted {
+                    let f = rules.fit(obs, &curve, &p.prior, p.k);
+                    let clamped = rules.clamp(&f.prior);
+                    let fitted = Fitted {
                         prior: clamped,
                         ..f
                     };
@@ -194,11 +268,8 @@ fn fit_level<A: Ord + Copy>(
                 .collect();
             let moved = p.prior.moved(&mean_deviation(&others), GROUP_CARRY);
             let obs = units.get(&(area, class)).unwrap_or(&empty);
-            let f = fit_unit(obs, &curve, &moved, p.k, p.k);
-            out.insert(
-                (area, class),
-                f.prior.clamped(TIME_FACTOR_RANGE.1, MAX_DEPTH),
-            );
+            let f = rules.fit(obs, &curve, &moved, p.k);
+            out.insert((area, class), rules.clamp(&f.prior));
         }
     }
     out
@@ -206,6 +277,7 @@ fn fit_level<A: Ord + Copy>(
 
 /// The global and region values of a variant's units.
 fn fit_top(
+    rules: FitRules,
     units: &Units,
     curves: &Curves,
     seed: &Seed,
@@ -217,15 +289,16 @@ fn fit_top(
         .into_iter()
         .map(|class| {
             let prior = match (units.global.get(&class), curves.global.get(&class.group())) {
-                (Some(obs), Some(curve)) => fit_unit(obs, curve, &Prior::FREE, 0.0, 0.0)
-                    .prior
-                    .clamped(TIME_FACTOR_RANGE.1, MAX_DEPTH),
-                _ => Prior::FREE,
+                (Some(obs), Some(curve)) => {
+                    rules.clamp(&rules.fit(obs, curve, &Prior::FREE, 0.0).prior)
+                }
+                _ => rules.without_data(&Prior::FREE),
             };
             (class, prior)
         })
         .collect();
     let mut regions = fit_level(
+        rules,
         &units.regions,
         |region, class| {
             Some(match seed.values.get(&(region, class)) {
@@ -242,27 +315,32 @@ fn fit_top(
         |region, group| curves.regions.get(&(region, group)).copied(),
     );
     // Seeded regions without driving take the seed, and the classes it doesn't profile (kept at
-    // their default by a polygon) the global values, which is what driving would shrink toward.
+    // their default by a polygon) the global values, which is what driving would shrink toward;
+    // either by the rules, as a fit without data would.
     for &(region, group) in seed.curves.keys() {
         for &class in group.classes() {
-            let prior = seed
+            let parent = seed
                 .values
                 .get(&(region, class))
                 .copied()
                 .unwrap_or(global[&class]);
-            regions.entry((region, class)).or_insert(prior);
+            regions
+                .entry((region, class))
+                .or_insert_with(|| rules.without_data(&parent));
         }
     }
     (global, regions)
 }
 
 fn fit_tiles(
+    rules: FitRules,
     units: &Units,
     curves: &Curves,
     regions: &BTreeMap<(CurveRegion, RoadClass), Prior>,
     k: f64,
 ) -> BTreeMap<(TileId, RoadClass), Prior> {
     fit_level(
+        rules,
         &units.tiles,
         |tile, class| {
             regions
@@ -274,12 +352,14 @@ fn fit_tiles(
 }
 
 fn fit_districts(
+    rules: FitRules,
     units: &Units,
     curves: &Curves,
     tiles: &BTreeMap<(TileId, RoadClass), Prior>,
     k: f64,
 ) -> BTreeMap<(District, RoadClass), Prior> {
     fit_level(
+        rules,
         &units.districts,
         |(tile, _), class| tiles.get(&(tile, class)).map(|&prior| Parent { prior, k }),
         |(tile, _), group| curves.regions.get(&(tile.curve_region(), group)).copied(),
@@ -377,11 +457,18 @@ fn choose(scores: &[(f64, ErrorSum)], fallback: f64) -> KChoice {
 /// Estimates `k` for tiles, then districts, from the two folds (see the module documentation).
 #[must_use]
 pub fn estimate_k(folds: [&Units; 2], seed: &Seed) -> KEstimate {
+    estimate_k_with(FitRules::default(), folds, seed)
+}
+
+/// [`estimate_k`] by other [`FitRules`]: each candidate is scored by the fit
+/// [`fit_all_with`] makes with the same rules.
+#[must_use]
+pub fn estimate_k_with(rules: FitRules, folds: [&Units; 2], seed: &Seed) -> KEstimate {
     let prepared: Vec<Fold<'_>> = [(0, 1), (1, 0)]
         .into_iter()
         .map(|(a, b)| {
             let curves = curves(folds[a], seed);
-            let (_, regions) = fit_top(folds[a], &curves, seed);
+            let (_, regions) = fit_top(rules, folds[a], &curves, seed);
             Fold {
                 train: folds[a],
                 test: folds[b],
@@ -395,7 +482,7 @@ pub fn estimate_k(folds: [&Units; 2], seed: &Seed) -> KEstimate {
         .map(|k| {
             let mut sum = ErrorSum::default();
             for f in &prepared {
-                let tiles = fit_tiles(f.train, &f.curves, &f.regions, k);
+                let tiles = fit_tiles(rules, f.train, &f.curves, &f.regions, k);
                 sum.merge(&level_error(
                     &tiles,
                     &f.test.tiles,
@@ -409,14 +496,14 @@ pub fn estimate_k(folds: [&Units; 2], seed: &Seed) -> KEstimate {
     let tile = choose(&tile_scores, K_TILE_FALLBACK_KM);
     let tiles: Vec<_> = prepared
         .iter()
-        .map(|f| fit_tiles(f.train, &f.curves, &f.regions, tile.km))
+        .map(|f| fit_tiles(rules, f.train, &f.curves, &f.regions, tile.km))
         .collect();
     let district_scores: Vec<(f64, ErrorSum)> = K_DISTRICT_CANDIDATES_KM
         .into_iter()
         .map(|k| {
             let mut sum = ErrorSum::default();
             for (f, tiles) in prepared.iter().zip(&tiles) {
-                let districts = fit_districts(f.train, &f.curves, tiles, k);
+                let districts = fit_districts(rules, f.train, &f.curves, tiles, k);
                 sum.merge(&level_error(
                     &districts,
                     &f.test.districts,
@@ -434,9 +521,23 @@ pub fn estimate_k(folds: [&Units; 2], seed: &Seed) -> KEstimate {
 /// Every level's values for a variant's units, with the given `k`.
 #[must_use]
 pub fn fit_all(units: &Units, curves: &Curves, seed: &Seed, k: &KEstimate) -> Fits {
-    let (global, regions) = fit_top(units, curves, seed);
-    let tiles = fit_tiles(units, curves, &regions, k.tile.km);
-    let districts = fit_districts(units, curves, &tiles, k.district.km);
+    fit_all_with(FitRules::default(), units, curves, seed, k)
+}
+
+/// [`fit_all`] by other [`FitRules`]: for evidence other than users' driving, which builds its
+/// own [`Units`] and [`Curves`] and borrows exactly as the nightly job does ([`estimate_k_with`]
+/// estimates `k` by the same rules).
+#[must_use]
+pub fn fit_all_with(
+    rules: FitRules,
+    units: &Units,
+    curves: &Curves,
+    seed: &Seed,
+    k: &KEstimate,
+) -> Fits {
+    let (global, regions) = fit_top(rules, units, curves, seed);
+    let tiles = fit_tiles(rules, units, curves, &regions, k.tile.km);
+    let districts = fit_districts(rules, units, curves, &tiles, k.district.km);
     Fits {
         global,
         regions,
@@ -453,4 +554,205 @@ pub fn region_group_km(units: &Units) -> BTreeMap<(CurveRegion, ClassGroup), f64
         *out.entry((region, class.group())).or_insert(0.0) += km_of(obs);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use valinor_trace_report::{DistrictIndex, TileId};
+
+    use super::*;
+    use crate::model::tests::planted_curve;
+
+    /// A tile's worth of hours following a prior on the planted curve, in one district.
+    fn units_of(prior: &Prior, km: f64) -> (Units, Curves, TileId) {
+        let curve = planted_curve();
+        let tile = TileId::try_new(792_230).expect("tile");
+        let district = DistrictIndex::try_new(5).expect("district");
+        let obs: Vec<HourObs> = (0..HOURS)
+            .map(|t| HourObs {
+                hour: u8::try_from(t).expect("hour"),
+                ratio: prior.ratio(&curve, t),
+                km,
+            })
+            .collect();
+        let class = RoadClass::Primary;
+        let region = tile.curve_region();
+        let mut units = Units::default();
+        units.global.insert(class, obs.clone());
+        units.regions.insert((region, class), obs.clone());
+        units.tiles.insert((tile, class), obs.clone());
+        units.districts.insert(((tile, district), class), obs);
+        let mut curves = Curves::default();
+        curves.global.insert(class.group(), curve);
+        curves.regions.insert((region, class.group()), curve);
+        (units, curves, tile)
+    }
+
+    #[test]
+    fn fixed_level_rules_hold_every_level_and_cap_every_depth() {
+        let truth = Prior {
+            level: 1.0,
+            depths: [0.4, 3.6, 0.2],
+        };
+        let (units, curves, tile) = units_of(&truth, 5.0);
+        let rules = FitRules::new(Level::Fixed(1.0), 3.0).expect("rules");
+        let fits = fit_all_with(
+            rules,
+            &units,
+            &curves,
+            &Seed::default(),
+            &KEstimate::fixed(30.0, 10.0),
+        );
+        let all = fits
+            .global
+            .values()
+            .chain(fits.regions.values())
+            .chain(fits.tiles.values())
+            .chain(fits.districts.values());
+        for prior in all {
+            assert!((prior.level - 1.0).abs() < 1e-15, "{prior:?}");
+            assert!(prior.depths.iter().all(|&d| d <= 3.0), "{prior:?}");
+        }
+        let t = fits.tiles[&(tile, RoadClass::Primary)];
+        assert!((t.depths[0] - 0.4).abs() < 1e-9, "{t:?}");
+        assert!((t.depths[1] - 3.0).abs() < 1e-12, "{t:?}");
+        // The nightly job's rules on the same units fit the level too (here exactly 1) and let a
+        // depth reach the file's limit.
+        let nightly = fit_all(
+            &units,
+            &curves,
+            &Seed::default(),
+            &KEstimate::fixed(30.0, 10.0),
+        );
+        let n = nightly.tiles[&(tile, RoadClass::Primary)];
+        assert!((n.depths[1] - 3.6).abs() < 1e-6, "{n:?}");
+    }
+
+    #[test]
+    fn fixed_level_rules_hold_values_without_data_too() {
+        let (units, curves, tile) = units_of(&Prior::FREE, 5.0);
+        let rules = FitRules::new(Level::Fixed(1.2), 3.0).expect("rules");
+        // A seeded region without driving, its primary roads deeper than the cap at their own
+        // level, and no seed values for the group's other classes.
+        let seeded = TileId::try_new(0).expect("tile").curve_region();
+        assert_ne!(seeded, tile.curve_region());
+        let mut seed = Seed::default();
+        seed.curves
+            .insert((seeded, ClassGroup::Arterial), planted_curve());
+        seed.values.insert(
+            (seeded, RoadClass::Primary),
+            Prior {
+                level: 1.3,
+                depths: [0.2, 3.8, 0.1],
+            },
+        );
+        let fits = fit_all_with(rules, &units, &curves, &seed, &KEstimate::fixed(30.0, 10.0));
+        let all = fits
+            .global
+            .values()
+            .chain(fits.regions.values())
+            .chain(fits.tiles.values())
+            .chain(fits.districts.values());
+        for prior in all {
+            assert!((prior.level - 1.2).abs() < 1e-15, "{prior:?}");
+            assert!(
+                prior.depths.iter().all(|&d| (0.0..=3.0).contains(&d)),
+                "{prior:?}"
+            );
+        }
+        assert_eq!(
+            fits.regions[&(seeded, RoadClass::Primary)],
+            Prior {
+                level: 1.2,
+                depths: [0.2, 3.0, 0.1],
+            }
+        );
+        // A class without global driving: no time of day, at the fixed level.
+        assert!(!units.global.contains_key(&RoadClass::Tertiary));
+        for at in [
+            fits.global[&RoadClass::Tertiary],
+            fits.regions[&(seeded, RoadClass::Tertiary)],
+        ] {
+            assert_eq!(
+                at,
+                Prior {
+                    level: 1.2,
+                    depths: [0.0; PERIODS],
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn values_without_data_are_a_fit_without_observations() {
+        let curve = planted_curve();
+        let parent = Prior {
+            level: 1.3,
+            depths: [0.2, 3.8, 0.1],
+        };
+        for rules in [
+            FitRules::default(),
+            FitRules::new(Level::Fixed(1.2), 3.0).expect("rules"),
+        ] {
+            for k in [0.0, 10.0] {
+                let fit = rules.clamp(&rules.fit(&[], &curve, &parent, k).prior);
+                let closed = rules.without_data(&parent);
+                assert!(
+                    (fit.level - closed.level).abs() < 1e-12,
+                    "{fit:?} {closed:?}"
+                );
+                for p in 0..PERIODS {
+                    assert!(
+                        (fit.depths[p] - closed.depths[p]).abs() < 1e-12,
+                        "{rules:?} {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fit_rules_must_keep_to_what_a_file_holds() {
+        assert_eq!(
+            FitRules::new(Level::Fitted, MAX_DEPTH),
+            Some(FitRules::default())
+        );
+        assert!(FitRules::new(Level::Fixed(1.0), 0.0).is_some());
+        assert!(FitRules::new(Level::Fixed(TIME_FACTOR_RANGE.1), 3.0).is_some());
+        for level in [0.8, 0.0, -1.0, 10.5, f64::NAN, f64::INFINITY] {
+            assert_eq!(FitRules::new(Level::Fixed(level), 3.0), None, "{level}");
+        }
+        for max_depth in [-1.0, MAX_DEPTH + 0.5, f64::NAN, f64::INFINITY] {
+            assert_eq!(FitRules::new(Level::Fitted, max_depth), None, "{max_depth}");
+        }
+    }
+
+    #[test]
+    fn k_is_scored_by_the_fit_of_the_same_rules() {
+        // Driving 30% slower than default at every hour: a fitted level finds it, a level fixed
+        // at 1 can't.
+        let truth = Prior {
+            level: 1.3,
+            depths: [0.4, 0.7, 0.2],
+        };
+        let (a, ..) = units_of(&truth, 5.0);
+        let (b, ..) = units_of(&truth, 5.0);
+        let seed = Seed::default();
+        let fitted = estimate_k([&a, &b], &seed);
+        assert_eq!(
+            fitted,
+            estimate_k_with(FitRules::default(), [&a, &b], &seed)
+        );
+        let rules = FitRules::new(Level::Fixed(1.0), MAX_DEPTH).expect("rules");
+        let fixed = estimate_k_with(rules, [&a, &b], &seed);
+        for (scores, of_fixed) in [
+            (&fitted.tile.candidates, &fixed.tile.candidates),
+            (&fitted.district.candidates, &fixed.district.candidates),
+        ] {
+            assert_eq!(scores.len(), of_fixed.len());
+            for ((k, error), (_, error_fixed)) in scores.iter().zip(of_fixed) {
+                assert!(error + 0.05 < *error_fixed, "{k}: {error} {error_fixed}");
+            }
+        }
+    }
 }

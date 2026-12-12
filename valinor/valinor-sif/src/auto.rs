@@ -124,7 +124,7 @@ impl AutoCost {
     /// Bus costing: auto costing with bus access, as mainline's `BusCost` builds it.
     ///
     /// Requests can't ask for `bus` yet ([`crate::AnyCosting::new`] doesn't build it);
-    /// `valinor-traffic` uses this to map-match GTFS shapes, which follow bus-only streets.
+    /// it exists to map-match GTFS shapes, which follow bus-only streets.
     pub fn bus(costing: &CostingProto) -> Self {
         Self::with_access(costing, enum_set!(Access::Bus))
     }

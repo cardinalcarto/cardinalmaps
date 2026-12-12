@@ -79,6 +79,34 @@ impl Polyline {
         }
     }
 
+    /// How many points [`Self::densified`] makes of `points`, counted without making them, so a
+    /// line too long to be worth making (a stray point a continent away) can be refused before
+    /// it takes the memory.
+    pub fn densified_len(points: &[(f64, f64)], max_spacing_m: f64, min_spacing_m: f64) -> usize {
+        let Some((&first, rest)) = points.split_first() else {
+            return 0;
+        };
+        // The walk of `densified`, step for step: the last point it made, and the count so far.
+        let (mut last, mut len) = (first, 1_usize);
+        for &p in rest {
+            let d = distance_m(last, p);
+            if d < min_spacing_m {
+                continue;
+            }
+            let steps = (d / max_spacing_m).ceil().max(1.0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a small positive step count, as in `densified`"
+            )]
+            let n = steps as u32;
+            len = len.saturating_add(usize::try_from(n).unwrap_or(usize::MAX));
+            // `densified`'s last new point, at t = 1.
+            last = (last.0 + (p.0 - last.0), last.1 + (p.1 - last.1));
+        }
+        len
+    }
+
     /// The densified points.
     #[inline]
     pub fn points(&self) -> &[(f64, f64)] {
@@ -232,6 +260,36 @@ mod tests {
         assert_eq!(pl.source_along().len(), 3);
         assert!(pl.source_along()[1].abs() < 1e-9);
         assert!((pl.source_along()[2] - total).abs() < 1e-6);
+    }
+
+    #[test]
+    fn densified_len_counts_what_densifying_makes() {
+        let lines: [&[(f64, f64)]; 5] = [
+            &[],
+            &[(1.0, 2.0)],
+            // Near-duplicates (0.2 m and 0.4 m from the first point) are dropped, each measured
+            // from the last point kept; the third (0.7 m) is kept.
+            &[
+                (0.0, 0.0),
+                (0.0, 0.000_002),
+                (0.0, 0.000_004),
+                (0.0, 0.000_006),
+                (0.0, STEP),
+            ],
+            // Out and back, and a repeated end.
+            &[(0.0, 0.0), (0.0, STEP), (0.0, 0.0), (0.0, 0.0)],
+            // A stray point 1,100 km away, and back.
+            &[(-122.3, 47.6), (-122.3, 57.6), (-122.3, 47.6 + STEP)],
+        ];
+        for line in lines {
+            for (max, min) in [(20.0, 0.5), (5.0, 0.5), (1_000.0, 0.0)] {
+                assert_eq!(
+                    Polyline::densified_len(line, max, min),
+                    Polyline::densified(line, max, min).points().len(),
+                    "{line:?} at {max} m and {min} m"
+                );
+            }
+        }
     }
 
     #[test]

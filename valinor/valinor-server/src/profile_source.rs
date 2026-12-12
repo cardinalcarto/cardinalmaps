@@ -1,47 +1,47 @@
-//! Where `--speed-profile` comes from, and reloading it (`--speed-profile-reload-secs`).
+//! Where `--speed-profile` comes from.
 //!
-//! The source is a local path or an `http`/`https` URL, naming a profile
-//! (`valinor_sif::speed_profile`'s JSON) or a pointer to one
-//! (`valinor_sif::speed_profile::SpeedProfilePointer`), whose file is relative to the
-//! pointer's own location. A [`Loader`] reads the source; each [`Loader::load`] after the first
-//! does no more work than it must:
+//! The source is a local path or an `http`/`https` URL, naming one of:
 //!
-//! - a pointer naming the file already loaded reads nothing more (dated files are written
-//!   once, so the same name is the same profile);
-//! - a profile named directly is read again, but parsed and swapped in only if its bytes
-//!   changed. So for a large profile at a URL, give a pointer: a reload then fetches only it
-//!   while nothing changes.
+//! - a **priors image**: one priors file per 4° region and a manifest
+//!   (`valinor_sif::speed_profile`'s image; see "Stage 5" in
+//!   `docs/traffic-priors-from-schedules.md`), packed as a squashfs file (`priors.sqfs`, as
+//!   `valinor-schedule-priors image` writes it), or, on local disk, as the directory holding
+//!   its `manifest.json`;
+//! - a **profile**: one file of `valinor_sif::speed_profile`'s JSON;
+//! - a **pointer** (`valinor_sif::speed_profile::SpeedProfilePointer`) to a packed image or a
+//!   profile, whose file is relative to the pointer's own location. A job publishes dated
+//!   images and moves one pointer from one to the next (`cardinal-publish
+//!   schedule-priors-latest`).
 //!
-//! Only a profile that parses and passes every check replaces the current one: a load that
-//! fails leaves the loader as it was, and the caller keeps serving the profile it has.
+//! It is read once, as the server starts, and the server serves only once it is read and
+//! checked: an image's every file gets every check a profile gets, and the files must fit
+//! together into one grid, which is what costing sees. If the source can't be fetched or a
+//! check fails, the server doesn't come up. There is no reload while running: a new image is
+//! rolled out by restarting the server (in Kubernetes, a rolling restart, which stops with the
+//! old servers still serving if the new ones don't come up).
 //!
-//! [`reload`] does one load and swaps the profile into the server's
-//! [`SharedSpeedProfile`] slot, atomically: requests that have started keep the profile they
-//! took, and the next ones take the new one. [`spawn_reloads`] runs it on a schedule, on a thread
-//! of its own (fetching blocks, and parsing a large profile takes a while, so neither runs on
-//! the async runtime's workers or on a request's path). A fetch has timeouts, a size limit, and
-//! no retries: the next scheduled load is the retry.
+//! A packed image is read in memory (the server mounts nothing and writes no file). Every
+//! read has a size limit (`--speed-profile-max-bytes`): each file read from the source, what
+//! a packed image unpacks to, and the files of an image's directory together. A fetch has
+//! timeouts and no retries.
 //!
-//! Control scales (`--control-scales`) are checked against the tiles at start-up, and a reload
-//! changes only the speed profile, never the tiles, so the check holds for every profile loaded:
-//! the scales multiply whatever delay the profile of the moment gives.
+//! Control scales (`--control-scales`) are checked against the tiles at start-up, and belong
+//! to the tiles, not the profile: the scales multiply whatever delay the profile gives.
 
 use core::fmt;
-use core::hash::Hasher;
 use core::str::FromStr;
 use core::time::Duration;
-use std::hash::DefaultHasher;
-use std::io::Read;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use anyhow::{Context, bail};
-use tracing::{error, info, warn};
+use anyhow::{Context, anyhow, bail};
+use backhand::{FilesystemReader, InnerNode};
 use ureq::http::Uri;
 use valinor_sif::SpeedProfile;
-use valinor_sif::speed_profile::SpeedProfileDocument;
-use valinor_thor::SharedSpeedProfile;
+use valinor_sif::speed_profile::{
+    Image, ImageError, MANIFEST_FILE, SpeedProfileDocument, read_image_with,
+};
 
 /// How long connecting to a URL may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -128,26 +128,26 @@ impl Fetcher {
         Self { agent, max_bytes }
     }
 
-    /// A location's text, at most `max_bytes` of it.
-    fn read(&self, location: &Location) -> anyhow::Result<String> {
+    /// A location's bytes, at most `max_bytes` of them.
+    fn read(&self, location: &Location) -> anyhow::Result<Vec<u8>> {
         match location {
             Location::Path(path) => {
                 let file = std::fs::File::open(path)
                     .with_context(|| format!("read {}", path.display()))?;
                 // One byte past the limit tells a file at the limit from one over it, even if
                 // the file grows while it is read.
-                let mut text = String::new();
+                let mut bytes = Vec::new();
                 file.take(self.max_bytes.saturating_add(1))
-                    .read_to_string(&mut text)
-                    .with_context(|| format!("read {} (as UTF-8)", path.display()))?;
-                if text.len() as u64 > self.max_bytes {
+                    .read_to_end(&mut bytes)
+                    .with_context(|| format!("read {}", path.display()))?;
+                if bytes.len() as u64 > self.max_bytes {
                     bail!(
                         "{} is more than the limit of {} bytes",
                         path.display(),
                         self.max_bytes
                     );
                 }
-                Ok(text)
+                Ok(bytes)
             }
             Location::Url(url) => {
                 // Statuses other than 2xx are errors (the agent's default).
@@ -160,112 +160,191 @@ impl Fetcher {
                     .body_mut()
                     .with_config()
                     .limit(self.max_bytes)
-                    .read_to_string()
-                    .with_context(|| {
-                        format!("read {url} (at most {} bytes, as UTF-8)", self.max_bytes)
-                    })
+                    .read_to_vec()
+                    .with_context(|| format!("read {url} (at most {} bytes)", self.max_bytes))
             }
         }
     }
 }
 
-/// The file a loaded profile came from, and a hash of its bytes: what a [`Loader`] remembers,
-/// once the caller has put the profile in service ([`Loader::loaded`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Loaded {
-    file: Location,
-    hash: u64,
+/// The bytes a squashfs image starts with (little-endian, as `mksquashfs` writes it).
+const SQUASHFS_MAGIC: &[u8] = b"hsqs";
+
+/// Reads a packed image, in memory: the manifest and the files it lists, which may together
+/// unpack to at most `max_bytes`.
+///
+/// # Errors
+///
+/// Fails if the bytes aren't a squashfs image this build reads (version 4, compressed with
+/// zstd or not at all); if the manifest or a file it lists isn't in it as a plain file,
+/// doesn't unpack, isn't UTF-8, or takes the unpacked size over the limit; or as
+/// `read_image_with`.
+fn read_packed(bytes: Vec<u8>, max_bytes: u64) -> anyhow::Result<Image> {
+    let filesystem = FilesystemReader::from_reader(Cursor::new(bytes))
+        .map_err(|e| anyhow!("it isn't a SquashFS image this build reads: {e}"))?;
+    // Plain files by their path in the image, without the root's `/`.
+    let files: BTreeMap<&str, _> = filesystem
+        .files()
+        .filter_map(|node| {
+            let InnerNode::File(file) = &node.inner else {
+                return None;
+            };
+            let name = node.fullpath.strip_prefix("/").ok()?.to_str()?;
+            Some((name, file))
+        })
+        .collect();
+    let mut left = max_bytes;
+    let image = read_image_with(|name| {
+        let unfit = |problem: String| ImageError::File {
+            file: name.to_owned(),
+            problem,
+        };
+        let file = files
+            .get(name)
+            .ok_or_else(|| unfit("it isn't in the image, as a plain file".to_owned()))?;
+        let length = file.file_len() as u64;
+        if length > left {
+            return Err(unfit(format!(
+                "with it, the image unpacks to more than the limit of {max_bytes} bytes"
+            )));
+        }
+        left -= length;
+        let mut unpacked = Vec::new();
+        // One byte past its size tells a file of its size from one that unpacks to more.
+        filesystem
+            .file(file)
+            .reader()
+            .take(length.saturating_add(1))
+            .read_to_end(&mut unpacked)
+            .map_err(|e| unfit(format!("it doesn't unpack: {e}")))?;
+        if unpacked.len() as u64 != length {
+            return Err(unfit("it doesn't unpack to its size".to_owned()));
+        }
+        String::from_utf8(unpacked).map_err(|_| unfit(NOT_UTF8.to_owned()))
+    })?;
+    Ok(image)
 }
 
-impl Loaded {
-    /// The file the profile came from.
-    pub(crate) const fn file(&self) -> &Location {
-        &self.file
-    }
-}
-
-/// What a load found.
-#[derive(Debug)]
-pub(crate) enum Outcome {
-    /// The profile loaded already: nothing to replace.
-    Unchanged,
-    /// A new profile, and where it came from, for [`Loader::loaded`] once it is in service.
-    New(Box<SpeedProfile>, Loaded),
-}
-
-/// Reads a speed profile from its source, remembering what it last loaded (see the module
-/// documentation).
-pub(crate) struct Loader {
-    source: Location,
-    fetcher: Fetcher,
-    loaded: Option<Loaded>,
-}
-
-fn hash(text: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    h.write(text.as_bytes());
-    h.finish()
-}
-
-impl Loader {
-    pub(crate) const fn new(source: Location, fetcher: Fetcher) -> Self {
-        Self {
+/// Reads an image's directory: the manifest and the files it lists, which may together be at
+/// most `max_bytes`.
+///
+/// # Errors
+///
+/// Fails if the manifest or a file it lists can't be read, isn't UTF-8, or takes the files'
+/// size over the limit; or as `read_image_with`.
+fn read_directory(dir: &Path, max_bytes: u64) -> Result<Image, ImageError> {
+    let mut left = max_bytes;
+    read_image_with(|name| {
+        let path = dir.join(name);
+        let unread = |source| ImageError::Io {
+            path: path.clone(),
             source,
-            fetcher,
-            loaded: None,
-        }
-    }
-
-    /// The source.
-    pub(crate) const fn source(&self) -> &Location {
-        &self.source
-    }
-
-    /// Reads the source, and the file it points to if it is a pointer, and checks the profile.
-    ///
-    /// # Errors
-    ///
-    /// Fails if a file can't be read (or is too large), isn't a valid profile or pointer, or a
-    /// pointer names another pointer. The loader is then as it was.
-    pub(crate) fn load(&mut self) -> anyhow::Result<Outcome> {
-        let text = self.fetcher.read(&self.source)?;
-        let source = Loaded {
-            file: self.source.clone(),
-            hash: hash(&text),
         };
-        // The profile loaded last, named directly, and unchanged: not parsed again.
-        if self.loaded.as_ref() == Some(&source) {
-            return Ok(Outcome::Unchanged);
-        }
-        let document = SpeedProfileDocument::from_json(&text)
-            .with_context(|| format!("read {}", self.source))?;
-        let (profile, loaded) = match document {
-            SpeedProfileDocument::Profile(profile) => (profile, source),
-            SpeedProfileDocument::Pointer(pointer) => {
-                let file = self.source.join(pointer.file())?;
-                if self.loaded.as_ref().is_some_and(|l| l.file == file) {
-                    return Ok(Outcome::Unchanged);
-                }
-                let text = self.fetcher.read(&file)?;
-                // A pointer names a profile, not another pointer.
-                let profile =
-                    SpeedProfile::from_json(&text).with_context(|| format!("read {file}"))?;
-                let loaded = Loaded {
-                    file,
-                    hash: hash(&text),
-                };
-                (Box::new(profile), loaded)
-            }
+        let unfit = |problem: String| ImageError::File {
+            file: name.to_owned(),
+            problem,
         };
-        Ok(Outcome::New(profile, loaded))
-    }
+        let mut bytes = Vec::new();
+        // One byte past what is left tells a file that fits from one that doesn't, even if
+        // the file grows while it is read.
+        std::fs::File::open(&path)
+            .map_err(unread)?
+            .take(left.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(unread)?;
+        let length = bytes.len() as u64;
+        if length > left {
+            return Err(unfit(format!(
+                "with it, the image is more than the limit of {max_bytes} bytes"
+            )));
+        }
+        left -= length;
+        String::from_utf8(bytes).map_err(|_| unfit(NOT_UTF8.to_owned()))
+    })
+}
 
-    /// Records a profile [`Loader::load`] found as the one in service, once the caller has
-    /// stored it: so a load whose profile never reached service (a store that didn't happen,
-    /// or a panic between) leaves the next load to find it again, rather than call the source
-    /// unchanged.
-    pub(crate) fn loaded(&mut self, loaded: Loaded) {
-        self.loaded = Some(loaded);
+/// What is wrong with an image's file that isn't text.
+const NOT_UTF8: &str = "it isn't UTF-8 text";
+
+/// What a location holds.
+enum Found {
+    /// A profile: one file's, or an image's files together (with how many files it has).
+    Profile(Box<SpeedProfile>, Option<usize>),
+    /// A pointer to another file.
+    Pointer(String),
+}
+
+/// What [`load`] loaded.
+#[derive(Debug)]
+pub(crate) struct Loaded {
+    /// The profile costing takes: one file's, or an image's files together.
+    pub(crate) profile: SpeedProfile,
+    /// The file or directory it came from: the source, or the file the source points to.
+    pub(crate) file: Location,
+    /// For an image, how many region files it has.
+    pub(crate) image_files: Option<usize>,
+}
+
+/// Reads one location: an image's directory, a packed image, a profile, or a pointer.
+fn read(location: &Location, fetcher: &Fetcher) -> anyhow::Result<Found> {
+    let image = |image: Image| Found::Profile(Box::new(image.profile), Some(image.files.len()));
+    if let Location::Path(path) = location
+        && path.is_dir()
+    {
+        if !path.join(MANIFEST_FILE).is_file() {
+            bail!(
+                "{} is a directory without a {MANIFEST_FILE}: not a priors image",
+                path.display()
+            );
+        }
+        return Ok(image(
+            read_directory(path, fetcher.max_bytes)
+                .with_context(|| format!("read the image {location}"))?,
+        ));
+    }
+    let bytes = fetcher.read(location)?;
+    if bytes.starts_with(SQUASHFS_MAGIC) {
+        return Ok(image(
+            read_packed(bytes, fetcher.max_bytes)
+                .with_context(|| format!("read the image {location}"))?,
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        anyhow!("{location} is neither a SquashFS image nor UTF-8 text (a profile or a pointer)")
+    })?;
+    Ok(
+        match SpeedProfileDocument::from_json(&text).with_context(|| format!("read {location}"))? {
+            SpeedProfileDocument::Profile(profile) => Found::Profile(profile, None),
+            SpeedProfileDocument::Pointer(pointer) => Found::Pointer(pointer.file().to_owned()),
+        },
+    )
+}
+
+/// Reads the source, and the file it points to if it is a pointer, and checks what it finds
+/// (see the module documentation).
+///
+/// # Errors
+///
+/// Fails if a file can't be read (or is too large), isn't a valid image, profile, or pointer,
+/// or a pointer names another pointer.
+pub(crate) fn load(source: &Location, fetcher: &Fetcher) -> anyhow::Result<Loaded> {
+    let (file, found) = match read(source, fetcher)? {
+        Found::Pointer(name) => {
+            let file = source.join(&name)?;
+            let found = read(&file, fetcher)?;
+            (file, found)
+        }
+        found @ Found::Profile(..) => (source.clone(), found),
+    };
+    match found {
+        Found::Profile(profile, image_files) => Ok(Loaded {
+            profile: *profile,
+            file,
+            image_files,
+        }),
+        Found::Pointer(_) => {
+            bail!("{file} is a pointer: a pointer names an image or a profile, not a pointer")
+        }
     }
 }
 
@@ -304,97 +383,20 @@ pub(crate) fn describe(profile: &SpeedProfile) -> String {
     parts.join("; ")
 }
 
-/// What [`reload`] did.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Reloaded {
-    /// The source names the profile loaded already.
-    Unchanged,
-    /// A new profile replaced the old.
-    Replaced,
-    /// The load failed, and the old profile stays.
-    Failed,
-    /// The reload panicked (a bug), and the old profile stays.
-    Panicked,
-}
-
-/// One reload: a load, and if it found a new profile, the profile swapped into `slot`.
-pub(crate) fn reload(loader: &mut Loader, slot: &SharedSpeedProfile) -> Reloaded {
-    let started = std::time::Instant::now();
-    match loader.load() {
-        Ok(Outcome::Unchanged) => Reloaded::Unchanged,
-        Ok(Outcome::New(profile, found)) => {
-            info!(
-                "speed profile reloaded from {}: {} (in {:.1} ms)",
-                found.file(),
-                describe(&profile),
-                started.elapsed().as_secs_f64() * 1000.0
-            );
-            slot.store(Some(Arc::from(profile)));
-            loader.loaded(found);
-            Reloaded::Replaced
-        }
-        Err(e) => {
-            warn!(
-                "speed profile not reloaded from {}, keeping the one in service: {e:#}",
-                loader.source()
-            );
-            Reloaded::Failed
-        }
-    }
-}
-
-/// One scheduled tick: `reload`, with a panic caught and logged at error level, so that a bug
-/// in one load can't end the reloads (the thread would otherwise die silently, and the server
-/// serve its old profile for good). The slot is untouched by a panicking load (a profile is
-/// stored only once it is whole), and so is the loader's record of what it loaded (written
-/// last), so the next tick starts afresh.
-fn tick(source: &Location, reload: impl FnOnce() -> Reloaded) -> Reloaded {
-    catch_unwind(AssertUnwindSafe(reload)).unwrap_or_else(|panic| {
-        let message = panic
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a panic without a message".to_owned());
-        error!(
-            "speed profile reload from {source} panicked, keeping the one in service and \
-             trying again at the next reload: {message}"
-        );
-        Reloaded::Panicked
-    })
-}
-
-/// Reloads on a schedule, every `every`, on a thread of its own, for as long as the process
-/// runs; a reload that panics is logged and the next one runs as usual ([`tick`]).
-///
-/// # Errors
-///
-/// Fails if the thread can't be started.
-pub(crate) fn spawn_reloads(
-    mut loader: Loader,
-    slot: SharedSpeedProfile,
-    every: Duration,
-) -> anyhow::Result<()> {
-    std::thread::Builder::new()
-        .name("speed-profile-reload".to_owned())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(every);
-                let source = loader.source().clone();
-                tick(&source, || reload(&mut loader, &slot));
-            }
-        })
-        .context("start the speed profile reload thread")?;
-    Ok(())
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
+    use backhand::compression::Compressor;
+    use backhand::{FilesystemCompressor, FilesystemWriter, NodeHeader};
     use serde_json::json;
-    use valinor_sif::speed_profile::SpeedProfilePointer;
+    use valinor_sif::speed_profile::{
+        Curve, Grid, ImageManifest, PeriodValues, SpeedProfilePointer, Values, region_file_name,
+        split,
+    };
+    use valinor_trace_report::{CalendarDate, ClassGroup, CurveRegion};
 
     use super::*;
 
@@ -431,19 +433,101 @@ mod tests {
             .expect("writes")
     }
 
-    /// The region name of the profile in a slot (which says which file it came from).
-    fn in_slot(slot: &SharedSpeedProfile) -> Option<String> {
-        slot.load()
-            .and_then(|p| p.region_names().next().map(str::to_owned))
+    fn fetcher() -> Fetcher {
+        Fetcher::new(1 << 20)
     }
 
-    fn loader(source: &Path) -> Loader {
-        Loader::new(Location::Path(source.to_owned()), Fetcher::new(1 << 20))
+    fn path(path: &Path) -> Location {
+        Location::Path(path.to_owned())
     }
 
-    fn write(path: &Path, text: &str) {
-        std::fs::write(path, text).expect("write");
+    fn write(path: &Path, bytes: impl AsRef<[u8]>) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("a directory");
+        }
+        std::fs::write(path, bytes).expect("write");
     }
+
+    /// The region name of a loaded profile (which says which file it came from).
+    fn named(loaded: &Loaded) -> Option<&str> {
+        loaded.profile.region_names().next()
+    }
+
+    /// An image's tree, each file by its name in it, and the grid its files together are:
+    /// arterial priors of a depth for each curve region given, with the rims `split` gives.
+    pub(crate) fn image_tree(regions: &[(u16, f64)]) -> (Vec<(String, Vec<u8>)>, Grid) {
+        let day = CalendarDate::new(2026, 12, 5).expect("a date");
+        let mut b = Grid::builder();
+        for &(id, depth) in regions {
+            let region = CurveRegion::try_new(id).expect("a region");
+            let hours: Vec<f64> = (0..168)
+                .map(|t| if t % 24 == 17 { 1.0 } else { 0.25 })
+                .collect();
+            b.insert_curve(
+                region,
+                ClassGroup::Arterial,
+                Curve::new(&hours).expect("a curve"),
+            )
+            .expect("a curve");
+            for &class in ClassGroup::Arterial.classes() {
+                let depths = PeriodValues {
+                    weekday_am: depth,
+                    weekday_pm: depth,
+                    weekend: depth / 2.0,
+                };
+                b.insert_region_values(region, class, Values::new(1.0, depths).expect("values"))
+                    .expect("values");
+            }
+        }
+        let grid = b.build().expect("a grid");
+        let files = split(&grid).expect("files");
+        let manifest = ImageManifest::new(day, None, None, files.keys().copied());
+        let mut tree: Vec<(String, Vec<u8>)> = files
+            .into_iter()
+            .map(|(region, g)| {
+                let json = SpeedProfile::from_grid(day, None, None, g)
+                    .to_json_pretty()
+                    .expect("encodes");
+                (region_file_name(region), json.into_bytes())
+            })
+            .collect();
+        tree.push((
+            MANIFEST_FILE.to_owned(),
+            manifest.to_json_pretty().expect("encodes").into_bytes(),
+        ));
+        (tree, grid)
+    }
+
+    /// A tree packed as a squashfs image (zstd), in memory.
+    pub(crate) fn pack(tree: &[(String, Vec<u8>)]) -> Vec<u8> {
+        let mut writer = FilesystemWriter::default();
+        writer.set_compressor(FilesystemCompressor::new(Compressor::Zstd, None).expect("zstd"));
+        let header = NodeHeader::default();
+        for (name, bytes) in tree {
+            if let Some(parent) = Path::new(name).parent() {
+                writer.push_dir_all(parent, header).expect("a directory");
+            }
+            writer
+                .push_file(Cursor::new(bytes.clone()), name, header)
+                .expect("a file");
+        }
+        let mut packed = Cursor::new(Vec::new());
+        writer.write(&mut packed).expect("packs");
+        packed.into_inner()
+    }
+
+    /// A packed image cut short: without the last byte it uses, or with half of them. (An
+    /// image is padded to 4 KiB, and losing only padding loses nothing.)
+    pub(crate) fn cut_short(packed: &[u8], half: bool) -> &[u8] {
+        // The superblock's `bytes_used`, a little-endian u64 at byte 40.
+        let used = u64::from_le_bytes(packed[40..48].try_into().expect("eight bytes"));
+        let used = usize::try_from(used).expect("fits");
+        assert!(used <= packed.len());
+        &packed[..if half { used / 2 } else { used - 1 }]
+    }
+
+    /// Two adjacent regions (Seattle's and Portland's), each holding the other's rim.
+    const TWO_REGIONS: [(u16, f64); 2] = [(34 * 90 + 14, 0.3), (33 * 90 + 14, 0.5)];
 
     #[test]
     fn locations_are_paths_or_urls() {
@@ -496,179 +580,218 @@ mod tests {
     }
 
     #[test]
-    fn a_good_file_replaces_the_profile_and_a_bad_one_keeps_it() {
+    fn a_profile_loads_alone_or_through_a_pointer() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("2026-11-28.json");
+        write(&file, profile_json(1.5));
+        let loaded = load(&path(&file), &fetcher()).expect("loads");
+        assert_eq!(named(&loaded), Some("times 1.5"));
+        assert_eq!((loaded.file, loaded.image_files), (path(&file), None));
+        // A pointer: the file it names, beside it.
+        let latest = dir.path().join("latest.json");
+        write(&latest, pointer_json("2026-11-28.json"));
+        let loaded = load(&path(&latest), &fetcher()).expect("loads");
+        assert_eq!(named(&loaded), Some("times 1.5"));
+        assert_eq!(loaded.file, path(&file));
+    }
+
+    #[test]
+    fn a_source_that_is_broken_fails_the_load() {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("profile.json");
-        write(&file, &profile_json(1.5));
-        let mut loader = loader(&file);
-        let slot = SharedSpeedProfile::default();
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        // The same bytes again: nothing to do, and the very same profile stays.
-        let before = slot.load().expect("a profile");
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Unchanged);
-        assert!(Arc::ptr_eq(&before, &slot.load().expect("a profile")));
-        // A new file replaces it.
-        write(&file, &profile_json(2.0));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
-        // Broken files keep it: JSON that doesn't parse, a profile that fails its checks, a
-        // file that's gone, and one over the size limit.
-        for bad in [
-            "{".to_owned(),
-            profile_json(20.0),
-            r#"{"format": "valinor_speed_profile_pointer", "version": 1, "file": "../a.json"}"#
-                .to_owned(),
-            "x".repeat(2 << 20),
-        ] {
-            write(&file, &bad);
-            assert_eq!(reload(&mut loader, &slot), Reloaded::Failed);
-            assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
-        }
+        let fails = |text: &[u8], says: &str| {
+            write(&file, text);
+            let error = load(&path(&file), &fetcher()).expect_err("fails");
+            assert!(format!("{error:#}").contains(says), "{error:#}");
+        };
+        // JSON that doesn't parse, a profile that fails its checks, a pointer out of its
+        // directory, a file over the size limit, and bytes that are nothing known.
+        fails(b"{", "parse");
+        fails(profile_json(20.0).as_bytes(), "profile.json");
+        fails(
+            br#"{"format": "valinor_speed_profile_pointer", "version": 1, "file": "../a.json"}"#,
+            "pointer",
+        );
+        fails("x".repeat(2 << 20).as_bytes(), "more than the limit");
+        fails(&[0xff, 0xfe, 0x00], "neither a SquashFS image nor UTF-8");
+        // A pointer to a missing file, and to a pointer.
+        fails(pointer_json("gone.json").as_bytes(), "gone.json");
+        write(&dir.path().join("other.json"), pointer_json("profile.json"));
+        fails(pointer_json("other.json").as_bytes(), "not a pointer");
+        // A file that's gone, and a directory that isn't an image.
         std::fs::remove_file(&file).expect("remove");
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Failed);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
-        // And the old file back is no change.
-        write(&file, &profile_json(2.0));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Unchanged);
+        assert!(load(&path(&file), &fetcher()).is_err());
+        let error = load(&path(dir.path()), &fetcher()).expect_err("fails");
+        assert!(
+            format!("{error:#}").contains("not a priors image"),
+            "{error:#}"
+        );
     }
 
     #[test]
-    fn a_pointer_to_the_loaded_file_does_no_work() {
+    fn an_image_loads_packed_or_as_its_directory() {
         let dir = tempfile::tempdir().expect("a directory");
-        let latest = dir.path().join("latest.json");
-        write(&dir.path().join("2026-11-28.json"), &profile_json(1.5));
-        write(&latest, &pointer_json("2026-11-28.json"));
-        let mut loader = loader(&latest);
-        let slot = SharedSpeedProfile::default();
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        // The file it names isn't read again: even broken, it isn't noticed.
-        write(&dir.path().join("2026-11-28.json"), "{");
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Unchanged);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        // A new run's file and pointer.
-        write(&dir.path().join("2026-11-29.json"), &profile_json(2.0));
-        write(&latest, &pointer_json("2026-11-29.json"));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
-        // A pointer to a missing, broken, or pointer file keeps the profile, and is tried
-        // again at the next reload.
-        for (name, text) in [
-            ("2026-11-30.json", None),
-            ("2026-12-01.json", Some("[]".to_owned())),
-            ("2026-12-02.json", Some(pointer_json("2026-11-29.json"))),
-        ] {
-            if let Some(text) = text {
-                write(&dir.path().join(name), &text);
-            }
-            write(&latest, &pointer_json(name));
-            assert_eq!(reload(&mut loader, &slot), Reloaded::Failed, "{name}");
-            assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
+        let (tree, grid) = image_tree(&TWO_REGIONS);
+        // Its directory.
+        let unpacked = dir.path().join("image");
+        for (name, bytes) in &tree {
+            write(&unpacked.join(name), bytes);
         }
-        write(&dir.path().join("2026-11-30.json"), &profile_json(3.0));
-        write(&latest, &pointer_json("2026-11-30.json"));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 3"));
-        // Back to an earlier run's file: a new load.
-        write(&latest, &pointer_json("2026-11-29.json"));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
+        let loaded = load(&path(&unpacked), &fetcher()).expect("loads");
+        assert_eq!(loaded.profile.grid(), Some(&grid));
+        assert_eq!(
+            (loaded.file, loaded.image_files),
+            (path(&unpacked), Some(2))
+        );
+        // Packed, whatever its name.
+        let packed = dir.path().join("releases/2026-12-11/priors.sqfs");
+        write(&packed, pack(&tree));
+        let loaded = load(&path(&packed), &fetcher()).expect("loads");
+        assert_eq!(loaded.profile.grid(), Some(&grid));
+        assert_eq!((loaded.file, loaded.image_files), (path(&packed), Some(2)));
+        // Through the pointer `cardinal-publish schedule-priors-latest` writes.
+        let latest = dir.path().join("releases/latest.json");
+        write(&latest, pointer_json("2026-12-11/priors.sqfs"));
+        let loaded = load(&path(&latest), &fetcher()).expect("loads");
+        assert_eq!(loaded.profile.grid(), Some(&grid));
+        assert_eq!((loaded.file, loaded.image_files), (path(&packed), Some(2)));
+        // What costing takes is a version 4 grid alone, of the manifest's date.
+        assert_eq!(loaded.profile.version(), 4);
+        assert_eq!(loaded.profile.published(), CalendarDate::new(2026, 12, 5));
+    }
+
+    /// The image `mksquashfs` packed of [`TWO_REGIONS`]' tree, with the flags
+    /// `valinor-schedule-priors image` packs with: what a server reads in production, which
+    /// the in-memory packer of these tests may not write the same way.
+    const MKSQUASHFS_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/priors-two-regions.sqfs"
+    );
+
+    #[test]
+    fn an_image_mksquashfs_packed_loads() {
+        let (_, grid) = image_tree(&TWO_REGIONS);
+        let loaded = load(&path(Path::new(MKSQUASHFS_FIXTURE)), &fetcher()).expect("loads");
+        // If the tree changed, pack the fixture again: `the_fixture_is_packed_by_mksquashfs`.
+        assert_eq!(loaded.profile.grid(), Some(&grid));
+        assert_eq!(loaded.image_files, Some(2));
     }
 
     #[test]
-    fn a_panicking_reload_is_caught_and_the_next_one_runs() {
+    #[ignore = "writes the fixture; needs mksquashfs"]
+    fn the_fixture_is_packed_by_mksquashfs() {
         let dir = tempfile::tempdir().expect("a directory");
-        let file = dir.path().join("profile.json");
-        write(&file, &profile_json(1.5));
-        let mut loader = loader(&file);
-        let slot = SharedSpeedProfile::default();
-        let source = loader.source().clone();
-        assert_eq!(
-            tick(&source, || reload(&mut loader, &slot)),
-            Reloaded::Replaced
-        );
-        // A bug in a load, with a message of either kind, and one without.
-        assert_eq!(tick(&source, || panic!("a bug")), Reloaded::Panicked);
-        let n = 7;
-        assert_eq!(tick(&source, || panic!("bug {n}")), Reloaded::Panicked);
-        assert_eq!(
-            tick(&source, || std::panic::panic_any(3_u8)),
-            Reloaded::Panicked
-        );
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        // A panic partway through a load, after it read the new file: the profile in service
-        // stays, and the next tick loads the new file as if nothing happened.
-        write(&file, &profile_json(2.0));
-        assert_eq!(
-            tick(&source, || {
-                let _ = loader.fetcher.read(&source);
-                panic!("after the read")
-            }),
-            Reloaded::Panicked
-        );
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        assert_eq!(
-            tick(&source, || reload(&mut loader, &slot)),
-            Reloaded::Replaced
-        );
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
+        let (tree, _) = image_tree(&TWO_REGIONS);
+        for (name, bytes) in &tree {
+            write(&dir.path().join(name), bytes);
+        }
+        // `valinor-schedule-priors`' `Squashfs::pack`, at its zstd level.
+        let status = std::process::Command::new("mksquashfs")
+            .arg(dir.path())
+            .arg(MKSQUASHFS_FIXTURE)
+            .args("-noappend -quiet -no-progress -comp zstd -Xcompression-level 19".split(' '))
+            .args("-b 131072 -no-xattrs -all-root -mkfs-time 0 -all-time 0".split(' '))
+            .env_remove("SOURCE_DATE_EPOCH")
+            .status()
+            .expect("mksquashfs runs");
+        assert!(status.success());
     }
 
     #[test]
-    fn a_profile_that_never_reached_service_is_loaded_again() {
+    fn an_image_that_is_broken_fails_the_load() {
         let dir = tempfile::tempdir().expect("a directory");
-        let latest = dir.path().join("latest.json");
-        write(&dir.path().join("a.json"), &profile_json(1.5));
-        write(&latest, &pointer_json("a.json"));
-        let mut loader = loader(&latest);
-        let slot = SharedSpeedProfile::default();
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        // A new run, whose load succeeds but whose profile is never stored (as if a panic
-        // came between the load and the store).
-        write(&dir.path().join("b.json"), &profile_json(2.0));
-        write(&latest, &pointer_json("b.json"));
-        let source = loader.source().clone();
-        assert_eq!(
-            tick(&source, || {
-                assert!(matches!(loader.load(), Ok(Outcome::New(..))));
-                panic!("before the store")
-            }),
-            Reloaded::Panicked
+        let file = dir.path().join("priors.sqfs");
+        let (tree, _) = image_tree(&TWO_REGIONS);
+        let fails = |bytes: &[u8], fetcher: &Fetcher, says: &str| {
+            write(&file, bytes);
+            let error = load(&path(&file), fetcher).expect_err("fails");
+            assert!(format!("{error:#}").contains(says), "{error:#}");
+        };
+        let packed = pack(&tree);
+        // A download cut short, by a byte or by half, and bytes with only the magic. The
+        // image `mksquashfs` packed likewise.
+        let fixture = std::fs::read(MKSQUASHFS_FIXTURE).expect("the fixture");
+        for image in [&packed, &fixture] {
+            for half in [false, true] {
+                fails(cut_short(image, half), &fetcher(), "read the image");
+            }
+        }
+        fails(b"hsqs and nothing else", &fetcher(), "SquashFS");
+        // No manifest, and a file the manifest lists missing.
+        let (manifest, regions): (Vec<_>, Vec<_>) =
+            tree.iter().cloned().partition(|(n, _)| n == MANIFEST_FILE);
+        fails(
+            &pack(&regions),
+            &fetcher(),
+            "manifest.json: it isn't in the image",
         );
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        // The next reload doesn't take the pointer as unchanged: it puts the new run in.
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Unchanged);
-        // Likewise for a profile named directly.
-        let file = dir.path().join("b.json");
-        let mut direct = super::Loader::new(Location::Path(file.clone()), Fetcher::new(1 << 20));
-        assert!(matches!(direct.load(), Ok(Outcome::New(..))));
-        assert_eq!(reload(&mut direct, &slot), Reloaded::Replaced);
-        assert_eq!(reload(&mut direct, &slot), Reloaded::Unchanged);
+        let mut missing = manifest.clone();
+        missing.push(regions[0].clone());
+        fails(&pack(&missing), &fetcher(), "it isn't in the image");
+        // A file that isn't a profile, and one that isn't the region's: a rim that disagrees.
+        let mut garbled = tree.clone();
+        garbled[0].1 = b"{".to_vec();
+        fails(&pack(&garbled), &fetcher(), &garbled[0].0);
+        let (other, _) = image_tree(&[(TWO_REGIONS[0].0, 0.4), TWO_REGIONS[1]]);
+        let mut mixed = tree.clone();
+        mixed[0] = other[0].clone();
+        fails(&pack(&mixed), &fetcher(), "read the image");
+        // An image that unpacks to more than the limit, though packed it is under it.
+        let unpacked: usize = tree.iter().map(|(_, b)| b.len()).sum();
+        assert!(packed.len() < unpacked / 2);
+        let tight = Fetcher::new(unpacked as u64 - 1);
+        fails(&packed, &tight, "unpacks to more than the limit");
+        // At the limit it loads.
+        write(&file, &packed);
+        assert!(load(&path(&file), &Fetcher::new(unpacked as u64)).is_ok());
+        // The image's directory has the same limit, on its files together.
+        let unpacked_dir = dir.path().join("image");
+        for (name, bytes) in &tree {
+            write(&unpacked_dir.join(name), bytes);
+        }
+        let error = load(&path(&unpacked_dir), &tight).expect_err("fails");
+        let error = format!("{error:#}");
+        assert!(error.contains("is more than the limit"), "{error}");
+        assert!(load(&path(&unpacked_dir), &Fetcher::new(unpacked as u64)).is_ok());
+        // A file that isn't text is said to be that, packed or not.
+        let mut binary = tree.clone();
+        binary[0].1 = vec![0xff, 0xfe, 0x00];
+        fails(&pack(&binary), &fetcher(), "it isn't UTF-8 text");
+        write(&unpacked_dir.join(&binary[0].0), &binary[0].1);
+        let error = load(&path(&unpacked_dir), &fetcher()).expect_err("fails");
+        assert!(format!("{error:#}").contains("it isn't UTF-8 text"));
     }
 
     #[test]
-    fn requests_keep_the_profile_they_started_with() {
+    fn a_damaged_image_is_said_not_to_unpack() {
+        const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
         let dir = tempfile::tempdir().expect("a directory");
-        let file = dir.path().join("profile.json");
-        write(&file, &profile_json(1.5));
-        let mut loader = loader(&file);
-        let slot = SharedSpeedProfile::default();
-        reload(&mut loader, &slot);
-        // A request's snapshot is its own: a reload replaces the slot's, not the request's.
-        let snapshot = slot.load().expect("a profile");
-        write(&file, &profile_json(2.0));
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(snapshot.region_names().next(), Some("times 1.5"));
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
-        // Clones of the slot (the router's config holds one) see the swap.
-        let clone = slot.clone();
-        write(&file, &profile_json(3.0));
-        reload(&mut loader, &slot);
-        assert_eq!(in_slot(&clone).as_deref(), Some("times 3"));
+        let file = dir.path().join("priors.sqfs");
+        let (tree, _) = image_tree(&TWO_REGIONS);
+        // The files' compressed bytes come first in an image, before its tables: damage
+        // the start of the first zstd frame, in the in-memory packer's image and in
+        // `mksquashfs`'s.
+        let fixture = std::fs::read(MKSQUASHFS_FIXTURE).expect("the fixture");
+        for mut image in [pack(&tree), fixture] {
+            let frame = image
+                .windows(ZSTD_MAGIC.len())
+                .position(|w| w == ZSTD_MAGIC)
+                .expect("a zstd frame");
+            for byte in &mut image[frame..frame + ZSTD_MAGIC.len()] {
+                *byte ^= 0xff;
+            }
+            write(&file, &image);
+            let error = load(&path(&file), &fetcher()).expect_err("fails");
+            let error = format!("{error:#}");
+            // The library's reason follows.
+            let (_, reason) = error.split_once("it doesn't unpack: ").expect(&error);
+            assert!(!reason.is_empty(), "{error}");
+            assert!(!error.contains("UTF-8"), "{error}");
+        }
     }
+
+    /// A file the test server serves: its path, and its bytes.
+    type Served = (String, Vec<u8>);
 
     /// A one-thread HTTP server of fixed files, counting the requests for each path.
     struct Files {
@@ -677,7 +800,7 @@ mod tests {
     }
 
     impl Files {
-        fn serve(files: Arc<Mutex<Vec<(String, String)>>>) -> Self {
+        fn serve(files: Arc<Mutex<Vec<Served>>>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
             let address = format!("http://{}", listener.local_addr().expect("an address"));
             let hits = Arc::new(Mutex::new(Vec::new()));
@@ -708,16 +831,21 @@ mod tests {
                         .find(|(p, _)| *p == path)
                         .map(|(_, b)| b.clone());
                     let response = match body {
-                        Some(b) => format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
-                            b.len()
-                        ),
+                        Some(b) => {
+                            let mut response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                b.len()
+                            )
+                            .into_bytes();
+                            response.extend(b);
+                            response
+                        }
                         None => {
-                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                                .to_owned()
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                .to_vec()
                         }
                     };
-                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.write_all(&response);
                     let _ = stream.read(&mut [0; 1]);
                 }
             });
@@ -736,39 +864,42 @@ mod tests {
 
     #[test]
     fn urls_load_as_paths_do() {
+        let (tree, grid) = image_tree(&TWO_REGIONS);
         let files = Arc::new(Mutex::new(vec![
-            ("/priors/latest.json".to_owned(), pointer_json("a.json")),
-            ("/priors/a.json".to_owned(), profile_json(1.5)),
-            ("/priors/big.json".to_owned(), "x".repeat(2 << 20)),
+            (
+                "/priors/latest.json".to_owned(),
+                pointer_json("2026-12-11/priors.sqfs").into_bytes(),
+            ),
+            ("/priors/2026-12-11/priors.sqfs".to_owned(), pack(&tree)),
+            ("/priors/a.json".to_owned(), profile_json(1.5).into_bytes()),
+            ("/priors/big.json".to_owned(), vec![b'x'; 2 << 20]),
         ]));
         let server = Files::serve(Arc::clone(&files));
-        let source: Location = format!("{}/priors/latest.json", server.address)
-            .parse()
-            .expect("a URL");
-        let mut loader = Loader::new(source, Fetcher::new(1 << 20));
-        let slot = SharedSpeedProfile::default();
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
-        // The pointer again: it alone is fetched.
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Unchanged);
-        assert_eq!(server.hits("/priors/latest.json"), 2);
-        assert_eq!(server.hits("/priors/a.json"), 1);
-        // Missing (404) and too large: kept, each fetched once (no retries).
+        let url = |path: &str| -> Location {
+            format!("{}{path}", server.address).parse().expect("a URL")
+        };
+        // A pointer to an image: each is fetched once.
+        let loaded = load(&url("/priors/latest.json"), &fetcher()).expect("loads");
+        assert_eq!(loaded.profile.grid(), Some(&grid));
+        assert_eq!(loaded.file, url("/priors/2026-12-11/priors.sqfs"));
+        assert_eq!(server.hits("/priors/latest.json"), 1);
+        assert_eq!(server.hits("/priors/2026-12-11/priors.sqfs"), 1);
+        // An image and a profile named directly.
+        let loaded = load(&url("/priors/2026-12-11/priors.sqfs"), &fetcher()).expect("loads");
+        assert_eq!(loaded.image_files, Some(2));
+        let loaded = load(&url("/priors/a.json"), &fetcher()).expect("loads");
+        assert_eq!(named(&loaded), Some("times 1.5"));
+        // Missing (404) and too large fail, each fetched once (no retries).
         for (name, path) in [
-            ("gone.json", "/priors/gone.json"),
+            ("gone.sqfs", "/priors/gone.sqfs"),
             ("big.json", "/priors/big.json"),
         ] {
-            files.lock().expect("lock")[0].1 = pointer_json(name);
-            assert_eq!(reload(&mut loader, &slot), Reloaded::Failed, "{name}");
+            files.lock().expect("lock")[0].1 = pointer_json(name).into_bytes();
+            assert!(
+                load(&url("/priors/latest.json"), &fetcher()).is_err(),
+                "{name}"
+            );
             assert_eq!(server.hits(path), 1);
-            assert_eq!(in_slot(&slot).as_deref(), Some("times 1.5"));
         }
-        files
-            .lock()
-            .expect("lock")
-            .push(("/priors/b.json".to_owned(), profile_json(2.0)));
-        files.lock().expect("lock")[0].1 = pointer_json("b.json");
-        assert_eq!(reload(&mut loader, &slot), Reloaded::Replaced);
-        assert_eq!(in_slot(&slot).as_deref(), Some("times 2"));
     }
 }

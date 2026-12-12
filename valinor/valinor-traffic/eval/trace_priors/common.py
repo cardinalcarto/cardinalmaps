@@ -41,8 +41,12 @@ HOLIDAY = "2026-11-11"  # Veterans Day, left out everywhere
 STOP_S = dict(mid_block=2.34, far_side=3.74, near_side=0.0, both=1.95, other=4.96)
 
 CLASSES = ["Motorway", "Trunk", "Primary", "Secondary", "Tertiary", "Unclassified", "Residential", "ServiceOther"]
-# Class groups of the design's class hierarchy.
+# Class groups of the design's class hierarchy, as the trial had them: trunk roads with motorways.
+# `prep.py` stores them in each row, so the trial's results keep the grouping they were made with.
 GROUP_OF = dict(Motorway=0, Trunk=0, Primary=1, Secondary=1, Tertiary=1, Unclassified=2, Residential=2, ServiceOther=2)
+# Class groups of the Rust job and its files (`valinor_trace_report::ClassGroup`), which have trunk
+# roads with the arterials: the grouping to read a Rust file's curves by.
+FILE_GROUP_OF = dict(Motorway=0, Trunk=1, Primary=1, Secondary=1, Tertiary=1, Unclassified=2, Residential=2, ServiceOther=2)
 GROUPS = ["motorway", "arterial", "local"]
 ARTERIALS = [2, 3, 4]  # class codes of Primary, Secondary, Tertiary
 

@@ -1,23 +1,53 @@
-//! Matches a GTFS shape to the routing graph: the ordered edges the shape follows, with where
+//! Matches a transit shape to the routing graph: the ordered edges the shape follows, with where
 //! each lies along the shape.
 //!
 //! The shape is densified (so no gap is longer than a few tens of meters) and matched with
-//! Meili's offline matcher and bus costing, so bus-only streets and lanes are allowed. Each
-//! matched point ties a distance along the matched path to a distance along the shape; edge
-//! boundaries get shape distances by interpolating between those ties. Later stages place a
-//! vehicle ping by its distance along the shape, and this mapping turns that into an edge.
+//! Meili's offline matcher and bus costing ([`bus_matcher`]), so bus-only streets and lanes are
+//! allowed. Each matched point ties a distance along the matched path to a distance along the
+//! shape; edge boundaries get shape distances by interpolating between those ties. Later stages
+//! place a stop or a vehicle ping by its distance along the shape, and this mapping turns that
+//! into an edge.
 
 use thiserror::Error;
 use valhalla_graphtile::graph_tile::{GraphTile, GraphTileDecodingError, LookupError};
 use valhalla_graphtile::tile_provider::{GraphTileProvider, GraphTileProviderError};
 use valhalla_graphtile::{GraphId, RoadClass, RoadUse};
+use valhalla_proto::Costing as CostingProto;
+use valhalla_proto::costing::Type as CostingType;
 use valhalla_proto::location::Type as LocationType;
 use valinor_meili::{
-    MapMatcher, MatchResultType, Measurement, MeasurementError, MeiliError, Workspace,
+    MapMatcher, MatchResultType, Measurement, MeasurementError, MeiliConfig, MeiliError, Workspace,
 };
+use valinor_sif::{AnyCosting, AutoCost};
 
-use crate::gtfs::Shape;
 use crate::polyline::{Polyline, distance_m};
+
+/// The range of matched path length over shape length a clean match falls in.
+///
+/// A path much longer than its shape went around something the shape goes through (a bus-only
+/// link the graph lacks, or a detour to turn); a much shorter one cut a corner or skipped a
+/// loop. Found on King County Metro's shapes, whose clean matches fall well inside it.
+pub const CLEAN_LENGTH_RATIO: (f64, f64) = (0.97, 1.05);
+
+/// The largest share of a shape's points left unmatched in a clean match.
+pub const CLEAN_MAX_UNMATCHED_SHARE: f64 = 0.02;
+
+/// The largest 95th percentile of the distance from a shape's points to where they matched, in
+/// meters, in a clean match: a few meters of digitising error either way, and lanes' width.
+pub const CLEAN_MAX_OFFSET_P95_M: f64 = 15.0;
+
+/// A matcher with bus costing (bus-only streets and lanes allowed), as every shape is matched.
+///
+/// # Errors
+///
+/// Fails if the config's turn penalty factor is negative (see [`MapMatcher::new`]).
+pub fn bus_matcher(config: MeiliConfig) -> Result<MapMatcher, MeiliError> {
+    let costing = AnyCosting::Auto(AutoCost::bus(&CostingProto {
+        r#type: CostingType::Bus as i32,
+        ..CostingProto::default()
+    }));
+    MapMatcher::new(config, costing)
+}
 
 /// Matching a shape failed.
 #[derive(Debug, Error)]
@@ -76,11 +106,18 @@ pub struct MatchSettings {
 }
 
 impl MatchSettings {
-    /// The densified line a shape is matched and measured along.
-    /// Every stage that measures distance along a shape must use this same line.
+    /// The densified line a shape's points (longitude, latitude) are matched and measured
+    /// along. Every stage that measures distance along a shape must use this same line.
     #[inline]
-    pub fn polyline(&self, shape: &Shape) -> Polyline {
-        Polyline::densified(&shape.points, self.max_spacing_m, self.min_spacing_m)
+    pub fn polyline(&self, points: &[(f64, f64)]) -> Polyline {
+        Polyline::densified(points, self.max_spacing_m, self.min_spacing_m)
+    }
+
+    /// How many points [`Self::polyline`] makes of a shape's points, counted without making
+    /// them ([`Polyline::densified_len`]).
+    #[inline]
+    pub fn polyline_len(&self, points: &[(f64, f64)]) -> usize {
+        Polyline::densified_len(points, self.max_spacing_m, self.min_spacing_m)
     }
 }
 
@@ -168,14 +205,15 @@ impl MatchQuality {
             p.push("discontinuous");
         }
         let ratio = self.length_ratio();
-        if !(0.97..=1.05).contains(&ratio) {
+        if !(CLEAN_LENGTH_RATIO.0..=CLEAN_LENGTH_RATIO.1).contains(&ratio) {
             p.push("length");
         }
         #[expect(clippy::cast_precision_loss, reason = "counts far below 2^52")]
-        if self.points > 0 && self.unmatched as f64 > 0.02 * self.points as f64 {
+        if self.points > 0 && self.unmatched as f64 > CLEAN_MAX_UNMATCHED_SHARE * self.points as f64
+        {
             p.push("unmatched");
         }
-        if self.offset_p95_m > 15.0 {
+        if self.offset_p95_m > CLEAN_MAX_OFFSET_P95_M {
             p.push("offset");
         }
         p

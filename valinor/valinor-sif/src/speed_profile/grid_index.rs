@@ -1,7 +1,7 @@
-//! A version 3 grid as costing evaluates it: dense tables, built once when a profile is made,
+//! A version 4 grid as costing evaluates it: dense tables, built once when a profile is made,
 //! so that an edge's values are a few array indexes, with no hashing and no search.
 //!
-//! See "Version 3: the grid" in the [parent module's documentation](super) for what the values
+//! See "Version 4: the grid" in the [parent module's documentation](super) for what the values
 //! mean and how costing uses them; this module is the evaluation:
 //!
 //! - **Where.** Curve regions with a curve or a control multiplier have a slot ([`RegionIndex`])
@@ -130,7 +130,7 @@ struct RegionIndex {
 /// order, then for requests without a time (the mean of the two weekday multipliers).
 type TileControls = [[Option<[f32; PERIODS + 1]>; Movement::ALL.len()]; Control::ALL.len()];
 
-/// A version 3 grid, ready for costing (see the module documentation).
+/// A version 4 grid, ready for costing (see the module documentation).
 #[derive(Clone, PartialEq)]
 pub(super) struct GridIndex {
     /// By curve region ID: an index into `regions`, or [`NONE`].

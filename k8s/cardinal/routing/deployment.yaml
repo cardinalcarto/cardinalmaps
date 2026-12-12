@@ -41,6 +41,19 @@ spec:
                   key: MAP_RELEASE
             - name: RUST_LOG
               value: info
+            # Traffic priors (valinor-server's --speed-profile): the URL of the pointer to
+            # the priors image to serve, or of an image. The router loads and checks it
+            # before it answers /status, and never again, so a new image is rolled out by
+            # restarting the pods (`k8s/release.sh priors`), and one that can't be fetched or
+            # fails a check keeps the new pod from becoming ready while the old ones serve.
+            # No `routing-priors` ConfigMap (the default): the tiles' speeds alone. See
+            # "Traffic priors" in k8s/README.md.
+            - name: SPEED_PROFILE
+              valueFrom:
+                configMapKeyRef:
+                  name: routing-priors
+                  key: SPEED_PROFILE
+                  optional: true
           ports:
             - name: http
               containerPort: 8002

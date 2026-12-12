@@ -124,7 +124,8 @@ pub struct Deviation {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fitted {
     pub prior: Prior,
-    /// Kilometres behind the level.
+    /// Kilometres behind the level: 0 for a fixed level ([`Level::Fixed`]), which no data
+    /// estimates.
     pub level_km: f64,
     /// Kilometres times the curve squared behind each depth ("peak-equivalent" kilometres).
     pub depth_km: [f64; PERIODS],
@@ -175,8 +176,60 @@ pub fn fit_unit(
     k_level: f64,
     k_depth: f64,
 ) -> Fitted {
+    fit_unit_with(obs, curve, parent, k_level, k_depth, Level::Fitted)
+}
+
+/// Whether a fit estimates the level or takes it as given.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Level {
+    /// Estimated from the data, shrunk toward the parent's ([`fit_unit`]).
+    #[default]
+    Fitted,
+    /// Fixed at this value for every unit: the depths are fitted given it, and a parent's level
+    /// is ignored. For evidence that can say how a road's time varies over the week but not
+    /// how slow it is in light traffic (the schedule-priors job, whose level is 1).
+    ///
+    /// The value must be finite and positive ([`fit_unit_with`] panics otherwise); to be
+    /// written unchanged it must also be in the file's level range (`shrink::FitRules::new`).
+    Fixed(f64),
+}
+
+/// [`fit_unit`] with a [`Level`] rule.
+///
+/// With [`Level::Fixed`] `L`, each period's `b_p` is its own penalised least squares given `L`,
+///
+/// ```text
+/// b_p = (Σ_(t in p) w_t km_t (y_t − L) curve_t + k_depth × parent depth_p × L)
+///       / (Σ_(t in p) w_t km_t curve_t² + k_depth)
+/// ```
+///
+/// (the parent's depth where neither data nor a penalty pins it), with the same robust weights;
+/// `k_level` is unused, and no kilometres are behind the level.
+///
+/// # Panics
+///
+/// With a [`Level::Fixed`] value that is not finite and positive: depths are relative to it.
+#[must_use]
+pub fn fit_unit_with(
+    obs: &[HourObs],
+    curve: &[f64; HOURS],
+    parent: &Prior,
+    k_level: f64,
+    k_depth: f64,
+    level: Level,
+) -> Fitted {
+    if let Level::Fixed(l) = level {
+        assert!(
+            l.is_finite() && l > 0.0,
+            "a fixed level must be finite and positive, not {l}"
+        );
+    }
+    let solve_with = |weights: &[f64]| match level {
+        Level::Fitted => fit_weighted(obs, weights, curve, parent, k_level, k_depth),
+        Level::Fixed(l) => fit_weighted_fixed(obs, weights, curve, parent, k_depth, l),
+    };
     let mut weights = vec![1.0f64; obs.len()];
-    let mut fit = fit_weighted(obs, &weights, curve, parent, k_level, k_depth);
+    let mut fit = solve_with(&weights);
     for _ in 0..ROBUST_ITERATIONS {
         let mut changed = false;
         for (o, w) in obs.iter().zip(weights.iter_mut()) {
@@ -188,9 +241,48 @@ pub fn fit_unit(
         if !changed {
             break;
         }
-        fit = fit_weighted(obs, &weights, curve, parent, k_level, k_depth);
+        fit = solve_with(&weights);
     }
     fit
+}
+
+/// [`fit_unit_with`]'s fit for a fixed level `l` (finite and positive), each hour's kilometres
+/// times its weight.
+fn fit_weighted_fixed(
+    obs: &[HourObs],
+    weights: &[f64],
+    curve: &[f64; HOURS],
+    parent: &Prior,
+    k_depth: f64,
+    l: f64,
+) -> Fitted {
+    let mut num = [0.0f64; PERIODS];
+    let mut den = [0.0f64; PERIODS];
+    for (o, w) in obs.iter().zip(weights) {
+        let t = usize::from(o.hour);
+        let km = o.km * w;
+        let (p, c) = (period_index(t), curve[t]);
+        num[p] += km * (o.ratio - l) * c;
+        den[p] += km * c * c;
+    }
+    let depths = core::array::from_fn(|p| {
+        let d = den[p] + k_depth;
+        let b = if d > 0.0 {
+            (num[p] + k_depth * parent.depths[p] * l) / d
+        } else {
+            parent.depths[p] * l
+        };
+        if b.is_finite() {
+            b / l
+        } else {
+            parent.depths[p]
+        }
+    });
+    Fitted {
+        prior: Prior { level: l, depths },
+        level_km: 0.0,
+        depth_km: den,
+    }
 }
 
 /// [`fit_unit`]'s penalised least squares, each hour's kilometres times its weight.
@@ -660,6 +752,82 @@ pub(crate) mod tests {
                 "hour {t}: {} vs {want}",
                 got[t]
             );
+        }
+    }
+
+    #[test]
+    fn a_fixed_level_fits_depths_given_it() {
+        let curve = planted_curve();
+        let truth = Prior {
+            level: 1.0,
+            depths: [0.4, 0.7, 0.2],
+        };
+        let obs = obs_of(&truth, &curve, 2.0);
+        let f = fit_unit_with(&obs, &curve, &Prior::FREE, 0.0, 0.0, Level::Fixed(1.0));
+        assert!((f.prior.level - 1.0).abs() < 1e-15, "{f:?}");
+        for p in 0..PERIODS {
+            assert!((f.prior.depths[p] - truth.depths[p]).abs() < 1e-9, "{f:?}");
+        }
+        // No data estimated the level.
+        assert!(
+            f.level_km == 0.0 && f.depth_km.iter().all(|&km| km > 0.0),
+            "{f:?}"
+        );
+        // Light hours a little slow move no depth and no level: the level is given.
+        let mut slow = obs.clone();
+        for o in &mut slow {
+            if curve[usize::from(o.hour)] == 0.0 {
+                o.ratio = 1.05;
+            }
+        }
+        let g = fit_unit_with(&slow, &curve, &Prior::FREE, 0.0, 0.0, Level::Fixed(1.0));
+        assert_eq!(g.prior, f.prior);
+        // The fitted level would have moved.
+        let h = fit_unit(&slow, &curve, &Prior::FREE, 0.0, 0.0);
+        assert!(h.prior.level > 1.0, "{h:?}");
+    }
+
+    #[test]
+    fn a_fixed_level_shrinks_depths_toward_the_parent() {
+        let curve = planted_curve();
+        let parent = Prior {
+            level: 1.3,
+            depths: [0.3, 0.5, 0.1],
+        };
+        // No data: the parent's depths, at the fixed level (the parent's level is ignored).
+        let f = fit_unit_with(&[], &curve, &parent, 10.0, 10.0, Level::Fixed(1.0));
+        assert_eq!(
+            f.prior,
+            Prior {
+                level: 1.0,
+                depths: parent.depths
+            }
+        );
+        // One period's peak hour, n km at a ratio: the design's (n × own + k × parent) / (n + k)
+        // for that period alone (its curve is 1 there).
+        let t = (0..HOURS)
+            .find(|&t| period_index(t) == 1 && (curve[t] - 1.0).abs() < 1e-12)
+            .expect("a pm peak");
+        let obs = [HourObs {
+            hour: u8::try_from(t).expect("hour"),
+            ratio: 1.9,
+            km: 30.0,
+        }];
+        let f = fit_unit_with(&obs, &curve, &parent, 10.0, 10.0, Level::Fixed(1.0));
+        let want = (30.0 * 0.9 + 10.0 * 0.5) / 40.0;
+        assert!((f.prior.depths[1] - want).abs() < 1e-12, "{f:?}");
+        assert!((f.prior.depths[0] - 0.3).abs() < 1e-12, "{f:?}");
+        assert!((f.depth_km[1] - 30.0).abs() < 1e-12, "{f:?}");
+    }
+
+    #[test]
+    fn a_fixed_level_must_be_finite_and_positive() {
+        let curve = planted_curve();
+        for l in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let fit = std::panic::catch_unwind(|| {
+                fit_unit_with(&[], &curve, &Prior::FREE, 0.0, 0.0, Level::Fixed(l))
+            });
+            assert!(fit.is_err(), "{l}");
         }
     }
 

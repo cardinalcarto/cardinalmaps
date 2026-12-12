@@ -297,7 +297,7 @@ fn across_the_taper_delays_blend_by_the_node_s_weight() {
     );
 }
 
-/// A version 3 grid with the same control multipliers on every tile around Andorra (by
+/// A version 4 grid with the same control multipliers on every tile around Andorra (by
 /// period: 2 on weekday mornings, 3 on weekday afternoons, 0.5 at weekends) for every control
 /// and movement but stop signs' right turns, and a curve elsewhere (a grid must have one).
 fn multiplier_grid() -> Grid {

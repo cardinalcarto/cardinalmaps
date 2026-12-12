@@ -973,3 +973,208 @@ def test_image_pairs_a_transit_image_with_its_routing_release(tmp_path):
         server_image.run(publisher, "transit", misnamed, "2026-12-04", "2026-11-12", None, 1 << 16)
     with pytest.raises(PublishError, match="only routing, transit"):
         server_image.run(publisher, "geocoder", image, "2026-12-04", "2026-11-12", None, 1 << 16)
+
+
+# The schedule-priors steps.
+
+from cardinal_publish import priors
+
+
+def write_priors_run(root: Path, published="2026-12-05", regions=(2984, 3074), previous=None, label="a"):
+    """A run directory as `valinor-schedule-priors image` leaves it, packed with mksquashfs."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("mksquashfs") or not shutil.which("unsquashfs"):
+        pytest.skip("needs mksquashfs and unsquashfs (squashfs-tools)")
+    tree = root / "image"
+    (tree / "regions").mkdir(parents=True)
+    for region in regions:
+        (tree / f"regions/{region}.json").write_text(json.dumps({"region": region, "label": label}))
+    manifest = {
+        "format": "valinor_speed_profile_image", "version": 1, "profile_version": 4, "published": published,
+        "rim_districts": 1, "description": "Traffic priors from static transit schedules",
+        "source": {"job": "valinor-schedule-priors", "versions": {"fit": 4}, "tiles": "build-1",
+                   "feed_set": {"feeds": 3, "sha256": "ab"}},
+        "regions": [{"region": region, "file": f"regions/{region}.json"} for region in regions],
+    }
+    (tree / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    checks = {
+        "published": published, "feed_set": {"feeds": 3, "sha256": "ab"},
+        "files": [{"region": region, "rim": [], "bytes": 10} for region in regions], "loads": True,
+        "self_sufficiency": {"regions": len(regions), "points": 8, "compared": 320, "mismatches": 0,
+                             "first_mismatches": []},
+        "held_out": {"covered_patterns": 50, "file": 0.1, "no_time_of_day": 0.14, "passes": True, "refusal": None},
+        "previous": previous or {"status": "not_given"}, "refused": False, "refusals": [],
+    }
+    (root / "checks.json").write_text(json.dumps(checks))
+    subprocess.run(["mksquashfs", str(tree), str(root / "priors.sqfs"), "-noappend", "-quiet", "-no-progress",
+                    "-all-root", "-mkfs-time", "0", "-all-time", "0"], check=True, capture_output=True)
+    return root
+
+
+def edit_checks(run: Path, **fields):
+    checks = json.loads((run / "checks.json").read_text())
+    checks.update(fields)
+    (run / "checks.json").write_text(json.dumps(checks))
+
+
+def compared(published, flagged=()):
+    return {"status": "compared", "published": published, "regions": 2, "gained": [], "lost": [],
+            "depths_compared": 45, "depths_changed": len(flagged), "largest": list(flagged), "flag_above": 0.3,
+            "flagged": list(flagged)}
+
+
+def test_schedule_priors_publishes_the_image_and_points_at_it_on_its_own_step(tmp_path):
+    import hashlib
+
+    run = write_priors_run(tmp_path / "run")
+    data = (run / "priors.sqfs").read_bytes()
+    release = priors.run(dir_publisher(tmp_path), run, "2026-12-11", "abc", 1 << 16)
+    bucket = tmp_path / "bucket/releases"
+    root = bucket / "schedule-priors/2026-12-11"
+    assert sorted(p.name for p in root.iterdir()) == ["priors.sqfs", "release.json"]
+    assert (root / "priors.sqfs").read_bytes() == data
+    assert release == json.loads((root / "release.json").read_text())
+    assert release["image"] == {"file": "priors.sqfs", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    assert (release["kind"], release["reference_date"], release["regions"]) == ("schedule-priors", "2026-12-05", 2)
+    assert (release["image_version"], release["profile_version"], release["rim_districts"]) == (1, 4, 1)
+    assert release["feed_set"] == {"feeds": 3, "sha256": "ab"} and release["tiles"] == "build-1"
+    assert release["checks"] == {"speeds_compared": 320, "previous": {"status": "not_given"},
+                                 "held_out": {"patterns": 50, "files": 0.1, "no_time_of_day": 0.14}}
+    # Uploading points nothing anywhere, and phones' latest.json never names priors.
+    assert not (bucket / "schedule-priors/latest.json").exists()
+    assert not (bucket / "latest.json").exists()
+
+    with pytest.raises(PublishError, match="isn't published"):
+        priors.point(dir_publisher(tmp_path), "2026-12-10")
+    pointer = priors.point(dir_publisher(tmp_path), "2026-12-11")
+    # As valinor-sif's SpeedProfilePointer reads it: these keys and no others, the file relative.
+    assert pointer == {"format": "valinor_speed_profile_pointer", "version": 1, "file": "2026-12-11/priors.sqfs"}
+    assert json.loads((bucket / "schedule-priors/latest.json").read_text()) == pointer
+    meta = json.loads((tmp_path / "bucket/.meta/releases/schedule-priors/latest.json.json").read_text())
+    assert meta["cache_control"] == "public, max-age=60"
+
+    # A rerun checks and changes nothing, though the release is now the latest; other contents
+    # on the same date are refused.
+    before = {p: p.stat().st_mtime_ns for p in (bucket / "schedule-priors").rglob("*")}
+    priors.run(dir_publisher(tmp_path), run, "2026-12-11", "abc", 1 << 16)
+    priors.point(dir_publisher(tmp_path), "2026-12-11")
+    assert {p: p.stat().st_mtime_ns for p in (bucket / "schedule-priors").rglob("*")} == before
+    other = write_priors_run(tmp_path / "other", label="b")
+    with pytest.raises(PublishError, match="next release of the day"):
+        priors.run(dir_publisher(tmp_path), other, "2026-12-11", "abc", 1 << 16, accept_uncompared=True)
+
+
+def test_schedule_priors_refuses_what_the_jobs_checks_didnt_pass(tmp_path):
+    publisher = dir_publisher(tmp_path)
+
+    def refused(run, match):
+        with pytest.raises(PublishError, match=match):
+            priors.run(publisher, run, "2026-12-11", None, 1 << 16)
+
+    refused(tmp_path / "missing", "no image at")
+    # A refused run: its image and tree have other names.
+    run = write_priors_run(tmp_path / "refused")
+    (run / "priors.sqfs").rename(run / "priors.refused.sqfs")
+    refused(run, "refused this run's image")
+    # An image beside a refused one, as a copy by hand could leave it.
+    (run / "priors.sqfs").write_bytes((run / "priors.refused.sqfs").read_bytes())
+    refused(run, "refused this run's image")
+
+    run = write_priors_run(tmp_path / "said-refused")
+    edit_checks(run, refused=True, refusals=["x"])
+    refused(run, "checks refused the image")
+    run = write_priors_run(tmp_path / "held-out")
+    edit_checks(run, held_out={"passes": False})
+    refused(run, "held-out patterns")
+    run = write_priors_run(tmp_path / "self")
+    edit_checks(run, self_sufficiency={"compared": 0, "mismatches": 0})
+    refused(run, "enough on its own")
+    run = write_priors_run(tmp_path / "no-checks")
+    (run / "checks.json").unlink()
+    refused(run, "no checks at")
+    run = write_priors_run(tmp_path / "old-checks")
+    (run / "checks.json").write_text("{}")
+    refused(run, "has no refused")
+
+    # An image that isn't the tree's: another run's, copied in.
+    run = write_priors_run(tmp_path / "mixed")
+    other = write_priors_run(tmp_path / "mixed-other", regions=(2984, 2991))
+    (run / "priors.sqfs").write_bytes((other / "priors.sqfs").read_bytes())
+    refused(run, "aren't of one run")
+    # Checks of another date than the tree's.
+    run = write_priors_run(tmp_path / "dates")
+    edit_checks(run, published="2026-11-28")
+    refused(run, "aren't of one run")
+    # Not an image at all.
+    run = write_priors_run(tmp_path / "not-sqfs")
+    (run / "priors.sqfs").write_bytes(b"x" * 100)
+    refused(run, "isn't a SquashFS image")
+    assert not (tmp_path / "bucket/releases/schedule-priors").exists()
+
+
+def test_schedule_priors_wants_a_person_for_flags_and_for_an_image_not_compared(tmp_path):
+    publisher = dir_publisher(tmp_path)
+    first = write_priors_run(tmp_path / "first")
+    priors.run(publisher, first, "2026-12-11", None, 1 << 16)
+
+    # Until a release is the latest, there is nothing a run must have been compared with.
+    second = write_priors_run(tmp_path / "second", published="2026-12-12")
+    priors.run(publisher, second, "2026-12-12", None, 1 << 16)
+    priors.point(publisher, "2026-12-11")
+
+    # Once one is: a run not compared, or compared with an image of another date, is refused.
+    third = write_priors_run(tmp_path / "third", published="2026-12-19")
+    with pytest.raises(PublishError, match="wasn't compared with it"):
+        priors.run(publisher, third, "2026-12-19", None, 1 << 16)
+    edit_checks(third, previous=compared("2026-11-28"))
+    with pytest.raises(PublishError, match="compared with an image of 2026-11-28.*is of 2026-12-05"):
+        priors.run(publisher, third, "2026-12-19", None, 1 << 16)
+    # A depth that moved far needs a person, whatever it was compared with.
+    change = {"region": 3074, "class": "primary", "period": "weekday_pm", "previous": 0.2, "depth": 0.61,
+              "change": 0.41}
+    edit_checks(third, previous=compared("2026-12-05", [change]))
+    with pytest.raises(PublishError, match="1 depths moved by more than 0.3.*region 3074 primary weekday_pm 0.2 to 0.61"):
+        priors.run(publisher, third, "2026-12-19", None, 1 << 16)
+    assert not (tmp_path / "bucket/releases/schedule-priors/2026-12-19").exists()
+    release = priors.run(publisher, third, "2026-12-19", None, 1 << 16, accept_flagged=True)
+    assert release["checks"]["previous"] == {"status": "compared", "reference_date": "2026-12-05", "gained": 0,
+                                             "lost": 0, "depths_changed": 1, "flagged": 1}
+    # Compared with the latest and nothing flagged: no flag needed.
+    fourth = write_priors_run(tmp_path / "fourth", published="2026-12-26")
+    edit_checks(fourth, previous=compared("2026-12-05"))
+    priors.run(publisher, fourth, "2026-12-26", None, 1 << 16)
+    # Not compared, and a person says so.
+    fifth = write_priors_run(tmp_path / "fifth", published="2026-12-27")
+    priors.run(publisher, fifth, "2026-12-27", None, 1 << 16, accept_uncompared=True)
+
+    # The pointer moves forward and back, to any published release.
+    priors.point(publisher, "2026-12-19")
+    pointer = tmp_path / "bucket/releases/schedule-priors/latest.json"
+    assert json.loads(pointer.read_text())["file"] == "2026-12-19/priors.sqfs"
+    priors.point(publisher, "2026-12-11")
+    assert json.loads(pointer.read_text())["file"] == "2026-12-11/priors.sqfs"
+
+
+def test_schedule_priors_dry_run_writes_nothing(tmp_path):
+    run = write_priors_run(tmp_path / "run")
+    release = priors.run(dir_publisher(tmp_path, dry_run=True), run, "2026-12-11", None, 1 << 16)
+    assert release["image"]["bytes"] == (run / "priors.sqfs").stat().st_size
+    assert not (tmp_path / "bucket/releases/schedule-priors").exists()
+    priors.run(dir_publisher(tmp_path), run, "2026-12-11", None, 1 << 16)
+    priors.point(dir_publisher(tmp_path, dry_run=True), "2026-12-11")
+    assert not (tmp_path / "bucket/releases/schedule-priors/latest.json").exists()
+
+
+def test_schedule_priors_on_s3(tmp_path, s3):
+    run = write_priors_run(tmp_path / "run")
+    publisher = Publisher(s3, "releases", state_at(tmp_path / "state.sqlite"), 4, False)
+    release = priors.run(publisher, run, "2026-12-11", None, 5 << 20)
+    key = "releases/schedule-priors/2026-12-11/priors.sqfs"
+    assert s3.client.get_object(Bucket="bucket", Key=key)["Body"].read() == (run / "priors.sqfs").read_bytes()
+    assert json.loads(s3.get("releases/schedule-priors/2026-12-11/release.json")) == release
+    priors.point(publisher, "2026-12-11")
+    head = s3.client.head_object(Bucket="bucket", Key="releases/schedule-priors/latest.json")
+    assert (head["ContentType"], head["CacheControl"]) == ("application/json", "public, max-age=60")
+    assert json.loads(s3.get("releases/schedule-priors/latest.json"))["file"] == "2026-12-11/priors.sqfs"

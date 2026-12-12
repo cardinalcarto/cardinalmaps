@@ -24,6 +24,7 @@ valinor-trace-report = { workspace = true, features = ["valhalla-graphtile"] }
 [dev-dependencies]
 insta = { workspace = true }
 proptest = { workspace = true }
+tempfile = { workspace = true }
 # To make edges of kinds the fixture tiles lack (motorway ramps) from the bytes of real ones.
 zerocopy = { workspace = true }
 

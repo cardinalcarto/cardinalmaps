@@ -16,13 +16,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::Context;
 use serde_json::json;
 use valhalla_graphtile::tile_provider::DirectoryGraphTileProvider;
-use valhalla_proto::Costing as CostingProto;
-use valhalla_proto::costing::Type as CostingType;
-use valinor_meili::{MapMatcher, MapMatcherFactory, Workspace};
-use valinor_sif::{AnyCosting, AutoCost};
+use valinor_meili::{MapMatcherFactory, Workspace};
 use valinor_traffic::gtfs::{FeedSet, Shape};
 use valinor_traffic::polyline::Polyline;
-use valinor_traffic::shape_match::{MatchSettings, ShapeMatch, match_shape};
+use valinor_traffic::shape_match::{MatchSettings, ShapeMatch, bus_matcher, match_shape};
 
 /// A shape's outcome: its match, or why it failed.
 type Outcome = Result<ShapeMatch, String>;
@@ -45,15 +42,14 @@ pub(crate) fn run(
     }
     tracing::info!("{} shapes", shapes.len());
     let settings = MatchSettings::default();
-    let lines: Vec<Polyline> = shapes.iter().map(|s| settings.polyline(s)).collect();
+    let lines: Vec<Polyline> = shapes
+        .iter()
+        .map(|s| settings.polyline(&s.points))
+        .collect();
 
     let json = std::fs::read_to_string(valhalla_json).context("reading valhalla.json")?;
     let config = *MapMatcherFactory::from_valhalla_json(&json)?.config();
-    let costing = AnyCosting::Auto(AutoCost::bus(&CostingProto {
-        r#type: CostingType::Bus as i32,
-        ..CostingProto::default()
-    }));
-    let matcher = MapMatcher::new(config, costing)?;
+    let matcher = bus_matcher(config)?;
     let cache = NonZeroUsize::new(4096).unwrap_or(NonZeroUsize::MIN);
     let provider = DirectoryGraphTileProvider::new(tiles, cache);
 

@@ -80,8 +80,9 @@ struct RawHeader {
     version: u32,
 }
 
-/// Why a pointer's `file` isn't allowed, if it isn't.
-fn file_problem(file: &str) -> Option<&'static str> {
+/// Why a pointer's `file` isn't allowed, if it isn't. An image's manifest names its files the
+/// same way.
+pub(super) fn file_problem(file: &str) -> Option<&'static str> {
     if file.is_empty() {
         return Some("is empty");
     }
@@ -226,6 +227,20 @@ mod tests {
             SpeedProfilePointer::from_json(&nested.to_json().expect("writes")).expect("reads"),
             nested
         );
+    }
+
+    #[test]
+    fn a_pointer_may_name_an_image_in_a_dated_directory() {
+        // As `cardinal-publish schedule-priors-latest` writes it (publish/README.md): the
+        // release's directory, then the image, relative to the pointer.
+        let json = r#"{
+ "file": "2026-12-05.1/priors.sqfs",
+ "format": "valinor_speed_profile_pointer",
+ "version": 1
+}
+"#;
+        let pointer = SpeedProfilePointer::from_json(json).expect("a pointer");
+        assert_eq!(pointer.file(), "2026-12-05.1/priors.sqfs");
     }
 
     #[test]

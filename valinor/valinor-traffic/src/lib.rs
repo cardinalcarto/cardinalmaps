@@ -11,8 +11,9 @@
 //!   from), so no stage assumes one agency's quirks; [`dwell`] applies the dwell convention.
 //! - [`gtfs`] reads the static feed's shapes and how many trips use each, from one feed or
 //!   several versions of one ([`gtfs::FeedSet`]).
-//! - [`shape_match`] matches a shape with Meili and bus costing, giving the ordered edges with
-//!   where each lies along the shape, and quality figures for spotting bad matches.
+//! - [`shape_match`] (from `valinor-shape-match`) matches a shape with Meili and bus costing,
+//!   giving the ordered edges with where each lies along the shape, and quality figures for
+//!   spotting bad matches.
 //! - [`road_units`] cuts the union of every shape's matched edges into links and segments of
 //!   the road, shared by every route along them, as an alternative to per-shape stretches
 //!   ([`ratios::stretches`]) for keying [`passages`].
@@ -31,7 +32,6 @@ pub mod gtfs;
 pub mod motorway;
 pub mod passages;
 pub mod point_index;
-pub mod polyline;
 pub mod predicted;
 pub mod project;
 pub mod ratios;
@@ -39,9 +39,12 @@ pub mod road_units;
 pub mod separated;
 pub mod separated_fit;
 pub mod shape_edges;
-pub mod shape_match;
 pub mod stop_effects;
 pub mod street;
 pub mod time_bin;
 pub mod travel_times;
 pub mod vehicle_positions;
+
+// Shape matching and distance along shapes live in `valinor-shape-match`, so other jobs can
+// match shapes the same way without depending on this crate; re-exported under their old paths.
+pub use valinor_shape_match::{polyline, shape_match};

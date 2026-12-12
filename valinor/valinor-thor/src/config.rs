@@ -87,10 +87,11 @@ impl Default for Retention {
 /// A speed profile that can be replaced while requests run: the profile slot
 /// [`ThorConfig::speed_profile`] holds.
 ///
-/// Clones share the slot, so a server keeps a clone to [`store`](Self::store) reloaded profiles
-/// in, and every request [`load`](Self::load)s the profile once, when it starts, and costs with
-/// that snapshot to the end, so a request never sees two profiles (see
-/// [`Thor::route`](crate::Thor::route) and [`Paths`](crate::Paths)).
+/// Clones share the slot, so whoever keeps a clone can [`store`](Self::store) a new profile
+/// in it, and every request [`load`](Self::load)s the profile once, when it starts, and costs
+/// with that snapshot to the end, so a request never sees two profiles (see
+/// [`Thor::route`](crate::Thor::route) and [`Paths`](crate::Paths)). (`valinor-server` doesn't
+/// replace its profile: it loads one as it starts and is restarted for another.)
 ///
 /// The slot is an `arc_swap::ArcSwapOption`: a load is a few atomic operations and never
 /// waits, even while a store runs, and a store never waits for loads, so swapping a profile

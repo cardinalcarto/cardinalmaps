@@ -1,0 +1,21 @@
+[package]
+name = "valinor-shape-match"
+description = "Matches transit shapes to the routing graph with Meili and bus costing, and measures distance along them."
+version = "0.1.0"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+geo = { workspace = true }
+thiserror = { workspace = true }
+valhalla-graphtile = { workspace = true }
+valhalla-proto = { workspace = true }
+valinor-meili = { workspace = true }
+valinor-sif = { workspace = true }
+
+[lints]
+workspace = true

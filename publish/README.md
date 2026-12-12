@@ -4,8 +4,8 @@
 bucket that clients read over plain HTTPS: the map as one PMTiles archive, the
 Valhalla routing tiles loose for phones and as a SquashFS image for servers, the
 geocoder index as a SquashFS image for servers with its models loose for phones,
-the Who's On First database `wof_service` serves, and a transit build with the
-indexes a phone uses to pick feeds. Each kind is released and versioned on its own, and
+the Who's On First database `wof_service` serves, the traffic priors image
+routing servers load, and a transit build with the indexes a phone uses to pick feeds. Each kind is released and versioned on its own, and
 `latest.json` names the releases clients should use together.
 
 It runs on the machine that holds the data, not in Dagger: the inputs are
@@ -49,6 +49,10 @@ releases/
   routing-image/DATE/, transit-image/DATE/
     routing.sqfs, transit.sqfs      a server image of a published routing or transit release, on its own
     release.json                    the release it was packed from, the fields images pair by, size, SHA-256
+  schedule-priors/DATE/
+    priors.sqfs                     traffic priors from transit schedules: one file per 4° region and a manifest, for servers
+    release.json                    the image's size and SHA-256, its formats, reference date, feed set, and checks
+  schedule-priors/latest.json       a speed profile pointer to the image servers load: {"format", "version", "file": "DATE/priors.sqfs"}
   poi/SEQ/                          a POI identity checkpoint, by OSM replication sequence
     delta.bin.zst                   that diff's changes (none for the planet's checkpoint)
     release.json                    checkpoint, checksum, origin, files, and the snapshot it restores from
@@ -92,7 +96,7 @@ the feeds the phone doesn't have. See `feed-index` in
 | --- | --- | --- | --- |
 | `*.json` indexes, summaries, manifests | `application/json` | `gzip` | 1 week |
 | `release.json` | `application/json` | none | 5 minutes |
-| `latest.json` | `application/json` | none | 1 minute |
+| `latest.json`, `schedule-priors/latest.json` | `application/json` | none | 1 minute |
 | `*.pmtiles` | `application/vnd.pmtiles` | none | 1 week |
 | `*.gph`, `*.timetable`, `*.bin`, `*.model`, `*.amcats`, `*.sqfs`, `*.spatial.db`, `poi/**.zst` | `application/octet-stream` | none | 1 week |
 | `poi/snapshots/*/checkpoints.json` | `application/json` | none | 1 week |
@@ -302,6 +306,52 @@ SHA-256 under `database`. Who's On First's "latest" file changes in place, so
 publish each download as a release of its own date. Phones never download it
 (they ask a `wof_service`), so `latest.json` doesn't name wof releases: a
 server pins one (`WOF_RELEASE`, see `deploy/wof_service/README.md`).
+
+### Schedule priors
+
+```sh
+valinor-schedule-priors image --image-out priors --name planet ... [--previous last/priors.sqfs]
+uv run cardinal-publish schedule-priors --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
+  --run priors/planet --date 2026-12-11 --build-commit COMMIT
+uv run cardinal-publish schedule-priors-latest --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
+  --date 2026-12-11
+```
+
+`schedule-priors` uploads the traffic priors image `valinor-schedule-priors image`
+writes (see "Stage 5" in `valinor/docs/traffic-priors-from-schedules.md`) as
+`schedule-priors/DATE/priors.sqfs`, with a `release.json` recording its size and
+SHA-256, the image and profile format versions, the rim's width, the reference
+date the schedules were read as of, the feed set, and what the job's checks
+found. It takes the job's run directory, not the image alone, and publishes only
+an image those checks passed:
+
+- The run holds `priors.sqfs` and no `priors.refused.sqfs`, and its `checks.json`
+  says the image isn't refused.
+- The image's manifest is the run's `image/manifest.json`, byte for byte, so the
+  image is the one the checks are about. This reads the image with `unsquashfs`
+  (squashfs-tools), which the machine that packed it has.
+- The job flagged no depth as having moved far from the previous image. If it
+  did, read the run's `checks.txt`, then pass `--accept-flagged`.
+- Once a release is the latest, the run was compared with it: the job's
+  `--previous` was an image of that release's reference date. Download the
+  latest release's `priors.sqfs` and rerun the job with it (stages 2 to 4 keep
+  their stored results), or pass `--accept-uncompared`.
+
+Uploading a release changes nothing a server sees. `schedule-priors-latest`
+points `schedule-priors/latest.json` at a published release, and needs only the
+bucket, so it also points back at an earlier one. The pointer is `valinor-sif`'s
+speed profile pointer, naming the image relative to itself:
+
+```json
+{"format": "valinor_speed_profile_pointer", "version": 1, "file": "2026-12-11/priors.sqfs"}
+```
+
+A routing server is given the pointer's URL and loads the image it names when
+it starts (`valinor-server --speed-profile URL`), so a rollout is moving the
+pointer and restarting the servers, and a rollback is the same with the earlier
+date. In the Kubernetes example the restart is `k8s/release.sh priors DATE` (see
+"Traffic priors" in `k8s/README.md`). Phones never download priors, so the
+releases' `latest.json` doesn't name them.
 
 ### POI identities
 
