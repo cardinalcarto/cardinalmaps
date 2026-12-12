@@ -3004,7 +3004,9 @@ mod tests {
     }
 
     /// The app's adapter for `costing`, and the router's answer to its request for a
-    /// way from Andorra la Vella to `to`.
+    /// way from Andorra la Vella to `to`, departing in a Wednesday's evening peak and
+    /// not now: the router's control delays, and so the congestion that cuts a drive's
+    /// runs, differ by the hour.
     fn andorra_answer(
         router: &crate::api::router::OfflineRouter,
         costing: &str,
@@ -3020,7 +3022,9 @@ mod tests {
         )
         .unwrap();
         let request = adapter.request(point(42.5078, 1.5211), to).unwrap();
-        let response = router.route(request.body);
+        let mut body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        body["date_time"] = json!({ "type": 1, "value": "2026-12-09T17:30" });
+        let response = router.route(serde_json::to_vec(&body).unwrap());
         assert_eq!(response.status, 200, "{costing}");
         (adapter, response.body)
     }

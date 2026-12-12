@@ -920,7 +920,6 @@ impl Parser<'_> {
     }
 }
 
-/// The options of a costing, created if needed (protobuf's `mutable_options`).
 /// Whether a costing's options are auto's (`ParseAutoCostOptions` reads them),
 /// `valinor_control_delays` among them: auto, bus, and taxi.
 fn has_auto_options(costing: &Costing) -> bool {
@@ -930,6 +929,7 @@ fn has_auto_options(costing: &Costing) -> bool {
     )
 }
 
+/// The options of a costing, created if needed (protobuf's `mutable_options`).
 fn costing_options_mut(costing: &mut Costing) -> &mut valhalla_proto::costing::Options {
     let HasOptions::Options(options) = costing
         .has_options

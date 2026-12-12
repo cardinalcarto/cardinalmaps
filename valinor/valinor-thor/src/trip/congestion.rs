@@ -30,6 +30,13 @@
 //! a short block between two signals reads as slow at any hour, and the last stretch of a
 //! long road as a little slow.
 //!
+//! Where the leg knows less than the reach of an approach (it starts within the reach of the
+//! control, or the edges before are not modelled: a live record's, or the far side of a
+//! discontinuity), the edges it does know take only their part of the delay, as though the
+//! approach ran the whole reach at their speeds. The rest of the delay is drawn nowhere:
+//! a leg that starts 5 m before a signal reads as the end of an approach to it, not as
+//! a dash of the worst congestion.
+//!
 //! # Where it applies
 //!
 //! - Only for a costing that tells its speeds ([`Costing::congestion_speeds`]: auto),
@@ -159,6 +166,10 @@ pub(crate) struct Modelled {
     parts: VecDeque<Part>,
     /// The last part's edge; `None` exactly when there are no parts.
     approach: Option<Approach>,
+    /// Whether the parts waiting began at a control, which is where its successor's approach
+    /// begins however short it is. If not (at the start of the leg, or after an edge that
+    /// isn't modelled or a discontinuity), the approach may have begun before them.
+    after_control: bool,
 }
 
 impl Modelled {
@@ -294,7 +305,17 @@ impl Modelled {
 
     /// Settles every part waiting with its share of a control's delay: the delay divided by
     /// the parts' seconds at their basis speeds, so each is slowed by the same share.
+    ///
+    /// Parts that didn't begin at a control and are short of [`CONTROL_REACH_M`] are the end
+    /// of an approach the leg doesn't know the rest of: they take the delay in proportion
+    /// to their length of the reach, and the rest of it goes to no part.
     fn spread(&mut self, leg: &mut TripLeg, control_seconds: f64) {
+        let meters: f64 = self.parts.iter().map(|part| part.meters).sum();
+        let control_seconds = if !self.after_control && meters < CONTROL_REACH_M {
+            control_seconds * meters.max(0.0) / CONTROL_REACH_M
+        } else {
+            control_seconds
+        };
         let basis: f64 = self.parts.iter().map(Part::basis_seconds).sum();
         for part in self.parts.drain(..) {
             let share = if basis > 0.0 {
@@ -305,6 +326,7 @@ impl Modelled {
             part.settle(leg, control_seconds * share);
         }
         self.approach = None;
+        self.after_control = true;
     }
 
     /// Settles every part waiting on its own, with no control delay.
@@ -313,6 +335,7 @@ impl Modelled {
             part.settle(leg, 0.0);
         }
         self.approach = None;
+        self.after_control = false;
     }
 
     /// The leg is built: its last edge goes on to nothing, so no control delay is charged
@@ -363,9 +386,11 @@ mod tests {
     #[test]
     fn a_control_s_delay_is_shared_over_the_edges_of_its_approach() {
         let at_default = speeds(50, 50);
-        // A 5 m edge before a signal, and the 130 m before that in two edges: 135 m at
-        // 50 km/h is 9.72 s, and 8.9 s more makes it 52% of the speed, all the way.
+        // A 5 m edge before a signal, and the 130 m before that, back to the signal before,
+        // in two edges: 135 m at 50 km/h is 9.72 s, and 8.9 s more makes it 52% of the speed,
+        // all the way.
         let (mut modelled, mut leg) = (Modelled::default(), leg(3));
+        modelled.after_control = true;
         parts(
             &mut modelled,
             &mut leg,
@@ -398,6 +423,41 @@ mod tests {
         // 10.8 s at the default speed, so each edge takes 2.7 s of the delay:
         // 5.4 s becomes 13.5 s on the first, and 8.1 s on the second.
         assert_eq!(congestion(&leg), [38, 22]);
+    }
+
+    #[test]
+    fn an_approach_cut_short_takes_its_part_of_the_delay() {
+        // One edge of `meters` at 50 km/h, with the leg's value `at`.
+        let part = |meters: f64, at: usize| Part {
+            meters,
+            speeds: speeds(50, 50),
+            values: at..at + 1,
+        };
+        // A leg that starts 5 m before a signal: 0.36 s of road, and 5 of the reach's 150 m
+        // of the 8.9 s. It reads as a whole 150 m approach does (10.8 s and 8.9 s), not 61.
+        let (mut modelled, mut leg) = (Modelled::default(), leg(4));
+        modelled.add(&mut leg, part(5.0, 0));
+        modelled.spread(&mut leg, 8.9);
+        assert_eq!(congestion(&leg), [29, 0, 0, 0]);
+
+        // The next signal is 50 m on, and its approach is the block between the two:
+        // 3.6 s of road takes all 8.9 s.
+        modelled.add(&mut leg, part(50.0, 1));
+        modelled.spread(&mut leg, 8.9);
+        assert_eq!(congestion(&leg), [29, 45, 0, 0]);
+
+        // An edge that isn't modelled (or a discontinuity) cuts the next approach short
+        // as the start of the leg does.
+        modelled.flush(&mut leg);
+        modelled.add(&mut leg, part(20.0, 2));
+        modelled.spread(&mut leg, 8.9);
+        assert_eq!(congestion(&leg), [29, 45, 29, 0]);
+
+        // A cut with the reach or more after it changes nothing: 150 m takes it all.
+        modelled.flush(&mut leg);
+        modelled.add(&mut leg, part(CONTROL_REACH_M, 3));
+        modelled.spread(&mut leg, 8.9);
+        assert_eq!(congestion(&leg), [29, 45, 29, 29]);
     }
 
     #[test]
