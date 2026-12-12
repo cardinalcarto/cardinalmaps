@@ -3684,8 +3684,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NavLocation dco_decode_nav_location(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return NavLocation(
       lat: dco_decode_f_64(arr[0]),
       lng: dco_decode_f_64(arr[1]),
@@ -3695,6 +3695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       speed: dco_decode_opt_box_autoadd_f_64(arr[5]),
       speedAccuracy: dco_decode_opt_box_autoadd_f_64(arr[6]),
       timestampMs: dco_decode_i_64(arr[7]),
+      fixId: dco_decode_opt_box_autoadd_u_32(arr[8]),
     );
   }
 
@@ -5399,6 +5400,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_speed = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_speedAccuracy = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_timestampMs = sse_decode_i_64(deserializer);
+    var var_fixId = sse_decode_opt_box_autoadd_u_32(deserializer);
     return NavLocation(
       lat: var_lat,
       lng: var_lng,
@@ -5408,6 +5410,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       speed: var_speed,
       speedAccuracy: var_speedAccuracy,
       timestampMs: var_timestampMs,
+      fixId: var_fixId,
     );
   }
 
@@ -7239,6 +7242,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_f_64(self.speed, serializer);
     sse_encode_opt_box_autoadd_f_64(self.speedAccuracy, serializer);
     sse_encode_i_64(self.timestampMs, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.fixId, serializer);
   }
 
   @protected

@@ -55,6 +55,7 @@ message Fix {
   optional double speed = 6;            // meters per second
   optional double speed_accuracy = 7;   // meters per second
   int64 timestamp_ms = 8;               // the fix's own time, Unix milliseconds
+  optional uint32 fix_id = 9;           // per-trip arrival sequence, absent in older logs
 }
 
 // Input. A route the trip follows: the one it started with, or a new one after leaving it.
@@ -67,6 +68,7 @@ message Route {
   Reason reason = 1;
   // The route as the app's routing library serializes it (JSON); opaque to this crate.
   bytes navigable = 2;
+  optional uint32 fix_id = 3;  // origin, even if the following outcome is torn
 }
 
 // Input. Something the user or the system did to the trip.
@@ -117,7 +119,9 @@ message FixOutcome {
     DEVIATION_OFF_STEP = 2;
     DEVIATION_OFF_ROUTE = 3;
   }
-  int64 fix_timestamp_ms = 1;            // joins to the Fix with the same timestamp_ms
+  int64 fix_timestamp_ms = 1;            // legacy join key when fix_id is absent
+  optional uint32 fix_id = 14;           // identity of the input Fix
+  bool starts_route = 15;               // distinguishes a route start from a normal update
   optional MatchedPosition matched = 2;  // where the map matcher put the fix, if it could
   bool followed_match = 3;               // navigation used the match, not the raw fix
   optional Fix effective = 4;            // the location navigation used

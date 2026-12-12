@@ -14,8 +14,9 @@
 //! has no tiles. Routes start and change where the log says they did. There is no clock: a
 //! replay only puts events in their recorded order, so it runs as fast as navigation can.
 //!
-//! A replay never records a session log of its own. It never starts one, so the navigation
-//! code's own logging stays off, as long as nothing else in the process has started one.
+//! Replay sessions are detached from any active recording. Older recordings lack fix IDs,
+//! so equal-time fixes are paired in arrival order. A skipped fix with a duplicate time
+//! cannot always be distinguished in that format.
 
 use nav_log::proto::{self, fix_outcome, record::Payload, route::Reason};
 use nav_log::{ReadError, SessionReader};
@@ -23,7 +24,7 @@ use routing_flutter::api::directions::NavigableRoute;
 use routing_flutter::api::matching::MatchedPosition;
 use routing_flutter::api::navigation::{NavLocation, NavUpdate, NavigationMode, NavigationSession};
 use routing_flutter::api::router::OfflineRouter;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 // The three rules for which recent fixes are matched with each new one. They are the app's,
 // in `flutter/cardinal/lib/navigation/road_matcher.dart` (`matchGap`, `matchWindow` and
@@ -123,6 +124,8 @@ pub struct FixResult {
     /// Which route navigation followed for it: 0 for the first route, one more for each
     /// route record after it.
     pub route_index: usize,
+    /// This operation set the route, rather than updating the current one.
+    pub starts_route: bool,
     /// Where the matcher put the fix, given to navigation with it; none where it couldn't
     /// be matched, and for a fix a route was started from, which navigation takes as it
     /// came, as the app does.
@@ -139,8 +142,10 @@ pub struct Replay {
     /// The session's header.
     pub header: proto::SessionHeader,
     /// What the replay made of each fix it gave navigation, in the order navigation took
-    /// them: the fixes in file order, a route's start where its route record is.
+    /// them. A fix that also started a reroute has a result for each operation.
     pub results: Vec<FixResult>,
+    /// Distinct input arrivals, counting a fix reused for rerouting once.
+    pub fix_count: usize,
     /// How many route records the replay followed: the first, and one for each reroute.
     pub routes: usize,
     /// Whether the file ended partway through a record, as one does when the app dies while
@@ -181,6 +186,12 @@ pub enum ReplayError {
     /// there is no fix to replay. Holds the fix's `timestamp_ms`.
     #[error("an outcome names a fix at {0} ms that the log doesn't hold")]
     UnknownFix(i64),
+    #[error("the session log has no preceding fix with ID {0}")]
+    UnknownFixId(u32),
+    #[error("the session log repeats fix ID {0}")]
+    DuplicateFixId(u32),
+    #[error("the fix reference in a route or outcome is inconsistent")]
+    InconsistentFix,
 }
 
 /// The recent fixes, which each new one is matched with: those within [`MATCH_WINDOW_MS`]
@@ -195,13 +206,13 @@ impl MatchWindow {
     fn add(&mut self, fix: NavLocation) {
         let at = fix.timestamp_ms;
         if let Some(last) = self.fixes.last()
-            && at - last.timestamp_ms > MATCH_GAP_MS
+            && at.saturating_sub(last.timestamp_ms) > MATCH_GAP_MS
         {
             self.fixes.clear();
         }
         self.fixes.push(fix);
         self.fixes
-            .retain(|old| at - old.timestamp_ms <= MATCH_WINDOW_MS);
+            .retain(|old| at.saturating_sub(old.timestamp_ms) <= MATCH_WINDOW_MS);
         if self.fixes.len() > MAX_MATCH_FIXES {
             self.fixes.drain(..self.fixes.len() - MAX_MATCH_FIXES);
         }
@@ -218,22 +229,25 @@ fn location(fix: &proto::Fix) -> NavLocation {
         course_accuracy: fix.course_accuracy,
         speed: fix.speed,
         speed_accuracy: fix.speed_accuracy,
+        fix_id: fix.fix_id,
         timestamp_ms: fix.timestamp_ms,
     }
 }
 
-/// The outcome the app records for `update`, what navigation made of the fix taken at
-/// `fix_timestamp_ms`, given `matched`.
+/// The outcome the app records for an update or route start.
 ///
 /// The same mapping as `routing_flutter`'s own (`session_log::outcome`, which isn't public),
 /// through the same conversions, which are.
 fn outcome(
-    fix_timestamp_ms: i64,
+    fix: NavLocation,
+    starts_route: bool,
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
 ) -> proto::FixOutcome {
     proto::FixOutcome {
-        fix_timestamp_ms,
+        fix_timestamp_ms: fix.timestamp_ms,
+        fix_id: fix.fix_id,
+        starts_route: starts_route && fix.fix_id.is_some(),
         matched: matched.map(Into::into),
         followed_match: update.matched,
         effective: update.effective_location.map(Into::into),
@@ -273,282 +287,221 @@ fn navigation_mode(mode: i32) -> Result<NavigationMode, ReplayError> {
     }
 }
 
-/// What the log says of one route record, found before the replay starts.
-#[derive(Debug, Clone, Copy)]
-struct RouteStart {
-    /// The index of the fix record the route was started from, if there was any fix.
-    fix: Option<usize>,
-    /// The index of the outcome the app wrote for it, if the log holds it.
-    outcome: Option<usize>,
+/// One call to navigation. An arrival may have zero, one or several calls.
+/// References are to the input log, so planning never copies a route.
+struct Call<'a> {
+    fix: usize,
+    route: Option<&'a proto::Route>,
+    recorded: Option<&'a proto::FixOutcome>,
 }
 
-/// What the replay needs to know ahead of each record: which fix each route started from,
-/// and which outcomes navigation wrote for which fixes.
-#[derive(Debug, Default)]
-struct Plan {
-    /// For each route record, by its index.
-    routes: HashMap<usize, RouteStart>,
-    /// The outcome records written when a route started, rather than by a fix's update.
-    route_outcomes: HashSet<usize>,
-    /// The fix records a route started from.
-    route_fixes: HashSet<usize>,
-    /// The outcome records written by fixes' updates, by the fix's time, in file order.
-    update_outcomes: HashMap<i64, VecDeque<usize>>,
+#[derive(Default)]
+struct Plan<'a> {
+    // Each fix in arrival order, with its elapsed time.
+    inputs: Vec<(u64, &'a proto::Fix)>,
+    calls: Vec<Call<'a>>,
 }
 
-impl Plan {
-    /// Reads `records` ahead of the replay.
-    ///
-    /// Each route record's outcome is the next outcome after it, unless another route comes
-    /// first: the app makes its navigation calls one at a time and each writes its outcome
-    /// inside the call, so nothing else navigation wrote can come between the two. The
-    /// outcome names the fix by its time, and the fix is the latest of that time before
-    /// the route; without such an outcome or fix, the latest fix before the route.
-    fn of(records: &[proto::Record]) -> Self {
-        let mut plan = Plan::default();
-        let mut latest_fix = None;
-        let mut fix_by_time: HashMap<i64, usize> = HashMap::new();
+impl<'a> Plan<'a> {
+    fn build(records: &'a [proto::Record]) -> Result<Self, ReplayError> {
+        let mut plan = Self::default();
+        let mut ids = HashMap::new();
+        // Older logs only have timestamps. Consume equal-time arrivals in order,
+        // allowing a reroute to reuse the latest fix after its ordinary update.
+        let mut legacy = HashMap::<i64, VecDeque<usize>>::new();
+        let mut paired = None;
         for (i, record) in records.iter().enumerate() {
-            match &record.payload {
+            let (route, recorded) = match &record.payload {
                 Some(Payload::Fix(fix)) => {
-                    latest_fix = Some(i);
-                    fix_by_time.insert(fix.timestamp_ms, i);
-                }
-                Some(Payload::Route(_)) => {
-                    let outcome = records[i + 1..]
-                        .iter()
-                        .enumerate()
-                        .find_map(|(j, later)| match &later.payload {
-                            Some(Payload::Outcome(outcome)) => Some(Some((i + 1 + j, outcome))),
-                            Some(Payload::Route(_)) => Some(None),
-                            _ => None,
-                        })
-                        .flatten();
-                    let named = outcome.and_then(|(_, o)| fix_by_time.get(&o.fix_timestamp_ms));
-                    let fix = named.copied().or(latest_fix);
-                    if let Some((index, _)) = outcome {
-                        plan.route_outcomes.insert(index);
+                    let index = plan.inputs.len();
+                    if let Some(id) = fix.fix_id {
+                        if ids.insert(id, index).is_some() {
+                            return Err(ReplayError::DuplicateFixId(id));
+                        }
+                    } else {
+                        legacy.entry(fix.timestamp_ms).or_default().push_back(index);
                     }
-                    if let Some(fix) = fix {
-                        plan.route_fixes.insert(fix);
-                    }
-                    plan.routes.insert(
-                        i,
-                        RouteStart {
-                            fix,
-                            outcome: outcome.map(|(index, _)| index),
-                        },
-                    );
+                    plan.inputs.push((record.elapsed_us, fix));
+                    continue;
                 }
-                _ => {}
-            }
-        }
-        for (i, record) in records.iter().enumerate() {
-            if let Some(Payload::Outcome(outcome)) = &record.payload
-                && !plan.route_outcomes.contains(&i)
+                Some(Payload::Route(route)) => {
+                    // Worker calls are serialized, but Dart can append more fixes
+                    // before the worker writes this route and its initial outcome.
+                    let mut outcome = None;
+                    for (j, later) in records.iter().enumerate().skip(i + 1) {
+                        match &later.payload {
+                            Some(Payload::Route(_)) => break,
+                            Some(Payload::Outcome(o)) => {
+                                if o.starts_route || (o.fix_id.is_none() && route.fix_id.is_none())
+                                {
+                                    paired = Some(j);
+                                    outcome = Some(o);
+                                }
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    (Some(route), outcome)
+                }
+                Some(Payload::Outcome(o)) if paired != Some(i) => {
+                    if o.starts_route {
+                        return Err(ReplayError::InconsistentFix);
+                    }
+                    if plan.calls.is_empty() {
+                        return Err(ReplayError::OutcomeBeforeRoute(o.fix_timestamp_ms));
+                    }
+                    (None, Some(o))
+                }
+                _ => continue,
+            };
+            let fix = if let Some(id) = route
+                .and_then(|r| r.fix_id)
+                .or_else(|| recorded.and_then(|o| o.fix_id))
             {
-                plan.update_outcomes
-                    .entry(outcome.fix_timestamp_ms)
-                    .or_default()
-                    .push_back(i);
-            }
-        }
-        plan
-    }
-}
-
-/// A fix the replay has seen, as it stood when it came.
-#[derive(Debug, Clone)]
-struct Seen {
-    elapsed_us: u64,
-    fix: proto::Fix,
-    /// The match window as it stood once the fix was added, ending with it.
-    window: Vec<NavLocation>,
-}
-
-/// The replay in progress.
-struct Replayer<'a> {
-    records: &'a [proto::Record],
-    plan: Plan,
-    matcher: &'a mut dyn Matcher,
-    fixes: Fixes,
-    mode: NavigationMode,
-    wheelchair: bool,
-    window: MatchWindow,
-    /// Each fix record seen so far, by its index.
-    seen: HashMap<usize, Seen>,
-    /// The index of the latest fix record seen with each time.
-    seen_by_time: HashMap<i64, usize>,
-    session: Option<NavigationSession>,
-    routes: usize,
-    results: Vec<FixResult>,
-}
-
-impl Replayer<'_> {
-    fn run(&mut self) -> Result<(), ReplayError> {
-        let records = self.records;
-        for (i, record) in records.iter().enumerate().skip(1) {
-            match &record.payload {
-                Some(Payload::Fix(fix)) => {
-                    self.window.add(location(fix));
-                    self.seen.insert(
-                        i,
-                        Seen {
-                            elapsed_us: record.elapsed_us,
-                            fix: *fix,
-                            window: self.window.fixes.clone(),
-                        },
-                    );
-                    self.seen_by_time.insert(fix.timestamp_ms, i);
-                    if self.fixes == Fixes::All
-                        && self.session.is_some()
-                        && !self.plan.route_fixes.contains(&i)
-                    {
-                        let recorded = self
-                            .plan
-                            .update_outcomes
-                            .get_mut(&fix.timestamp_ms)
-                            .and_then(VecDeque::pop_front);
-                        self.update(i, recorded)?;
-                    }
+                let index = *ids.get(&id).ok_or(ReplayError::UnknownFixId(id))?;
+                if recorded.is_some_and(|o| {
+                    o.fix_id != Some(id) || o.fix_timestamp_ms != plan.inputs[index].1.timestamp_ms
+                }) {
+                    return Err(ReplayError::InconsistentFix);
                 }
-                Some(Payload::Route(route)) => self.route(i, route)?,
-                Some(Payload::Outcome(outcome))
-                    if self.fixes == Fixes::Recorded && !self.plan.route_outcomes.contains(&i) =>
-                {
-                    let time = outcome.fix_timestamp_ms;
-                    let fix = *self
-                        .seen_by_time
-                        .get(&time)
-                        .ok_or(ReplayError::UnknownFix(time))?;
-                    self.update(fix, Some(i))?;
-                }
-                _ => {}
+                index
+            } else if let Some(o) = recorded {
+                let time = o.fix_timestamp_ms;
+                legacy
+                    .get_mut(&time)
+                    .and_then(VecDeque::pop_front)
+                    .or_else(|| {
+                        // No new fix between the old route's update and the reroute.
+                        let previous = plan.calls.last()?.fix;
+                        (route.is_some_and(|r| r.reason == Reason::Reroute as i32)
+                            && plan.inputs[previous].1.timestamp_ms == time)
+                            .then_some(previous)
+                    })
+                    .ok_or(ReplayError::UnknownFix(time))?
+            } else {
+                // Only an old route without an outcome (e.g. a torn tail) gives
+                // no explicit reference. Never substitute for a missing named fix.
+                plan.inputs
+                    .len()
+                    .checked_sub(1)
+                    .ok_or(ReplayError::RouteBeforeFix)?
+            };
+            plan.calls.push(Call {
+                fix,
+                route,
+                recorded,
+            });
+        }
+        Ok(plan)
+    }
+
+    /// Schedule route changes at their input fixes, not at the later point where
+    /// serialization completed. Stable ordering preserves both calls when a fix
+    /// updates the previous route and then starts the next one.
+    fn schedule(&mut self, mode: Fixes) -> usize {
+        let Some(first) = self.calls.first().map(|call| call.fix) else {
+            return 0;
+        };
+        let mut used = vec![false; self.inputs.len()];
+        for call in &self.calls {
+            used[call.fix] = true;
+        }
+        if mode == Fixes::Recorded {
+            return used.into_iter().filter(|&used| used).count();
+        }
+        for (fix, used) in used.into_iter().enumerate().skip(first) {
+            if !used {
+                self.calls.push(Call {
+                    fix,
+                    route: None,
+                    recorded: None,
+                });
             }
         }
-        Ok(())
-    }
-
-    /// The outcome record at `index`, if there is one.
-    fn recorded(&self, index: Option<usize>) -> Option<proto::FixOutcome> {
-        // Every index the plan holds is of one of these records.
-        match &self.records[index?].payload {
-            Some(Payload::Outcome(outcome)) => Some(*outcome),
-            _ => None,
-        }
-    }
-
-    /// Starts or changes the route as the route record at `index` says.
-    fn route(&mut self, index: usize, route: &proto::Route) -> Result<(), ReplayError> {
-        let reason = Reason::try_from(route.reason)
-            .ok()
-            .filter(|reason| *reason != Reason::Unspecified)
-            .ok_or(ReplayError::UnknownRouteReason(route.reason))?;
-        if reason == Reason::Reroute && self.session.is_none() {
-            return Err(ReplayError::RerouteBeforeInitial);
-        }
-        // The plan has every route record.
-        let start = self.plan.routes[&index];
-        let fix = start.fix.ok_or(ReplayError::RouteBeforeFix)?;
-        let navigable =
-            NavigableRoute::from_log_json(&route.navigable).map_err(ReplayError::BadRoute)?;
-        // The fix a route starts from comes before it, so the replay has seen it.
-        let Seen {
-            elapsed_us, fix, ..
-        } = &self.seen[&fix];
-        let (elapsed_us, fix) = (*elapsed_us, *fix);
-        let at = location(&fix);
-        let update = match (&mut self.session, reason) {
-            (Some(session), Reason::Reroute) => session.replace_route(&navigable, at),
-            _ => {
-                let session = NavigationSession::start(&navigable, self.mode, at);
-                let update = session.current();
-                self.session = Some(session);
-                update
-            }
-        };
-        self.routes += 1;
-        self.results.push(FixResult {
-            elapsed_us,
-            fix,
-            route_index: self.routes - 1,
-            matched: None,
-            replayed: outcome(at.timestamp_ms, None, &update),
-            recorded: self.recorded(start.outcome),
-        });
-        Ok(())
-    }
-
-    /// Gives navigation the fix record at `fix`, matched with the window it came with;
-    /// `recorded` is the index of the app's outcome for it, if any.
-    fn update(&mut self, fix: usize, recorded: Option<usize>) -> Result<(), ReplayError> {
-        // Fixes are given to navigation once their records have been read.
-        let seen = &self.seen[&fix];
-        let at = location(&seen.fix);
-        let Some(session) = self.session.as_mut() else {
-            return Err(ReplayError::OutcomeBeforeRoute(at.timestamp_ms));
-        };
-        let matched = self
-            .matcher
-            .match_position(self.mode, self.wheelchair, &seen.window);
-        let update = session.update_location(at, matched);
-        let result = FixResult {
-            elapsed_us: seen.elapsed_us,
-            fix: seen.fix,
-            route_index: self.routes.saturating_sub(1),
-            matched,
-            replayed: outcome(at.timestamp_ms, matched, &update),
-            recorded: self.recorded(recorded),
-        };
-        self.results.push(result);
-        Ok(())
+        self.calls.sort_by_key(|call| call.fix);
+        self.inputs.len() - first
     }
 }
 
-/// Replays the session `reader` reads, through this build's navigation, matching each fix
-/// with `matcher`, giving navigation the fixes `fixes` says.
-///
-/// The whole session is read first, since a route's start is named by the outcome recorded
-/// after it. Then records are taken in file order, which is the order navigation saw them
-/// in: every fix goes into the match window as it comes; a first route starts navigation
-/// and a reroute replaces the route, each from the fix the app started it from; and fixes
-/// go to navigation, with their matches, where the app processed them
-/// ([`Fixes::Recorded`]: at their outcomes) or as they come ([`Fixes::All`]). Other records
-/// are left out.
-///
-/// A torn last record isn't an error: the replay covers what comes before it and says so
-/// ([`Replay::truncated`]). Anything that keeps the session from being replayed as the app
-/// navigated it is.
+/// Replays the recorded calls in navigation order, or every arrival from the
+/// initial route's origin on. Skipped fixes still contribute to match windows.
+/// A torn final record is left out and reported by [`Replay::truncated`].
 pub fn replay<R: std::io::Read>(
     mut reader: SessionReader<R>,
     matcher: &mut dyn Matcher,
     fixes: Fixes,
 ) -> Result<Replay, ReplayError> {
     let records = reader.by_ref().collect::<Result<Vec<_>, _>>()?;
-    let truncated = reader.truncated();
-    let Some(Payload::Header(header)) = records.first().and_then(|r| r.payload.clone()) else {
+    let Some(Payload::Header(header)) = records.first().and_then(|r| r.payload.as_ref()) else {
         return Err(ReplayError::MissingHeader);
     };
     let mode = navigation_mode(header.mode)?;
-    let mut replayer = Replayer {
-        records: &records,
-        plan: Plan::of(&records),
-        matcher,
-        fixes,
-        mode,
-        wheelchair: header.wheelchair,
-        window: MatchWindow::default(),
-        seen: HashMap::new(),
-        seen_by_time: HashMap::new(),
-        session: None,
-        routes: 0,
-        results: Vec::new(),
-    };
-    replayer.run()?;
+    let mut plan = Plan::build(&records)?;
+    let fix_count = plan.schedule(fixes);
+    let mut results = Vec::with_capacity(plan.calls.len());
+    let mut window = MatchWindow::default();
+    let mut next = 0;
+    let mut session: Option<NavigationSession> = None;
+    let mut routes = 0;
+    for call in plan.calls {
+        let (elapsed_us, fix) = plan.inputs[call.fix];
+        let at = location(fix);
+        let (update, matched) = if let Some(route) = call.route {
+            let reason = Reason::try_from(route.reason)
+                .map_err(|_| ReplayError::UnknownRouteReason(route.reason))?;
+            if reason == Reason::Unspecified {
+                return Err(ReplayError::UnknownRouteReason(route.reason));
+            }
+            let navigable =
+                NavigableRoute::from_log_json(&route.navigable).map_err(ReplayError::BadRoute)?;
+            let update = if reason == Reason::Reroute {
+                session
+                    .as_mut()
+                    .ok_or(ReplayError::RerouteBeforeInitial)?
+                    .replace_route(&navigable, at)
+            } else {
+                // A replay must never append to a live trip in the same process.
+                let start = NavigationSession::start_recorded(&navigable, mode, at, None);
+                let update = start.current();
+                session = Some(start);
+                update
+            };
+            routes += 1;
+            (update, None)
+        } else {
+            let session = session
+                .as_mut()
+                .ok_or(ReplayError::OutcomeBeforeRoute(at.timestamp_ms))?;
+            // Advance only to this input. The next fix may already have arrived
+            // when the outcome was written. Keep one window rather than a copy
+            // for every fix in a long recording.
+            if next > call.fix + 1 {
+                window = MatchWindow::default();
+                next = 0;
+            }
+            while next <= call.fix {
+                window.add(location(plan.inputs[next].1));
+                next += 1;
+            }
+            let matched = matcher.match_position(mode, header.wheelchair, &window.fixes);
+            (session.update_location(at, matched), matched)
+        };
+        results.push(FixResult {
+            elapsed_us,
+            fix: *fix,
+            route_index: routes - 1,
+            starts_route: call.route.is_some(),
+            matched,
+            replayed: outcome(at, call.route.is_some(), matched, &update),
+            recorded: call.recorded.copied(),
+        });
+    }
     Ok(Replay {
-        header,
-        routes: replayer.routes,
-        results: replayer.results,
-        truncated,
+        header: header.clone(),
+        fix_count,
+        results,
+        routes,
+        truncated: reader.truncated(),
     })
 }

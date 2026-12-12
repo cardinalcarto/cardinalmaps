@@ -235,6 +235,7 @@ impl From<NavLocation> for proto::Fix {
             course_accuracy: l.course_accuracy,
             speed: l.speed,
             speed_accuracy: l.speed_accuracy,
+            fix_id: l.fix_id,
             timestamp_ms: l.timestamp_ms,
         }
     }
@@ -281,15 +282,18 @@ impl From<NavDeviation> for fix_outcome::Deviation {
     }
 }
 
-/// The record of what navigation made of the fix taken at `fix_timestamp_ms`: `update`, with
+/// The record of what navigation made of the input `fix`: `update`, with
 /// `matched`, where the map matcher put the fix, whether or not navigation followed it.
 pub(crate) fn outcome(
-    fix_timestamp_ms: i64,
+    fix: NavLocation,
     matched: Option<MatchedPosition>,
     update: &NavUpdate,
+    starts_route: bool,
 ) -> Payload {
     Payload::Outcome(proto::FixOutcome {
-        fix_timestamp_ms,
+        fix_timestamp_ms: fix.timestamp_ms,
+        fix_id: fix.fix_id,
+        starts_route: starts_route && fix.fix_id.is_some(),
         matched: matched.map(Into::into),
         followed_match: update.matched,
         effective: update.effective_location.map(Into::into),

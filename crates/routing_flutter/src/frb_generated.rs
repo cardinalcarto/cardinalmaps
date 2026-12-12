@@ -4068,6 +4068,7 @@ impl SseDecode for crate::api::navigation::NavLocation {
         let mut var_speed = <Option<f64>>::sse_decode(deserializer);
         let mut var_speedAccuracy = <Option<f64>>::sse_decode(deserializer);
         let mut var_timestampMs = <i64>::sse_decode(deserializer);
+        let mut var_fixId = <Option<u32>>::sse_decode(deserializer);
         return crate::api::navigation::NavLocation {
             lat: var_lat,
             lng: var_lng,
@@ -4077,6 +4078,7 @@ impl SseDecode for crate::api::navigation::NavLocation {
             speed: var_speed,
             speed_accuracy: var_speedAccuracy,
             timestamp_ms: var_timestampMs,
+            fix_id: var_fixId,
         };
     }
 }
@@ -5862,6 +5864,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::navigation::NavLocation {
             self.speed.into_into_dart().into_dart(),
             self.speed_accuracy.into_into_dart().into_dart(),
             self.timestamp_ms.into_into_dart().into_dart(),
+            self.fix_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7325,6 +7328,7 @@ impl SseEncode for crate::api::navigation::NavLocation {
         <Option<f64>>::sse_encode(self.speed, serializer);
         <Option<f64>>::sse_encode(self.speed_accuracy, serializer);
         <i64>::sse_encode(self.timestamp_ms, serializer);
+        <Option<u32>>::sse_encode(self.fix_id, serializer);
     }
 }
 

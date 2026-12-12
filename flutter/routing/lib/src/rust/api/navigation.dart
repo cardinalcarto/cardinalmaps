@@ -255,6 +255,9 @@ class NavLocation {
   /// When the fix was taken, in milliseconds since the Unix epoch.
   final PlatformInt64 timestampMs;
 
+  /// Arrival order within a recorded trip. Timestamps alone need not be unique.
+  final int? fixId;
+
   const NavLocation({
     required this.lat,
     required this.lng,
@@ -264,6 +267,7 @@ class NavLocation {
     this.speed,
     this.speedAccuracy,
     required this.timestampMs,
+    this.fixId,
   });
 
   @override
@@ -275,7 +279,8 @@ class NavLocation {
       courseAccuracy.hashCode ^
       speed.hashCode ^
       speedAccuracy.hashCode ^
-      timestampMs.hashCode;
+      timestampMs.hashCode ^
+      fixId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -289,7 +294,8 @@ class NavLocation {
           courseAccuracy == other.courseAccuracy &&
           speed == other.speed &&
           speedAccuracy == other.speedAccuracy &&
-          timestampMs == other.timestampMs;
+          timestampMs == other.timestampMs &&
+          fixId == other.fixId;
 }
 
 /// How far there is to go.

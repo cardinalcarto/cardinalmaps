@@ -10,6 +10,7 @@ import 'package:routing/routing.dart';
 /// It records whatever it's told, as if always recording, so tests see each call.
 class FakeSessionRecorder implements SessionRecorder {
   final calls = <String>[];
+  final fixes = <NavLocation>[];
 
   bool _recording = false;
 
@@ -23,7 +24,10 @@ class FakeSessionRecorder implements SessionRecorder {
   }
 
   @override
-  void fix(NavLocation fix) => calls.add('fix ${fix.timestampMs}');
+  void fix(NavLocation fix) {
+    fixes.add(fix);
+    calls.add('fix ${fix.timestampMs}');
+  }
 
   @override
   void command(SessionCommand command, {String detail = ''}) =>

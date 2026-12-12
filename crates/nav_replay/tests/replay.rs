@@ -2,8 +2,8 @@
 //! made by navigating captured router answers, so a replay must reproduce them exactly.
 //!
 //! `routing_flutter`'s session log is one static for the whole process, and navigation
-//! writes into it whenever it is active, a replay's navigation included. So every test that
-//! records or navigates holds [`lock`] throughout, or records from parallel tests would mix.
+//! writes into it whenever it is active. Recording tests hold [`lock`] throughout so
+//! records from parallel tests cannot mix.
 
 use nav_log::proto::{self, fix_outcome, record::Payload, route::Reason};
 use nav_log::{SessionReader, SessionWriter};
@@ -321,6 +321,7 @@ fn session(payloads: Vec<Payload>) -> Vec<u8> {
 
 fn route_record(reason: Reason, navigable: &[u8]) -> Payload {
     Payload::Route(proto::Route {
+        fix_id: None,
         reason: reason as i32,
         navigable: navigable.to_vec(),
     })
@@ -558,7 +559,9 @@ fn agreement_allows_a_centimetre_of_deviation() {
     }
 }
 
-const KEYS: [&str; 16] = [
+const KEYS: [&str; 18] = [
+    "fix_id",
+    "starts_route",
     "elapsed_s",
     "timestamp_ms",
     "lat",
@@ -595,7 +598,11 @@ fn the_command_writes_a_line_per_fix_and_a_summary() {
     std::fs::write(&log, &drive.bytes).unwrap();
     let log = log.to_str().unwrap();
 
-    let output = nav_replay(&[log, "--fixes", "recorded"]);
+    let output = nav_replay(&[log]);
+    assert_eq!(
+        output.stdout,
+        nav_replay(&[log, "--fixes", "recorded"]).stdout
+    );
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{stderr}");
     let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
@@ -638,7 +645,7 @@ fn the_command_writes_a_line_per_fix_and_a_summary() {
 
     // Every fix, into a file.
     let out = dir.path().join("all.jsonl");
-    let output = nav_replay(&[log, "--out", out.to_str().unwrap()]);
+    let output = nav_replay(&[log, "--fixes", "all", "--out", out.to_str().unwrap()]);
     assert!(output.status.success());
     assert!(output.stdout.is_empty());
     let all = std::fs::read_to_string(&out).unwrap();
@@ -770,4 +777,172 @@ fn a_drive_matched_over_seattle_replays_exactly() {
         "{matched} of {}",
         replayed.results.len()
     );
+}
+
+/// The controller logs arrivals immediately, while navigation writes on workers.
+/// Exercise both the timestamp-only format and the IDs used by new recordings.
+fn numbered_drive(numbered: bool) -> (NavigableRoute, Vec<NavLocation>) {
+    let route = capture("ferrostar_auto");
+    let mut fixes = along(&route, 20.0, 30, T0);
+    if numbered {
+        for (i, fix) in fixes.iter_mut().enumerate() {
+            fix.fix_id = Some(i as u32 + 1);
+        }
+    }
+    (route, fixes)
+}
+
+#[test]
+fn arrivals_during_initialization_and_replacement_follow_the_new_route() {
+    let _lock = lock();
+    for numbered in [false, true] {
+        let (route, f) = numbered_drive(numbered);
+        let replacement = capture("ferrostar_auto_via");
+        let bytes = record(NavigationMode::Driving, || {
+            session_log_fix(f[0]);
+            session_log_fix(f[1]);
+            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+            nav.update_location(f[1], None);
+            session_log_fix(f[2]);
+            session_log_fix(f[3]);
+            nav.replace_route(&replacement, f[2]);
+            nav.update_location(f[3], None);
+        });
+        for mode in [Fixes::All, Fixes::Recorded] {
+            let mut matcher = Recording::default();
+            let replayed = replay_bytes(&bytes, &mut matcher, mode);
+            assert_eq!(replayed.results.len(), 4);
+            for (i, result) in replayed.results.iter().enumerate() {
+                assert_eq!(result.fix, f[i].into());
+                assert_eq!(result.route_index, i / 2);
+                assert_eq!(result.starts_route, i % 2 == 0);
+                assert_eq!(result.recorded, Some(result.replayed));
+            }
+            assert_eq!(
+                matcher.windows,
+                [
+                    vec![T0, T0 + 1000],
+                    vec![T0, T0 + 1000, T0 + 2000, T0 + 3000]
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn the_off_route_update_and_the_reroute_can_share_a_fix() {
+    let _lock = lock();
+    for numbered in [false, true] {
+        let (route, mut f) = numbered_drive(numbered);
+        for fix in &mut f[16..] {
+            fix.lat += OFF_ROUTE_LAT;
+        }
+        let bytes = record(NavigationMode::Driving, || {
+            session_log_fix(f[0]);
+            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+            for &fix in &f[1..] {
+                session_log_fix(fix);
+                nav.update_location(fix, None);
+            }
+            nav.replace_route(&route, *f.last().unwrap());
+        });
+        for mode in [Fixes::All, Fixes::Recorded] {
+            let replayed = replay_bytes(&bytes, &mut NoMatcher, mode);
+            assert_eq!(replayed.fix_count, f.len());
+            let results = replayed.results;
+            assert_eq!(results.len(), f.len() + 1);
+            let old = &results[f.len() - 1];
+            let new = &results[f.len()];
+            assert_eq!(old.fix, new.fix);
+            assert_eq!((old.route_index, new.route_index), (0, 1));
+            assert!(off_route(&old.replayed));
+            assert!(results.iter().all(|r| r.recorded == Some(r.replayed)));
+        }
+    }
+}
+
+#[test]
+fn explicit_references_never_fall_back_to_the_last_arrival() {
+    let _lock = lock();
+    for numbered in [false, true] {
+        let (route, f) = numbered_drive(numbered);
+        for reroute in [true, false] {
+            let bytes = record(NavigationMode::Driving, || {
+                session_log_fix(f[0]);
+                let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+                // The writer dropped f[1], but the outcome made it to disk.
+                if reroute {
+                    nav.replace_route(&route, f[1]);
+                } else {
+                    nav.update_location(f[1], None);
+                }
+            });
+            for mode in [Fixes::Recorded, Fixes::All] {
+                let error = replay(
+                    SessionReader::new(bytes.as_slice()).unwrap(),
+                    &mut NoMatcher,
+                    mode,
+                )
+                .unwrap_err();
+                if numbered {
+                    assert!(matches!(error, ReplayError::UnknownFixId(2)));
+                } else {
+                    assert!(matches!(error, ReplayError::UnknownFix(t) if t == T0 + 1000));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_timestamps_use_ids_or_legacy_arrival_order() {
+    let _lock = lock();
+    for numbered in [false, true] {
+        let (route, mut f) = numbered_drive(numbered);
+        for fix in &mut f {
+            fix.timestamp_ms = T0;
+        }
+        let bytes = record(NavigationMode::Driving, || {
+            session_log_fix(f[0]);
+            let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+            session_log_fix(f[1]);
+            session_log_fix(f[2]);
+            // Only IDs can distinguish a skipped arrival with the same timestamp.
+            if !numbered {
+                nav.update_location(f[1], None);
+            }
+            nav.update_location(f[2], None);
+        });
+        let recorded = replay_bytes(&bytes, &mut NoMatcher, Fixes::Recorded).results;
+        assert_eq!(recorded.len(), if numbered { 2 } else { 3 });
+        assert_eq!(recorded.last().unwrap().fix, f[2].into());
+        assert!(recorded.iter().all(|r| r.recorded == Some(r.replayed)));
+        let all = replay_bytes(&bytes, &mut NoMatcher, Fixes::All).results;
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[1].fix, f[1].into());
+        assert_eq!(all[1].recorded.is_none(), numbered);
+        assert_eq!(all[2].recorded.unwrap().fix_id, f[2].fix_id);
+    }
+}
+
+#[test]
+fn missing_route_outcome_does_not_steal_the_next_update() {
+    let _lock = lock();
+    let (route, f) = numbered_drive(true);
+    let bytes = record(NavigationMode::Driving, || {
+        session_log_fix(f[0]);
+        session_log_fix(f[1]);
+        let mut nav = NavigationSession::start(&route, NavigationMode::Driving, f[0]);
+        nav.update_location(f[1], None);
+    });
+    let mut events = payloads(&bytes);
+    events.remove(3);
+    let bytes = session(events);
+    for mode in [Fixes::Recorded, Fixes::All] {
+        let results = replay_bytes(&bytes, &mut NoMatcher, mode).results;
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].fix, f[0].into());
+        assert!(results[0].recorded.is_none());
+        assert_eq!(results[1].recorded, Some(results[1].replayed));
+    }
 }

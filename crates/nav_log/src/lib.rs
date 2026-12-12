@@ -134,6 +134,7 @@ pub(crate) mod testdata {
             course_accuracy: Some(10.0),
             speed: Some(12.5),
             speed_accuracy: Some(0.5),
+            fix_id: None,
             timestamp_ms,
         }
     }
@@ -147,6 +148,7 @@ pub(crate) mod testdata {
             course_accuracy: None,
             speed: None,
             speed_accuracy: None,
+            fix_id: None,
             timestamp_ms,
         }
     }
@@ -156,6 +158,7 @@ pub(crate) mod testdata {
         let mut record = proto::Record {
             elapsed_us: 1,
             payload: Some(Payload::Route(proto::Route {
+                fix_id: None,
                 reason: route::Reason::Initial as i32,
                 navigable: vec![b'x'; MAX_RECORD_BYTES - 64],
             })),
@@ -179,10 +182,12 @@ pub(crate) mod testdata {
             Payload::Fix(fix_full(1000)),
             Payload::Fix(fix_bare(2000)),
             Payload::Route(proto::Route {
+                fix_id: None,
                 reason: route::Reason::Initial as i32,
                 navigable: b"{\"geometry\":[]}".to_vec(),
             }),
             Payload::Route(proto::Route {
+                fix_id: None,
                 reason: route::Reason::Reroute as i32,
                 navigable: Vec::new(),
             }),
@@ -198,6 +203,8 @@ pub(crate) mod testdata {
                 to: "navigating".into(),
             }),
             Payload::Outcome(proto::FixOutcome {
+                fix_id: None,
+                starts_route: false,
                 fix_timestamp_ms: 1000,
                 matched: Some(proto::MatchedPosition {
                     lat: 47.6001,
@@ -216,6 +223,8 @@ pub(crate) mod testdata {
                 duration_remaining: Some(99.0),
             }),
             Payload::Outcome(proto::FixOutcome {
+                fix_id: None,
+                starts_route: false,
                 fix_timestamp_ms: 2000,
                 matched: Some(proto::MatchedPosition {
                     lat: 47.6101,

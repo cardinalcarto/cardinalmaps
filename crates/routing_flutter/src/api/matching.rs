@@ -162,6 +162,7 @@ mod tests {
             course_accuracy: None,
             speed: None,
             speed_accuracy: None,
+            fix_id: None,
             timestamp_ms,
         }
     }

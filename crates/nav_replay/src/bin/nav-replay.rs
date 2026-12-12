@@ -5,10 +5,10 @@
 //! nav-replay <log.cnavlog> [--tiles <tiles.tar>]... [--fixes recorded|all] [--out <file.jsonl>]
 //! ```
 //!
-//! Each line is one fix: the fix, the route it was on, where the tiles matched it, what
-//! navigation made of it, and, where the app processed it, what the app recorded and whether
-//! the two agree. Without `--tiles` nothing is matched, so navigation follows the raw fixes.
-//! `--fixes` says which fixes navigation is given (see [`Fixes`]); `all` by default. Lines go
+//! Each line is a navigation operation. One fix can update the old route and start
+//! its replacement. The line includes the fix, route index, match, replayed outcome
+//! and any recorded comparison. Without `--tiles` nothing is matched, so navigation follows the raw fixes.
+//! `--fixes` says which fixes navigation is given (see [`Fixes`]); `recorded` by default. Lines go
 //! to `--out`, or to stdout.
 //!
 //! Exits 0 when the session was replayed, whatever it found; 1 when the log or the tiles
@@ -36,7 +36,7 @@ struct Args {
 fn parse_args(args: impl IntoIterator<Item = String>) -> Option<Args> {
     let mut log = None;
     let mut tiles = Vec::new();
-    let mut fixes = Fixes::All;
+    let mut fixes = Fixes::Recorded;
     let mut out = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -113,6 +113,8 @@ fn line(result: &FixResult) -> Value {
     json!({
         "elapsed_s": elapsed_s,
         "timestamp_ms": result.fix.timestamp_ms,
+        "fix_id": result.fix.fix_id,
+        "starts_route": result.starts_route,
         "lat": result.fix.lat,
         "lng": result.fix.lng,
         "accuracy": result.fix.horizontal_accuracy,
@@ -214,11 +216,11 @@ fn summary(replayed: &Replay) -> String {
     };
     format!(
         "mode: {}, platform: {}, app version: {} ({})\n\
-         fixes replayed: {}\n\
+         fixes replayed: {}, navigation operations: {}\n\
          routes: {}\n\
          matched: {matched}\n\
-         off route, replay: {replay_off} fixes in {replay_episodes} episodes\n\
-         off route, recording: {recorded_off} fixes in {recorded_episodes} episodes\n\
+         off route, replay: {replay_off} outcomes in {replay_episodes} episodes\n\
+         off route, recording: {recorded_off} outcomes in {recorded_episodes} episodes\n\
          recorded outcomes: {}, agreeing: {agreeing}, disagreeing: {}\n\
          first disagreement: {first_disagreement}\n\
          truncated: {}\n",
@@ -226,6 +228,7 @@ fn summary(replayed: &Replay) -> String {
         header.platform,
         header.app_version,
         header.build_number,
+        replayed.fix_count,
         results.len(),
         replayed.routes,
         compared.len(),
