@@ -46,6 +46,11 @@ pub struct RouteEdge {
     pub end_heading: f64,
     pub road_class: String,
     pub road_use: String,
+    /// Lanes as the tiles count them for this directed edge; none if the answer doesn't say.
+    pub lane_count: Option<u32>,
+    /// Whether the trip's way of traveling may also go the other way along this edge, so the
+    /// mapped line is the middle of a two-way road.
+    pub two_way: bool,
     /// The ways off the route at the node where this edge ENDS (none for the last edge).
     pub branches: Vec<RouteBranch>,
 }
@@ -63,7 +68,7 @@ pub struct RouteContext {
 
 impl RouteContext {
     /// The context of a route traveling `edges`, in order.
-    fn new(edges: Vec<RouteEdge>) -> Self {
+    pub(crate) fn new(edges: Vec<RouteEdge>) -> Self {
         let mut positions: HashMap<u64, Vec<usize>> = HashMap::new();
         for (position, edge) in edges.iter().enumerate() {
             positions.entry(edge.id).or_default().push(position);
@@ -97,9 +102,9 @@ impl RouteContext {
 }
 
 /// What the answer is asked to include: each edge's ID, length, headings, place in the
-/// shape, class and use, and of the roads leaving its end node, their headings, classes,
-/// uses and whether this trip may take them.
-const ATTRIBUTES: [&str; 12] = [
+/// shape, class, use, lane count and which ways the trip may travel it, and of the roads
+/// leaving its end node, their headings, classes, uses and whether this trip may take them.
+const ATTRIBUTES: [&str; 14] = [
     "shape",
     "edge.id",
     "edge.length",
@@ -109,6 +114,8 @@ const ATTRIBUTES: [&str; 12] = [
     "edge.end_shape_index",
     "edge.road_class",
     "edge.use",
+    "edge.lane_count",
+    "edge.traversability",
     "node.intersecting_edge.begin_heading",
     "node.intersecting_edge.road_class",
     "node.intersecting_edge.use",
@@ -171,6 +178,10 @@ fn traversability_key(mode: NavigationMode, wheelchair: bool) -> &'static str {
 /// A branch is traversable when the answer says `mode` may travel it `forward` or `both`
 /// ways: an intersecting edge is a directed edge leaving the node, so `forward` is away
 /// from it. An absent key means the branch can't be traveled that way at all.
+///
+/// An edge without a lane count has none (the answer is still read); one without a
+/// traversability isn't two-way. The traversability is the trip's own way of traveling's:
+/// `both` is two-way.
 pub(crate) fn parse_context(
     status: u16,
     body: &[u8],
@@ -221,6 +232,10 @@ fn parse_edges(answer: &Value, points: usize, key: &str) -> Option<RouteContext>
             end_heading: edge["end_heading"].as_f64()?,
             road_class: edge["road_class"].as_str()?.to_owned(),
             road_use: edge["use"].as_str()?.to_owned(),
+            lane_count: edge["lane_count"]
+                .as_u64()
+                .and_then(|lanes| u32::try_from(lanes).ok()),
+            two_way: edge["traversability"].as_str() == Some("both"),
             branches: branches(&edge["end_node"], key)?,
         });
     }
@@ -257,7 +272,7 @@ fn branches(end_node: &Value, key: &str) -> Option<Vec<RouteBranch>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn line(points: &[(f64, f64)]) -> Vec<GeographicCoordinate> {
@@ -298,6 +313,8 @@ mod tests {
                 "edge.end_shape_index",
                 "edge.road_class",
                 "edge.use",
+                "edge.lane_count",
+                "edge.traversability",
                 "node.intersecting_edge.begin_heading",
                 "node.intersecting_edge.road_class",
                 "node.intersecting_edge.use",
@@ -350,6 +367,7 @@ mod tests {
                     "id": 1001, "length": 0.125, "begin_heading": 10, "end_heading": 15,
                     "begin_shape_index": 0, "end_shape_index": 2,
                     "road_class": "residential", "use": "road",
+                    "lane_count": 1, "traversability": "both",
                     "end_node": {"intersecting_edges": [
                         {"begin_heading": 90, "road_class": "residential", "use": "road",
                             "driveability": "forward", "cyclability": "both",
@@ -362,6 +380,7 @@ mod tests {
                     "id": 2002, "length": 0.4, "begin_heading": 100, "end_heading": 182,
                     "begin_shape_index": 2, "end_shape_index": 5,
                     "road_class": "secondary", "use": "road",
+                    "lane_count": 3, "traversability": "forward",
                     "end_node": {"intersecting_edges": [
                         {"begin_heading": 355, "road_class": "secondary", "use": "road",
                             "driveability": "both", "cyclability": "backward",
@@ -372,6 +391,7 @@ mod tests {
                     "id": 1001, "length": 0.05, "begin_heading": 10, "end_heading": 12,
                     "begin_shape_index": 5, "end_shape_index": 6,
                     "road_class": "residential", "use": "road",
+                    "lane_count": 1, "traversability": "both",
                     "end_node": {}
                 },
             ]
@@ -465,6 +485,8 @@ mod tests {
                 end_heading: 15.0,
                 road_class: "residential".into(),
                 road_use: "road".into(),
+                lane_count: Some(1),
+                two_way: true,
                 branches: vec![
                     RouteBranch {
                         heading: 90.0,
@@ -495,6 +517,7 @@ mod tests {
             (edges[1].road_class.as_str(), edges[1].road_use.as_str()),
             ("secondary", "road")
         );
+        assert_eq!((edges[1].lane_count, edges[1].two_way), (Some(3), false));
         assert_eq!(edges[1].branches.len(), 1);
         assert_eq!(edges[1].branches[0].heading, 355.0);
         assert!(edges[1].branches[0].traversable);
@@ -542,6 +565,37 @@ mod tests {
             .flat_map(|edge| edge.branches.iter().map(|branch| branch.traversable))
             .collect();
         assert_eq!(walkable, [true, false, false]);
+    }
+
+    /// A lane count the answer leaves out, or that isn't one, is none; the answer is still
+    /// read. A traversability that is left out, or is anything but `both`, isn't two-way.
+    #[test]
+    fn lanes_and_two_way_are_read_without_rejecting_the_answer() {
+        let mode = NavigationMode::Driving;
+        let read = |key: &str, value: Value| {
+            let mut changed = answer();
+            if value.is_null() {
+                changed["edges"][0].as_object_mut().unwrap().remove(key);
+            } else {
+                changed["edges"][0][key] = value;
+            }
+            let context = parse(&changed, 7, mode).unwrap();
+            (context.edges()[0].lane_count, context.edges()[0].two_way)
+        };
+        assert_eq!(read("lane_count", Value::Null), (None, true));
+        assert_eq!(read("lane_count", "2".into()), (None, true));
+        assert_eq!(read("lane_count", (-1).into()), (None, true));
+        assert_eq!(read("lane_count", 0.into()), (Some(0), true));
+        assert_eq!(read("lane_count", 4.into()), (Some(4), true));
+        assert_eq!(read("traversability", Value::Null), (Some(1), false));
+        for value in ["forward", "backward", "none", "BOTH"] {
+            assert_eq!(
+                read("traversability", value.into()),
+                (Some(1), false),
+                "{value}"
+            );
+        }
+        assert_eq!(read("traversability", 3.into()), (Some(1), false));
     }
 
     #[test]
@@ -626,7 +680,7 @@ mod tests {
     /// Over Seattle's tiles, from `CARDINAL_SEATTLE_TILES` (real data, so not in the
     /// repository): routes from the router itself, their contexts, and simulated trips along
     /// them matched as navigation matches them.
-    mod seattle {
+    pub(crate) mod seattle {
         use super::super::*;
         use crate::api::directions::{
             DirectionsAdapter, DirectionsPoint, DistanceUnits, NavigableRoute,
@@ -638,18 +692,18 @@ mod tests {
         use valhalla_graphtile::tile_provider::GraphTileProvider;
         use valhalla_graphtile::{Access, GraphId};
 
-        fn router() -> OfflineRouter {
+        pub(crate) fn router() -> OfflineRouter {
             let tiles = std::env::var("CARDINAL_SEATTLE_TILES").expect("CARDINAL_SEATTLE_TILES");
             OfflineRouter::open(vec![tiles], None).ok().unwrap()
         }
 
-        fn point(lat: f64, lng: f64) -> DirectionsPoint {
+        pub(crate) fn point(lat: f64, lng: f64) -> DirectionsPoint {
             DirectionsPoint { lat, lng }
         }
 
         /// The router's first route from `from` to `to`, asked for as the app asks; none if
         /// there's no route.
-        fn route(
+        pub(crate) fn route(
             router: &OfflineRouter,
             mode: NavigationMode,
             wheelchair: bool,
@@ -712,7 +766,7 @@ mod tests {
         }
 
         /// Northgate to Sea-Tac by car: city streets, then I-5.
-        fn drive(router: &OfflineRouter) -> NavigableRoute {
+        pub(crate) fn drive(router: &OfflineRouter) -> NavigableRoute {
             route(
                 router,
                 NavigationMode::Driving,
@@ -740,7 +794,7 @@ mod tests {
         /// Fixes a second apart along `route` at `speed` meters per second, set 3 m to the
         /// left (Ferrostar's simulation bias) and thrown up to 3 m more each way at random,
         /// each claiming 5 m of accuracy: as `matching`'s Seattle tests make them.
-        fn fixes(route: &NavigableRoute, speed: f64) -> Vec<NavLocation> {
+        pub(crate) fn fixes(route: &NavigableRoute, speed: f64) -> Vec<NavLocation> {
             let mut simulation =
                 LocationSimulation::new(route, Some(speed), SimulationBias::Left, 3.0).unwrap();
             let mut noise = Noise(7);
@@ -1057,6 +1111,87 @@ mod tests {
                 neither.len(),
                 &neither[..neither.len().min(10)],
             );
+        }
+
+        /// How the tiles count lanes, over two drives: Northgate to Sea-Tac (city streets,
+        /// then I-5) and Fremont to Wallingford (mostly residential). Prints the route's edges
+        /// counted by (class, two-way, lane count), and for the two-way ones, how often the
+        /// opposing edge (the same road the other way) has a different count: a road's total
+        /// would be the same both ways, so a different count means each direction has its own.
+        #[test]
+        #[ignore = "needs CARDINAL_SEATTLE_TILES"]
+        fn how_the_tiles_count_lanes() {
+            let router = router();
+            let drives = [
+                ("Northgate to Sea-Tac", drive(&router)),
+                (
+                    "Fremont to Wallingford",
+                    route(
+                        &router,
+                        NavigationMode::Driving,
+                        false,
+                        point(47.6510, -122.3500),
+                        point(47.6610, -122.3350),
+                    )
+                    .unwrap(),
+                ),
+            ];
+            let tiles = router.inner().tiles();
+            let lanes = |id: GraphId| {
+                tiles
+                    .with_tile_containing(id, |tile| {
+                        tile.get_directed_edge(id)
+                            .ok()
+                            .map(|edge| edge.lane_count())
+                    })
+                    .ok()
+                    .flatten()
+            };
+            for (name, route) in drives {
+                let context = router
+                    .route_context(&route, NavigationMode::Driving, false)
+                    .unwrap();
+                let mut counts: std::collections::BTreeMap<(String, bool, Option<u32>), usize> =
+                    Default::default();
+                let mut opposing: std::collections::BTreeMap<(String, u8, u8), usize> =
+                    Default::default();
+                let mut missing = 0;
+                for edge in context.edges() {
+                    *counts
+                        .entry((edge.road_class.clone(), edge.two_way, edge.lane_count))
+                        .or_default() += 1;
+                    if !edge.two_way {
+                        continue;
+                    }
+                    let Some((_, _, back)) = edge_ends(&router, edge.id) else {
+                        missing += 1;
+                        continue;
+                    };
+                    let (Some(this), Some(that)) = (
+                        GraphId::try_from_id(edge.id).ok().and_then(lanes),
+                        lanes(back),
+                    ) else {
+                        missing += 1;
+                        continue;
+                    };
+                    *opposing
+                        .entry((edge.road_class.clone(), this, that))
+                        .or_default() += 1;
+                }
+                println!("{name}: {} edges", context.edge_count());
+                println!("  class, two-way, lanes: edges");
+                for ((class, two_way, lanes), n) in &counts {
+                    println!("  {class:<14} {two_way:<5} {lanes:?}: {n}");
+                }
+                println!(
+                    "  two-way edges by class, lanes this way, lanes the opposing edge: edges"
+                );
+                for ((class, this, that), n) in &opposing {
+                    let differ = if this == that { "" } else { "  (differ)" };
+                    println!("  {class:<14} {this} {that}: {n}{differ}");
+                }
+                println!("  two-way edges whose opposing edge wasn't found: {missing}");
+            }
         }
 
         /// Each fix of a drive along the route, matched as navigation matches it, is matched
