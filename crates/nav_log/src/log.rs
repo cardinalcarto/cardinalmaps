@@ -2,12 +2,14 @@
 
 use crate::proto::{self, record::Payload, text_log};
 use crate::{RecordTooLarge, SessionWriter, file_name, prune};
+use prost::Message;
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufWriter, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -16,8 +18,23 @@ use std::time::{Duration, Instant};
 /// more such records keep coming, so a crash loses about a second of them at most.
 const IDLE_FLUSH: Duration = Duration::from_secs(1);
 
-/// A record on its way to the recording thread: its elapsed time and its payload.
-type Entry = (u64, Payload);
+// Bound both small log lines and bursts of large routes. An otherwise empty queue
+// can always take one record of the largest size the format allows.
+const QUEUE_RECORDS: usize = 1024;
+const QUEUE_BYTES: usize = crate::MAX_RECORD_BYTES;
+
+struct Entry {
+    elapsed_us: u64,
+    payload: Payload,
+    bytes: usize,
+    refused: Option<RecordTooLarge>,
+}
+
+#[derive(Default)]
+struct QueueStats {
+    bytes: AtomicUsize,
+    dropped: AtomicUsize,
+}
 
 /// The session files this process is recording to, from [`SessionLog::start`] until the
 /// recording thread has closed the file (or never started). No two sessions here share a
@@ -79,7 +96,8 @@ impl Drop for Reservation {
 pub struct SessionLog {
     path: PathBuf,
     started: Instant,
-    sender: Sender<Entry>,
+    sender: SyncSender<Entry>,
+    stats: Arc<QueueStats>,
     /// The recording thread, or why it couldn't be started.
     thread: Result<JoinHandle<io::Result<()>>, io::Error>,
 }
@@ -97,7 +115,7 @@ impl SessionLog {
     /// file left at the name by an earlier run, whose session started in the same
     /// millisecond (a clock that reads zero or less names every session 0), is replaced,
     /// and the new session says so in a warning line after its header. No file is deleted
-    /// unless the new one could be created. Sessions still being written are never deleted,
+    /// until the new header has been flushed. Sessions still being written are never deleted,
     /// so while more than `keep` are, the directory holds them all.
     pub fn start(dir: PathBuf, keep: usize, header: proto::SessionHeader) -> SessionLog {
         Self::start_with(dir, keep, header, IDLE_FLUSH)
@@ -113,11 +131,13 @@ impl SessionLog {
         let reservation = Reservation::new(&dir, header.started_unix_ms);
         let path = reservation.0.clone();
         let started = Instant::now();
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::sync_channel(QUEUE_RECORDS);
+        let stats = Arc::new(QueueStats::default());
         let recording = Recording {
             dir,
             keep: keep.max(1),
             reservation,
+            stats: stats.clone(),
             idle_flush,
         };
         // If the thread can't be spawned, the closure is dropped and the name given up.
@@ -128,6 +148,7 @@ impl SessionLog {
             path,
             started,
             sender,
+            stats,
             thread,
         }
     }
@@ -140,13 +161,47 @@ impl SessionLog {
     }
 
     /// Queues a record, stamped with the time since [`start`](Self::start) was called.
-    /// Never blocks on I/O, never fails and never panics, whatever has happened to the
-    /// file; after a write error, records are quietly dropped.
+    /// Never waits for disk or queue space. If the queue is full, drops the incoming
+    /// record. The file ends with a count of these losses and finishing reports an error.
     pub fn append(&self, payload: Payload) {
         let elapsed_us = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        // Sending fails only when the recording thread has gone, which it does only after
-        // the sender is dropped or if it couldn't start; there's nothing to do then.
-        let _ = self.sender.send((elapsed_us, payload));
+        let record = proto::Record {
+            elapsed_us,
+            payload: Some(payload),
+        };
+        let mut bytes = record.encoded_len();
+        let mut payload = record.payload.unwrap();
+        // Retain only a diagnostic for a record that cannot be written.
+        let refused = if bytes > crate::MAX_RECORD_BYTES {
+            let err = RecordTooLarge { bytes };
+            payload = note(
+                text_log::Level::Error,
+                format!("dropped a {} record: {err}", kind(&payload)),
+            );
+            bytes = 0; // Small fixed-size diagnostic, bounded by the entry count.
+            Some(err)
+        } else {
+            None
+        };
+        let reserved =
+            self.stats
+                .bytes
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                    (used + bytes <= QUEUE_BYTES).then_some(used + bytes)
+                });
+        if reserved.is_ok() {
+            let entry = Entry {
+                elapsed_us,
+                payload,
+                bytes,
+                refused,
+            };
+            if self.sender.try_send(entry).is_ok() {
+                return;
+            }
+            self.stats.bytes.fetch_sub(bytes, Ordering::Relaxed);
+        }
+        self.stats.dropped.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Stops recording: everything queued is written, flushed and synced to disk. Returns
@@ -189,6 +244,7 @@ struct Recording {
     keep: usize,
     /// The session file's name, held until the thread is done with the file.
     reservation: Reservation,
+    stats: Arc<QueueStats>,
     idle_flush: Duration,
 }
 
@@ -209,16 +265,17 @@ impl Recording {
                 None
             }
         };
-        // Only once the new file exists, so a session that can't be recorded deletes none.
+        // Only prune once the new file has a readable header.
         if writer.is_some()
             && let Err(err) = prune(&self.dir, self.keep)
         {
             lesser = Some(err);
         }
-        // When the oldest record written but not yet flushed was written; the header is one.
-        let mut unflushed_since = writer.is_some().then(Instant::now);
+        // The header was flushed before publishing the file.
+        let mut unflushed_since: Option<Instant> = None;
+        let mut last_elapsed_us = 0;
         loop {
-            let (elapsed_us, payload) = if let Some(since) = unflushed_since {
+            let entry = if let Some(since) = unflushed_since {
                 let wait = self.idle_flush.saturating_sub(since.elapsed());
                 // Checked before receiving, so records that keep coming can't put the
                 // flush off for good.
@@ -246,10 +303,22 @@ impl Recording {
                     Err(_) => break,
                 }
             };
+            let Entry {
+                elapsed_us,
+                payload,
+                bytes,
+                refused,
+            } = entry;
+            self.stats.bytes.fetch_sub(bytes, Ordering::Relaxed);
+            last_elapsed_us = elapsed_us;
             let Some(w) = writer.as_mut() else {
                 continue;
             };
-            let written = append(w, elapsed_us, payload, &mut lesser).and_then(|urgent| {
+            if let Some(err) = refused {
+                lesser.get_or_insert_with(|| io::Error::new(ErrorKind::InvalidInput, err));
+            }
+            let urgent = flushes_at_once(&payload);
+            let written = w.append(elapsed_us, payload).and_then(|()| {
                 if urgent {
                     w.flush().map(|()| true)
                 } else {
@@ -262,6 +331,16 @@ impl Recording {
                     unflushed_since.get_or_insert_with(Instant::now);
                 }
                 Err(err) => fail(&mut writer, &mut error, err),
+            }
+        }
+        let dropped = self.stats.dropped.load(Ordering::Relaxed);
+        if dropped > 0
+            && let Some(w) = writer.as_mut()
+        {
+            let message = format!("queue full: dropped {dropped} records");
+            lesser.get_or_insert_with(|| io::Error::other(message.clone()));
+            if let Err(err) = w.append(last_elapsed_us, note(text_log::Level::Error, message)) {
+                fail(&mut writer, &mut error, err);
             }
         }
         if let Some(w) = writer
@@ -281,18 +360,11 @@ impl Recording {
     fn open(&self, header: proto::SessionHeader) -> io::Result<SessionWriter<BufWriter<File>>> {
         let path = &self.reservation.0;
         fs::create_dir_all(&self.dir)?;
-        let create = || OpenOptions::new().write(true).create_new(true).open(path);
-        let (file, replaced) = match create() {
-            Ok(file) => (file, false),
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-                // Fails, leaving it be, if it is a directory.
-                fs::remove_file(path)?;
-                (create()?, true)
-            }
-            Err(err) => return Err(err),
-        };
+        // Publish only after the header reaches the file. Until then even a concurrent
+        // prune ignores it, and a failed write leaves a same-name session intact.
+        let (file, temporary) = tempfile::NamedTempFile::new_in(&self.dir)?.into_parts();
         let mut writer = SessionWriter::new(BufWriter::new(file), header)?;
-        if replaced {
+        if path.try_exists()? {
             writer.append(
                 0,
                 note(
@@ -304,35 +376,9 @@ impl Recording {
                 ),
             )?;
         }
+        writer.flush()?;
+        temporary.persist(path).map_err(|err| err.error)?;
         Ok(writer)
-    }
-}
-
-/// Appends a record, and says whether it must be flushed at once. A record refused as too
-/// large is replaced by an error line saying what was dropped, and the refusal kept in
-/// `lesser`; the session carries on.
-fn append(
-    w: &mut SessionWriter<BufWriter<File>>,
-    elapsed_us: u64,
-    payload: Payload,
-    lesser: &mut Option<io::Error>,
-) -> io::Result<bool> {
-    let urgent = flushes_at_once(&payload);
-    let kind = kind(&payload);
-    match w.append(elapsed_us, payload) {
-        Ok(()) => Ok(urgent),
-        Err(err) => {
-            let Some(refused) = RecordTooLarge::of(&err) else {
-                return Err(err);
-            };
-            let line = note(
-                text_log::Level::Error,
-                format!("dropped a {kind} record: {refused}"),
-            );
-            lesser.get_or_insert(err);
-            w.append(elapsed_us, line)?;
-            Ok(true)
-        }
     }
 }
 
@@ -529,7 +575,10 @@ mod tests {
         );
         log.append(spoken("before the fix"));
         thread::sleep(Duration::from_millis(100));
-        assert!(readable(log.path()).is_empty(), "nothing flushed yet");
+        assert!(
+            poll(Duration::from_secs(3), || readable(log.path()).len() == 1),
+            "only the header should be flushed"
+        );
         log.append(Payload::Fix(testdata::fix_full(1000)));
         assert!(poll(Duration::from_secs(3), || readable(log.path()).len() == 3));
         drop(log);
@@ -722,6 +771,31 @@ mod tests {
     }
 
     #[test]
+    fn failed_header_preserves_existing_sessions_and_leaves_no_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for ms in [1000, 2000] {
+            SessionLog::start(dir.path().to_owned(), 2, testdata::header(ms))
+                .finish()
+                .wait()
+                .unwrap();
+        }
+        let before = list(dir.path()).unwrap();
+        let mut header = testdata::header(2000);
+        header.app_version = "x".repeat(crate::MAX_RECORD_BYTES);
+        let err = SessionLog::start(dir.path().to_owned(), 1, header)
+            .finish()
+            .wait()
+            .unwrap_err();
+        assert!(RecordTooLarge::of(&err).is_some());
+        assert_eq!(list(dir.path()).unwrap(), before);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_eq!(
+            payloads(&before[0].path),
+            [Payload::Header(testdata::header(2000))]
+        );
+    }
+
+    #[test]
     fn record_too_large_is_dropped_and_said_and_recording_goes_on() {
         let dir = tempfile::tempdir().unwrap();
         let log = SessionLog::start(dir.path().to_path_buf(), 3, testdata::header(10_000));
@@ -741,12 +815,63 @@ mod tests {
     }
 
     #[test]
+    fn stalled_writer_bounds_bytes_and_entries_and_reports_losses() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = testdata::header(1000);
+        let reservation = Reservation::new(dir.path(), header.started_unix_ms);
+        let path = reservation.0.clone();
+        let stats = Arc::new(QueueStats::default());
+        let recording = Recording {
+            dir: dir.path().to_owned(),
+            keep: 1,
+            reservation,
+            stats: stats.clone(),
+            idle_flush: IDLE_FLUSH,
+        };
+        // Keep the consumer stopped until both limits have been exercised.
+        let (sender, receiver) = mpsc::sync_channel(2);
+        let (resume, paused) = mpsc::channel();
+        let log = SessionLog {
+            path: path.clone(),
+            started: Instant::now(),
+            sender,
+            stats: stats.clone(),
+            thread: Ok(thread::spawn(move || {
+                paused.recv().unwrap();
+                recording.run(header, receiver)
+            })),
+        };
+        log.append(spoken("first"));
+        let first_bytes = stats.bytes.load(Ordering::Relaxed);
+        assert!(first_bytes > 0);
+        // Simulate other queued bytes without allocating a 64 MiB route.
+        stats.bytes.store(QUEUE_BYTES, Ordering::Relaxed);
+        log.append(spoken("over byte limit"));
+        assert_eq!(
+            stats.bytes.swap(first_bytes, Ordering::Relaxed),
+            QUEUE_BYTES
+        );
+        log.append(spoken("second"));
+        log.append(spoken("over entry limit"));
+        assert_eq!(stats.dropped.load(Ordering::Relaxed), 2);
+        resume.send(()).unwrap();
+        let err = log.finish().wait().unwrap_err();
+        assert_eq!(stats.bytes.load(Ordering::Relaxed), 0);
+        assert!(err.to_string().contains("dropped 2 records"));
+        let records = payloads(&path);
+        assert_eq!(records.len(), 4);
+        assert_eq!(records[1..3], [spoken("first"), spoken("second")]);
+        assert!(message(&records[3]).contains("dropped 2 records"));
+    }
+
+    #[test]
     fn finish_without_a_recording_thread_gives_its_error() {
-        let (sender, _receiver) = mpsc::channel();
+        let (sender, _receiver) = mpsc::sync_channel(1);
         let log = SessionLog {
             path: PathBuf::from("nowhere"),
             started: Instant::now(),
             sender,
+            stats: Arc::default(),
             thread: Err(io::Error::other("no threads to be had")),
         };
         log.append(spoken("dropped"));
