@@ -67,13 +67,15 @@ void main() {
       await logs.create();
       await write('nav-1765395045123.cnavlog', 10);
       await write('nav-1765481445123.cnavlog', 20);
-      final sessions = sessionLogs()
-        ..activePath = '${logs.path}/nav-1765481445123.cnavlog';
+      final sessions = sessionLogs();
+      final release = sessions.markWriting(
+        '${logs.path}/nav-1765481445123.cnavlog',
+      );
       expect(
         [for (final f in await sessions.list()) f.path],
         ['${logs.path}/nav-1765395045123.cnavlog'],
       );
-      sessions.activePath = null;
+      release();
       expect(await sessions.list(), hasLength(2));
     });
 
@@ -82,16 +84,34 @@ void main() {
       expect(await sessionLogs().list(), isEmpty);
     });
 
-    test('tells its listeners when the active path changes', () {
+    test('a late finish cannot expose a new writer with the same name', () {
       final sessions = sessionLogs();
-      var told = 0;
-      sessions.addListener(() => told++);
-      sessions.activePath = '${logs.path}/nav-1765395045123.cnavlog';
-      sessions.activePath = '${logs.path}/nav-1765395045123.cnavlog';
-      expect(told, 1);
-      sessions.activePath = null;
-      expect(told, 2);
+      final path = '${logs.path}/nav-1765395045123.cnavlog';
+      final earlier = sessions.markWriting(path);
+      final later = sessions.markWriting(path);
+      earlier();
+      expect(sessions.isWriting(path), isTrue);
+      later();
+      expect(sessions.isWriting(path), isFalse);
     });
+
+    test(
+      'hides both draining and current files from listing and sharing',
+      () async {
+        await logs.create();
+        await write('nav-1765395045123.cnavlog', 10);
+        await write('nav-1765481445123.cnavlog', 20);
+        final sessions = sessionLogs();
+        final files = await sessions.list();
+        final release = sessions.markWriting(files.last.path);
+        sessions.markWriting(files.first.path);
+        expect(await sessions.list(), isEmpty);
+        await expectLater(sessions.share(files.last), throwsStateError);
+        release();
+        expect((await sessions.list()).single.path, files.last.path);
+        await expectLater(sessions.share(files.first), throwsStateError);
+      },
+    );
 
     test('shares through its sharer, but not the one being recorded', () async {
       final sharer = _Sharer();
@@ -103,7 +123,7 @@ void main() {
       );
       await sessions.share(file);
       expect(sharer.shared, [file.path]);
-      sessions.activePath = file.path;
+      sessions.markWriting(file.path);
       await expectLater(sessions.share(file), throwsStateError);
       expect(sharer.shared, [file.path]);
     });

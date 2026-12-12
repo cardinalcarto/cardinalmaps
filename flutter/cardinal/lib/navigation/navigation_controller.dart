@@ -10,6 +10,7 @@ import '../store/store.dart';
 import 'location_activity.dart';
 import 'road_matcher.dart';
 import 'navigation_location.dart';
+import 'session_recorder.dart';
 import 'shared_fixes.dart';
 import 'speech.dart';
 import 'trace_report.dart';
@@ -184,6 +185,12 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// the trip arrives or is ended, whichever comes first; a trip ended before its
 /// measurement started measures nothing. Walking and cycling are never measured, and
 /// neither is free drive.
+///
+/// ## Recording
+///
+/// A [SessionRecorder] records fixes, state changes, announcements, new routes
+/// requested and commands from [start] through arrival or [end], whichever comes
+/// first. Free drive isn't recorded.
 class NavigationController extends ChangeNotifier {
   NavigationController({
     required this._routes,
@@ -194,6 +201,7 @@ class NavigationController extends ChangeNotifier {
     required this._settings,
     this._startSession = RustTripSession.start,
     this._measureDrive,
+    this._recorder,
   }) {
     unawaited(_readMuted());
   }
@@ -207,11 +215,26 @@ class NavigationController extends ChangeNotifier {
   final SettingsStore _settings;
   final DriveMeasurementStarter? _measureDrive;
 
+  /// What records each trip; null records nothing.
+  final SessionRecorder? _recorder;
+
+  /// The trip can stay on screen after the recording has ended at arrival.
+  SessionRecorder? get _recording =>
+      _recorder?.recording == true ? _recorder : null;
+
   /// The trip's measurement, once it has started; null when not measuring.
   DriveMeasurement? _measurement;
 
   NavigationState get state => _state;
   NavigationState _state = NavigationState.idle;
+
+  /// Moves to [next], recording the change.
+  void _setState(NavigationState next) {
+    if (next == _state) return;
+    final previous = _state;
+    _state = next;
+    _recording?.state(previous.name, next.name);
+  }
 
   /// How the trip travels; null when idle.
   TravelMode? get mode => _mode;
@@ -294,6 +317,9 @@ class NavigationController extends ChangeNotifier {
     unawaited(_settings.set(navigationMuted, muted));
     if (muted == _muted) return;
     _muted = muted;
+    if (_state != NavigationState.idle) {
+      _recording?.command(muted ? SessionCommand.mute : SessionCommand.unmute);
+    }
     if (muted) unawaited(_speaker.stop());
     notifyListeners();
   }
@@ -433,9 +459,12 @@ class NavigationController extends ChangeNotifier {
     if (navigation == null) {
       throw ArgumentError.value(mode, 'mode', "can't be navigated");
     }
+    final byWheelchair = mode.byWheelchair(wheelchair: wheelchair);
+    _recorder?.start(mode: navigation, wheelchair: byWheelchair);
+    _recording?.command(SessionCommand.start);
     _trip++;
     _mode = mode;
-    _wheelchair = mode.byWheelchair(wheelchair: wheelchair);
+    _wheelchair = byWheelchair;
     _navigationMode = navigation;
     _route = route;
     _destinationName = destinationName;
@@ -443,7 +472,7 @@ class NavigationController extends ChangeNotifier {
     _language = route.navigable.language();
     final end = route.geometry.last;
     _destination = LngLat(end.lng, end.lat);
-    _state = NavigationState.acquiring;
+    _setState(NavigationState.acquiring);
     unawaited(_speaker.prepare(_language!));
     unawaited(_screen.keepOn());
     // The trip's position replaces free drive's.
@@ -492,6 +521,7 @@ class NavigationController extends ChangeNotifier {
   /// until a fix comes.
   Future<void> resumeLocation() async {
     if (_state == NavigationState.idle) return;
+    _recording?.command(SessionCommand.resumeLocation);
     _location.resume();
   }
 
@@ -500,13 +530,16 @@ class NavigationController extends ChangeNotifier {
     _fixes = _location
         .fixes(LocationActivity.of(_navigationMode!), background: true)
         .listen(
-          _onFix,
+          (fix) {
+            if (trip == _trip) _onFix(fix);
+          },
           onError: (Object error) {
             if (trip != _trip) return;
             debugPrint('navigation: location: $error');
             _locationProblem = error is NavigationLocationError
                 ? error.problem
                 : LocationProblem.failed;
+            _recording?.locationProblem(_locationProblem!.name);
             notifyListeners();
           },
         );
@@ -514,6 +547,7 @@ class NavigationController extends ChangeNotifier {
 
   void _onFix(NavLocation fix) {
     if (_state == NavigationState.idle) return;
+    _recording?.fix(fix);
     _lastFix = fix;
     _window.add(fix);
     _lastFixAt = DateTime.fromMillisecondsSinceEpoch(fix.timestampMs.toInt());
@@ -549,15 +583,19 @@ class NavigationController extends ChangeNotifier {
           notifyListeners();
           return;
         }
-        final session = await _call(
-          () => _startSession(_route!.navigable, _navigationMode!, fix),
-        );
+        final session = await _call<TripSession?>(() async {
+          // The previous trip may still have a worker in flight. Check again
+          // before capturing this trip's route and recording on dispatch.
+          if (trip != _trip) return null;
+          return _startSession(_route!.navigable, _navigationMode!, fix);
+        });
+        if (session == null) return;
         if (trip != _trip) {
           unawaited(_call(() async => session.dispose()));
           return;
         }
         _session = session;
-        _state = NavigationState.onRoute;
+        _setState(NavigationState.onRoute);
         _apply(session.current());
       case NavigationState.arrived:
         // The trip is over; the fix only keeps [lastFixAt] fresh.
@@ -613,6 +651,12 @@ class NavigationController extends ChangeNotifier {
     // After the state moves, so the update that takes you off the route is held to the
     // off-route rule, and the one that brings you back on is spoken.
     _speak(update.spokenInstruction);
+    // Keep the arrival announcement, then stop all capture even if the arrival
+    // screen stays open and keeps receiving fixes.
+    if (_state == NavigationState.arrived) {
+      _recording?.command(SessionCommand.end);
+      _recording?.end();
+    }
     notifyListeners();
   }
 
@@ -627,6 +671,7 @@ class NavigationController extends ChangeNotifier {
     if (spoken == null || !_spoken.add(spoken.utteranceId) || _muted) return;
     switch (_state) {
       case NavigationState.onRoute || NavigationState.arrived:
+        _recording?.spoken(spoken.text);
         unawaited(_speaker.speak(spoken.text));
       case NavigationState.offRoute ||
           NavigationState.rerouting ||
@@ -637,7 +682,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   void _leave() {
-    _state = NavigationState.offRoute;
+    _setState(NavigationState.offRoute);
     // Whatever is being said, or waiting to be, is about the route you just left: cut it
     // off rather than let it run on while you're heading somewhere else.
     unawaited(_speaker.stop());
@@ -645,13 +690,16 @@ class NavigationController extends ChangeNotifier {
     // failing doesn't keep repeating it. Only in the route's own language: with no
     // translation for it, staying quiet beats another language in this voice.
     final rerouting = localizationsFor(_language!)?.rerouting;
-    if (rerouting != null && !_muted) unawaited(_speaker.speak(rerouting));
+    if (rerouting != null && !_muted) {
+      _recording?.spoken(rerouting);
+      unawaited(_speaker.speak(rerouting));
+    }
     _hold?.cancel();
     _hold = Timer(offRouteHold, _holdEnded);
   }
 
   void _backOn() {
-    _state = NavigationState.onRoute;
+    _setState(NavigationState.onRoute);
     _hold?.cancel();
     _hold = null;
     _waitingForInterval = false;
@@ -661,7 +709,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   void _arrive() {
-    _state = NavigationState.arrived;
+    _setState(NavigationState.arrived);
     _finishMeasuring();
     _hold?.cancel();
     _hold = null;
@@ -688,7 +736,8 @@ class NavigationController extends ChangeNotifier {
   Future<void> _reroute(int trip) async {
     final session = _session!;
     final from = session.rerouteOrigin();
-    _state = NavigationState.rerouting;
+    _recording?.rerouteRequest(from);
+    _setState(NavigationState.rerouting);
     _interval = Timer(minRerouteInterval, _intervalEnded);
     notifyListeners();
     try {
@@ -722,7 +771,7 @@ class NavigationController extends ChangeNotifier {
       debugPrint('navigation: reroute: $e');
       _rerouteFailure = RerouteFailure.of(e);
       _rerouteError = e;
-      _state = NavigationState.offRoute;
+      _setState(NavigationState.offRoute);
       _hold = Timer(_backoff, _holdEnded);
       _backoff = Duration(
         microseconds: math.min(
@@ -736,8 +785,9 @@ class NavigationController extends ChangeNotifier {
 
   /// Back to idle, letting go of everything the trip held.
   Future<void> _stop() {
+    _recording?.command(SessionCommand.end);
     _trip++;
-    _state = NavigationState.idle;
+    _setState(NavigationState.idle);
     _hold?.cancel();
     _hold = null;
     _interval?.cancel();
@@ -768,6 +818,7 @@ class NavigationController extends ChangeNotifier {
     _rerouteError = null;
     _destination = null;
     _spoken.clear();
+    _recording?.end();
     return Future.wait([
       if (fixes != null) fixes.cancel(),
       _speaker.stop(),

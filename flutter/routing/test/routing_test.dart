@@ -211,6 +211,74 @@ void main() {
     expect(update.stepIndex, steps.length);
   });
 
+  test('worker calls stay with the recording captured on dispatch', () async {
+    final dir = await Directory.systemTemp.createTemp('recordings');
+    addTearDown(() => dir.delete(recursive: true));
+    final router = await OfflineRouter.open(tileSets: [tiles]);
+    final response = await router.route(body: utf8.encode(ferrostarBody));
+    final adapter = DirectionsAdapter.valhalla(
+      endpointUrl: 'http://unused/route',
+      costing: 'auto',
+      alternates: 0,
+      language: 'en-US',
+      units: DistanceUnits.kilometers,
+      wheelchair: false,
+    );
+    final route = (await adapter.parse(body: response.body)).first.navigable;
+    const fix = NavLocation(
+      lat: 42.5078,
+      lng: 1.5211,
+      horizontalAccuracy: 5,
+      timestampMs: 1700000000000,
+    );
+    String begin(int ms) => sessionLogStart(
+      dir: dir.path,
+      keep: 0xffffffff,
+      header: SessionLogHeader(
+        startedUnixMs: ms,
+        appVersion: '',
+        buildNumber: '',
+        packageName: '',
+        platform: '',
+        osVersion: '',
+        routingRelease: '',
+        mode: NavigationMode.driving,
+        wheelchair: false,
+        simulated: true,
+      ),
+    );
+    Future<int> finish(String path) async {
+      sessionLogEnd();
+      expect(await sessionLogFinished(path: path), isTrue);
+      return File(path).length();
+    }
+
+    // These timestamps have the same encoded length, so a header-only recording
+    // always has the same size.
+    final empty = await finish(begin(1700000000000));
+    final first = begin(1700000000001);
+    final id = sessionLogGeneration()!;
+    Future<NavigationSession> start() => NavigationSession.start(
+      route: route,
+      mode: NavigationMode.driving,
+      location: fix,
+      recording: id,
+    );
+    final session = await start();
+    expect(await finish(first), greaterThan(empty));
+
+    final second = begin(1700000000002);
+    expect(sessionLogGeneration(), isNot(id));
+    await session.updateLocation(location: fix);
+    await session.replaceRoute(route: route, location: fix);
+    (await start()).dispose();
+    session.dispose();
+    expect(await finish(second), empty);
+    expect(await dir.list().length, 3);
+    expect(await sessionLogPrune(dir: dir.path, keep: 1), isTrue);
+    expect((await dir.list().single).path, second);
+  });
+
   test('routes concurrently', () async {
     final router = await OfflineRouter.open(tileSets: [tiles]);
     final responses = await Future.wait(

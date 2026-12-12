@@ -12,4 +12,5 @@
 pub mod api;
 mod frb_generated;
 mod route_details;
+mod session_log;
 mod trace;

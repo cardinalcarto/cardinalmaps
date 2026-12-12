@@ -133,7 +133,7 @@ void main() {
   });
 
   testWidgets('leaves out the log being recorded', (tester) async {
-    final logs = logsOf(() async => entries())..activePath = _path(third);
+    final logs = logsOf(() async => entries())..markWriting(_path(third));
     await pumpPage(tester, logs);
     expect(find.byType(AppListTile), findsNWidgets(2));
     expect(find.text('Dec 10, 2026, 9:07 PM'), findsNothing);
@@ -142,11 +142,12 @@ void main() {
   testWidgets('lists again when the log being recorded changes', (
     tester,
   ) async {
-    final logs = logsOf(() async => entries())..activePath = _path(third);
+    final logs = logsOf(() async => entries());
+    final release = logs.markWriting(_path(third));
     await pumpPage(tester, logs);
     expect(find.byType(AppListTile), findsNWidgets(2));
     // The recording finishes.
-    logs.activePath = null;
+    release();
     await tester.pumpAndSettle();
     expect(listed, hasLength(2));
     expect(find.byType(AppListTile), findsNWidgets(3));

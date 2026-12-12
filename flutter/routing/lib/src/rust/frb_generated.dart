@@ -8,6 +8,7 @@ import 'api/matching.dart';
 import 'api/navigation.dart';
 import 'api/offline.dart';
 import 'api/router.dart';
+import 'api/session_log.dart';
 import 'api/storage.dart';
 import 'api/trace_report.dart';
 import 'api/transit.dart';
@@ -74,7 +75,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -134416743;
+  int get rustContentHash => 1705558500;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -192,10 +193,11 @@ abstract class RustLibApi extends BaseApi {
     required DirectionsAdapter adapter,
   });
 
-  Future<NavigationSession> crateApiNavigationNavigationSessionStart({
+  Future<NavigationSession> crateApiNavigationNavigationSessionStartRecorded({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    int? recording,
   });
 
   Future<NavUpdate> crateApiNavigationNavigationSessionUpdateLocation({
@@ -338,6 +340,49 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<PlatformInt64> crateApiStorageFreeBytes({required String path});
+
+  void crateApiSessionLogSessionLogCommand({
+    required SessionCommand command,
+    required String detail,
+  });
+
+  void crateApiSessionLogSessionLogEnd();
+
+  Future<bool> crateApiSessionLogSessionLogFinished({required String path});
+
+  void crateApiSessionLogSessionLogFix({required NavLocation fix});
+
+  int? crateApiSessionLogSessionLogGeneration();
+
+  void crateApiSessionLogSessionLogLocationProblem({required String problem});
+
+  Future<bool> crateApiSessionLogSessionLogPrune({
+    required String dir,
+    required int keep,
+  });
+
+  void crateApiSessionLogSessionLogRerouteRequest({
+    required NavLocation origin,
+  });
+
+  void crateApiSessionLogSessionLogSpoken({required String text});
+
+  String crateApiSessionLogSessionLogStart({
+    required String dir,
+    required int keep,
+    required SessionLogHeader header,
+  });
+
+  void crateApiSessionLogSessionLogState({
+    required String from,
+    required String to,
+  });
+
+  void crateApiSessionLogSessionLogText({
+    required SessionLogLevel level,
+    required SessionLogSource source,
+    required String message,
+  });
 
   Future<String> crateApiOfflineSha256File({required String path});
 
@@ -1200,10 +1245,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<NavigationSession> crateApiNavigationNavigationSessionStart({
+  Future<NavigationSession> crateApiNavigationNavigationSessionStartRecorded({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    int? recording,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1215,6 +1261,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_navigation_mode(mode, serializer);
           sse_encode_box_autoadd_nav_location(location, serializer);
+          sse_encode_opt_box_autoadd_u_32(recording, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1227,17 +1274,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiNavigationNavigationSessionStartConstMeta,
-        argValues: [route, mode, location],
+        constMeta: kCrateApiNavigationNavigationSessionStartRecordedConstMeta,
+        argValues: [route, mode, location, recording],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiNavigationNavigationSessionStartConstMeta =>
+  TaskConstMeta
+  get kCrateApiNavigationNavigationSessionStartRecordedConstMeta =>
       const TaskConstMeta(
-        debugName: "NavigationSession_start",
-        argNames: ["route", "mode", "location"],
+        debugName: "NavigationSession_start_recorded(dart_style=start)",
+        argNames: ["route", "mode", "location", "recording"],
       );
 
   @override
@@ -2267,6 +2315,340 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "free_bytes", argNames: ["path"]);
 
   @override
+  void crateApiSessionLogSessionLogCommand({
+    required SessionCommand command,
+    required String detail,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_session_command(command, serializer);
+          sse_encode_String(detail, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogCommandConstMeta,
+        argValues: [command, detail],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogCommandConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_command",
+        argNames: ["command", "detail"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogEnd() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogEndConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogEndConstMeta =>
+      const TaskConstMeta(debugName: "session_log_end", argNames: []);
+
+  @override
+  Future<bool> crateApiSessionLogSessionLogFinished({required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 54,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogFinishedConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogFinishedConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_finished",
+        argNames: ["path"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogFix({required NavLocation fix}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_nav_location(fix, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogFixConstMeta,
+        argValues: [fix],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogFixConstMeta =>
+      const TaskConstMeta(debugName: "session_log_fix", argNames: ["fix"]);
+
+  @override
+  int? crateApiSessionLogSessionLogGeneration() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogGenerationConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogGenerationConstMeta =>
+      const TaskConstMeta(debugName: "session_log_generation", argNames: []);
+
+  @override
+  void crateApiSessionLogSessionLogLocationProblem({required String problem}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(problem, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogLocationProblemConstMeta,
+        argValues: [problem],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogLocationProblemConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_location_problem",
+        argNames: ["problem"],
+      );
+
+  @override
+  Future<bool> crateApiSessionLogSessionLogPrune({
+    required String dir,
+    required int keep,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dir, serializer);
+          sse_encode_u_32(keep, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 58,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogPruneConstMeta,
+        argValues: [dir, keep],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogPruneConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_prune",
+        argNames: ["dir", "keep"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogRerouteRequest({
+    required NavLocation origin,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_nav_location(origin, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 59)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogRerouteRequestConstMeta,
+        argValues: [origin],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogRerouteRequestConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_reroute_request",
+        argNames: ["origin"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogSpoken({required String text}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(text, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogSpokenConstMeta,
+        argValues: [text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogSpokenConstMeta =>
+      const TaskConstMeta(debugName: "session_log_spoken", argNames: ["text"]);
+
+  @override
+  String crateApiSessionLogSessionLogStart({
+    required String dir,
+    required int keep,
+    required SessionLogHeader header,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dir, serializer);
+          sse_encode_u_32(keep, serializer);
+          sse_encode_box_autoadd_session_log_header(header, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 61)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogStartConstMeta,
+        argValues: [dir, keep, header],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogStartConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_start",
+        argNames: ["dir", "keep", "header"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogState({
+    required String from,
+    required String to,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(from, serializer);
+          sse_encode_String(to, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 62)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogStateConstMeta,
+        argValues: [from, to],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogStateConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_state",
+        argNames: ["from", "to"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogText({
+    required SessionLogLevel level,
+    required SessionLogSource source,
+    required String message,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_session_log_level(level, serializer);
+          sse_encode_session_log_source(source, serializer);
+          sse_encode_String(message, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 63)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogTextConstMeta,
+        argValues: [level, source, message],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogTextConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_text",
+        argNames: ["level", "source", "message"],
+      );
+
+  @override
   Future<String> crateApiOfflineSha256File({required String path}) {
     return handler.executeNormal(
       NormalTask(
@@ -2276,7 +2658,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 64,
             port: port_,
           );
         },
@@ -2312,7 +2694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 65,
             port: port_,
           );
         },
@@ -2848,6 +3230,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_nav_visual_instruction(raw);
+  }
+
+  @protected
+  SessionLogHeader dco_decode_box_autoadd_session_log_header(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_session_log_header(raw);
   }
 
   @protected
@@ -3655,6 +4043,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SessionCommand dco_decode_session_command(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SessionCommand.values[raw as int];
+  }
+
+  @protected
+  SessionLogHeader dco_decode_session_log_header(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return SessionLogHeader(
+      startedUnixMs: dco_decode_i_64(arr[0]),
+      appVersion: dco_decode_String(arr[1]),
+      buildNumber: dco_decode_String(arr[2]),
+      packageName: dco_decode_String(arr[3]),
+      platform: dco_decode_String(arr[4]),
+      osVersion: dco_decode_String(arr[5]),
+      routingRelease: dco_decode_String(arr[6]),
+      mode: dco_decode_navigation_mode(arr[7]),
+      wheelchair: dco_decode_bool(arr[8]),
+      simulated: dco_decode_bool(arr[9]),
+    );
+  }
+
+  @protected
+  SessionLogLevel dco_decode_session_log_level(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SessionLogLevel.values[raw as int];
+  }
+
+  @protected
+  SessionLogSource dco_decode_session_log_source(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SessionLogSource.values[raw as int];
+  }
+
+  @protected
   SimulationBias dco_decode_simulation_bias(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return SimulationBias.values[raw as int];
@@ -4328,6 +4754,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_nav_visual_instruction(deserializer));
+  }
+
+  @protected
+  SessionLogHeader sse_decode_box_autoadd_session_log_header(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_session_log_header(deserializer));
   }
 
   @protected
@@ -5478,6 +5912,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SessionCommand sse_decode_session_command(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SessionCommand.values[inner];
+  }
+
+  @protected
+  SessionLogHeader sse_decode_session_log_header(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_startedUnixMs = sse_decode_i_64(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    var var_buildNumber = sse_decode_String(deserializer);
+    var var_packageName = sse_decode_String(deserializer);
+    var var_platform = sse_decode_String(deserializer);
+    var var_osVersion = sse_decode_String(deserializer);
+    var var_routingRelease = sse_decode_String(deserializer);
+    var var_mode = sse_decode_navigation_mode(deserializer);
+    var var_wheelchair = sse_decode_bool(deserializer);
+    var var_simulated = sse_decode_bool(deserializer);
+    return SessionLogHeader(
+      startedUnixMs: var_startedUnixMs,
+      appVersion: var_appVersion,
+      buildNumber: var_buildNumber,
+      packageName: var_packageName,
+      platform: var_platform,
+      osVersion: var_osVersion,
+      routingRelease: var_routingRelease,
+      mode: var_mode,
+      wheelchair: var_wheelchair,
+      simulated: var_simulated,
+    );
+  }
+
+  @protected
+  SessionLogLevel sse_decode_session_log_level(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SessionLogLevel.values[inner];
+  }
+
+  @protected
+  SessionLogSource sse_decode_session_log_source(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SessionLogSource.values[inner];
+  }
+
+  @protected
   SimulationBias sse_decode_simulation_bias(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -6190,6 +6672,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_nav_visual_instruction(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_session_log_header(
+    SessionLogHeader self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_session_log_header(self, serializer);
   }
 
   @protected
@@ -7188,6 +7679,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_16(self.status, serializer);
     sse_encode_list_prim_u_8_strict(self.body, serializer);
+  }
+
+  @protected
+  void sse_encode_session_command(
+    SessionCommand self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_session_log_header(
+    SessionLogHeader self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.startedUnixMs, serializer);
+    sse_encode_String(self.appVersion, serializer);
+    sse_encode_String(self.buildNumber, serializer);
+    sse_encode_String(self.packageName, serializer);
+    sse_encode_String(self.platform, serializer);
+    sse_encode_String(self.osVersion, serializer);
+    sse_encode_String(self.routingRelease, serializer);
+    sse_encode_navigation_mode(self.mode, serializer);
+    sse_encode_bool(self.wheelchair, serializer);
+    sse_encode_bool(self.simulated, serializer);
+  }
+
+  @protected
+  void sse_encode_session_log_level(
+    SessionLogLevel self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_session_log_source(
+    SessionLogSource self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

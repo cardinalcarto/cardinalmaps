@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -134416743;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1705558500;
 
 // Section: executor
 
@@ -1145,7 +1145,7 @@ fn wire__crate__api__navigation__NavigationSession_reroute_request_impl(
         },
     )
 }
-fn wire__crate__api__navigation__NavigationSession_start_impl(
+fn wire__crate__api__navigation__NavigationSession_start_recorded_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1153,7 +1153,7 @@ fn wire__crate__api__navigation__NavigationSession_start_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "NavigationSession_start",
+            debug_name: "NavigationSession_start_recorded(dart_style=start)",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -1172,6 +1172,7 @@ fn wire__crate__api__navigation__NavigationSession_start_impl(
             >>::sse_decode(&mut deserializer);
             let api_mode = <crate::api::navigation::NavigationMode>::sse_decode(&mut deserializer);
             let api_location = <crate::api::navigation::NavLocation>::sse_decode(&mut deserializer);
+            let api_recording = <Option<u32>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -1189,11 +1190,13 @@ fn wire__crate__api__navigation__NavigationSession_start_impl(
                         }
                     }
                     let api_route_guard = api_route_guard.unwrap();
-                    let output_ok = Ok::<_, ()>(crate::api::navigation::NavigationSession::start(
-                        &*api_route_guard,
-                        api_mode,
-                        api_location,
-                    ))?;
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::navigation::NavigationSession::start_recorded(
+                            &*api_route_guard,
+                            api_mode,
+                            api_location,
+                            api_recording,
+                        ))?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2618,6 +2621,402 @@ fn wire__crate__api__storage__free_bytes_impl(
                     std::result::Result::Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_command_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_command",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_command =
+                <crate::api::session_log::SessionCommand>::sse_decode(&mut deserializer);
+            let api_detail = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_command(api_command, api_detail);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_end_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_end",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_end();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_finished_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_finished",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::session_log::session_log_finished(api_path))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_fix_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_fix",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_fix = <crate::api::navigation::NavLocation>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_fix(api_fix);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_generation_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_generation",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::session_log::session_log_generation())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_location_problem_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_location_problem",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_problem = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_location_problem(api_problem);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_prune_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_prune",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dir = <String>::sse_decode(&mut deserializer);
+            let api_keep = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::session_log::session_log_prune(
+                        api_dir, api_keep,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_reroute_request_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_reroute_request",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_origin = <crate::api::navigation::NavLocation>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_reroute_request(api_origin);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_spoken_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_spoken",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_spoken(api_text);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_start_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_start",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dir = <String>::sse_decode(&mut deserializer);
+            let api_keep = <u32>::sse_decode(&mut deserializer);
+            let api_header =
+                <crate::api::session_log::SessionLogHeader>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::session_log::session_log_start(
+                    api_dir, api_keep, api_header,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_state_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_state",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_from = <String>::sse_decode(&mut deserializer);
+            let api_to = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_state(api_from, api_to);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__session_log__session_log_text_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_log_text",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_level =
+                <crate::api::session_log::SessionLogLevel>::sse_decode(&mut deserializer);
+            let api_source =
+                <crate::api::session_log::SessionLogSource>::sse_decode(&mut deserializer);
+            let api_message = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::session_log::session_log_text(api_level, api_source, api_message);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -4204,6 +4603,77 @@ impl SseDecode for crate::api::router::RouterResponse {
     }
 }
 
+impl SseDecode for crate::api::session_log::SessionCommand {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::session_log::SessionCommand::Start,
+            1 => crate::api::session_log::SessionCommand::End,
+            2 => crate::api::session_log::SessionCommand::Mute,
+            3 => crate::api::session_log::SessionCommand::Unmute,
+            4 => crate::api::session_log::SessionCommand::ResumeLocation,
+            5 => crate::api::session_log::SessionCommand::Lifecycle,
+            _ => unreachable!("Invalid variant for SessionCommand: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::session_log::SessionLogHeader {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_startedUnixMs = <i64>::sse_decode(deserializer);
+        let mut var_appVersion = <String>::sse_decode(deserializer);
+        let mut var_buildNumber = <String>::sse_decode(deserializer);
+        let mut var_packageName = <String>::sse_decode(deserializer);
+        let mut var_platform = <String>::sse_decode(deserializer);
+        let mut var_osVersion = <String>::sse_decode(deserializer);
+        let mut var_routingRelease = <String>::sse_decode(deserializer);
+        let mut var_mode = <crate::api::navigation::NavigationMode>::sse_decode(deserializer);
+        let mut var_wheelchair = <bool>::sse_decode(deserializer);
+        let mut var_simulated = <bool>::sse_decode(deserializer);
+        return crate::api::session_log::SessionLogHeader {
+            started_unix_ms: var_startedUnixMs,
+            app_version: var_appVersion,
+            build_number: var_buildNumber,
+            package_name: var_packageName,
+            platform: var_platform,
+            os_version: var_osVersion,
+            routing_release: var_routingRelease,
+            mode: var_mode,
+            wheelchair: var_wheelchair,
+            simulated: var_simulated,
+        };
+    }
+}
+
+impl SseDecode for crate::api::session_log::SessionLogLevel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::session_log::SessionLogLevel::Debug,
+            1 => crate::api::session_log::SessionLogLevel::Info,
+            2 => crate::api::session_log::SessionLogLevel::Warning,
+            3 => crate::api::session_log::SessionLogLevel::Error,
+            _ => unreachable!("Invalid variant for SessionLogLevel: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::session_log::SessionLogSource {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::session_log::SessionLogSource::Dart,
+            1 => crate::api::session_log::SessionLogSource::Kotlin,
+            2 => crate::api::session_log::SessionLogSource::Swift,
+            _ => unreachable!("Invalid variant for SessionLogSource: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::navigation::SimulationBias {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4419,7 +4889,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__navigation__NavigationSession_start_impl(
+        23 => wire__crate__api__navigation__NavigationSession_start_recorded_impl(
             port,
             ptr,
             rust_vec_len,
@@ -4515,8 +4985,17 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__offline__check_transfer_tile_impl(port, ptr, rust_vec_len, data_len)
         }
         51 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
-        53 => {
+        54 => wire__crate__api__session_log__session_log_finished_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        58 => {
+            wire__crate__api__session_log__session_log_prune_impl(port, ptr, rust_vec_len, data_len)
+        }
+        64 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
+        65 => {
             wire__crate__api__offline__unpack_transfer_range_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -4603,6 +5082,26 @@ fn pde_ffi_dispatcher_sync_impl(
         47 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
         48 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
         49 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
+        56 => {
+            wire__crate__api__session_log__session_log_generation_impl(ptr, rust_vec_len, data_len)
+        }
+        57 => wire__crate__api__session_log__session_log_location_problem_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        59 => wire__crate__api__session_log__session_log_reroute_request_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        60 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5684,6 +6183,105 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::router::RouterResponse>
     for crate::api::router::RouterResponse
 {
     fn into_into_dart(self) -> crate::api::router::RouterResponse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::session_log::SessionCommand {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Start => 0.into_dart(),
+            Self::End => 1.into_dart(),
+            Self::Mute => 2.into_dart(),
+            Self::Unmute => 3.into_dart(),
+            Self::ResumeLocation => 4.into_dart(),
+            Self::Lifecycle => 5.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::session_log::SessionCommand
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::session_log::SessionCommand>
+    for crate::api::session_log::SessionCommand
+{
+    fn into_into_dart(self) -> crate::api::session_log::SessionCommand {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::session_log::SessionLogHeader {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.started_unix_ms.into_into_dart().into_dart(),
+            self.app_version.into_into_dart().into_dart(),
+            self.build_number.into_into_dart().into_dart(),
+            self.package_name.into_into_dart().into_dart(),
+            self.platform.into_into_dart().into_dart(),
+            self.os_version.into_into_dart().into_dart(),
+            self.routing_release.into_into_dart().into_dart(),
+            self.mode.into_into_dart().into_dart(),
+            self.wheelchair.into_into_dart().into_dart(),
+            self.simulated.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::session_log::SessionLogHeader
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::session_log::SessionLogHeader>
+    for crate::api::session_log::SessionLogHeader
+{
+    fn into_into_dart(self) -> crate::api::session_log::SessionLogHeader {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::session_log::SessionLogLevel {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Debug => 0.into_dart(),
+            Self::Info => 1.into_dart(),
+            Self::Warning => 2.into_dart(),
+            Self::Error => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::session_log::SessionLogLevel
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::session_log::SessionLogLevel>
+    for crate::api::session_log::SessionLogLevel
+{
+    fn into_into_dart(self) -> crate::api::session_log::SessionLogLevel {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::session_log::SessionLogSource {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Dart => 0.into_dart(),
+            Self::Kotlin => 1.into_dart(),
+            Self::Swift => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::session_log::SessionLogSource
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::session_log::SessionLogSource>
+    for crate::api::session_log::SessionLogSource
+{
+    fn into_into_dart(self) -> crate::api::session_log::SessionLogSource {
         self
     }
 }
@@ -7140,6 +7738,77 @@ impl SseEncode for crate::api::router::RouterResponse {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u16>::sse_encode(self.status, serializer);
         <Vec<u8>>::sse_encode(self.body, serializer);
+    }
+}
+
+impl SseEncode for crate::api::session_log::SessionCommand {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::session_log::SessionCommand::Start => 0,
+                crate::api::session_log::SessionCommand::End => 1,
+                crate::api::session_log::SessionCommand::Mute => 2,
+                crate::api::session_log::SessionCommand::Unmute => 3,
+                crate::api::session_log::SessionCommand::ResumeLocation => 4,
+                crate::api::session_log::SessionCommand::Lifecycle => 5,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::session_log::SessionLogHeader {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.started_unix_ms, serializer);
+        <String>::sse_encode(self.app_version, serializer);
+        <String>::sse_encode(self.build_number, serializer);
+        <String>::sse_encode(self.package_name, serializer);
+        <String>::sse_encode(self.platform, serializer);
+        <String>::sse_encode(self.os_version, serializer);
+        <String>::sse_encode(self.routing_release, serializer);
+        <crate::api::navigation::NavigationMode>::sse_encode(self.mode, serializer);
+        <bool>::sse_encode(self.wheelchair, serializer);
+        <bool>::sse_encode(self.simulated, serializer);
+    }
+}
+
+impl SseEncode for crate::api::session_log::SessionLogLevel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::session_log::SessionLogLevel::Debug => 0,
+                crate::api::session_log::SessionLogLevel::Info => 1,
+                crate::api::session_log::SessionLogLevel::Warning => 2,
+                crate::api::session_log::SessionLogLevel::Error => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::session_log::SessionLogSource {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::session_log::SessionLogSource::Dart => 0,
+                crate::api::session_log::SessionLogSource::Kotlin => 1,
+                crate::api::session_log::SessionLogSource::Swift => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

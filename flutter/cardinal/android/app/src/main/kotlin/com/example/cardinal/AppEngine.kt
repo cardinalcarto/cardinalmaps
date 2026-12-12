@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodChannel
 
 /**
  * The app's Flutter engine, which runs `main`: the store, the trip and everything the
@@ -55,6 +56,18 @@ object AppEngine {
         // A car's screen is told of the trip from this engine (see `CarBridge`).
         CarBridge.attachPhone(messenger)
         RedemptionLinks.attach(messenger)
+        // The app's log lines go to Dart too, for the trip's session log
+        // (`native_log.dart`), from whichever thread logs them.
+        val log = MethodChannel(messenger, "cardinal/log")
+        val main = Handler(Looper.getMainLooper())
+        NavLog.sink = { level, message ->
+            main.post {
+                // Not once the engine they were for is gone.
+                if (this.engine === engine) {
+                    log.invokeMethod("log", mapOf("level" to level, "message" to message))
+                }
+            }
+        }
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         return engine
     }
@@ -106,6 +119,7 @@ object AppEngine {
         navigation = null
         CarBridge.detachPhone()
         RedemptionLinks.detach()
+        NavLog.sink = null
         engine.destroy()
     }
 }
