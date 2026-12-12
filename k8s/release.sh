@@ -6,7 +6,7 @@
 #   k8s/release.sh bootstrap-pois PLANET.osm.pbf [REPLICATION_URL]
 #   k8s/release.sh build EXTRACT.osm.pbf [--id ID] [--wof-db FILE] [--qrank FILE] [--routing-speeds FILE] [--sources DIR] [--contours CONFIG [--dem DIR]] [--categories DIR] [--tagger FILE]
 #   k8s/release.sh promote ID [--query Q]
-#   k8s/release.sh priors
+#   k8s/release.sh priors [DATE]
 #   k8s/release.sh list
 #   k8s/release.sh prune [--keep N] [--yes]
 set -euo pipefail
@@ -306,10 +306,22 @@ cmd_promote() {
   fi
 }
 
+# The router's newest pod that isn't being deleted: after a restart, the pod that loaded
+# the priors or failed to. (`kubectl logs deploy/routing` would pick the pod that has been
+# ready longest: the old one, while it drains or while the new one can't start.)
+newest_router() {
+  kubectl -n "$ns" get pods -l app=routing -o json |
+    jq -r '[.items[] | select(.metadata.deletionTimestamp == null)]
+      | sort_by(.metadata.creationTimestamp) | last | .metadata.name // empty'
+}
+
 # Restarts the router so that it loads the traffic priors image its pointer names
 # now. A pod that can't load it never becomes ready, and the old pods keep serving.
+# With a date, fails unless the image the new pod loaded is that date's.
 cmd_priors() {
-  [[ $# -eq 0 ]] || usage
+  local date=${1:-}
+  [[ $# -le 1 ]] || usage
+  [[ -z $date || $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "not a date (YYYY-MM-DD): $date"
   local source
   source=$(kubectl -n "$ns" get deploy/routing \
     -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="SPEED_PROFILE")].valueFrom.configMapKeyRef.name}')
@@ -317,14 +329,28 @@ cmd_priors() {
     die "the router has no traffic priors configured; see \"Traffic priors\" in k8s/README.md"
   kubectl -n "$ns" rollout restart deploy/routing >/dev/null
   echo "Restarting the router..."
+  local pod
   kubectl -n "$ns" rollout status deploy/routing --timeout=600s >/dev/null || {
     echo "deploy/routing didn't become ready; the previous pods are still serving their priors." >&2
-    echo "The new pod's log says why: kubectl -n $ns logs deploy/routing" >&2
+    pod=$(newest_router)
+    if [[ -n $pod ]]; then
+      echo "The end of the new pod's log ($pod):" >&2
+      kubectl -n "$ns" logs "$pod" --tail=20 >&2 || true
+    fi
     echo "To go back, point the pointer at the earlier release and run this again." >&2
     exit 1
   }
-  kubectl -n "$ns" logs deploy/routing | grep -m1 'speed profile' ||
-    die "the router is ready, but its log doesn't say which speed profile it loaded"
+  pod=$(newest_router)
+  [[ -n $pod ]] || die "the router is ready, but no pod of it was found"
+  # The whole log first: under pipefail, a grep that stops at its first match can fail
+  # the pipeline while kubectl is still writing.
+  local log loaded
+  log=$(kubectl -n "$ns" logs "$pod")
+  loaded=$(grep -m1 'speed profile' <<<"$log") ||
+    die "the router is ready, but $pod's log doesn't say which speed profile it loaded"
+  echo "$loaded"
+  [[ -z $date || $loaded == *"/$date/"* ]] ||
+    die "that isn't the image of $date. If the pointer has just moved, the bucket may still be serving the earlier one (it is cached for a minute): run this again in a minute."
 }
 
 # Finished releases, newest first, as "built_at id" lines.

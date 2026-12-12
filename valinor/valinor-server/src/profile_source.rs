@@ -21,8 +21,9 @@
 //! old servers still serving if the new ones don't come up).
 //!
 //! A packed image is read in memory (the server mounts nothing and writes no file). Every
-//! read has a size limit (`--speed-profile-max-bytes`): each file read from the source, and
-//! what a packed image unpacks to. A fetch has timeouts and no retries.
+//! read has a size limit (`--speed-profile-max-bytes`): each file read from the source, what
+//! a packed image unpacks to, and the files of an image's directory together. A fetch has
+//! timeouts and no retries.
 //!
 //! Control scales (`--control-scales`) are checked against the tiles at start-up, and belong
 //! to the tiles, not the profile: the scales multiply whatever delay the profile gives.
@@ -39,7 +40,7 @@ use backhand::{FilesystemReader, InnerNode};
 use ureq::http::Uri;
 use valinor_sif::SpeedProfile;
 use valinor_sif::speed_profile::{
-    Image, ImageError, MANIFEST_FILE, SpeedProfileDocument, read_image, read_image_with,
+    Image, ImageError, MANIFEST_FILE, SpeedProfileDocument, read_image_with,
 };
 
 /// How long connecting to a URL may take.
@@ -175,8 +176,9 @@ const SQUASHFS_MAGIC: &[u8] = b"hsqs";
 /// # Errors
 ///
 /// Fails if the bytes aren't a squashfs image this build reads (version 4, compressed with
-/// zstd or not at all); if the manifest or a file it lists isn't in it as a plain file, isn't
-/// UTF-8, or takes the unpacked size over the limit; or as `read_image_with`.
+/// zstd or not at all); if the manifest or a file it lists isn't in it as a plain file,
+/// doesn't unpack, isn't UTF-8, or takes the unpacked size over the limit; or as
+/// `read_image_with`.
 fn read_packed(bytes: Vec<u8>, max_bytes: u64) -> anyhow::Result<Image> {
     let filesystem = FilesystemReader::from_reader(Cursor::new(bytes))
         .map_err(|e| anyhow!("it isn't a SquashFS image this build reads: {e}"))?;
@@ -207,21 +209,62 @@ fn read_packed(bytes: Vec<u8>, max_bytes: u64) -> anyhow::Result<Image> {
             )));
         }
         left -= length;
-        let mut text = String::new();
+        let mut unpacked = Vec::new();
         // One byte past its size tells a file of its size from one that unpacks to more.
         filesystem
             .file(file)
             .reader()
             .take(length.saturating_add(1))
-            .read_to_string(&mut text)
-            .map_err(|e| unfit(format!("it doesn't unpack as UTF-8 text: {e}")))?;
-        if text.len() as u64 != length {
+            .read_to_end(&mut unpacked)
+            .map_err(|e| unfit(format!("it doesn't unpack: {e}")))?;
+        if unpacked.len() as u64 != length {
             return Err(unfit("it doesn't unpack to its size".to_owned()));
         }
-        Ok(text)
+        String::from_utf8(unpacked).map_err(|_| unfit(NOT_UTF8.to_owned()))
     })?;
     Ok(image)
 }
+
+/// Reads an image's directory: the manifest and the files it lists, which may together be at
+/// most `max_bytes`.
+///
+/// # Errors
+///
+/// Fails if the manifest or a file it lists can't be read, isn't UTF-8, or takes the files'
+/// size over the limit; or as `read_image_with`.
+fn read_directory(dir: &Path, max_bytes: u64) -> Result<Image, ImageError> {
+    let mut left = max_bytes;
+    read_image_with(|name| {
+        let path = dir.join(name);
+        let unread = |source| ImageError::Io {
+            path: path.clone(),
+            source,
+        };
+        let unfit = |problem: String| ImageError::File {
+            file: name.to_owned(),
+            problem,
+        };
+        let mut bytes = Vec::new();
+        // One byte past what is left tells a file that fits from one that doesn't, even if
+        // the file grows while it is read.
+        std::fs::File::open(&path)
+            .map_err(unread)?
+            .take(left.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(unread)?;
+        let length = bytes.len() as u64;
+        if length > left {
+            return Err(unfit(format!(
+                "with it, the image is more than the limit of {max_bytes} bytes"
+            )));
+        }
+        left -= length;
+        String::from_utf8(bytes).map_err(|_| unfit(NOT_UTF8.to_owned()))
+    })
+}
+
+/// What is wrong with an image's file that isn't text.
+const NOT_UTF8: &str = "it isn't UTF-8 text";
 
 /// What a location holds.
 enum Found {
@@ -255,7 +298,8 @@ fn read(location: &Location, fetcher: &Fetcher) -> anyhow::Result<Found> {
             );
         }
         return Ok(image(
-            read_image(path).with_context(|| format!("read the image {location}"))?,
+            read_directory(path, fetcher.max_bytes)
+                .with_context(|| format!("read the image {location}"))?,
         ));
     }
     let bytes = fetcher.read(location)?;
@@ -700,6 +744,50 @@ pub(crate) mod tests {
         // At the limit it loads.
         write(&file, &packed);
         assert!(load(&path(&file), &Fetcher::new(unpacked as u64)).is_ok());
+        // The image's directory has the same limit, on its files together.
+        let unpacked_dir = dir.path().join("image");
+        for (name, bytes) in &tree {
+            write(&unpacked_dir.join(name), bytes);
+        }
+        let error = load(&path(&unpacked_dir), &tight).expect_err("fails");
+        let error = format!("{error:#}");
+        assert!(error.contains("is more than the limit"), "{error}");
+        assert!(load(&path(&unpacked_dir), &Fetcher::new(unpacked as u64)).is_ok());
+        // A file that isn't text is said to be that, packed or not.
+        let mut binary = tree.clone();
+        binary[0].1 = vec![0xff, 0xfe, 0x00];
+        fails(&pack(&binary), &fetcher(), "it isn't UTF-8 text");
+        write(&unpacked_dir.join(&binary[0].0), &binary[0].1);
+        let error = load(&path(&unpacked_dir), &fetcher()).expect_err("fails");
+        assert!(format!("{error:#}").contains("it isn't UTF-8 text"));
+    }
+
+    #[test]
+    fn a_damaged_image_is_said_not_to_unpack() {
+        const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("priors.sqfs");
+        let (tree, _) = image_tree(&TWO_REGIONS);
+        // The files' compressed bytes come first in an image, before its tables: damage
+        // the start of the first zstd frame, in the in-memory packer's image and in
+        // `mksquashfs`'s.
+        let fixture = std::fs::read(MKSQUASHFS_FIXTURE).expect("the fixture");
+        for mut image in [pack(&tree), fixture] {
+            let frame = image
+                .windows(ZSTD_MAGIC.len())
+                .position(|w| w == ZSTD_MAGIC)
+                .expect("a zstd frame");
+            for byte in &mut image[frame..frame + ZSTD_MAGIC.len()] {
+                *byte ^= 0xff;
+            }
+            write(&file, &image);
+            let error = load(&path(&file), &fetcher()).expect_err("fails");
+            let error = format!("{error:#}");
+            // The library's reason follows.
+            let (_, reason) = error.split_once("it doesn't unpack: ").expect(&error);
+            assert!(!reason.is_empty(), "{error}");
+            assert!(!error.contains("UTF-8"), "{error}");
+        }
     }
 
     /// A file the test server serves: its path, and its bytes.

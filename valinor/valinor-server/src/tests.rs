@@ -1390,18 +1390,21 @@ fn a_speed_profile_is_a_path_or_a_url_and_is_not_reloaded() {
         Cli::try_parse_from(core::iter::once("valinor-server").chain(args.iter().copied()))
     };
     assert!(parse(&["--config", "c.json", "--speed-profile", "https://"]).is_err());
-    // There is no reload: a new profile is rolled out by restarting the server.
-    assert!(
-        parse(&[
-            "--config",
-            "c.json",
-            "--speed-profile",
-            "a.json",
-            "--speed-profile-reload-secs",
-            "60"
-        ])
-        .is_err()
-    );
+    // There is no reload: a new profile is rolled out by restarting the server. A server
+    // still set to reload says so instead of starting.
+    let Err(refused) = parse(&[
+        "--config",
+        "c.json",
+        "--speed-profile",
+        "a.json",
+        "--speed-profile-reload-secs",
+        "60",
+    ]) else {
+        panic!("a server set to reload started");
+    };
+    let refused = refused.to_string();
+    assert!(refused.contains("no longer reloaded"), "{refused}");
+    assert!(refused.contains("restart the server"), "{refused}");
 }
 
 /// The command line for the Andorra tiles with a speed profile.

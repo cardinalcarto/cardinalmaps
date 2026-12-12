@@ -679,7 +679,7 @@ The constants were not tuned to it.
 - **Regions no schedule covers stay at default speeds.** No country or planet-wide fallback.
 - **One file per 4° region, in a squashfs image,** for this job and the nightly job alike.
 - **Rollout is a restart of the routing server,** which downloads the latest image as it starts.
-  In the Kubernetes example the command is `k8s/release.sh priors`.
+  In the Kubernetes example the command is `k8s/release.sh priors DATE`.
 - **Feeds without shapes are left out of the first version.**
   The later answer is map matching the stops, not routing between them.
 - **Overlapping feeds count double.** An agency in its own feed and in a national one is counted twice.

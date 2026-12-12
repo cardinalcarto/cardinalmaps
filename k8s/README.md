@@ -241,18 +241,21 @@ memory and writes nothing. It never reads the pointer again, so:
 
   ```sh
   cardinal-publish schedule-priors-latest --target s3://BUCKET --date DATE
-  k8s/release.sh priors
+  sleep 60  # the bucket's public host may serve the earlier pointer for a minute
+  k8s/release.sh priors DATE
   ```
 
   `priors` restarts the router's pods one at a time and prints the image the new pod
-  loaded. If the image can't be fetched or fails a check, the new pod never becomes ready,
-  the old pods keep serving the image they have, and `priors` says so.
-- **Going back is the same:** point the pointer at the earlier release, and run
-  `k8s/release.sh priors` again.
+  loaded, from that pod's log. Given the date, it fails unless that is the image loaded:
+  a pod started within a minute of the pointer's move can get the earlier pointer, load
+  the earlier image, and become ready all the same. Run it again then. If the image can't
+  be fetched or fails a check, the new pod never becomes ready, the old pods keep serving
+  the image they have, and `priors` says so and prints the end of the new pod's log.
+- **Going back is the same:** point the pointer at the earlier release, wait the minute,
+  and run `k8s/release.sh priors` with its date.
 - **Every start of a pod needs the bucket.** A pod that starts for any other reason (a new
   release of the tiles, a node restart) loads whatever the pointer names then, and can't
-  start while the bucket can't be reached. The pointer is cached for a minute, so wait that
-  long between moving it and restarting.
+  start while the bucket can't be reached.
 - **To stop serving priors,** remove the ConfigMap from the overlay and apply it.
 
 The pods need to reach the bucket over HTTPS, and nothing else changes: the image is about

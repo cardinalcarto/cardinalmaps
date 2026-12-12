@@ -357,6 +357,7 @@ dependencies = [
  "no_std_io2",
  "solana-nohash-hasher",
  "thiserror 2.0.21",
+ "tracing",
  "xxhash-rust",
  "zstd 0.13.5",
  "zstd-safe 7.4.1",

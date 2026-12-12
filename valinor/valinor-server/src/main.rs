@@ -53,6 +53,18 @@ mod tests;
 mod traffic_watch;
 mod transit;
 
+/// The value of the setting that asked for speed profile reloads: there is none.
+#[derive(Clone, Debug)]
+enum NoReload {}
+
+/// Refuses any value for the reload setting (see [`Cli`]'s `speed_profile_reload_secs`).
+fn no_reload(_: &str) -> Result<NoReload, &'static str> {
+    Err(
+        "the speed profile is no longer reloaded: it is read once, as the server starts. \
+         Remove this setting, and restart the server to load a new profile",
+    )
+}
+
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
 struct Cli {
@@ -94,9 +106,16 @@ struct Cli {
     speed_profile: Option<profile_source::Location>,
 
     /// The most bytes to read from a speed profile's file (an image, a profile, or a
-    /// pointer), and the most a packed image may unpack to.
+    /// pointer), and the most an image's files may come to together (unpacked, for a packed
+    /// image).
     #[arg(env, long, default_value = "268435456")]
     speed_profile_max_bytes: u64,
+
+    /// Gone: the speed profile is no longer reloaded. Kept so that a server still set to
+    /// reload, by the flag or by `SPEED_PROFILE_RELOAD_SECS`, fails to start and says why,
+    /// where it would otherwise serve its first profile for good without a word.
+    #[arg(env, long, hide = true, value_parser = no_reload)]
+    speed_profile_reload_secs: Option<NoReload>,
 
     /// Per-approach scales on the control delays of auto's `valinor_control_delays`
     /// (`valinor_sif::control_scales`' JSON, a Valinor extension), written for these tiles:
