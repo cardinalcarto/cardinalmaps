@@ -38,9 +38,10 @@ abstract class SessionRecorder {
 abstract class SessionLogBridge {
   String start({
     required String dir,
-    required int keep,
+    required int? keep,
     required SessionLogHeader header,
   });
+  Future<bool> prune({required String dir, required int keep});
   void end();
   Future<bool> finished({required String path});
   void fix({required NavLocation fix});
@@ -63,9 +64,18 @@ class RustSessionLogBridge implements SessionLogBridge {
   @override
   String start({
     required String dir,
-    required int keep,
+    required int? keep,
     required SessionLogHeader header,
-  }) => sessionLogStart(dir: dir, keep: keep, header: header);
+  }) => sessionLogStart(
+    dir: dir,
+    // Keep everything until the settings are known. The bridge takes a u32.
+    keep: keep ?? 0xffffffff,
+    header: header,
+  );
+
+  @override
+  Future<bool> prune({required String dir, required int keep}) =>
+      sessionLogPrune(dir: dir, keep: keep);
 
   @override
   void end() => sessionLogEnd();
@@ -128,12 +138,14 @@ class RustSessionRecorder implements SessionRecorder {
     _resolve(() => package, (info) => _package = info);
     _refreshRelease();
     _subscriptions = [
-      settings
-          .watch(developerMode)
-          .listen((on) => _developerMode = on, onError: _ignore),
-      settings
-          .watch(sessionLogWindow)
-          .listen((stored) => _window = stored, onError: _ignore),
+      settings.watch(developerMode).listen((on) {
+        _developerMode = on;
+        _pruneIfReady();
+      }, onError: _ignore),
+      settings.watch(sessionLogWindow).listen((stored) {
+        _window = stored;
+        _pruneIfReady();
+      }, onError: _ignore),
     ];
   }
 
@@ -152,17 +164,31 @@ class RustSessionRecorder implements SessionRecorder {
   bool? _developerMode;
   int? _window;
 
-  /// The file the trip is being recorded to; null when not recording.
-  String? _path;
+  ({String path, void Function() release, bool deferred})? _active;
 
-  /// How many session logs to keep: the default until both settings are known.
-  int get _keep => switch ((_developerMode, _window)) {
+  /// Unknown settings must never cause the writer to delete retained logs.
+  int? get _keep => switch ((_developerMode, _window)) {
+    (false, _) => defaultSessionLogWindow,
     (final on?, final stored?) => effectiveSessionLogWindow(
       developerMode: on,
       stored: stored,
     ),
-    _ => defaultSessionLogWindow,
+    _ => null,
   };
+
+  // For trips that began before settings loaded, wait for both a successful
+  // recording and a known window, regardless of which happens first.
+  bool _pendingPrune = false;
+
+  void _pruneIfReady() {
+    final keep = _keep;
+    if (!_pendingPrune || keep == null) return;
+    _pendingPrune = false;
+    _resolve(
+      () => _bridge.prune(dir: _dir!, keep: keep),
+      (_) => _logs.refresh(),
+    );
+  }
 
   static void _ignore(Object _) {}
 
@@ -182,7 +208,7 @@ class RustSessionRecorder implements SessionRecorder {
       _resolve(_routingRelease, (release) => _release = release);
 
   @override
-  bool get recording => _path != null;
+  bool get recording => _active != null;
 
   @override
   void start({required NavigationMode mode, required bool wheelchair}) {
@@ -202,36 +228,48 @@ class RustSessionRecorder implements SessionRecorder {
       wheelchair: wheelchair,
       simulated: _simulated,
     );
+    final keep = _keep;
     final String path;
     try {
-      path = _bridge.start(dir: dir, keep: _keep, header: header);
+      path = _bridge.start(dir: dir, keep: keep, header: header);
     } on Object {
       _endBridge();
       return;
     }
-    _path = path;
-    _logs.activePath = path;
+    _active = (
+      path: path,
+      release: _logs.markWriting(path),
+      deferred: keep == null,
+    );
     _refreshRelease();
   }
 
   @override
   void end() {
-    final path = _path;
-    if (path == null) return;
-    _path = null;
+    final active = _active;
+    if (active == null) return;
+    _active = null;
     _endBridge();
-    Future<bool> finished;
-    try {
-      finished = _bridge.finished(path: path);
-    } on Object {
-      finished = Future.value(false);
-    }
-    unawaited(
-      finished.then<void>((_) {}, onError: _ignore).whenComplete(() {
-        if (_logs.activePath == path) _logs.activePath = null;
-      }),
-    );
+    unawaited(_finish(active.path, active.release, active.deferred));
     _refreshRelease();
+  }
+
+  Future<void> _finish(
+    String path,
+    void Function() release,
+    bool deferred,
+  ) async {
+    try {
+      final written = await _bridge.finished(path: path);
+      if (written && deferred) {
+        _pendingPrune = true;
+        _pruneIfReady();
+      }
+    } on Object {
+      // A bridge failure must not interrupt navigation.
+    } finally {
+      release();
+    }
   }
 
   void _endBridge() {

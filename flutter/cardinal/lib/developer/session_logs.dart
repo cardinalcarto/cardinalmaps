@@ -107,32 +107,35 @@ class SessionLogs extends ChangeNotifier {
   /// this class).
   Future<Directory> directory() => _directory();
 
-  /// The file being recorded right now, which must not be listed or shared; null when
-  /// none. Set by the recorder; listeners are told when it changes.
-  String? get activePath => _activePath;
-  String? _activePath;
-  set activePath(String? path) {
-    if (path == _activePath) return;
-    _activePath = path;
+  // An ended session may still be draining while another starts. Match by
+  // filename as the recorder and directory listing can spell the folder differently.
+  final _writing = <Object, String>{};
+
+  /// Hide a log until the returned callback is called. A delayed callback for an
+  /// earlier file with the same name must not expose its replacement.
+  VoidCallback markWriting(String path) {
+    final token = Object();
+    _writing[token] = _fileName(path);
     notifyListeners();
+    return () {
+      if (_writing.remove(token) != null) notifyListeners();
+    };
   }
 
-  /// Whether [path] names the file being recorded. By name: every session log is in
-  /// the one [directory], under a name of its own.
-  bool _isActive(String path) {
-    final active = _activePath;
-    return active != null && _fileName(active) == _fileName(path);
-  }
+  /// Re-list if deferred pruning changed the directory after a writer finished.
+  void refresh() => notifyListeners();
+
+  bool isWriting(String path) => _writing.containsValue(_fileName(path));
 
   /// The finished session logs, newest first: files in [directory] named
-  /// `nav-<13 digits>.cnavlog`, except [activePath]. Anything else in the directory is
-  /// ignored. A missing directory is an empty list.
+  /// `nav-<13 digits>.cnavlog`, except files still being written. Anything else
+  /// in the directory is ignored. A missing directory is an empty list.
   Future<List<SessionLogFile>> list() async {
     final entries = await _lister(await directory());
     final logs = <SessionLogFile>[];
     for (final entry in entries) {
       final match = _sessionLogName.firstMatch(_fileName(entry.path));
-      if (match == null || _isActive(entry.path)) continue;
+      if (match == null || isWriting(entry.path)) continue;
       logs.add(
         SessionLogFile(
           path: entry.path,
@@ -148,7 +151,7 @@ class SessionLogs extends ChangeNotifier {
   /// Opens the share sheet for [file], from [origin] on the iPad. Throws a
   /// [StateError] for the file being recorded.
   Future<void> share(SessionLogFile file, {Rect? origin}) async {
-    if (_isActive(file.path)) {
+    if (isWriting(file.path)) {
       throw StateError('${file.path} is still being recorded');
     }
     await _sharer.share(file.path, origin: origin);

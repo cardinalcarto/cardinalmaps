@@ -51,7 +51,12 @@ class RustTripSession implements TripSession {
     NavigationMode mode,
     NavLocation location,
   ) async => RustTripSession._(
-    await NavigationSession.start(route: route, mode: mode, location: location),
+    await NavigationSession.start(
+      route: route,
+      mode: mode,
+      location: location,
+      recording: sessionLogGeneration(),
+    ),
   );
 
   @override

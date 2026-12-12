@@ -26,6 +26,19 @@ String sessionLogStart({
   header: header,
 );
 
+/// Capture this before dispatching navigation to a worker, so delayed work belongs
+/// only to the recording it was requested for.
+int? sessionLogGeneration() =>
+    RustLib.instance.api.crateApiSessionLogSessionLogGeneration();
+
+/// Applies a retention setting that was still loading when recording started.
+/// Called after a successful finish, on a worker as pruning touches the disk.
+Future<bool> sessionLogPrune({required String dir, required int keep}) =>
+    RustLib.instance.api.crateApiSessionLogSessionLogPrune(
+      dir: dir,
+      keep: keep,
+    );
+
 /// Stops recording. Returns at once; [`session_log_finished`] waits for the file.
 void sessionLogEnd() => RustLib.instance.api.crateApiSessionLogSessionLogEnd();
 

@@ -25,9 +25,22 @@ final _package = PackageInfo(
   buildNumber: '42',
 );
 
+class _DelayedSettings implements SettingsStore {
+  final mode = StreamController<bool>();
+  final window = StreamController<int>();
+
+  @override
+  Stream<T> watch<T>(Setting<T> setting) =>
+      (setting == developerMode ? mode.stream : window.stream).cast<T>();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// A recorder over fakes, and the fakes.
 class _Harness {
   _Harness({
+    SettingsStore? delayed,
     Future<Directory> Function()? directory,
     Future<PackageInfo>? package,
     Future<String> Function()? routingRelease,
@@ -37,7 +50,7 @@ class _Harness {
        ) {
     recorder = RustSessionRecorder(
       logs: logs,
-      settings: settings,
+      settings: delayed ?? settings,
       package: package ?? Future.value(_package),
       routingRelease: routingRelease ?? () async => '2026-12-01',
       simulated: true,
@@ -152,22 +165,65 @@ void main() {
     expect(h.bridge.kept.last, 3);
   });
 
+  for (final settingsFirst in [true, false]) {
+    test(
+      'late settings prune only after success (settings first: $settingsFirst)',
+      () async {
+        final settings = _DelayedSettings();
+        final h = _Harness(delayed: settings);
+        await pumpEventQueue();
+        h.start();
+        expect(h.bridge.kept.single, isNull);
+        h.recorder.end();
+        final finished = h.bridge.finishing.values.single;
+        if (!settingsFirst) finished.complete(true);
+        settings.mode.add(true);
+        await pumpEventQueue();
+        expect(h.bridge.calls.where((c) => c.startsWith('prune')), isEmpty);
+        settings.window.add(100);
+        await pumpEventQueue();
+        if (settingsFirst) {
+          expect(h.bridge.calls.where((c) => c.startsWith('prune')), isEmpty);
+          finished.complete(true);
+          await pumpEventQueue();
+        }
+        expect(h.bridge.calls.last, 'prune /logs 100');
+        h.start();
+        expect(h.bridge.kept.last, 100);
+      },
+    );
+  }
+
+  test('a failed startup recording never triggers deferred pruning', () async {
+    final settings = _DelayedSettings();
+    final h = _Harness(delayed: settings);
+    await pumpEventQueue();
+    h.start();
+    h.recorder.end();
+    h.bridge.finishing.values.single.complete(false);
+    settings.mode.add(false);
+    await pumpEventQueue();
+    expect(h.bridge.calls.where((c) => c.startsWith('prune')), isEmpty);
+    h.start();
+    expect(h.bridge.kept.last, 3);
+  });
+
   test('marks the file being recorded until it is finished', () async {
     final h = _Harness();
     await pumpEventQueue();
     h.start();
     const path = '/logs/nav-1.cnavlog';
-    expect(h.logs.activePath, path);
+    expect(h.logs.isWriting(path), isTrue);
 
     h.recorder.end();
     expect(h.recorder.recording, isFalse);
     expect(h.bridge.calls, ['start', 'end', 'finished $path']);
     await pumpEventQueue();
-    expect(h.logs.activePath, path);
+    expect(h.logs.isWriting(path), isTrue);
 
     h.bridge.finishing[path]!.complete(false);
     await pumpEventQueue();
-    expect(h.logs.activePath, isNull);
+    expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isFalse);
   });
 
   test('a finished file unmarks only itself', () async {
@@ -176,10 +232,12 @@ void main() {
     h.start();
     h.recorder.end();
     h.start();
-    expect(h.logs.activePath, '/logs/nav-2.cnavlog');
+    expect(h.logs.isWriting('/logs/nav-2.cnavlog'), isTrue);
+    expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isTrue);
     h.bridge.finishing['/logs/nav-1.cnavlog']!.complete(true);
     await pumpEventQueue();
-    expect(h.logs.activePath, '/logs/nav-2.cnavlog');
+    expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isFalse);
+    expect(h.logs.isWriting('/logs/nav-2.cnavlog'), isTrue);
   });
 
   test('a file that failed to finish is unmarked too', () async {
@@ -191,7 +249,7 @@ void main() {
       StateError('disk'),
     );
     await pumpEventQueue();
-    expect(h.logs.activePath, isNull);
+    expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isFalse);
   });
 
   test('starting while recording ends the trip being recorded', () async {
@@ -205,7 +263,7 @@ void main() {
       'finished /logs/nav-1.cnavlog',
       'start',
     ]);
-    expect(h.logs.activePath, '/logs/nav-2.cnavlog');
+    expect(h.logs.isWriting('/logs/nav-2.cnavlog'), isTrue);
   });
 
   test('passes each call on while recording', () async {
@@ -277,7 +335,7 @@ void main() {
         ..end();
       expect(h.bridge.calls, hasLength(4));
       await pumpEventQueue();
-      expect(h.logs.activePath, isNull);
+      expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isFalse);
 
       // The next trip is recorded.
       h.bridge.throwing.clear();
@@ -294,7 +352,7 @@ void main() {
     h.bridge.throwing.addAll({'start', 'end'});
     h.start();
     expect(h.recorder.recording, isFalse);
-    expect(h.logs.activePath, isNull);
+    expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isFalse);
     h.recorder.spoken('Head north');
     expect(h.bridge.calls, ['start', 'end']);
   });
@@ -306,7 +364,7 @@ void main() {
     h.recorder.spoken('Head north');
     expect(h.recorder.recording, isFalse);
     expect(h.bridge.calls, isEmpty);
-    expect(h.logs.activePath, isNull);
+    expect(h.logs.isWriting('/logs/nav-1.cnavlog'), isFalse);
   });
 
   test('records no trip when the directory could not be found', () async {

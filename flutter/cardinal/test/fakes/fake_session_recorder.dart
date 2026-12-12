@@ -61,7 +61,7 @@ class FakeSessionLogBridge implements SessionLogBridge {
 
   /// The headers sessions started with, and how many logs each kept.
   final headers = <SessionLogHeader>[];
-  final kept = <int>[];
+  final kept = <int?>[];
   final dirs = <String>[];
 
   /// The calls that throw, by name, such as `fix`.
@@ -80,7 +80,7 @@ class FakeSessionLogBridge implements SessionLogBridge {
   @override
   String start({
     required String dir,
-    required int keep,
+    required int? keep,
     required SessionLogHeader header,
   }) {
     _call('start', 'start');
@@ -89,6 +89,12 @@ class FakeSessionLogBridge implements SessionLogBridge {
     dirs.add(dir);
     _started++;
     return '$dir/nav-$_started.cnavlog';
+  }
+
+  @override
+  Future<bool> prune({required String dir, required int keep}) async {
+    _call('prune', 'prune $dir $keep');
+    return true;
   }
 
   @override

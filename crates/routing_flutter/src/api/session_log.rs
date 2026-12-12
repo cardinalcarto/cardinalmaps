@@ -8,8 +8,8 @@
 //! session is being recorded, so Dart can make them whether or not it is recording.
 //!
 //! Most of these are `#[frb(sync)]`, to be called from the UI thread in the moment, in
-//! order: none of them touches the disk, which the log does on a thread of its own. Only
-//! [`session_log_finished`], which waits for that thread, runs on a worker.
+//! order: none of them touches the disk, which the log does on a thread of its own. Finishing
+//! and deferred pruning run on workers.
 
 use super::navigation::{NavLocation, NavigationMode};
 use crate::session_log;
@@ -134,6 +134,19 @@ pub fn session_log_start(dir: String, keep: u32, header: SessionLogHeader) -> St
     let keep = usize::try_from(keep).unwrap_or(usize::MAX);
     let path = session_log::start(PathBuf::from(dir), keep, header.into());
     path.to_string_lossy().into_owned()
+}
+
+/// Capture this before dispatching navigation to a worker, so delayed work belongs
+/// only to the recording it was requested for.
+#[frb(sync)]
+pub fn session_log_generation() -> Option<u32> {
+    session_log::generation()
+}
+
+/// Applies a retention setting that was still loading when recording started.
+/// Called after a successful finish, on a worker as pruning touches the disk.
+pub fn session_log_prune(dir: String, keep: u32) -> bool {
+    nav_log::prune(Path::new(&dir), keep.max(1) as usize).is_ok()
 }
 
 /// Stops recording. Returns at once; [`session_log_finished`] waits for the file.

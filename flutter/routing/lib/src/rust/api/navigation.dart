@@ -12,6 +12,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `config`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `log_route`, `match_limit`, `meters_between`, `nav_step`, `new`, `past_step`, `push`, `step_line`, `step_starts`, `update`, `update`, `was_matched`, `whole_degrees`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FedLocations`, `MatchAwareDeviation`, `MatchSelection`, `PastStepOr`, `Trip`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `check_route_deviation`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `new_instance`, `should_advance_step`, `to_js`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `start`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocationSimulation>>
@@ -76,17 +77,17 @@ abstract class NavigationSession implements RustOpaqueInterface {
   /// Errs once the trip is over, when there's nowhere left to go.
   DirectionsRequest rerouteRequest({required DirectionsAdapter adapter});
 
-  /// Starts navigating `route` from `location`, traveling by `mode`.
-  ///
-  /// The start is the fix as it came; matching starts with the next.
+  /// Starts navigation with the recording captured by Dart before dispatch.
   static Future<NavigationSession> start({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
-  }) => RustLib.instance.api.crateApiNavigationNavigationSessionStart(
+    int? recording,
+  }) => RustLib.instance.api.crateApiNavigationNavigationSessionStartRecorded(
     route: route,
     mode: mode,
     location: location,
+    recording: recording,
   );
 
   /// Moves navigation on to `location`: advances the step when its maneuver is done,

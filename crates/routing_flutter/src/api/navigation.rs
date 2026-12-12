@@ -1162,6 +1162,7 @@ impl Trip {
 /// Dart awaits each before making the next.
 #[frb(opaque)]
 pub struct NavigationSession {
+    recording: Option<u32>,
     mode: NavigationMode,
     trip: Trip,
     /// What the trip's deviation detector looks up, shared with every trip of the session.
@@ -1178,14 +1179,27 @@ impl NavigationSession {
     /// Starts navigating `route` from `location`, traveling by `mode`.
     ///
     /// The start is the fix as it came; matching starts with the next.
+    #[frb(ignore, name = "start_from_rust")]
     pub fn start(
         route: &NavigableRoute,
         mode: NavigationMode,
         location: NavLocation,
     ) -> NavigationSession {
+        Self::start_recorded(route, mode, location, session_log::generation())
+    }
+
+    /// Starts navigation with the recording captured by Dart before dispatch.
+    #[frb(name = "start")]
+    pub fn start_recorded(
+        route: &NavigableRoute,
+        mode: NavigationMode,
+        location: NavLocation,
+        recording: Option<u32>,
+    ) -> NavigationSession {
         let fed = Arc::new(FedLocations::default());
         fed.push(location, false);
         let session = Self {
+            recording,
             mode,
             trip: Trip::new(route, mode, location, fed.clone()),
             fed,
@@ -1194,8 +1208,8 @@ impl NavigationSession {
             effective: location,
             matched: false,
         };
-        if session_log::is_active() {
-            log_route(route, Reason::Initial, location, &session.update());
+        if let Some(id) = recording {
+            log_route(id, route, Reason::Initial, location, &session.update());
         }
         session
     }
@@ -1249,11 +1263,12 @@ impl NavigationSession {
             .navigator
             .update_user_location(effective.into(), trip.state.clone());
         let update = self.update();
-        session_log::append(session_log::outcome(
-            location.timestamp_ms,
-            matched,
-            &update,
-        ));
+        if let Some(id) = self.recording {
+            session_log::append_for(
+                id,
+                session_log::outcome(location.timestamp_ms, matched, &update),
+            );
+        }
         update
     }
 
@@ -1309,7 +1324,9 @@ impl NavigationSession {
         self.matched = false;
         self.trip = Trip::new(route, self.mode, location, self.fed.clone());
         let update = self.update();
-        log_route(route, Reason::Reroute, location, &update);
+        if let Some(id) = self.recording {
+            log_route(id, route, Reason::Reroute, location, &update);
+        }
         update
     }
 }
@@ -1320,15 +1337,27 @@ impl NavigationSession {
 /// The route is serialized only when it will be recorded, and before anything is locked:
 /// a long one is megabytes of JSON. Navigation runs on the bridge's worker threads, never
 /// the UI thread, so the time that takes holds up nothing on screen.
-fn log_route(route: &NavigableRoute, reason: Reason, location: NavLocation, update: &NavUpdate) {
-    if !session_log::is_active() {
+fn log_route(
+    id: u32,
+    route: &NavigableRoute,
+    reason: Reason,
+    location: NavLocation,
+    update: &NavUpdate,
+) {
+    if session_log::generation() != Some(id) {
         return;
     }
-    session_log::append(proto::record::Payload::Route(proto::Route {
-        reason: reason as i32,
-        navigable: route.to_log_json(),
-    }));
-    session_log::append(session_log::outcome(location.timestamp_ms, None, update));
+    session_log::append_for(
+        id,
+        proto::record::Payload::Route(proto::Route {
+            reason: reason as i32,
+            navigable: route.to_log_json(),
+        }),
+    );
+    session_log::append_for(
+        id,
+        session_log::outcome(location.timestamp_ms, None, update),
+    );
 }
 
 /// Which side of the route a simulation's fixes are set off to.
@@ -2483,6 +2512,34 @@ mod tests {
         assert_eq!(unlogged, updates);
         assert_eq!(session_log::wait_finished(&path).map(|r| r.is_ok()), None);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn delayed_navigation_cannot_write_to_a_new_recording() {
+        let route = capture("ferrostar_auto", "auto");
+        let fixes = first_fixes(&route, 3);
+        let dir = tempfile::tempdir().unwrap();
+        let first = start_log(dir.path());
+        let id = session_log::generation().unwrap();
+        let mut session = NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+        assert_eq!(end_log(&first).len(), 2);
+
+        // Reuse even the filename. Neither an old session nor a start still queued
+        // on a worker may contribute routes or outcomes to the replacement.
+        let second = start_log(dir.path());
+        assert_eq!(first, second);
+        assert_ne!(session_log::generation(), Some(id));
+        session.update_location(fixes[1], None);
+        session.replace_route(&route, fixes[2]);
+        NavigationSession::start_recorded(&route, NavigationMode::Driving, fixes[0], Some(id));
+        // The recording may also have changed during JSON serialization.
+        session_log::append_for(id, logged_route(Reason::Initial, &route));
+        NavigationSession::start(&route, NavigationMode::Driving, fixes[0]);
+        let records = end_log(&second);
+        assert_eq!(records.len(), 3);
+        assert!(matches!(records[0], proto::record::Payload::Text(_))); // Same-name replacement.
+        assert_eq!(records[1], logged_route(Reason::Initial, &route));
+        assert!(matches!(records[2], proto::record::Payload::Outcome(_)));
     }
 
     #[test]

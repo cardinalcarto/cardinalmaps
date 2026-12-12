@@ -1065,7 +1065,7 @@ void main() {
   });
 
   group('recording', () {
-    test('records a trip from start to end, in order', () {
+    test('recording ends after the arrival announcement', () {
       final recorder = FakeSessionRecorder();
       fakeAsync(
         (async, h) {
@@ -1086,9 +1086,18 @@ void main() {
           async.flushMicrotasks();
           expect(h.state, NavigationState.onRoute);
 
-          h.session.next = fakeUpdate(status: TripStatus.complete);
+          h.session.next = fakeUpdate(
+            status: TripStatus.complete,
+            spoken: fakeSpoken('z', 'Arrived'),
+          );
           h.fix(async, fakeFix(42.51, 1.53, timestampMs: 3000));
           expect(h.state, NavigationState.arrived);
+          expect(recorder.recording, isFalse);
+          h.fix(async, fakeFix(42.52, 1.54, timestampMs: 4000));
+          expect(
+            h.controller.lastFixAt,
+            DateTime.fromMillisecondsSinceEpoch(4000),
+          );
 
           unawaited(h.controller.end());
           async.flushMicrotasks();
@@ -1109,14 +1118,26 @@ void main() {
             'spoken Turn left',
             'fix 3000',
             'state onRoute>arrived',
+            'spoken Arrived',
             'command end',
-            'state arrived>idle',
             'end',
           ]);
         },
         language: 'en-GB',
         recorder: recorder,
       );
+    });
+
+    test('ending before arrival records the return to idle once', () {
+      final recorder = FakeSessionRecorder();
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        recorder.calls.clear();
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        expect(recorder.calls, ['command end', 'state onRoute>idle', 'end']);
+        expect(recorder.recording, isFalse);
+      }, recorder: recorder);
     });
 
     test('starts with the trip\'s mode, by wheelchair only when walked', () {

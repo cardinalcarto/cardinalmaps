@@ -75,7 +75,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1152219303;
+  int get rustContentHash => 1705558500;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -193,10 +193,11 @@ abstract class RustLibApi extends BaseApi {
     required DirectionsAdapter adapter,
   });
 
-  Future<NavigationSession> crateApiNavigationNavigationSessionStart({
+  Future<NavigationSession> crateApiNavigationNavigationSessionStartRecorded({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    int? recording,
   });
 
   Future<NavUpdate> crateApiNavigationNavigationSessionUpdateLocation({
@@ -351,7 +352,14 @@ abstract class RustLibApi extends BaseApi {
 
   void crateApiSessionLogSessionLogFix({required NavLocation fix});
 
+  int? crateApiSessionLogSessionLogGeneration();
+
   void crateApiSessionLogSessionLogLocationProblem({required String problem});
+
+  Future<bool> crateApiSessionLogSessionLogPrune({
+    required String dir,
+    required int keep,
+  });
 
   void crateApiSessionLogSessionLogRerouteRequest({
     required NavLocation origin,
@@ -1237,10 +1245,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<NavigationSession> crateApiNavigationNavigationSessionStart({
+  Future<NavigationSession> crateApiNavigationNavigationSessionStartRecorded({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    int? recording,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1252,6 +1261,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_navigation_mode(mode, serializer);
           sse_encode_box_autoadd_nav_location(location, serializer);
+          sse_encode_opt_box_autoadd_u_32(recording, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1264,17 +1274,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiNavigationNavigationSessionStartConstMeta,
-        argValues: [route, mode, location],
+        constMeta: kCrateApiNavigationNavigationSessionStartRecordedConstMeta,
+        argValues: [route, mode, location, recording],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiNavigationNavigationSessionStartConstMeta =>
+  TaskConstMeta
+  get kCrateApiNavigationNavigationSessionStartRecordedConstMeta =>
       const TaskConstMeta(
-        debugName: "NavigationSession_start",
-        argNames: ["route", "mode", "location"],
+        debugName: "NavigationSession_start_recorded(dart_style=start)",
+        argNames: ["route", "mode", "location", "recording"],
       );
 
   @override
@@ -2410,13 +2421,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "session_log_fix", argNames: ["fix"]);
 
   @override
+  int? crateApiSessionLogSessionLogGeneration() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogGenerationConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogGenerationConstMeta =>
+      const TaskConstMeta(debugName: "session_log_generation", argNames: []);
+
+  @override
   void crateApiSessionLogSessionLogLocationProblem({required String problem}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(problem, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2436,6 +2469,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<bool> crateApiSessionLogSessionLogPrune({
+    required String dir,
+    required int keep,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dir, serializer);
+          sse_encode_u_32(keep, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 58,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogPruneConstMeta,
+        argValues: [dir, keep],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogPruneConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_prune",
+        argNames: ["dir", "keep"],
+      );
+
+  @override
   void crateApiSessionLogSessionLogRerouteRequest({
     required NavLocation origin,
   }) {
@@ -2444,7 +2512,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_nav_location(origin, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 59)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2470,7 +2538,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2499,7 +2567,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(dir, serializer);
           sse_encode_u_32(keep, serializer);
           sse_encode_box_autoadd_session_log_header(header, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 59)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 61)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -2529,7 +2597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(from, serializer);
           sse_encode_String(to, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 62)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2561,7 +2629,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_session_log_level(level, serializer);
           sse_encode_session_log_source(source, serializer);
           sse_encode_String(message, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 61)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 63)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2590,7 +2658,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 64,
             port: port_,
           );
         },
@@ -2626,7 +2694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 65,
             port: port_,
           );
         },

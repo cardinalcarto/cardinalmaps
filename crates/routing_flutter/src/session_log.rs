@@ -4,7 +4,7 @@
 //! the rest of this crate adds what only it knows, such as which route navigation followed
 //! for each fix, through [`append`] and [`text`] here. Everything is a no-op when no session
 //! is being recorded, so callers never have to ask first, except to skip work, such as
-//! serializing a route, that only a recording needs ([`is_active`]).
+//! serializing a route, that only a recording needs ([`generation`]).
 //!
 //! Recording never waits on the disk: [`nav_log::SessionLog`] writes on its own thread, and
 //! the locks here are held only to hand it a record. Dart calls most of this from the UI
@@ -17,6 +17,7 @@ use nav_log::{Finishing, SessionLog};
 use std::io;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 /// Sessions that have ended and are being finished on their own threads, by path, for
@@ -26,23 +27,31 @@ static FINISHING: Mutex<Vec<(PathBuf, Finishing)>> = Mutex::new(Vec::new());
 /// Installs the panic hook once, the first time a session starts.
 static PANIC_HOOK: Once = Once::new();
 
+// A path can be reused. Assign a fresh identity even to sessions with identical headers.
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+struct Recording {
+    id: u32,
+    log: SessionLog,
+}
+
 /// The session being recorded, for the whole process.
 #[cfg(not(test))]
-static ACTIVE: Mutex<Option<SessionLog>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<Recording>> = Mutex::new(None);
 
 // Tests run on parallel threads, and many of them navigate, which logs; a session per
 // thread keeps each test's records to itself. The thread's session is dropped when the
 // thread ends, which finishes its file.
 #[cfg(test)]
 thread_local! {
-    static ACTIVE: std::cell::RefCell<Option<SessionLog>> = const {
+    static ACTIVE: std::cell::RefCell<Option<Recording>> = const {
         std::cell::RefCell::new(None)
     };
 }
 
 /// Runs `f` on the slot holding the session being recorded.
 #[cfg(not(test))]
-fn with_active<R>(f: impl FnOnce(&mut Option<SessionLog>) -> R) -> R {
+fn with_active<R>(f: impl FnOnce(&mut Option<Recording>) -> R) -> R {
     // A panic elsewhere while the lock was held leaves the slot as it was, which is still
     // a session or none, so recording carries on.
     f(&mut ACTIVE.lock().unwrap_or_else(PoisonError::into_inner))
@@ -50,13 +59,13 @@ fn with_active<R>(f: impl FnOnce(&mut Option<SessionLog>) -> R) -> R {
 
 /// Runs `f` on the slot holding the session being recorded.
 #[cfg(test)]
-fn with_active<R>(f: impl FnOnce(&mut Option<SessionLog>) -> R) -> R {
+fn with_active<R>(f: impl FnOnce(&mut Option<Recording>) -> R) -> R {
     ACTIVE.with(|slot| f(&mut slot.borrow_mut()))
 }
 
 /// [`with_active`] if the slot is free now; None, without waiting, if it is in use.
 #[cfg(not(test))]
-fn try_with_active<R>(f: impl FnOnce(&mut Option<SessionLog>) -> R) -> Option<R> {
+fn try_with_active<R>(f: impl FnOnce(&mut Option<Recording>) -> R) -> Option<R> {
     use std::sync::TryLockError;
     match ACTIVE.try_lock() {
         Ok(mut slot) => Some(f(&mut slot)),
@@ -68,7 +77,7 @@ fn try_with_active<R>(f: impl FnOnce(&mut Option<SessionLog>) -> R) -> Option<R>
 /// [`with_active`] if the slot is free now; None, without waiting, if it is in use or the
 /// thread's storage is already gone.
 #[cfg(test)]
-fn try_with_active<R>(f: impl FnOnce(&mut Option<SessionLog>) -> R) -> Option<R> {
+fn try_with_active<R>(f: impl FnOnce(&mut Option<Recording>) -> R) -> Option<R> {
     ACTIVE
         .try_with(|slot| slot.try_borrow_mut().ok().map(|mut slot| f(&mut slot)))
         .ok()
@@ -88,8 +97,12 @@ pub(crate) fn start(dir: PathBuf, keep: usize, header: proto::SessionHeader) -> 
     let path = log.path().to_path_buf();
     // Another session can only be here if one started on another thread since `end`; it is
     // finished the same way rather than dropped, so it can still be waited for.
-    if let Some(displaced) = with_active(|slot| slot.replace(log)) {
-        retire(displaced);
+    let recording = Recording {
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        log,
+    };
+    if let Some(displaced) = with_active(|slot| slot.replace(recording)) {
+        retire(displaced.log);
     }
     path
 }
@@ -97,8 +110,8 @@ pub(crate) fn start(dir: PathBuf, keep: usize, header: proto::SessionHeader) -> 
 /// Stops recording, if recording: the session is finished on its own thread, which
 /// [`wait_finished`] can wait for. Returns at once.
 pub(crate) fn end() {
-    if let Some(log) = with_active(Option::take) {
-        retire(log);
+    if let Some(recording) = with_active(Option::take) {
+        retire(recording.log);
     }
 }
 
@@ -121,6 +134,23 @@ pub(crate) fn wait_finished(path: &Path) -> Option<io::Result<()>> {
     Some(session.wait())
 }
 
+/// Snapshot before dispatching work. A worker may run after another trip starts.
+pub(crate) fn generation() -> Option<u32> {
+    with_active(|slot| slot.as_ref().map(|active| active.id))
+}
+
+/// Check and append under the same lock, after doing expensive work outside it.
+pub(crate) fn append_for(id: u32, payload: Payload) {
+    with_active(|slot| {
+        if let Some(active) = slot
+            && active.id == id
+        {
+            active.log.append(payload);
+        }
+    });
+}
+
+#[cfg(test)]
 /// Whether a session is being recorded.
 pub(crate) fn is_active() -> bool {
     with_active(|slot| slot.is_some())
@@ -129,8 +159,8 @@ pub(crate) fn is_active() -> bool {
 /// Appends a record to the session being recorded; does nothing when there is none.
 pub(crate) fn append(payload: Payload) {
     with_active(|slot| {
-        if let Some(log) = slot {
-            log.append(payload);
+        if let Some(active) = slot {
+            active.log.append(payload);
         }
     });
 }
@@ -147,12 +177,15 @@ pub(crate) fn append(payload: Payload) {
 pub(crate) fn text(level: text_log::Level, message: impl FnOnce() -> String) {
     // The message is made outside the lock, so making it can't hold up the UI thread's
     // calls, or log itself into a deadlock. A session ending in between just drops it.
-    if is_active() {
-        append(Payload::Text(proto::TextLog {
-            level: level as i32,
-            source: text_log::Source::Rust as i32,
-            message: message(),
-        }));
+    if let Some(id) = generation() {
+        append_for(
+            id,
+            Payload::Text(proto::TextLog {
+                level: level as i32,
+                source: text_log::Source::Rust as i32,
+                message: message(),
+            }),
+        );
     }
 }
 
@@ -186,8 +219,8 @@ fn log_panic(info: &PanicHookInfo<'_>) {
         message: format!("panic at {location}: {what}"),
     });
     try_with_active(|slot| {
-        if let Some(log) = slot {
-            log.append(record);
+        if let Some(active) = slot {
+            active.log.append(record);
         }
     });
 }
