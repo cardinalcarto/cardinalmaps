@@ -5,7 +5,6 @@ import 'package:cardinal/directions/online_routing.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/offline/offline_mode.dart';
-import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/store/store.dart' show LngLat, SettingsStore;
 import 'package:cardinal/transit/nearby_source.dart';
 import 'package:cardinal/transit/nearby_transit.dart';
@@ -57,29 +56,11 @@ void main() {
     );
   });
 
-  test('only driving with premium active asks for live traffic', () {
+  test('driving asks for live traffic, for everyone', () {
     // The request bodies themselves are checked in `test_rust/live_traffic_test.dart`.
-    // Every state, with what driving asks for in it, as `docs/premium.md`'s table has it.
-    const driving = [
-      (EntitlementStatus(EntitlementState.active), 'auto_traffic'),
-      (
-        EntitlementStatus(EntitlementState.active, offline: true),
-        'auto_traffic',
-      ),
-      (EntitlementStatus.loading, 'auto'),
-      (EntitlementStatus(EntitlementState.inactive), 'auto'),
-      (EntitlementStatus(EntitlementState.inactive, offline: true), 'auto'),
-      (EntitlementStatus.unavailable, 'auto'),
-    ];
-    for (final (status, costing) in driving) {
-      expect(
-        onlineCosting(TravelMode.driving, status),
-        costing,
-        reason: '$status',
-      );
-      expect(onlineCosting(TravelMode.walking, status), 'pedestrian');
-      expect(onlineCosting(TravelMode.cycling, status), 'bicycle');
-    }
+    expect(onlineCosting(TravelMode.driving), 'auto_traffic');
+    expect(onlineCosting(TravelMode.walking), 'pedestrian');
+    expect(onlineCosting(TravelMode.cycling), 'bicycle');
     // TravelMode itself is unchanged.
     expect(TravelMode.driving.costing, 'auto');
   });

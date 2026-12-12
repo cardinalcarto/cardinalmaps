@@ -97,9 +97,31 @@ Every combination of premium and network is the same:
 | Search | Online geocoder; the try-online row never appears | Online geocoder fails: "Search failed: …" (no automatic switch to the device) |
 | Place details | Online geocoder (the device for `local:` IDs) | fails; the page says it's missing, as today |
 | Map tiles | As before: downloaded tiles first, then the tile server, cached and revalidated | As before: downloaded and cached tiles; the rest retried with backoff |
-| Directions | The hosted router, anywhere | Fails: "Couldn't get directions. Try again." (no automatic switch to the device) |
+| Directions | The hosted router, anywhere; driving with live traffic (below) | Fails: "Couldn't get directions. Try again." (no automatic switch to the device) |
 | Transit | The hosted router, with its real-time data | Fails as directions do |
 | Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes straight from the provider as the view needs it, cached only as long as its HTTP headers allow | Imagery in the tile cache and not yet expired shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
+
+## Driving with live traffic
+
+The hosted router's `auto_traffic` costing is `auto` with live speeds and road closures.
+`OnlineRouteSource` (`lib/directions/online_routing.dart`) asks for it for every
+driving request, reroutes included (`onlineCosting`), in every entitlement state: it
+isn't premium. The device's router is always asked for `auto`: it has no live traffic.
+Map matching (`trace_attributes`, on the device) stays `auto`.
+
+Every street route request, of either router and any costing, departs now
+(`"date_time": {"type": 0}`, the moment the router gets it) with
+`prioritize_bidirectional: true` (`DirectionsAdapter.valhalla` in
+`crates/routing_flutter`): with a time, `auto` gets historical speeds and
+`auto_traffic` live ones, and the bidirectional search keeps the alternates.
+
+The route model keeps congestion and draws it (`TrafficTones` in
+`lib/directions/route_tones.dart`) for routes whose answer has each leg's
+`annotation.congestion`: the line's (`DirectionsRoute.congestion`) on the map, and
+each run's `congestion` in the speed profile. A Valinor answer's runs come from its
+`valinor_details`, which say nothing of traffic: they're placed on the annotated
+segments they cover and split where the traffic changes (`router_profile` in
+`crates/routing_flutter/src/route_details.rs`), so they carry it as the line does.
 
 ## Satellite
 
