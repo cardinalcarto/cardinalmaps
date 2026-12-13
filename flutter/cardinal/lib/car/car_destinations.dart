@@ -129,9 +129,10 @@ CarSavedList _bounded(
 ///   Destinations panel shows, under its `title`: the saved places
 ///   ([carSavedPlaces]), under the title of the row that opens them (`saved`:
 ///   `{title, pinned, lists, places}`, shown in that order), each list in it `{id,
-///   name, lists, places}`, and the recent searches, newest first (`recent`). Each
-///   place has an ID, its name and a line under it; a saved place's ID is of where it's
-///   shown, as the same copy can be both pinned and in a list.
+///   name, lists, places}`, and the recent searches, newest first (`recent`). CarPlay
+///   also shows the pins above the recent searches, with section headings
+///   `pinnedTitle` and `recentTitle`. Each place has an ID, its name and a line
+///   under it. A saved place has separate IDs for its pin and its list entry.
 /// - `directions`, when a place chosen ([go]) couldn't be got to, with the status the
 ///   trip screen shows for why (`{status}`), and null once that's no longer so: when
 ///   another place is chosen, or a trip starts.
@@ -259,6 +260,8 @@ class CarDestinations {
 
     final places = {
       CarKeys.title: words.carDestinations,
+      CarKeys.pinnedTitle: words.carPinned,
+      CarKeys.recentTitle: words.carRecentSearches,
       CarKeys.recent: [
         for (final place in _recents)
           row(

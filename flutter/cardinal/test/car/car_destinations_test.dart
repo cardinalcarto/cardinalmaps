@@ -149,6 +149,12 @@ void main() {
       unawaited(h.destinations.go(inFood));
       async.flushMicrotasks();
       expect(h.routes.asked, hasLength(1));
+      h.routes.asked.single.answer.complete([]);
+      async.flushMicrotasks();
+      unawaited(h.destinations.go(pinned));
+      async.flushMicrotasks();
+      expect(h.routes.asked, hasLength(2));
+      expect(h.routes.asked.last.to, h.routes.asked.first.to);
     });
   });
 
@@ -186,6 +192,8 @@ void main() {
       async.flushMicrotasks();
       final places = h.of('places').last! as Map;
       expect(places['title'], words.carDestinations);
+      expect(places['pinnedTitle'], words.carPinned);
+      expect(places['recentTitle'], words.carRecentSearches);
       expect((places['saved'] as Map)['title'], words.carSavedPlaces);
       expect(h.offered('saved').single, {
         'id': startsWith('saved/'),

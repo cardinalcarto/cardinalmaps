@@ -39,6 +39,8 @@ abstract final class CarKeys {
   static const saved = 'saved';
   static const recent = 'recent';
   static const title = 'title';
+  static const pinnedTitle = 'pinnedTitle';
+  static const recentTitle = 'recentTitle';
   static const places = 'places';
   static const lists = 'lists';
   static const pinned = 'pinned';

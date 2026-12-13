@@ -777,6 +777,18 @@ abstract class AppLocalizations {
   /// **'Saved places'**
   String get carSavedPlaces;
 
+  /// Section heading on CarPlay's Destinations screen above the places you pinned in Saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get carPinned;
+
+  /// Section heading on CarPlay's Destinations screen above the places you recently searched for.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent searches'**
+  String get carRecentSearches;
+
   /// On a car's screen (Android Auto), where the next maneuver goes, after you chose a place from Destinations and directions there couldn't be found, for a reason other than there being no route or no offline area.
   ///
   /// In en, this message translates to:

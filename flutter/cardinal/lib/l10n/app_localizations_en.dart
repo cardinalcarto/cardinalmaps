@@ -519,5 +519,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get carSavedPlaces => 'Saved places';
 
   @override
+  String get carPinned => 'Pinned';
+
+  @override
+  String get carRecentSearches => 'Recent searches';
+
+  @override
   String get carDirectionsFailed => 'Couldn\'t find a route';
 }

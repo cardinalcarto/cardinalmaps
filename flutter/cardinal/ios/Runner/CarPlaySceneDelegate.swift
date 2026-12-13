@@ -28,10 +28,9 @@ import os
 ///
 /// With no trip the map follows where you are (free drive, drawn by the car's map from
 /// `here`), and the navigation bar has Destinations, when the phone offers any places
-/// (`car_destinations.dart`): a list of the recent searches, under a row that opens the
-/// saved places, in the lists Saved has them in. A place chosen shows CarPlay's spinner while the phone finds
-/// directions; the trip then shows as any does, or why there's none shows under the
-/// place.
+/// (`car_destinations.dart`). Destinations opens with a row for Saved places, then the
+/// pinned places and recent searches. A place chosen shows CarPlay's spinner while
+/// the phone finds directions. The trip then starts or the row shows why it couldn't.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
   private let bridge = CarPlayBridge.shared
   private var interface: CPInterfaceController?
@@ -380,21 +379,19 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   // MARK: Destinations
 
-  private var recentPlaces: [[String: Any]] {
-    (bridge.places?["recent"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
-  }
-
   /// The saved places, if there are any: `{title, pinned, lists, places}`, each of its lists
   /// `{id, name, places, lists}`, as Saved has them (`car_destinations.dart`).
-  private var savedPlaces: [String: Any]? {
-    guard let saved = bridge.places?["saved"] as? [String: Any],
+  private func savedPlaces(in places: [String: Any]?) -> [String: Any]? {
+    guard let saved = places?["saved"] as? [String: Any],
       !rows(saved, "pinned").isEmpty || !rows(saved, "places").isEmpty
         || !rows(saved, "lists").isEmpty
     else { return nil }
     return saved
   }
 
-  private var hasPlaces: Bool { !recentPlaces.isEmpty || savedPlaces != nil }
+  private var hasPlaces: Bool {
+    !rows(bridge.places, "recent").isEmpty || savedPlaces(in: bridge.places) != nil
+  }
 
   private func rows(_ list: [String: Any]?, _ key: String) -> [[String: Any]] {
     (list?[key] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
@@ -402,7 +399,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   /// The saved places' top (nil), or the list of theirs with this ID.
   private func savedList(_ id: String?) -> [String: Any]? {
-    guard let saved = savedPlaces else { return nil }
+    guard let saved = savedPlaces(in: bridge.places) else { return nil }
     guard let id else { return saved }
     func find(_ list: [String: Any]) -> [String: Any]? {
       for child in rows(list, "lists") {
@@ -424,7 +421,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // Once: a second tap, before the first's list is shown, would push another.
     guard !pushing, let template, interface?.topTemplate === template else { return }
     let list = CPListTemplate(
-      title: bridge.places?["title"] as? String, sections: placesSections())
+      title: bridge.places?["title"] as? String, sections: placesSections(bridge.places))
     placesList = list
     savedLists = []
     push(list)
@@ -443,15 +440,37 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     push(list)
   }
 
-  /// Destinations: the row that opens the saved places, then the recent searches, as
-  /// many as the car shows (fewer while driving is CarPlay's own doing).
-  private func placesSections() -> [CPListSection] {
-    var items: [CPListItem] = []
-    if let saved = savedPlaces {
-      items.append(listRow(title: saved["title"] as? String ?? "", id: nil))
+  /// The car's row limit is shared across all sections, with pins ahead of recents.
+  func placesSections(
+    _ places: [String: Any]?,
+    maximumItems: Int = CPListTemplate.maximumItemCount,
+    maximumSections: Int = CPListTemplate.maximumSectionCount
+  ) -> [CPListSection] {
+    guard maximumSections > 0 else { return [] }
+    var remaining = maximumItems
+    var groups: [(header: String?, items: [CPListItem])] = []
+    func add(_ items: [CPListItem], header: String? = nil) {
+      guard remaining > 0, !items.isEmpty else { return }
+      let shown = Array(items.prefix(remaining))
+      groups.append((header, shown))
+      remaining -= shown.count
     }
-    items += recentPlaces.compactMap(item)
-    return [CPListSection(items: Array(items.prefix(CPListTemplate.maximumItemCount)))]
+
+    if let saved = savedPlaces(in: places) {
+      add([listRow(title: saved["title"] as? String ?? "", id: nil)])
+      add(rows(saved, "pinned").compactMap(item), header: places?["pinnedTitle"] as? String)
+    }
+    add(rows(places, "recent").compactMap(item), header: places?["recentTitle"] as? String)
+
+    // With only two sections, keep Saved and its pins together. With one, keep all rows.
+    while groups.count > maximumSections {
+      let first = groups.removeFirst()
+      groups[0].items.insert(contentsOf: first.items, at: 0)
+      groups[0].header = nil
+    }
+    return groups.map {
+      CPListSection(items: $0.items, header: $0.header, sectionIndexTitle: nil)
+    }
   }
 
   /// A list of saved places: the pinned places (at the top only), the lists in it, then
@@ -550,8 +569,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// gone.
   private func placesChanged() {
     if let chosen,
-      !(recentPlaces.compactMap { $0["id"] as? String } + savedIDs(savedPlaces)).contains(
-        chosen)
+      !rows(bridge.places, "recent").contains(where: { $0["id"] as? String == chosen }),
+      !savedIDs(savedPlaces(in: bridge.places)).contains(chosen)
     {
       self.chosen = nil
       failed = nil
@@ -587,7 +606,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       return
     }
     listsChanged = false
-    placesList?.updateSections(placesSections())
+    placesList?.updateSections(placesSections(bridge.places))
     for (id, template) in savedLists {
       if let list = savedList(id) { template.updateSections([section(list)]) }
     }

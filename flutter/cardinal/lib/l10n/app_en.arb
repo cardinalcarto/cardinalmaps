@@ -658,6 +658,14 @@
   "@carSavedPlaces": {
     "description": "On a car's screen (Android Auto), the first row of the Destinations panel, which opens the list of your saved places, and that list's title."
   },
+  "carPinned": "Pinned",
+  "@carPinned": {
+    "description": "Section heading on CarPlay's Destinations screen above the places you pinned in Saved."
+  },
+  "carRecentSearches": "Recent searches",
+  "@carRecentSearches": {
+    "description": "Section heading on CarPlay's Destinations screen above the places you recently searched for."
+  },
   "carDirectionsFailed": "Couldn't find a route",
   "@carDirectionsFailed": {
     "description": "On a car's screen (Android Auto), where the next maneuver goes, after you chose a place from Destinations and directions there couldn't be found, for a reason other than there being no route or no offline area."
