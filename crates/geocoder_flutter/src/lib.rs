@@ -69,4 +69,4 @@ pub mod merge;
 pub mod pool;
 pub mod region;
 pub mod search;
-pub mod wof;
+pub use cardinal_regional::wof;

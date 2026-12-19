@@ -301,7 +301,7 @@ impl SearchHit {
 
     /// Sets its tags: Cardinal's `cardinal:*` tags go to `poi` (if there's
     /// a version) and `local_id`, and the rest to `tags`.
-    pub(crate) fn set_tags(&mut self, mut tags: Vec<(String, String)>) {
+    pub fn set_tags(&mut self, mut tags: Vec<(String, String)>) {
         let tag = |key: &str| tags.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         let poi = tag("cardinal:poi_id")
             .and_then(|id| id.parse().ok())

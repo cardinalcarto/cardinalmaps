@@ -291,6 +291,10 @@ impl WofPlaces {
     }
 
     #[must_use]
+    pub fn records(&self) -> impl Iterator<Item = &WofRecord> {
+        self.records.values()
+    }
+
     pub fn record(&self, id: u64) -> Option<&WofRecord> {
         self.records.get(&id)
     }

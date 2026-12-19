@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["airmail", "airmail_importance", "airmail_indexer", "airmail_service", "airmail_tagger"]
+members = ["airmail", "airmail_importance", "airmail_indexer", "airmail_service", "airmail_tagger", "regional"]
 
 [workspace.package]
 edition = "2024"

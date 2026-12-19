@@ -1,15 +1,15 @@
 //! Cardinal identities are independent of Open Geocode's pack-local record numbers.
 //! Resolve a hit by decompressing one block. The reverse FST supports reopening saved places.
+use airmail::index::LOCAL_ID_TAG;
 use airmail::poi::{Kind, PlaceId, TileId, ToIndexPoi};
 use anyhow::{Context, Result, ensure};
-use geocoder_flutter::{documents::LOCAL_ID_TAG, search::LOCAL_PREFIX};
 use og::pack::{self, Reader, SealedPack};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tantivy_fst::{Map, MapBuilder};
 
-pub const VERSION: u32 = 1;
-const BLOCK: u64 = 256;
+pub const VERSION: u32 = 2;
+const BLOCK: u64 = 32;
 const IDS: &str = "cardinal/ids";
 const DATA: &str = "cardinal/records";
 const OFFSETS: &str = "cardinal/offsets";
@@ -19,6 +19,8 @@ pub const REGION: &str = "cardinal/region";
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Details {
+    pub kind: Kind,
+    pub importance: f64,
     pub id: String,
     pub tile: Option<TileId>,
     pub admins: Vec<u64>,
@@ -45,7 +47,7 @@ pub fn identity(doc: &ToIndexPoi) -> Result<String> {
         Ok(PlaceId::Postcode(key.to_owned()).to_string())
     } else {
         Ok(format!(
-            "{LOCAL_PREFIX}{}",
+            "local:{}",
             doc.tag(LOCAL_ID_TAG).context("missing local id")?
         ))
     }
@@ -75,6 +77,23 @@ impl Catalog {
                 self.tags.entry(key).or_default().push(row);
             }
         }
+        // Keep short autocomplete postings separate from category keys. The
+        // native completer does not enumerate arbitrary one/two-letter prefixes.
+        for name in &doc.names {
+            let key = airmail::index::name_key(name);
+            if key.is_empty() {
+                continue;
+            }
+            if doc.kind == Kind::Postcode {
+                self.post(format!("post:{key}"), row);
+            } else if doc.kind != Kind::Address {
+                let mut prefix = String::from("prefix:");
+                for c in key.chars().take(2) {
+                    prefix.push(c);
+                    self.post(prefix.clone(), row);
+                }
+            }
+        }
         // The WOF response retains its boundaries and localized names. Stable POIs
         // are hydrated from the matching map release, as in the current phone index.
         let shape = if doc.tile.is_none() && doc.wof.is_none() {
@@ -86,11 +105,17 @@ impl Catalog {
             None
         };
         self.push(Stored::Feature(Details {
+            kind: doc.kind,
+            importance: doc.importance,
             id,
             tile: doc.tile,
             admins: doc.admin_ids.clone(),
             tags: if doc.tile.is_some() {
-                vec![]
+                doc.tags
+                    .iter()
+                    .filter(|(k, _)| k.contains("name"))
+                    .cloned()
+                    .collect()
             } else {
                 doc.tags.clone()
             },
@@ -102,6 +127,13 @@ impl Catalog {
         }
         Ok(())
     }
+    fn post(&mut self, key: String, row: u64) {
+        let rows = self.tags.entry(key).or_default();
+        if rows.last() != Some(&row) {
+            rows.push(row);
+        }
+    }
+
     fn push(&mut self, value: Stored) -> Result<()> {
         self.pending.push(value);
         self.rows += 1;
@@ -218,8 +250,8 @@ pub fn verify(path: &std::path::Path) -> Result<()> {
     )?;
     let region: serde_json::Value =
         serde_json::from_slice(&pack.container().section(REGION, VERSION)?)?;
-    ensure!(region["z"] == crate::source::ZOOM, "unexpected cell zoom");
-    let mut wof = geocoder_flutter::wof::WofPlaces::new();
+    ensure!(region["z"] == 8, "unexpected cell zoom");
+    let mut wof = crate::wof::WofPlaces::new();
     wof.add_response(&zstd::decode_all(
         pack.container().section(WOF, VERSION)?.as_slice(),
     )?)?;

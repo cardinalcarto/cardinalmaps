@@ -11,6 +11,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 # No SQLite here, bundled or not: the basemap is read through sparkle_flutter's SQLite, which
 # writes it (see offline_map::mbtiles), and its tiles come in from Dart.
 [dependencies]
+cardinal-regional = { path = "../../airmail/regional" }
 # The phone's part of airmail: documents, the index and search, without tokio or zstd.
 airmail = { path = "../../airmail/airmail", default-features = false }
 airmail_importance = { path = "../../airmail/airmail_importance" }

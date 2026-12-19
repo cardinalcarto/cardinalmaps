@@ -479,11 +479,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
+name = "cardinal-regional"
+version = "0.1.0"
+dependencies = [
+ "airmail",
+ "airmail_tagger",
+ "anyhow",
+ "geo",
+ "geojson",
+ "open-geocode",
+ "serde",
+ "serde_json",
+ "tantivy-fst",
+ "thiserror 2.0.21",
+ "zstd 0.13.4",
+]
+
+[[package]]
 name = "cardinal-search-packs"
 version = "0.1.0"
 dependencies = [
  "airmail",
  "anyhow",
+ "cardinal-regional",
  "clap",
  "geo",
  "geocoder_flutter",
@@ -493,7 +511,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tantivy-fst",
  "tempfile",
  "wof_service",
  "zstd 0.13.4",
@@ -1411,6 +1428,7 @@ dependencies = [
  "airmail_importance",
  "airmail_tagger",
  "anyhow",
+ "cardinal-regional",
  "flate2",
  "flutter_rust_bridge",
  "geo",

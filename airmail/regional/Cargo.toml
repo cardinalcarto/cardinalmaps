@@ -1,0 +1,19 @@
+[package]
+name = "cardinal-regional"
+edition.workspace = true
+version = "0.1.0"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+airmail = { path = "../airmail", default-features = false }
+airmail_tagger = { path = "../airmail_tagger" }
+anyhow.workspace = true
+geo.workspace = true
+geojson = "1"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tantivy-fst = "0.5"
+zstd = { version = "0.13", default-features = false }
+og = { package = "open-geocode", git = "https://github.com/open-geocode-rs/open-geocode", rev = "af53fceeff19d35809d73d4069ed66f4433428f5" }

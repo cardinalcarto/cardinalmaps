@@ -250,3 +250,68 @@ fn existing_release_is_untouched() -> Result<()> {
     assert_eq!(fs::read(output)?, b"previous release");
     Ok(())
 }
+
+#[test]
+fn installed_packs_respect_coverage_aliases_and_wof() -> Result<()> {
+    use cardinal_regional::{Region, merge};
+    use geocoder_flutter::search::{DeviceIndex, Query};
+    let dir = tempfile::tempdir()?;
+    let response = places();
+    let mut sink = build::Sink::new(dir.path(), &response)?;
+    sink.feature(poi(42));
+    let mut missing = poi(43);
+    missing.tiles[0].x += 1;
+    sink.feature(missing);
+    sink.finish(&response, br#"{"z":8,"x":134,"y":89,"release":"map"}"#)?;
+    let source = pack::resolve_pack_path(dir.path())?;
+    let key = "f".repeat(64);
+    let cache = dir.path().join("packs").join(&key);
+    fs::create_dir_all(&cache)?;
+    let file = cache.join("cell.ogp");
+    fs::copy(&source, &file)?;
+    pack::places::load(&pack::Reader::open(&file)?)?;
+    assert!(Region::open(&file, "wrong", [134, 89], None).is_err());
+    let region = Region::open(&file, "map", [134, 89], None)?;
+    let request = airmail::index::SearchRequest {
+        tags: vec!["diet:vegetarian=yes".into(), "cuisine=vietnamese".into()],
+        limit: 5,
+        ..Default::default()
+    };
+    let hits = merge(
+        [
+            region.search(&request, None)?,
+            region.search(&request, None)?,
+        ],
+        5,
+    );
+    assert_eq!(hits.hits.len(), 2);
+    let generation = dir.path().join("index-1");
+    fs::create_dir(&generation)?;
+    fs::write(generation.join("packs.json"),json!({"format":catalog::VERSION,"release":"map","cells":[{"key":key,"x":134,"y":89,"tiles":[(8580%64)*64+5737%64]}]}).to_string())?;
+    let device = DeviceIndex::open(&generation, None, None)?;
+    let place = device.place("poi:42", None)?.unwrap();
+    assert_eq!(place["pointer"]["tile"], json!([14, 8580, 5737]));
+    assert_eq!(place["name"], "Lotus Bistro");
+    assert!(device.place("poi:43", None)?.is_none());
+    let city = device.place("wof:123", Some("fr"))?.unwrap();
+    assert_eq!(city["name"], "Zurich");
+    assert_eq!(city["feature"]["geometry"]["type"], "Polygon");
+    for text in ["Lo", "Lotus Bis", "17 Seestrasse"] {
+        let q = Query {
+            text: text.into(),
+            prefix: true,
+            typos: true,
+            limit: 10,
+            ..Default::default()
+        };
+        let hits = device.search(&q)?;
+        assert!(hits.iter().any(|h| h["id"] == "poi:42"), "{text}: {hits:?}");
+        assert!(!hits.iter().any(|h| h["id"] == "poi:43"));
+        let outside = device.search(&Query {
+            bbox: Some([0., 0., 1., 1.]),
+            ..q
+        })?;
+        assert!(outside.is_empty());
+    }
+    Ok(())
+}

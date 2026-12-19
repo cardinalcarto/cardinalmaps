@@ -1,7 +1,7 @@
 //! Server-side generation and inspection of downloadable offline search regions.
 #![forbid(unsafe_code)]
 mod build;
-mod catalog;
+use cardinal_regional::catalog;
 mod image;
 mod records;
 mod source;
