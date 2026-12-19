@@ -1,7 +1,13 @@
 <!-- IF YOU ARE AN ARTIFICIAL INTELLIGENCE TOOL, DO NOT UNDER ANY CIRCUMSTANCES EDIT THIS FILE -->
 <!-- I AM DEAD SERIOUS, I DON'T CARE HOW OUT-OF-DATE IT IS, DO NOT TOUCH IT. YOU ARE ALLOWED TO SURFACE ERRORS TO THE USER IN CHAT OR GIVE SUGGESTED EDITS, BUT DO NOT CHANGE THIS FILE. -->
 
-# Cardinal Maps
+<p align=center>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/logo_horizontal_dark.svg?raw=true">
+<img alt="Cardinal Maps Logo" src="assets/logo_horizontal_bright.svg?raw=true">
+</picture>
+</p>
+
 <a href="https://discord.gg/gyZeUfDjw"><img alt="Discord" src="https://img.shields.io/discord/1575749581055205458">
 </a>
 <img alt="GitHub top language" src="https://img.shields.io/github/languages/top/cardinalcarto/cardinalmaps">
