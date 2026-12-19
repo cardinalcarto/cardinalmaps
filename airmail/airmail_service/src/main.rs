@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
 
-use std::future::IntoFuture;
 use std::sync::Arc;
 
 use std::path::PathBuf;
@@ -16,7 +15,6 @@ use clap::Parser;
 use env_logger::Env;
 use log::{debug, info, warn};
 use tokio::net::TcpListener;
-use tokio::select;
 use tower_http::cors::CorsLayer;
 
 #[derive(Debug, Parser)]
@@ -24,6 +22,10 @@ struct Args {
     /// The path to the index to load
     #[arg(short, long, env = "AIRMAIL_INDEX")]
     index: String,
+
+    /// Directory containing the release's regional search manifest and z8 packs.
+    #[arg(long, env = "CARDINAL_SEARCH_PACKS")]
+    regions: Option<PathBuf>,
 
     /// The address to bind to
     #[arg(short, long, env = "AIRMAIL_BIND", default_value = "127.0.0.1:3000")]
@@ -82,6 +84,11 @@ async fn main() -> Result<()> {
     };
     let documents = index.num_docs().await?;
     let state = Arc::new(AppState {
+        regions: args
+            .regions
+            .as_deref()
+            .map(airmail_service::regions::Regions::open)
+            .transpose()?,
         index,
         categories,
         schema_version: index::schema_version(std::path::Path::new(&args.index))?,
@@ -103,14 +110,21 @@ async fn main() -> Result<()> {
 
     info!("Listening at: {}/v1/search?q=query", args.bind);
     let listener = TcpListener::bind(args.bind).await?;
-    let server = axum::serve(listener, app.into_make_service()).into_future();
-
-    select! {
-        _ = server => {}
-        _ = tokio::signal::ctrl_c() => {
-            warn!("Received ctrl-c, shutting down");
-        }
-    }
-
+    // As PID 1 in the geocoder container, handle the pod's termination
+    // signal explicitly. Let active requests and file transfers drain.
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    axum::serve(listener, app.into_make_service())
+        .with_graceful_shutdown(async move {
+            #[cfg(unix)]
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            #[cfg(not(unix))]
+            let _ = tokio::signal::ctrl_c().await;
+            warn!("Shutting down geocoder");
+        })
+        .await?;
     Ok(())
 }

@@ -354,6 +354,7 @@ fn state() -> Arc<AppState> {
         let dir = tempfile::tempdir().unwrap();
         let index = build_index(dir.path());
         let state = Arc::new(AppState {
+            regions: None,
             index,
             categories: CategoryModels::default(),
             schema_version: SCHEMA_VERSION,
@@ -871,6 +872,7 @@ fn router_with_status(status: &std::path::Path) -> axum::Router {
     // The index is open, so its directory can go once the test ends.
     std::mem::forget(dir);
     airmail_service::router(Arc::new(AppState {
+        regions: None,
         index,
         categories: CategoryModels::default(),
         schema_version: SCHEMA_VERSION,

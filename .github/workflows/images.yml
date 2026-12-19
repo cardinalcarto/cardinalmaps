@@ -98,7 +98,9 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/cardinal-airmail-flyio
+          images: |
+            ghcr.io/${{ github.repository_owner }}/cardinal-airmail-flyio
+            ghcr.io/${{ github.repository_owner }}/cardinal-geocoder
           tags: |
             type=sha,prefix=sha-
             type=raw,value=main

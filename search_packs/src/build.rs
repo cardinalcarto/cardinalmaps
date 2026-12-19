@@ -169,7 +169,7 @@ impl Builder {
     }
 
     fn finish(mut self, response: &[u8], region: &[u8]) -> Result<Option<Counts>> {
-        if self.catalog.len() == 0 {
+        if self.catalog.is_empty() {
             return Ok(None);
         }
         let mut postcodes: Vec<_> = std::mem::take(&mut self.postcodes)

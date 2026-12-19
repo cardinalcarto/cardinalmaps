@@ -1,7 +1,7 @@
-# The geocoder for fly.io: the cardinal-airmail image of the same commit, with entrypoint.sh in
+# The geocoder for Kubernetes and Fly: the cardinal-airmail image of the same commit, with entrypoint.sh in
 # front of airmail_service, which fills the volume with the pinned release's image and mounts
 # it. .github/workflows/images.yml builds it from the repository's root after cardinal-airmail,
-# as cardinal-airmail-flyio; Dockerfile.dockerignore keeps the context to what's copied below.
+# as cardinal-geocoder and cardinal-airmail-flyio; Dockerfile.dockerignore keeps the context to what's copied below.
 
 ARG AIRMAIL_IMAGE
 FROM ${AIRMAIL_IMAGE}

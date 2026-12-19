@@ -15,6 +15,7 @@ pub struct Gazetteer(HashMap<String, Vec<u64>>);
 
 pub struct Intent {
     pub subject: String,
+    pub admins: Vec<u64>,
     pub areas: Vec<Vec<u64>>,
     pub categories: Option<QueryCategories>,
     pub terms: Vec<(String, f32)>,
@@ -36,6 +37,34 @@ impl Gazetteer {
         gaz
     }
 
+    // "Seattle WA" and "WA, Seattle" both identify Seattle. Require the
+    // actual WOF ancestor relationship before treating either as an area.
+    fn admins(&self, places: &WofPlaces, words: &[String]) -> Vec<u64> {
+        if words.len() > 12 {
+            return vec![];
+        }
+        let mut out = self.0.get(&words.join(" ")).cloned().unwrap_or_default();
+        for split in 1..words.len() {
+            let (Some(a), Some(b)) = (
+                self.0.get(&words[..split].join(" ")),
+                self.0.get(&words[split..].join(" ")),
+            ) else {
+                continue;
+            };
+            for (children, parents) in [(a, b), (b, a)] {
+                for &child in children {
+                    if places
+                        .record(child)
+                        .is_some_and(|c| c.ancestors.iter().any(|p| parents.contains(p)))
+                    {
+                        out.push(child);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn interpret(
         &self,
         places: &WofPlaces,
@@ -48,6 +77,7 @@ impl Gazetteer {
             req.prefix && !req.text.ends_with(char::is_whitespace),
             focus,
         );
+        let admins = self.admins(places, &q.words);
         let mut spans = Vec::new();
         for start in 0..q.words.len() {
             for end in start + 1..=q.words.len().min(start + 6) {
@@ -111,7 +141,12 @@ impl Gazetteer {
                 }
             }
         }
-        let eligible = subject.chars().count() >= 3 && !subject.chars().any(char::is_numeric);
+        if !admins.is_empty() {
+            areas.clear();
+        }
+        let eligible = admins.is_empty()
+            && subject.chars().count() >= 3
+            && !subject.chars().any(char::is_numeric);
         let categories = req
             .model
             .filter(|_| eligible)
@@ -136,6 +171,7 @@ impl Gazetteer {
             })
             .collect();
         Intent {
+            admins,
             subject,
             areas,
             categories,

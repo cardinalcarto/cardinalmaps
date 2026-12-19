@@ -24,3 +24,7 @@ zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 geo = { version = "0.33", default-features = false }
+airmail_service = { path = "../airmail/airmail_service" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }

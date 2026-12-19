@@ -479,6 +479,11 @@ impl AirmailIndex {
         Ok(self.reader.get_or_init(|| reader).searcher())
     }
 
+    /// The loaded query model, shared with the regional searchers.
+    pub fn tagger(&self) -> Option<&airmail_tagger::Tagger> {
+        self.tagger.as_deref()
+    }
+
     pub fn with_tagger(mut self, tagger: airmail_tagger::Tagger) -> Self {
         self.tagger = Some(Arc::new(tagger));
         self

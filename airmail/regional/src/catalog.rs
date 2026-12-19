@@ -30,6 +30,8 @@ pub struct Details {
 }
 
 #[derive(Serialize, Deserialize)]
+// Almost every row is a feature. Boxing each one adds an allocation on every read.
+#[allow(clippy::large_enum_variant)]
 enum Stored {
     Feature(Details),
     AddressOf(u64),
@@ -64,6 +66,10 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
     pub fn len(&self) -> u64 {
         self.rows
     }

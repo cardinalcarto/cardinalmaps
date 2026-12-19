@@ -289,6 +289,20 @@ fn installed_packs_respect_coverage_aliases_and_wof() -> Result<()> {
     fs::create_dir(&generation)?;
     fs::write(generation.join("packs.json"),json!({"format":catalog::VERSION,"release":"map","cells":[{"key":key,"x":134,"y":89,"tiles":[(8580%64)*64+5737%64]}]}).to_string())?;
     let device = DeviceIndex::open(&generation, None, None)?;
+    let pc = device.search(&Query {
+        text: "8002".into(),
+        prefix: true,
+        limit: 5,
+        ..Default::default()
+    })?;
+    assert_eq!(pc[0]["id"], "postcode:CH/8002");
+    let areas = device.search(&Query {
+        text: "Zurich Schweiz".into(),
+        prefix: true,
+        limit: 5,
+        ..Default::default()
+    })?;
+    assert!(areas.iter().any(|h| h["id"] == "wof:123"));
     let place = device.place("poi:42", None)?.unwrap();
     assert_eq!(place["pointer"]["tile"], json!([14, 8580, 5737]));
     assert_eq!(place["name"], "Lotus Bistro");
@@ -313,5 +327,106 @@ fn installed_packs_respect_coverage_aliases_and_wof() -> Result<()> {
         })?;
         assert!(outside.is_empty());
     }
+    Ok(())
+}
+
+/// The pack knows a name absent from the global text index. Only a stable ID
+/// join can find the full server record, including tags absent from the map.
+#[tokio::test]
+async fn api_serves_verified_assets_and_resolves_regional_suggestions() -> Result<()> {
+    use airmail::{
+        index::{AirmailIndex, SCHEMA_VERSION},
+        poi::{Kind, OsmRef, OsmType, SchemafiedPoi, ToIndexPoi},
+    };
+    use airmail_service::{api::AppState, regions::Regions, router};
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let dir = tempfile::tempdir()?;
+    let response = places();
+    let mut sink = build::Sink::new(dir.path(), &response)?;
+    sink.feature(poi(42));
+    sink.finish(&response, br#"{"z":8,"x":134,"y":89,"release":"map"}"#)?;
+    let path = dir.path().join("8/134/89.ogp");
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::copy(pack::resolve_pack_path(dir.path())?, &path)?;
+    pack::places::load(&pack::Reader::open(&path)?)?;
+    let asset = Asset::read(&path)?;
+    let companion = Asset::read(&pack::places::sidecar_path(&path))?;
+    fs::write(dir.path().join("manifest.json"),json!({
+        "format":catalog::VERSION,"zoom":8,"release":"map","cells":{"8/134/89":{"pack":asset,"places":companion}}
+    }).to_string())?;
+    let index_dir = dir.path().join("index");
+    let mut index = AirmailIndex::create(&index_dir)?;
+    let mut doc = ToIndexPoi::new(
+        Kind::Poi,
+        vec!["Bistro".into()],
+        Point::new(8.54, 47.37).into(),
+        [
+            ("name", "Bistro"),
+            ("cardinal:poi_id", "42"),
+            ("cardinal:version", "9"),
+            ("opening_hours", "24/7"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect(),
+    )
+    .unwrap();
+    doc.osm = Some(OsmRef {
+        osm_type: OsmType::Node,
+        id: 1123,
+        version: Some(9),
+    });
+    let mut writer = index.writer()?;
+    writer.add_poi(SchemafiedPoi::from(doc), "test")?;
+    writer.commit()?;
+    let app = router(Arc::new(AppState {
+        index,
+        regions: Some(Regions::open(dir.path())?),
+        schema_version: SCHEMA_VERSION,
+        documents: 1,
+        poi_status: None,
+        categories: Default::default(),
+    }));
+    let get = |uri: &str| {
+        app.clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+    };
+    let read = |r: axum::response::Response| async move {
+        assert_eq!(r.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(r.into_body(), 1_000_000).await.unwrap()).unwrap()
+    };
+    let meta = read(get("/v1/packs/map/8/134/89.json").await?).await;
+    assert_eq!(meta["pack"]["sha256"], asset.sha256);
+    assert_eq!(get("/v1/packs/old/8/134/89.ogp").await?.status(), 404);
+    assert_eq!(get("/v1/packs/map/8/134/89.unknown").await?.status(), 404);
+    for suffix in ["ogp", "ogp.places"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/v1/packs/map/8/134/89.{suffix}"))
+                    .header("Range", "bytes=0-3")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(response.status(), 206);
+        assert_eq!(to_bytes(response.into_body(), 4).await?.len(), 4);
+    }
+    let no_bias = read(get("/v1/search?q=Lotus").await?).await;
+    assert_eq!(no_bias["results"], json!([]));
+    let found =
+        read(get("/v1/search?q=Lotus&prefix=true&typos=true&focus=8.54,47.37").await?).await;
+    let hit = &found["results"][0];
+    assert_eq!(hit["id"], "poi:42", "{found}");
+    assert_eq!(hit["poi"]["version"], 9);
+    assert_eq!(hit["osm"]["tags"]["opening_hours"], "24/7");
+    assert!(hit.get("pointer").is_none());
+    let reopened = read(get("/v1/place?id=poi:42").await?).await;
+    assert_eq!(reopened["result"]["osm"], hit["osm"]);
+    let filtered = read(get("/v1/search?q=Lotus&focus=8.54,47.37&kind=street").await?).await;
+    assert_eq!(filtered["results"], json!([]));
     Ok(())
 }

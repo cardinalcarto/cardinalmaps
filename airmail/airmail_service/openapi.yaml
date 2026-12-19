@@ -15,6 +15,36 @@ info:
 servers:
   - url: /
 paths:
+  /v1/packs/{release}/8/{x}/{file}:
+    get:
+      operationId: downloadSearchPack
+      summary: Download an immutable z8 search pack, companion place table or metadata.
+      parameters:
+        - {name: release, in: path, required: true, schema: {type: string}, description: Pinned map release}
+        - {name: x, in: path, required: true, schema: {type: integer, minimum: 0, maximum: 255}}
+        - {name: file, in: path, required: true, schema: {type: string}, description: XYZ row followed by .json or .ogp or .ogp.places}
+      responses:
+        '200':
+          description: Asset bytes or metadata for both files.
+          content:
+            application/octet-stream: {schema: {type: string, format: binary}}
+            application/json:
+              schema:
+                type: object
+                required: [release, format, cell, pack, places]
+                properties:
+                  release: {type: string}
+                  format: {type: integer}
+                  cell: {type: string}
+                  pack: &asset
+                    type: object
+                    required: [bytes, sha256]
+                    properties:
+                      bytes: {type: integer}
+                      sha256: {type: string}
+                  places: *asset
+        '206': {description: Partial asset download}
+        '404': {description: No such release or cell}
   /v1/search:
     get:
       operationId: search

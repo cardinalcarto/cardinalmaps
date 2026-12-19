@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [airmail, crates, poi_service, topo_pipeline, trace_ingest, wof_service, valinor]
+        workspace: [airmail, search_packs, crates, poi_service, topo_pipeline, trace_ingest, wof_service, valinor]
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install 1.98 --profile minimal --component rustfmt
