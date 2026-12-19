@@ -479,6 +479,20 @@ impl BasemapReader {
         Ok(tiles)
     }
 
+    /// The region's XYZ keys without reading or decompressing map payloads.
+    ///
+    /// # Errors
+    /// If the database can't be read.
+    pub fn region_keys(&self, region: i64, zoom: u8) -> Result<Vec<(u32, u32)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT tile_column,tile_row FROM tile_regions WHERE region=?1 AND zoom_level=?2",
+        )?;
+        let rows = stmt.query_map(params![region, zoom], |r| {
+            Ok((r.get(0)?, tms_row(zoom, r.get(1)?)))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// How many tiles `region` holds at `zoom`.
     ///
     /// # Errors

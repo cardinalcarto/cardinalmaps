@@ -347,6 +347,19 @@ pub struct BasemapTileKey {
     pub y: u32,
 }
 
+/// Coordinates for offline search coverage. Avoid paging the entire basemap through Dart.
+pub fn basemap_region_keys(
+    path: String,
+    region: i64,
+    zoom: u8,
+) -> Result<Vec<BasemapTileKey>, MapError> {
+    Ok(BasemapReader::open(Path::new(&path))?
+        .region_keys(region, zoom)?
+        .into_iter()
+        .map(|(x, y)| BasemapTileKey { z: zoom, x, y })
+        .collect())
+}
+
 /// How many tiles `region` holds in the basemap at `zoom`.
 pub fn basemap_region_zoom_tiles(path: String, region: i64, zoom: u8) -> Result<i64, MapError> {
     if !Path::new(&path).exists() {

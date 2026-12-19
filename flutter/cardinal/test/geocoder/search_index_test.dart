@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cardinal/geocoder/search_index.dart';
+import 'package:cardinal/geocoder/search_packs.dart';
+import 'package:crypto/crypto.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geocoder/geocoder.dart' show WofBox;
@@ -341,4 +343,114 @@ void main() {
       );
     },
   );
+
+  SearchIndex packed({String? fault}) {
+    const data = 'index bytes';
+    final asset = {
+      'sha256': sha256.convert(utf8.encode(data)).toString(),
+      'bytes': data.length,
+    };
+    return SearchIndex(
+      root: '${tmp.path}/search',
+      wofUrl: '',
+      packs: SearchPacks(
+        'https://api.example/geocoder',
+        keys: (path, region) async => [(2560 + region, 5696)],
+        check: (dir) async {
+          expect(await File('$dir/packs.json').exists(), isTrue);
+          if (fault == 'open') throw const FormatException('bad index');
+        },
+      ),
+      client: MockClient((req) async {
+        requests.add(req.url);
+        if (fault == 'offline') return http.Response('no', 404);
+        if (req.url.path.endsWith('.json')) {
+          return http.Response(
+            jsonEncode({
+              'format': 2,
+              'release': fault == 'pin' ? 'old' : '2026-11-09',
+              'cell': '8/40/89',
+              'pack': asset,
+              'places': asset,
+            }),
+            200,
+          );
+        }
+        return http.Response(fault == 'hash' ? 'wrong bytes' : data, 200);
+      }),
+      build: (job) async {
+        builds.add(job);
+        await Directory(job.dir).create(recursive: true);
+        return 'local';
+      },
+    );
+  }
+
+  test(
+    'a legacy area migrates in place, shares cells and shrinks offline',
+    () async {
+      final legacy = packed(fault: 'offline')
+        ..regionsChanged(sources([seattle]));
+      await legacy.settled;
+      final old = legacy.current.value!;
+      legacy.close();
+      requests.clear();
+      final next = packed();
+      await next.load();
+      next.regionsChanged(sources([seattle]));
+      expect(next.current.value, old);
+      await next.settled;
+      expect(requests.map((u) => u.path), [
+        for (final suffix in ['.json', '.ogp', '.ogp.places'])
+          '/geocoder/v1/packs/2026-11-09/8/40/89$suffix',
+      ]);
+      expect(await Directory(old.dir).exists(), isFalse);
+      expect(next.current.value!.basemap, old.basemap);
+      final migrated = next.current.value!;
+      next.close();
+      final again = packed(fault: 'offline');
+      await again.load();
+      for (final areas in [
+        [seattle],
+        [seattle, tacoma],
+        [tacoma],
+      ]) {
+        again.regionsChanged(sources(areas));
+        await again.settled;
+        if (areas.length == 1 && areas.first == seattle) {
+          expect(again.current.value, migrated);
+        }
+        final installed = jsonDecode(
+          await File('${again.current.value!.dir}/packs.json').readAsString(),
+        ) as Map<String, Object?>;
+        final cell =
+            (installed['cells'] as List<Object?>).single
+                as Map<String, Object?>;
+        expect(cell['tiles'], [for (final r in areas) r.id * 64]);
+      }
+      expect(builds, hasLength(1));
+      expect(requests, hasLength(3));
+      again.regionsChanged(IndexSources.none);
+      await again.settled;
+      expect(again.current.value, isNull);
+      expect(await Directory('${again.root}/packs').list().toList(), isEmpty);
+      again.close();
+    },
+  );
+  for (final fault in ['hash', 'pin', 'open']) {
+    test('failed $fault check keeps the old index searchable', () async {
+      final legacy = packed(fault: 'offline')
+        ..regionsChanged(sources([seattle]));
+      await legacy.settled;
+      final next = packed(fault: fault);
+      await next.load();
+      next.regionsChanged(sources([seattle]));
+      await next.settled;
+      expect(next.current.value, legacy.current.value);
+      expect(await Directory(next.current.value!.dir).exists(), isTrue);
+      expect(builds, hasLength(1));
+      legacy.close();
+      next.close();
+    });
+  }
 }
