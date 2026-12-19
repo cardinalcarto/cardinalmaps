@@ -253,7 +253,7 @@ impl Anchor {
 
 /// Use the stronger bias for each match, even when the two areas overlap.
 #[derive(Clone, Copy)]
-struct Bias {
+pub struct Bias {
     primary: Anchor,
     secondary: Option<Anchor>,
 }
@@ -266,7 +266,7 @@ impl Bias {
         }
     }
 
-    fn for_map(viewport: Option<[f64; 4]>, focus: Option<[f64; 2]>) -> Option<Self> {
+    pub fn for_map(viewport: Option<[f64; 4]>, focus: Option<[f64; 2]>) -> Option<Self> {
         let focus = focus.map(|point| Anchor::new(point, MIN_SCALE_KM));
         match viewport {
             Some(bounds) => Some(Self {
@@ -275,6 +275,18 @@ impl Bias {
             }),
             None => focus.map(Self::single),
         }
+    }
+
+    pub fn center(&self) -> [f64; 2] {
+        self.primary.lon_lat
+    }
+
+    /// The same geographic weighting for candidates from regional indexes.
+    pub fn weight(&self, [lon, lat]: [f64; 2], importance: f64) -> f64 {
+        self.nearness(
+            s2::point::Point::from(s2::latlng::LatLng::from_degrees(lat, lon)),
+            importance,
+        )
     }
 
     fn nearness(&self, point: s2::point::Point, importance: f64) -> f64 {
@@ -945,25 +957,7 @@ impl<'a> Run<'a> {
     /// likeliest and in proportion for the others, as the model's belief may
     /// split across equivalent tags.
     fn category_query(&self, understood: &QueryCategories) -> Option<Box<dyn Query>> {
-        let tags: Vec<(String, f32)> = if !understood.cuisines.is_empty() {
-            understood
-                .cuisines
-                .iter()
-                .map(|(c, p)| (format!("cuisine={c}"), *p))
-                .collect()
-        } else if !understood.categories.is_empty() {
-            understood.categories.clone()
-        } else {
-            understood
-                .diets
-                .iter()
-                .flat_map(|(diet, p)| {
-                    categories::DIET_POSITIVE_VALUES
-                        .iter()
-                        .map(move |value| (format!("diet:{diet}={value}"), *p))
-                })
-                .collect()
-        };
+        let tags = understood.terms();
         let top = tags.iter().map(|(_, p)| *p).fold(0.0, f32::max);
         if top <= 0.0 {
             return None;

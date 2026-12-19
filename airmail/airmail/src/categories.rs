@@ -565,6 +565,28 @@ pub struct QueryCategories {
 }
 
 impl QueryCategories {
+    /// Alternatives in descending order of specificity. Shared by both search engines.
+    #[must_use]
+    pub fn terms(&self) -> Vec<(String, f32)> {
+        if !self.cuisines.is_empty() {
+            self.cuisines
+                .iter()
+                .map(|(c, p)| (format!("cuisine={c}"), *p))
+                .collect()
+        } else if !self.categories.is_empty() {
+            self.categories.clone()
+        } else {
+            self.diets
+                .iter()
+                .flat_map(|(diet, p)| {
+                    DIET_POSITIVE_VALUES
+                        .iter()
+                        .map(move |value| (format!("diet:{diet}={value}"), *p))
+                })
+                .collect()
+        }
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.categories.is_empty() && self.cuisines.is_empty() && self.diets.is_empty()

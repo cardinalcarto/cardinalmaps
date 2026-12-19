@@ -17,8 +17,10 @@ use std::path::Path;
 use airmail::categories::CategoryModel;
 use airmail::index::{AirmailIndex, SearchHit, SearchRequest};
 use airmail::poi::{Kind, PlaceId, WofPlace, one_per_placetype, osm_display_name, postcode_key};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use cardinal_regional::{Region, merge};
 use geo::Geometry;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// What to search for, as the server's `/v1/search` takes it.
@@ -39,8 +41,66 @@ pub struct Query {
 
 /// The index on the device, opened for searching.
 pub struct DeviceIndex {
-    index: AirmailIndex,
+    index: Backend,
     model: Option<CategoryModel>,
+}
+
+enum Backend {
+    Legacy(AirmailIndex),
+    Packs(Vec<Region>, Option<Box<airmail_tagger::Tagger>>),
+}
+
+#[derive(Deserialize)]
+struct Installed {
+    format: u32,
+    release: String,
+    cells: Vec<Cell>,
+}
+
+#[derive(Deserialize)]
+struct Cell {
+    x: u8,
+    y: u8,
+    key: String,
+    tiles: Vec<u16>,
+}
+
+impl Installed {
+    fn open(self, dir: &Path) -> Result<Vec<Region>> {
+        ensure!(
+            self.format == cardinal_regional::catalog::VERSION && !self.cells.is_empty(),
+            "unsupported or empty pack set"
+        );
+        let cache = dir.parent().context("missing search root")?.join("packs");
+        self.cells
+            .into_iter()
+            .map(|cell| {
+                ensure!(
+                    cell.key.len() == 64 && cell.key.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid pack key"
+                );
+                ensure!(
+                    !cell.tiles.is_empty() && cell.tiles.iter().all(|&n| n < 4096),
+                    "invalid coverage"
+                );
+                let tiles = cell
+                    .tiles
+                    .into_iter()
+                    .map(|n| airmail::poi::TileId {
+                        z: 14,
+                        x: u32::from(cell.x) * 64 + u32::from(n / 64),
+                        y: u32::from(cell.y) * 64 + u32::from(n % 64),
+                    })
+                    .collect();
+                Region::open(
+                    &cache.join(cell.key).join("cell.ogp"),
+                    &self.release,
+                    [cell.x, cell.y],
+                    Some(tiles),
+                )
+            })
+            .collect()
+    }
 }
 
 impl DeviceIndex {
@@ -50,17 +110,28 @@ impl DeviceIndex {
     ///
     /// If there's no index there, or a model can't be read.
     pub fn open(dir: &Path, tagger: Option<&Path>, categories: Option<&Path>) -> Result<Self> {
-        let mut index = AirmailIndex::open_read_only(&dir.to_string_lossy())?;
-        if let Some(path) = tagger {
-            let file =
-                std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-            let tagger = airmail_tagger::Tagger::read(&mut std::io::BufReader::new(file))
-                .with_context(|| format!("reading {}", path.display()))?;
-            index = index.with_tagger(tagger);
-        }
+        let tagger = tagger
+            .map(|path| -> Result<_> {
+                let file = std::fs::File::open(path)
+                    .with_context(|| format!("opening {}", path.display()))?;
+                Ok(airmail_tagger::Tagger::read(&mut std::io::BufReader::new(
+                    file,
+                ))?)
+            })
+            .transpose()?;
         let model = categories.map(CategoryModel::open).transpose()?;
-        // Opens every segment now rather than on the first search.
-        index.searcher()?;
+        let file = dir.join("packs.json");
+        let index = if file.try_exists()? {
+            let installed: Installed = serde_json::from_slice(&std::fs::read(file)?)?;
+            Backend::Packs(installed.open(dir)?, tagger.map(Box::new))
+        } else {
+            let mut index = AirmailIndex::open_read_only(&dir.to_string_lossy())?;
+            if let Some(t) = tagger {
+                index = index.with_tagger(t);
+            }
+            index.searcher()?;
+            Backend::Legacy(index)
+        };
         Ok(Self { index, model })
     }
 
@@ -70,7 +141,10 @@ impl DeviceIndex {
     ///
     /// If it can't be read.
     pub fn documents(&self) -> Result<u64> {
-        self.index.num_docs_blocking()
+        match &self.index {
+            Backend::Legacy(index) => index.num_docs_blocking(),
+            Backend::Packs(regions, _) => Ok(regions.iter().map(Region::documents).sum()),
+        }
     }
 
     /// The categorical model's language, if one is loaded.
@@ -97,7 +171,16 @@ impl DeviceIndex {
             model: self.model.as_ref(),
             ..SearchRequest::default()
         };
-        let results = self.index.search(&request)?;
+        let results = match &self.index {
+            Backend::Legacy(index) => index.search(&request)?,
+            Backend::Packs(regions, tagger) => merge(
+                regions
+                    .iter()
+                    .map(|r| r.search(&request, tagger.as_deref()))
+                    .collect::<Result<Vec<_>>>()?,
+                request.limit,
+            ),
+        };
         Ok(results
             .hits
             .iter()
@@ -111,17 +194,29 @@ impl DeviceIndex {
     ///
     /// If the lookup fails.
     pub fn place(&self, id: &str, lang: Option<&str>) -> Result<Option<Value>> {
+        let index = match &self.index {
+            Backend::Legacy(index) => index,
+            Backend::Packs(regions, _) => {
+                for region in regions {
+                    let results = region.lookup(id)?;
+                    if let Some(hit) = results.hits.first() {
+                        return Ok(Some(result_json(hit, &results.admins, lang)));
+                    }
+                }
+                return Ok(None);
+            }
+        };
         let results = if let Some(local) = id.strip_prefix(LOCAL_PREFIX) {
             // Only the form results give (no `+1` or `01`).
             match local.parse::<u64>() {
-                Ok(n) if n.to_string() == local => self.index.lookup_local_blocking(n)?,
+                Ok(n) if n.to_string() == local => index.lookup_local_blocking(n)?,
                 _ => return Ok(None),
             }
         } else {
             let Ok(id) = PlaceId::parse(id) else {
                 return Ok(None);
             };
-            self.index.lookup_blocking(&id)?
+            index.lookup_blocking(&id)?
         };
         Ok(results
             .hits

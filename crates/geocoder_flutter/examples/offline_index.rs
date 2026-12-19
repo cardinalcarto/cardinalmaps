@@ -270,6 +270,8 @@ fn search(mut args: Args) {
     let lang = args.take("--lang");
     let limit: usize = args.take("--limit").map_or(5, |v| v.parse().unwrap());
     let repeat: usize = args.take("--repeat").map_or(1, |v| v.parse().unwrap());
+    let prefix = args.flag("--prefix");
+    let typos = args.flag("--typos");
     let json = args.flag("--json");
     let file = args.take("--queries");
     let mut queries = std::mem::take(&mut args.0);
@@ -296,8 +298,8 @@ fn search(mut args: Args) {
         let query = Query {
             text: text.clone(),
             lang: lang.clone(),
-            prefix: false,
-            typos: false,
+            prefix,
+            typos,
             focus,
             viewport: None,
             bbox: None,

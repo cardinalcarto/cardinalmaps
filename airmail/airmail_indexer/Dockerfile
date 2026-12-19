@@ -8,6 +8,7 @@ COPY ./airmail_importance ./airmail_importance
 COPY ./airmail_indexer ./airmail_indexer
 COPY ./airmail_service ./airmail_service
 COPY ./airmail_tagger ./airmail_tagger
+COPY ./regional ./regional
 COPY ./Cargo.toml ./Cargo.toml
 COPY ./Cargo.lock ./Cargo.lock
 
