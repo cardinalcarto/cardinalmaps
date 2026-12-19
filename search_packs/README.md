@@ -60,7 +60,7 @@ full z8 downloads before filtering. The local build needs no pack download.
 | Index including place table where applicable | 37.3 MB | 27.4 MB |
 | Median build time over three runs | 4.38 s | 4.48 s |
 | Median peak process memory during build | 161 MiB | 193 MiB |
-| Open with pruned English models | 146 ms | 177 ms |
+| Open with pruned English models | 143 ms | 176 ms |
 | Peak search process memory | 109 MiB | 128 MiB |
 | Warm median / p95 | 1.0 / 1.6 ms | 0.8 / 1.7 ms |
 

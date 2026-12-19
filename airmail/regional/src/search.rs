@@ -5,7 +5,7 @@ use crate::{catalog, intent::Gazetteer, wof::WofPlaces};
 use airmail::{
     geometry,
     index::{SearchHit, SearchRequest, SearchResults, name_key},
-    plan::Bias,
+    plan::{Bias, CATEGORY_MATCH, DIET_BONUS, UNSEEN_COVERAGE, mass, name_coverage},
     poi::{Kind, Pointer, TileId, iso_country_code},
 };
 use airmail_tagger::Tagger;
@@ -58,37 +58,6 @@ pub fn merge(regions: impl IntoIterator<Item = Results>, limit: usize) -> Search
         .take(limit)
         .collect();
     results
-}
-
-// A complete word followed by another word is only a partial name.
-// A prefix ending inside a word can be the exact completion being typed.
-fn literal(name: &str, key: &str, typing: bool) -> bool {
-    !key.is_empty()
-        && (name == key
-            || typing
-                && name
-                    .strip_prefix(key)
-                    .is_some_and(|tail| !tail.starts_with(' ')))
-}
-
-// Match Airmail's name coverage rule. For example, "bar" in a long
-// restaurant name counts less than a model match for amenity=bar.
-// Transliteration, alternate names and corrected spellings may only
-// be present in the text index, so give them the same fallback as Airmail.
-fn coverage_score(name: &str, query: &str, prefix: bool) -> f32 {
-    let mut words = query.split_whitespace().peekable();
-    let mut count = 0;
-    while let Some(word) = words.next() {
-        let partial = prefix && words.peek().is_none();
-        if !name
-            .split_whitespace()
-            .any(|token| token == word || partial && token.starts_with(word))
-        {
-            return 0.5;
-        }
-        count += 1;
-    }
-    (count as f32 / name.split_whitespace().count().max(1) as f32).min(1.)
 }
 
 impl Region {
@@ -299,7 +268,7 @@ impl Region {
             let key = name_key(&intent.subject);
             let numbered = key.chars().any(char::is_numeric);
             let typing = req.prefix && !req.text.ends_with(char::is_whitespace);
-            let phrase = key.contains(' ').then(|| format!(" {key} "));
+            let words = key.split_whitespace().collect::<Vec<_>>();
             // Global fame re-ranking loads a second multilingual category
             // catalogue. Offline we already have the user's coverage, WOF
             // context and the Cardinal category and distance scores below.
@@ -310,28 +279,25 @@ impl Region {
             };
             for (rank, h) in hits.into_iter().enumerate() {
                 let name = name_key(&h.record.name);
-                let matched = literal(&name, &key, typing);
-                if !req.typos && !matched && h.signals.inexact_query_words > 0 {
+                // A prefix can be literal even when OG marks the final
+                // unfinished word as inexact. Check the same name coverage
+                // rule as global search before applying a typo penalty.
+                let tokens = name.split_whitespace().collect::<Vec<_>>();
+                let coverage = name_coverage(&tokens, &words, typing);
+                let inexact = h.signals.inexact_query_words;
+                if !req.typos && coverage.is_none() && inexact > 0 {
                     continue;
                 }
-                // A typed prefix is a literal match even when the native
-                // engine reports the unfinished token as inexact. Category
-                // predictions for unfinished words can be unrelated.
-                let weight = if (numbered && h.signals.house_level) || matched {
-                    2.
-                } else if phrase
-                    .as_ref()
-                    .is_some_and(|p| format!(" {name} ").contains(p))
-                {
-                    1.5
+                // POIs with addresses have a house-level signal even
+                // during name searches. Only use it for numbered queries.
+                let weight = if numbered && h.signals.house_level {
+                    1.
                 } else {
-                    coverage_score(&name, &key, typing)
-                        / (1.
-                            + f32::from(
-                                h.signals
-                                    .missing_query_words
-                                    .saturating_add(h.signals.inexact_query_words),
-                            ))
+                    coverage.unwrap_or_else(|| {
+                        UNSEEN_COVERAGE
+                            / (1.
+                                + f32::from(h.signals.missing_query_words.saturating_add(inexact)))
+                    })
                 };
                 scores
                     .entry(h.record_id)
@@ -340,7 +306,7 @@ impl Region {
         }
         for id in intent.admins {
             if let Some(row) = catalog::lookup(&self.reader, &format!("wof:{id}"))? {
-                scores.insert(row, 2.);
+                scores.insert(row, 1.);
             }
         }
         // A code entered by itself is a direct request for the postal area.
@@ -355,22 +321,6 @@ impl Region {
             terms = vec![(term.clone(), 1.)];
         }
         let names = std::mem::take(&mut scores);
-        // A diet can be the only concrete request ("halal"). Do not
-        // confine those results to a predicted type of shop or restaurant.
-        if !intent.diets.is_empty()
-            && out
-                .info
-                .categories
-                .as_ref()
-                .is_some_and(|c| c.cuisines.is_empty())
-        {
-            for term in &intent.diets {
-                for &row in self.tags.get(term).into_iter().flatten() {
-                    let score = scores.entry(row).or_default();
-                    *score = score.max(0.7);
-                }
-            }
-        }
         let best = terms.iter().map(|(_, p)| *p).fold(0., f32::max);
         for (term, p) in terms {
             if p <= 0. {
@@ -378,13 +328,13 @@ impl Region {
             }
             for &row in self.tags.get(&term).into_iter().flatten() {
                 let diet = intent.diets.iter().any(|t| self.has(row, t));
-                let score = 0.7 * p / best * if diet { 1.2 } else { 1. };
+                let score = CATEGORY_MATCH * p / best * if diet { DIET_BONUS } else { 1. };
                 let s = scores.entry(row).or_default();
                 *s = s.max(score);
             }
         }
-        // Count the strongest category once. A name match corroborates
-        // the tag, particularly for queries like "banh mi".
+        // Count at most one contribution from each independent source.
+        // Multiple matching category tags must not multiply a POI's score.
         for (row, score) in names {
             *scores.entry(row).or_default() += score;
         }
@@ -411,7 +361,7 @@ impl Region {
                 .prominence(row)?
                 .map_or(0., |p| f64::from(p.importance) / 255.);
             let near = bias.map_or(1., |b| b.weight([h.lon(), h.lat()], importance));
-            ranked.push((row, score * ((1. + 2. * importance) * near) as f32));
+            ranked.push((row, score * (mass(importance) * near) as f32));
         }
         ranked.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let boxes = req.bbox.map(geometry::bbox_rects);
@@ -477,19 +427,4 @@ fn coverage(tiles: &HashSet<TileId>) -> Vec<Rect<f64>> {
         out.push(Rect::new((lon(t.x), lat(y)), (lon(t.x + 1), lat(t.y))));
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn literal_completions_and_partial_names() {
-        assert!(literal("space needle", "space nee", true));
-        assert!(!literal("space needle", "space nee", false));
-        assert!(literal("fremont", "fremont", false));
-        assert!(!literal("fremont bridge", "fremont", true));
-        assert!(!literal("foo", "", true));
-        assert!(coverage_score("restaurant and bar", "bar", true) < 0.7);
-    }
 }
