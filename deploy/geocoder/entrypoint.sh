@@ -112,5 +112,9 @@ mount -o loop,ro "$image" "$mountpoint" || die "can't mount $image at $mountpoin
 log "serving geocoder $release from $mountpoint"
 rm -f "$manifest"
 trap - EXIT
+# Old releases can still serve global search during rollout and rollback.
+if [ -f "$mountpoint/manifest.json" ]; then
+  set -- --regions "$mountpoint" "$@"
+fi
 exec airmail_service --index "$mountpoint/index" --categories "$mountpoint/categories" \
   --tagger "$mountpoint/tagger.model" "$@"

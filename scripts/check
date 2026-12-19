@@ -6,11 +6,11 @@ cd "$(git rev-parse --show-toplevel)"
 check() (
     echo "==> Checking $1 ($2)"
     case "$1:$2" in
-        airmail:format|crates:format|poi_service:format|topo_pipeline:format|trace_ingest:format|wof_service:format|valinor:format)
+        airmail:format|search_packs:format|crates:format|poi_service:format|topo_pipeline:format|trace_ingest:format|wof_service:format|valinor:format)
             cd "$1"
             cargo fmt --all -- --check
             ;;
-        airmail:test|crates:test|poi_service:test|topo_pipeline:test|trace_ingest:test|wof_service:test|valinor:test)
+        airmail:test|search_packs:test|crates:test|poi_service:test|topo_pipeline:test|trace_ingest:test|wof_service:test|valinor:test)
             cd "$1"
             cargo test --locked --workspace
             ;;
@@ -82,7 +82,7 @@ if [[ ${1:-} == --format-only ]]; then
 fi
 
 if [[ $# == 0 ]]; then
-    set -- airmail crates poi_service topo_pipeline trace_ingest wof_service valinor flutter python go java
+    set -- airmail search_packs crates poi_service topo_pipeline trace_ingest wof_service valinor flutter python go java
 fi
 
 # Each check is a separate process, so formatting failures do not suppress tests.

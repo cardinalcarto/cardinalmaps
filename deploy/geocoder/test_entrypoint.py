@@ -131,6 +131,14 @@ class EntrypointTest(unittest.TestCase):
             f"--tagger {mnt}/tagger.model --extra",
         ])
 
+    def test_regional_release(self):
+        mount = self.tmp / "mnt"
+        mount.mkdir(exist_ok=True)
+        (mount / "manifest.json").write_text("{}")
+        result = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"--regions {mount} --extra", self.calls()[-1])
+
     def test_downloads_into_an_empty_volume(self):
         self.assert_served(self.run_entrypoint())
         self.assertEqual(len(self.image_requests()), 1)

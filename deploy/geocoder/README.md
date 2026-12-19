@@ -1,3 +1,29 @@
+# Cardinal geocoder on Kubernetes
+
+The images workflow tags the same deployment image as `cardinal-geocoder`
+and `cardinal-airmail-flyio`. In cardinal_backend, pin the corresponding
+short SHA in `base/kustomization.yaml` and the new geocoder release in
+`base/geocoder/release.env`. Keep the existing `download.sh` command,
+`/usr/local/bin/geocoder-entrypoint`, port 3000 and `/health` probes.
+The proxy already strips `/geocoder` from requests. Allow storage and
+startup time for the old and new images during a rolling upgrade.
+
+Build the [combined SquashFS](../../search_packs/README.md#build-the-combined-server-image)
+first. The entrypoint detects its root manifest and enables `--regions`.
+The service retains global Airmail retrieval for all requests. For viewport
+or focus queries without hard filters or an explicit location it adds
+Open Geocode suggestions near the centers, looks up the public IDs in
+the full server index and fuses the two rankings. Only 16 recently used
+regional searchers are cached. All tags, geometries and POI versions
+come from the global index. `/v1/place` keeps the same identity semantics.
+
+Smoke test `/health`, `/v1/search?q=banh%20mi&lang=en&prefix=true&focus=-122.33,47.60`,
+`/v1/place?id=poi:ID`, and `/v1/packs/MAP_RELEASE/8/41/89.json`
+on a release covering Seattle. A missing regional manifest leaves
+global search enabled and pack requests return 404. Roll back the
+container and release pins together for other index schemas or an
+older btrfs deployment.
+
 # Geocoder on fly.io
 
 An example of serving Cardinal's geocoder on [fly.io](https://fly.io), from the

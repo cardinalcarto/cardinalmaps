@@ -10,7 +10,7 @@ use airmail::{
 };
 use airmail_tagger::Tagger;
 use anyhow::{Context, Result, ensure};
-use geo::{Geometry, Point};
+use geo::{Geometry, Point, Rect};
 use og::{
     pack,
     search::{Caller, TextSearchOptions, TextSearcher, rank_places, suggest},
@@ -29,6 +29,7 @@ pub struct Region {
     wof: WofPlaces,
     gazetteer: Gazetteer,
     tiles: Option<HashSet<TileId>>,
+    coverage: Vec<Rect<f64>>,
 }
 
 pub type Matches = Vec<(String, SearchHit)>;
@@ -100,6 +101,7 @@ impl Region {
             tags,
             wof,
             gazetteer,
+            coverage: tiles.as_ref().map(coverage).unwrap_or_default(),
             tiles,
         })
     }
@@ -119,6 +121,7 @@ impl Region {
         let center = Point::new(h.lon(), h.lat());
         if let Some(tiles) = &self.tiles
             && d.kind != Kind::Admin
+            && d.shape.is_none()
         {
             let tile = d.tile.unwrap_or_else(|| tile_at(h.lon(), h.lat()));
             if !tiles.contains(&tile) {
@@ -154,6 +157,12 @@ impl Region {
                 .and_then(|id| self.wof.record(id)?.boundary.clone())
                 .unwrap_or(Geometry::Point(center))
         };
+        if !self.coverage.is_empty()
+            && (d.kind == Kind::Admin || !matches!(geometry, Geometry::Point(_)))
+            && !geometry::intersects_any(&geometry, &self.coverage)
+        {
+            return Ok(None);
+        }
         let pointer = match d.tile {
             Some(tile) => Some(Pointer {
                 tile,
@@ -262,6 +271,11 @@ impl Region {
                     .or_insert(weight / (1. + rank as f32 / limit as f32));
             }
         }
+        for id in intent.admins {
+            if let Some(row) = catalog::lookup(&self.reader, &format!("wof:{id}"))? {
+                scores.insert(row, 1.);
+            }
+        }
         // A code entered by itself is a direct request for the postal area.
         if let Some(rows) = self.tags.get(&format!("post:{typed_key}")) {
             scores.clear();
@@ -347,4 +361,31 @@ fn tile_at(lon: f64, lat: f64) -> TileId {
         x: x.clamp(0., 16383.) as u32,
         y: y.clamp(0., 16383.) as u32,
     }
+}
+
+/// Merge adjacent downloaded tiles into column runs for intersection with
+/// streets and WOF boundaries. A whole cell already has cell-scoped WOF.
+fn coverage(tiles: &HashSet<TileId>) -> Vec<Rect<f64>> {
+    if tiles.len() == 4096 {
+        return vec![];
+    }
+    let lon = |x| f64::from(x) * 360. / 16384. - 180.;
+    let lat = |y| {
+        ((1. - f64::from(y) / 8192.) * std::f64::consts::PI)
+            .sinh()
+            .atan()
+            .to_degrees()
+    };
+    let mut out = vec![];
+    for &t in tiles {
+        if t.y > 0 && tiles.contains(&TileId { y: t.y - 1, ..t }) {
+            continue;
+        }
+        let mut y = t.y + 1;
+        while tiles.contains(&TileId { y, ..t }) {
+            y += 1;
+        }
+        out.push(Rect::new((lon(t.x), lat(y)), (lon(t.x + 1), lat(t.y))));
+    }
+    out
 }

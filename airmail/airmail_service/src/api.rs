@@ -28,6 +28,7 @@ pub const DEFAULT_LIMIT: usize = 10;
 pub const MAX_LIMIT: usize = 50;
 
 pub struct AppState {
+    pub regions: Option<crate::regions::Regions>,
     pub index: AirmailIndex,
     pub categories: CategoryModels,
     pub schema_version: u32,
@@ -387,7 +388,12 @@ fn run_search(params: &SearchParams, state: &AppState) -> anyhow::Result<Value> 
         model,
         hydrate: None,
     };
-    let results = state.index.search(&request)?;
+    let mut results = state.index.search(&request)?;
+    if let Some(regions) = &state.regions
+        && let Err(e) = regions.augment(&state.index, &request, &mut results)
+    {
+        log::warn!("regional search unavailable, serving global results: {e:#}");
+    }
     Ok(search_response(params, &results, model))
 }
 

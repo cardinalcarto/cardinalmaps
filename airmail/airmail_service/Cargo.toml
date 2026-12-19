@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+cardinal-regional = { path = "../regional" }
+lru = "0.12.5"
 airmail_tagger = { path = "../airmail_tagger" }
 airmail.workspace = true
 anyhow.workspace = true
@@ -20,7 +22,7 @@ thiserror.workspace = true
 tokio.workspace = true
 form_urlencoded = "1.2.2"
 memmap2 = "0.9.12"
-tower-http = { version = "0.7.1", features = ["cors"] }
+tower-http = { version = "0.7.1", features = ["cors", "fs"] }
 
 [features]
 invasive_logging = ["airmail/invasive_logging"]

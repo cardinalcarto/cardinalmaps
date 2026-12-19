@@ -35,6 +35,18 @@ struct Cli {
 enum Command {
     /// Build one immutable tree ready to package as SquashFS.
     Build(Build),
+    /// Combine a regional tree and the matching full geocoder release into one server image.
+    Bundle {
+        /// Directory produced by build (or the read-only mount of search.sqfs).
+        #[arg(long)]
+        packs: PathBuf,
+        /// Directory with index/, categories/ and tagger.model.
+        #[arg(long)]
+        geocoder: PathBuf,
+        /// New geocoder.sqfs.
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Inspect Cardinal results from a single downloaded pack.
     Inspect(Inspect),
     /// Check a pack and its companion file, including all Cardinal ID links.
@@ -278,6 +290,11 @@ fn inspect(opts: Inspect) -> Result<Value> {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Build(opts) => build(opts),
+        Command::Bundle {
+            packs,
+            geocoder,
+            output,
+        } => image::bundle(&packs, &geocoder, &output),
         Command::Verify { pack } => catalog::verify(&pack),
         Command::Inspect(opts) => {
             println!("{}", serde_json::to_string_pretty(&inspect(opts)?)?);

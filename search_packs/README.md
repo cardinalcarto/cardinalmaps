@@ -2,8 +2,9 @@
 
 This server-side builder generates one Open Geocode pack per XYZ z8 cell.
 Each pack contains its own Who's On First (WOF) administrative data.
-The phone's existing Airmail build and the online geocoder are unchanged.
-The new format is experimental and has no deployed consumer yet.
+The phone and server use the shared reader in `airmail/regional`. The server
+combines regional suggestions with full global Airmail records. It needs no
+basemap tiles at runtime.
 
 ## Build a release
 
@@ -37,6 +38,29 @@ With `--squashfs`, install `mksquashfs` and `unsquashfs` from squashfs-tools.
 The image uses Cardinal's zstd level 3 and 128 KiB blocks. Without that flag,
 `--output` names a fresh directory with the same contents.
 
+## Build the combined server image
+
+Use the same map snapshot, POI ID ledger and WOF data as the global server
+index. Use the map **release date including its suffix** as `RELEASE`, exactly
+as pinned by the app. The server release can have a different date.
+Set `GLOBAL` to the read-only mount or extracted root of the existing
+data pipeline's geocoder image. It must contain `index/`, `categories/` and
+`tagger.model` for the current schema. Keep the pipeline's `geocoder.json`.
+
+```sh
+bin=target/release/cardinal-search-packs
+"$bin" build --map "$MAP" --wof "$WOF" --release "$RELEASE" --all --output regional
+"$bin" bundle --packs regional --geocoder "$GLOBAL" --output geocoder.sqfs
+unsquashfs -s geocoder.sqfs
+```
+
+The second command checks each pair's digests, release and coordinates before
+packing the server files and `8/` and `manifest.json` together. A mounted
+standalone search.sqfs works as the input too. Use the existing
+[geocoder publisher](../publish/README.md#geocoder) with the combined
+image, original schema metadata and models. Publish a new immutable date.
+Only one image goes to object storage for all search cells.
+
 ## Inspect downloaded data
 
 ```sh
@@ -59,8 +83,10 @@ does not predict tags or combine results across regions.
 
 ## Release and identity contract
 
-Publish one image per release. A server can mount the image read-only and
-serve `manifest.json`, `8/X/Y.ogp` and `8/X/Y.ogp.places` by path. The manifest
+Publish one image per release. The geocoder serves
+`GET /v1/packs/MAP_RELEASE/8/X/Y.json` (metadata for one cell),
+`Y.ogp` and `Y.ogp.places` (range-capable files). Older map pins get
+HTTP 404 when the deployed image lacks that release. The manifest
 contains a schema version, the map release, region counts and SHA-256 hashes
 and lengths for both files of each cell. Download both files as a pair,
 verify them against a trusted release manifest and switch generations together.
@@ -75,7 +101,7 @@ uncompressed by the filesystem before HTTP delivery.
   standalone suggestions. Open Geocode has a fixed number of hierarchy levels,
   so the catalogue also retains each feature's complete list of WOF IDs.
 - `cardinal/ids` maps Cardinal IDs to local rows. `cardinal/records` and
-  `cardinal/offsets` resolve a row from a compressed block of 256 records.
+  `cardinal/offsets` resolve a row from a compressed block of 32 records.
   Address matches for businesses lead back to the primary POI. Repeated stable
   POI or WOF IDs fail a build. Local IDs follow the current offline document
   rules and may change when a street is rejoined across different tile sets.
@@ -101,5 +127,4 @@ cargo fmt --check
 Tests construct local fixtures. Before rolling out, also exercise a full
 planet build, high-density cells, cross-cell ranking and duplicate handling,
 deletion and replacement of installed regions, stable links across map
-releases, and on-device memory and latency. The current CLI does not upload
-or serve releases or change the app's search provider.
+releases, and on-device memory and latency. See [server rollout](../deploy/geocoder/README.md).
