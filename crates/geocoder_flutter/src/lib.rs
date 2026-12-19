@@ -6,7 +6,8 @@
 //! addresses, streets, named areas and labels) into [`extract::ExtractedFeature`]s, [`merge`]
 //! joins the pieces of streets and areas that tiles cut, [`region`] runs tiles through both
 //! into a [`region::FeatureSink`], [`documents`] makes airmail documents of the features with
-//! their areas from [`wof`], and [`build`] writes them into an index. [`search`] searches it.
+//! their areas from [`wof`], and [`pack_builder`] writes one Open Geocode index.
+//! [`build`] is the Airmail fallback. [`search`] opens both formats.
 //!
 //! This library has no SQLite: the basemap is read through sparkle_flutter's, which writes it
 //! (two copies of SQLite in one process break each other's locks; see `offline_map::mbtiles`),
@@ -66,6 +67,7 @@ pub mod documents;
 pub mod extract;
 mod frb_generated;
 pub mod merge;
+pub mod pack_builder;
 pub mod pool;
 pub mod region;
 pub mod search;

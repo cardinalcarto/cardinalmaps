@@ -57,13 +57,13 @@ pub fn boxes(bbox: [f64; 4], side: f64) -> Vec<[f64; 4]> {
     out
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Response {
     places: Vec<Place>,
 }
 
 /// A place as the service sends it (see `wof_service/README.md`).
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Place {
     id: u64,
     placetype: String,
@@ -80,6 +80,24 @@ struct Place {
     geometry: Option<serde_json::Value>,
     #[serde(default)]
     ancestor_only: bool,
+}
+
+/// Combine overlapping downloaded WOF responses, keeping each place once.
+/// Match WofPlaces::add_response's preference for an in-box place.
+pub fn combine(paths: &[String]) -> anyhow::Result<Vec<u8>> {
+    let mut all = std::collections::BTreeMap::new();
+    for path in paths {
+        let response: Response =
+            serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        for place in response.places {
+            if !place.ancestor_only || !all.contains_key(&place.id) {
+                all.insert(place.id, place);
+            }
+        }
+    }
+    Ok(serde_json::to_vec(&Response {
+        places: all.into_values().collect(),
+    })?)
 }
 
 /// Why a response couldn't be read.

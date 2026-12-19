@@ -1,6 +1,7 @@
 {
   "CARDINAL_TILES_URL": "https://tiles.example.org",
   "CARDINAL_GEOCODER_URL": "http://localhost:3000",
+  "CARDINAL_SEARCH_PACKS_URL": "",
   "CARDINAL_ROUTING_URL": "http://127.0.0.1:8002",
   "CARDINAL_TRANSIT_URL": "http://127.0.0.1:8002/transit",
   "CARDINAL_WOF_URL": "https://wof.example.org",

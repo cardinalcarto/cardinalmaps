@@ -1,11 +1,12 @@
-use airmail::{poi::ToIndexPoi as Doc, postcodes::Postcodes};
-use anyhow::{Context, Result, ensure};
-use geocoder_flutter::{
+//! One writer shared between on-device indexing and server-generated regions.
+use crate::{
     documents::{document, drop_duplicate_addresses, give_local_id, place},
     extract::{ExtractedFeature, TileKey},
     region::FeatureSink,
     wof::WofPlaces,
 };
+use airmail::{poi::ToIndexPoi as Doc, postcodes::Postcodes};
+use anyhow::{Context, Result, ensure};
 use og::{
     country::CountryCode,
     geo::Extent,
@@ -16,9 +17,11 @@ use serde::Serialize;
 use std::{collections::HashMap, path::Path};
 
 use crate::{
-    catalog::{self, Catalog},
-    records,
+    build::{BuildCounts, BuildError, SeenTiles, kind_slot},
+    region::RegionExtractor,
 };
+use cardinal_regional::catalog::{self, Catalog};
+mod records;
 
 #[derive(Debug, Serialize)]
 pub struct Counts {
@@ -26,16 +29,18 @@ pub struct Counts {
     pub places: usize,
     pub pointers: u64,
     pub address_links: u64,
+    #[serde(skip)]
+    pub counts: BuildCounts,
 }
 
 struct Builder {
+    counts: BuildCounts,
     wof: WofPlaces,
     admins: HashMap<u64, (u64, PlaceLayer)>,
     postcodes: Postcodes,
     catalog: Catalog,
     batch: Vec<(Record, Option<RecordContext>)>,
     writer: Option<pack::InGeneration<pack::Writer>>,
-    pointers: u64,
     links: u64,
 }
 
@@ -98,13 +103,13 @@ impl Builder {
         writer.set_context_names(names);
         writer.set_extents(extents);
         let mut out = Self {
+            counts: BuildCounts::default(),
             wof,
             admins,
             postcodes: Postcodes::default(),
             catalog: Catalog::default(),
             batch: vec![],
             writer: Some(writer),
-            pointers: 0,
             links: 0,
         };
         for doc in places {
@@ -115,7 +120,11 @@ impl Builder {
 
     fn prepare(&mut self, mut f: ExtractedFeature) -> Option<Doc> {
         let mut ids = std::mem::take(&mut f.admins);
-        let mut doc = document(f)?;
+        self.counts.features += 1;
+        let Some(mut doc) = document(f) else {
+            self.counts.unindexed += 1;
+            return None;
+        };
         // The map pipeline writes WOF IDs under cardinal:admin:*. A missing
         // area can occur on an edge tile. Keep its ID and supplement from WOF.
         if ids.is_empty()
@@ -123,7 +132,10 @@ impl Builder {
                 .iter()
                 .any(|(_, id)| self.wof.record(*id as u64).is_none())
         {
+            let start = std::time::Instant::now();
             ids.extend(self.wof.admins_at(doc.center));
+            self.counts.placed_by_point += 1;
+            self.counts.placing_micros += start.elapsed().as_micros() as u64;
             ids.sort();
             ids.dedup();
         }
@@ -132,7 +144,8 @@ impl Builder {
     }
 
     fn add(&mut self, mut doc: Doc, observations: Option<usize>) -> Result<()> {
-        give_local_id(&mut doc);
+        self.counts.documents[kind_slot(doc.kind)] += 1;
+        self.counts.local_ids += u64::from(give_local_id(&mut doc));
         self.postcodes.add(&doc);
         let mut ctx = RecordContext::default();
         for id in &doc.admin_ids {
@@ -144,7 +157,7 @@ impl Builder {
         }
         let (record, address) = records::project(&doc, observations)?;
         self.catalog.add(&doc, address.is_some())?;
-        self.pointers += u64::from(doc.poi_id().is_some());
+        self.counts.pointers += u64::from(doc.poi_id().is_some());
         self.batch.push((record, Some(ctx.clone())));
         if let Some(a) = address {
             self.links += 1;
@@ -196,7 +209,8 @@ impl Builder {
         Ok(Some(Counts {
             records,
             places: self.admins.len(),
-            pointers: self.pointers,
+            pointers: self.counts.pointers,
+            counts: self.counts,
             address_links: self.links,
         }))
     }
@@ -234,10 +248,85 @@ impl FeatureSink for Sink {
                 .into_iter()
                 .filter_map(|f| builder.prepare(f))
                 .collect();
-            drop_duplicate_addresses(&mut docs);
+            builder.counts.duplicate_addresses += drop_duplicate_addresses(&mut docs) as u64;
             for doc in docs {
                 self.add(doc);
             }
         }
+    }
+}
+
+/// A tile stream for one device generation. The caller installs the directory
+/// only after the writer and the place table have both committed.
+pub struct DeviceBuild {
+    path: std::path::PathBuf,
+    response: Vec<u8>,
+    seen: SeenTiles,
+    extractor: RegionExtractor,
+    sink: Sink,
+}
+
+impl DeviceBuild {
+    pub fn new(dir: &Path, response: Vec<u8>) -> Result<Self, BuildError> {
+        crate::allocator::tune();
+        let path = dir.join("device");
+        let sink = Sink::new(&path, &response).map_err(BuildError::Index)?;
+        Ok(Self {
+            path,
+            response,
+            seen: SeenTiles::default(),
+            extractor: RegionExtractor::new(),
+            sink,
+        })
+    }
+
+    pub fn wof_counts(&self) -> (usize, usize) {
+        self.sink
+            .0
+            .as_ref()
+            .map(|b| b.wof.len())
+            .unwrap_or_default()
+    }
+
+    pub fn counts(&self) -> Result<&BuildCounts, BuildError> {
+        self.sink
+            .0
+            .as_ref()
+            .map(|b| &b.counts)
+            .map_err(|e| BuildError::Index(anyhow::anyhow!("{e:#}")))
+    }
+
+    pub fn add_tile(&mut self, tile: TileKey, data: &[u8]) -> Result<(), BuildError> {
+        let b = self
+            .sink
+            .0
+            .as_mut()
+            .map_err(|e| BuildError::Index(anyhow::anyhow!("{e:#}")))?;
+        if !self.seen.insert(tile) {
+            b.counts.repeated_tiles += 1;
+            return Ok(());
+        }
+        b.counts.tiles += 1;
+        b.counts.bytes += data.len() as u64;
+        self.extractor.add_tile(tile, data, &mut self.sink)?;
+        self.counts()?;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<BuildCounts, BuildError> {
+        self.extractor.finish(&mut self.sink);
+        drop(self.seen);
+        let result = (|| -> Result<BuildCounts> {
+            let counts = self
+                .sink
+                .finish(&self.response, br#"{"device":true}"#)?
+                .context("no searchable records")?;
+            let path = pack::resolve_pack_path(&self.path)?;
+            pack::places::load(&pack::Reader::open(path)?)?;
+            // Check that the on-disk index can be opened before the app switches.
+            cardinal_regional::Region::device(&self.path)?;
+            Ok(counts.counts)
+        })();
+        result.map_err(BuildError::Index)
     }
 }

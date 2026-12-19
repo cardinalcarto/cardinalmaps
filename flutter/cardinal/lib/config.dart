@@ -14,6 +14,10 @@ const geocoderUrl = String.fromEnvironment(
   defaultValue: 'https://api.cardinalmaps.co/geocoder',
 );
 
+/// Optional geocoder API base for prebuilt z8 downloads. By default offline
+/// search indexes the map tiles already on the device.
+const searchPacksUrl = String.fromEnvironment('CARDINAL_SEARCH_PACKS_URL');
+
 /// Where the hosted street router is (`valinor-server`): Valhalla's API, routes asked at
 /// `<url>/route`, used while offline mode is off. Cardinal's own by default; empty means
 /// every route is the device's, over the offline areas.

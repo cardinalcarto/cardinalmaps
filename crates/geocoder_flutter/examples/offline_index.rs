@@ -6,7 +6,7 @@
 //!
 //!   # Build an index from an MBTiles file's z14 tiles (a release's, or a device basemap's
 //!   # region with --region) and stored WOF responses:
-//!   offline_index build --tiles <file.mbtiles> [--region <id>] --wof <dir> --out <index dir>
+//!   offline_index build --tiles <file.mbtiles> [--region <id>] --wof <dir> --out <index dir> [--pack]
 //!       [--heap-mb 64] [--threads 2] [--no-merge]
 //!
 //!   # Search it; one query per argument, or per line of --queries <file>:
@@ -180,10 +180,28 @@ fn build(mut args: Args) {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     files.sort();
-    for file in &files {
-        wof.add_response(&std::fs::read(file).unwrap()).unwrap();
-    }
-    let (known, indexed) = wof.len();
+    let pack = args.flag("--pack");
+    let mut local = pack.then(|| {
+        geocoder_flutter::pack_builder::DeviceBuild::new(
+            &out,
+            geocoder_flutter::wof::combine(
+                &files
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    });
+    let (known, indexed) = if let Some(builder) = &local {
+        builder.wof_counts()
+    } else {
+        for file in &files {
+            wof.add_response(&std::fs::read(file).unwrap()).unwrap();
+        }
+        wof.len()
+    };
     println!(
         "wof: {} responses, {known} places, {indexed} indexed, {:.1} s",
         files.len(),
@@ -196,7 +214,7 @@ fn build(mut args: Args) {
         builders,
         merge,
     };
-    let mut build = IndexBuild::new(&out, wof, options).unwrap();
+    let mut legacy = (!pack).then(|| IndexBuild::new(&out, wof, options).unwrap());
     let reader = BasemapReader::open(&tiles).expect("opening the MBTiles");
     let mut after = None;
     loop {
@@ -213,13 +231,21 @@ fn build(mut args: Args) {
                 x: t.x,
                 y: t.y,
             };
-            build.add_tile(key, &t.data).unwrap();
+            if let Some(b) = &mut local {
+                b.add_tile(key, &t.data).unwrap();
+            } else {
+                legacy.as_mut().unwrap().add_tile(key, &t.data).unwrap();
+            }
         }
     }
     let read = start.elapsed();
     let read_rss = peak_rss_mb();
     let read_heap = peak_heap_mb();
-    let counts = build.finish().unwrap();
+    let counts = if let Some(b) = local {
+        b.finish().unwrap()
+    } else {
+        legacy.unwrap().finish().unwrap()
+    };
     let total = start.elapsed();
     println!(
         "tiles: {} ({:.1} MB gzipped, {} repeated); {:.1} s reading and indexing, {:.1} s in all \
@@ -230,7 +256,13 @@ fn build(mut args: Args) {
         counts.repeated_tiles,
         read.as_secs_f64(),
         total.as_secs_f64(),
-        if merge { ", merge" } else { "" },
+        if pack {
+            ", seal and reopen"
+        } else if merge {
+            ", merge"
+        } else {
+            ""
+        },
         peak_rss_mb(),
         peak_heap_mb(),
     );
@@ -270,6 +302,7 @@ fn search(mut args: Args) {
     let lang = args.take("--lang");
     let limit: usize = args.take("--limit").map_or(5, |v| v.parse().unwrap());
     let repeat: usize = args.take("--repeat").map_or(1, |v| v.parse().unwrap());
+    assert!(repeat > 0, "--repeat must be positive");
     let prefix = args.flag("--prefix");
     let typos = args.flag("--typos");
     let json = args.flag("--json");
@@ -312,12 +345,13 @@ fn search(mut args: Args) {
             results = index.search(&query).unwrap();
             times.push(t.elapsed().as_secs_f64() * 1000.0);
         }
+        let first = times[0];
         times.sort_by(f64::total_cmp);
         println!(
             "\n{text:?}: {} results, {:.1} ms (median of {repeat}; first {:.1} ms)",
             results.len(),
             times[times.len() / 2],
-            times.first().unwrap(),
+            first,
         );
         for r in &results {
             if json {

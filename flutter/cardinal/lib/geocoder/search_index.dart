@@ -1,5 +1,5 @@
-/// Offline search uses release-matched packs for all ready regions. Pins without
-/// packs still build a local Airmail index from their tiles and WOF responses.
+/// Offline search builds one Open Geocode index from the ready regions' tiles
+/// and cached WOF responses. Downloadable packs are optional.
 ///
 /// Laid out under `<offline folder>/search/`:
 ///
@@ -65,9 +65,11 @@ class SearchIndex implements RegionIndexer {
     this.packs,
     http.Client? client,
     IndexBuildRunner? build,
+    IndexBuildRunner? fallback,
     FutureOr<List<WofBox>> Function(GeoRectBox box)? boxes,
   }) : _client = cardinalHttpClient(client),
        _build = build ?? buildIndex,
+       _fallback = fallback ?? (build == null ? _buildLegacy : null),
        _boxes = boxes ?? _wofBoxes;
 
   /// `<offline folder>/search`.
@@ -78,6 +80,8 @@ class SearchIndex implements RegionIndexer {
   final SearchPacks? packs;
   final http.Client _client;
   final IndexBuildRunner _build;
+  final IndexBuildRunner? _fallback;
+  static const _engine = 'open-geocode-v2';
   final FutureOr<List<WofBox>> Function(GeoRectBox box) _boxes;
 
   /// The index to search, or null while there's none.
@@ -209,8 +213,12 @@ class SearchIndex implements RegionIndexer {
         building.value = false;
       }
     }
-    // Areas for regions that have none yet; a failure leaves it for the next time.
+    // Existing downloads can migrate entirely offline. Defer missing admin
+    // responses for those regions until the next sync after cutover.
+    final migrating = manifest != null && manifest['engine'] == null;
+    // New areas still fetch WOF once, as before.
     for (final region in sources.regions) {
+      if (migrating && !pending.value.contains(region.id)) continue;
       if (!await File('${_wofDir(region.id)}/done').exists()) {
         await _fetchWof(region);
       }
@@ -223,10 +231,12 @@ class SearchIndex implements RegionIndexer {
           {'id': r.id, 'wof': await File('${_wofDir(r.id)}/done').exists()},
       ],
     };
-    if (manifest != null &&
+    final sameCoverage =
+        manifest != null &&
         manifest['packs'] == null &&
         jsonEncode(manifest['sources']) == jsonEncode(wanted) &&
-        await Directory(manifest['dir'] as String).exists()) {
+        await Directory(manifest['dir'] as String).exists();
+    if (sameCoverage && manifest['engine'] == _engine) {
       await _cleanUp(sources, keep: manifest['dir'] as String);
       return;
     }
@@ -234,7 +244,7 @@ class SearchIndex implements RegionIndexer {
     final wofFiles = <String>[];
     for (final r in sources.regions) {
       final wof = Directory(_wofDir(r.id));
-      if (!await wof.exists()) continue;
+      if (!await File('${wof.path}/done').exists()) continue;
       await for (final f in wof.list()) {
         if (f is File && f.path.endsWith('.json')) wofFiles.add(f.path);
       }
@@ -242,15 +252,33 @@ class SearchIndex implements RegionIndexer {
     wofFiles.sort();
     building.value = true;
     final watch = Stopwatch()..start();
+    var engine = _engine;
     try {
-      final summary = await _build((
+      final job = (
         dir: dir,
         wofFiles: wofFiles,
         basemap: sources.basemap!,
         regions: [for (final r in sources.regions) r.id],
-      ));
+      );
+      String summary;
+      try {
+        summary = await _build(job);
+      } on Object catch (error) {
+        final fallback = _fallback;
+        if (sameCoverage ||
+            fallback == null ||
+            (_wanted != null && _wanted != sources)) {
+          rethrow;
+        }
+        // Keep a working legacy index during migration. For new coverage,
+        // try the old writer if the device cannot build a pack.
+        await _deleteDir(dir);
+        debugPrint('search index: retrying with Airmail after $error');
+        engine = 'airmail';
+        summary = await fallback(job);
+      }
       debugPrint(
-        'cardinal-timing: search index ${watch.elapsedMilliseconds} ms: $summary',
+        'cardinal-timing: $engine search index ${watch.elapsedMilliseconds} ms: $summary',
       );
     } on Object {
       await _deleteDir(dir);
@@ -258,7 +286,7 @@ class SearchIndex implements RegionIndexer {
     } finally {
       building.value = false;
     }
-    final next = {'dir': dir, 'sources': wanted};
+    final next = {'dir': dir, 'sources': wanted, 'engine': engine};
     if (_wanted != null && _wanted != sources) {
       await _deleteDir(dir);
       return;
@@ -425,45 +453,56 @@ const _page = 256;
 /// isolate initialized first. When a second isolate that initialized a library exits,
 /// that library can count its last isolate gone and drop every later reply to the UI
 /// isolate: on the phone, offline search hung after each index build until a restart.
-Future<String> buildIndex(IndexBuildJob job) async {
+Future<String> buildIndex(IndexBuildJob job) => _buildTiles(job, legacy: false);
+
+Future<String> _buildLegacy(IndexBuildJob job) =>
+    _buildTiles(job, legacy: true);
+
+Future<String> _buildTiles(IndexBuildJob job, {required bool legacy}) async {
   await sparkle.initSparkle();
   await initGeocoder();
-  final builder = await IndexBuilder.create(
-    dir: job.dir,
-    wofFiles: job.wofFiles,
-    heapMb: _heapMb,
-    threads: _threads,
-  );
-  final pages = tilesInOrder<sparkle.BasemapTile>(
-    [
-      for (final region in job.regions)
-        (sparkle.BasemapTile? after) => sparkle.basemapReadRegionTiles(
-          path: job.basemap,
-          region: region,
-          zoom: 14,
-          after: after == null
-              ? null
-              : sparkle.BasemapTileAfter(x: after.x, y: after.y),
-          limit: _page,
-        ),
-    ],
-    x: (t) => t.x,
-    y: (t) => t.y,
-    page: _page,
-  );
-  await for (final page in pages) {
-    await builder.addTiles(
-      tiles: [
-        for (final t in page)
-          GeocoderTile(z: t.z, x: t.x, y: t.y, data: t.data),
+  final builder = legacy
+      ? await IndexBuilder.create(
+          dir: job.dir,
+          wofFiles: job.wofFiles,
+          heapMb: _heapMb,
+          threads: _threads,
+        )
+      : await IndexBuilder.createPack(dir: job.dir, wofFiles: job.wofFiles);
+  try {
+    final pages = tilesInOrder<sparkle.BasemapTile>(
+      [
+        for (final region in job.regions)
+          (sparkle.BasemapTile? after) => sparkle.basemapReadRegionTiles(
+            path: job.basemap,
+            region: region,
+            zoom: 14,
+            after: after == null
+                ? null
+                : sparkle.BasemapTileAfter(x: after.x, y: after.y),
+            limit: _page,
+          ),
       ],
+      x: (t) => t.x,
+      y: (t) => t.y,
+      page: _page,
     );
+    await for (final page in pages) {
+      await builder.addTiles(
+        tiles: [
+          for (final t in page)
+            GeocoderTile(z: t.z, x: t.x, y: t.y, data: t.data),
+        ],
+      );
+    }
+    final s = await builder.finish();
+    return '${s.tiles} tiles (${s.repeatedTiles} repeated), ${s.features} features, '
+        '${s.pois} POIs (${s.pointers} pointers), ${s.addresses} addresses, '
+        '${s.streets} streets, ${s.admins} areas, ${s.postcodes} postcodes; '
+        '${s.wofPlaces} WOF places';
+  } finally {
+    builder.dispose();
   }
-  final s = await builder.finish();
-  return '${s.tiles} tiles (${s.repeatedTiles} repeated), ${s.features} features, '
-      '${s.pois} POIs (${s.pointers} pointers), ${s.addresses} addresses, '
-      '${s.streets} streets, ${s.admins} areas, ${s.postcodes} postcodes; '
-      '${s.wofPlaces} WOF places';
 }
 
 /// The tiles of several regions, each read page by page in order of column then row

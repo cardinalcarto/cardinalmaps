@@ -1,9 +1,9 @@
 //! Server-side generation and inspection of downloadable offline search regions.
 #![forbid(unsafe_code)]
-mod build;
 use cardinal_regional::catalog;
+use geocoder_flutter::pack_builder as build;
 mod image;
-mod records;
+
 mod source;
 
 use anyhow::{Context, Result, ensure};

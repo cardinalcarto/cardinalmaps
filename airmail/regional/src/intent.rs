@@ -155,8 +155,11 @@ impl Gazetteer {
             .as_ref()
             .map(QueryCategories::terms)
             .unwrap_or_default();
+        // With a model, an empty prediction is meaningful. Loading OG's
+        // multilingual fallback on every unrecognized prefix also costs
+        // about 80 MiB on the first miss.
         if eligible
-            && terms.is_empty()
+            && categories.is_none()
             && let Some(tags) = og::categories::of_query(&subject)
         {
             terms.extend(tags.into_iter().map(|tag| (tag.replacen(' ', "=", 1), 1.)));

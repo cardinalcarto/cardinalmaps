@@ -6,6 +6,73 @@ The phone and server use the shared reader in `airmail/regional`. The server
 combines regional suggestions with full global Airmail records. It needs no
 basemap tiles at runtime.
 
+## Default offline behavior
+
+Cardinal builds **one Open Geocode index on the device** across all ready
+areas. It reads z14 features from the existing basemap in coordinate order,
+skips duplicate tiles, joins streets, and combines completed WOF downloads.
+The shared writer is in `crates/geocoder_flutter/src/pack_builder/`.
+Both local and prebuilt packs support the same category model, public IDs,
+addresses and tile-backed POI details.
+
+On upgrade the existing Airmail index stays available. The first sync
+builds from the tiles and cached WOF responses without fetching missing
+data for existing areas. A region with no cached WOF can still search its
+tiles. Later syncs retry missing WOF as usual. New regions fetch WOF once
+when configured. Adding or removing regions rebuilds the combined index.
+The app opens the staged generation and its place table before atomically
+replacing `search/current.json`. The manifest's `engine` field marks the
+migration complete. Allow space for the old index and the build at once.
+
+If migration fails with the same coverage, the app keeps using the old
+generation and retries at the next sync. If new coverage cannot be indexed,
+it tries the Airmail writer. The reader continues to support both formats.
+To test prebuilt cells explicitly, set `CARDINAL_SEARCH_PACKS_URL` to the
+geocoder API base including the proxy path (for example
+`https://api.cardinalmaps.co/geocoder`). Leave it empty for local builds.
+The ordinary online geocoder URL does not enable pack downloads.
+
+### Compare local builds
+
+From `crates/`, use an MBTiles extract and a directory of unpacked WOF
+responses. An empty directory exercises the tile-only path. Use fresh
+output paths. Supply the same models, locale, focus and flags for both.
+
+```sh
+cargo build --release --locked -p geocoder_flutter --example offline_index
+bin=target/release/examples/offline_index
+"$bin" build --tiles "$TILES" --wof "$AREAS" --out baseline
+"$bin" build --tiles "$TILES" --wof "$AREAS" --out device --pack
+for index in baseline device; do
+  "$bin" search --index "$index" --tagger "$TAGGER" --categories "$CATEGORIES" \
+    --lang en --focus -122.342,47.613 --limit 5 --prefix --typos \
+    seattle 'space nee' '400 broad st' 'banh mi'
+done
+```
+
+A Seattle smoke benchmark used 140 z14 tiles spanning two z8 cells,
+188 searchable WOF places and 219,318 documents. The device index adds
+13,191 address aliases. The same coverage would require about 154 MB of
+full z8 downloads before filtering. The local build needs no pack download.
+
+| Linux x86-64, four logical CPUs | Airmail | Local Open Geocode |
+| --- | ---: | ---: |
+| Index including place table where applicable | 37.3 MB | 27.4 MB |
+| Median build time over three runs | 4.38 s | 4.48 s |
+| Median peak process memory during build | 161 MiB | 193 MiB |
+| Open with pruned English models | 146 ms | 177 ms |
+| Peak search process memory | 109 MiB | 128 MiB |
+| Warm median / p95 | 1.0 / 1.6 ms | 0.8 / 1.7 ms |
+
+The search run used 30 names, addresses, prefixes and categories repeated
+ten times after one warmup pass, with the options above. Times include
+native result conversion, excluding Dart, tile hydration and rendering.
+Files were on a memory filesystem. These figures are specific to the
+extract and host. The ID list and compressed records grow with the build,
+and searches without a category model may initialize the upstream
+multilingual catalogue. Measure memory on target phones with larger areas
+before rollout.
+
 ## Build a release
 
 Run these commands in `search_packs/` with the Rust toolchain used by

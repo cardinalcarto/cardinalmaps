@@ -25,6 +25,7 @@ pub struct Region {
     reader: Arc<pack::Reader>,
     searcher: TextSearcher,
     places: TextSearcher,
+    server: bool,
     tags: BTreeMap<String, Vec<u64>>,
     wof: WofPlaces,
     gazetteer: Gazetteer,
@@ -59,11 +60,55 @@ pub fn merge(regions: impl IntoIterator<Item = Results>, limit: usize) -> Search
     results
 }
 
+// A complete word followed by another word is only a partial name.
+// A prefix ending inside a word can be the exact completion being typed.
+fn literal(name: &str, key: &str, typing: bool) -> bool {
+    !key.is_empty()
+        && (name == key
+            || typing
+                && name
+                    .strip_prefix(key)
+                    .is_some_and(|tail| !tail.starts_with(' ')))
+}
+
+// Match Airmail's name coverage rule. For example, "bar" in a long
+// restaurant name counts less than a model match for amenity=bar.
+// Transliteration, alternate names and corrected spellings may only
+// be present in the text index, so give them the same fallback as Airmail.
+fn coverage_score(name: &str, query: &str, prefix: bool) -> f32 {
+    let mut words = query.split_whitespace().peekable();
+    let mut count = 0;
+    while let Some(word) = words.next() {
+        let partial = prefix && words.peek().is_none();
+        if !name
+            .split_whitespace()
+            .any(|token| token == word || partial && token.starts_with(word))
+        {
+            return 0.5;
+        }
+        count += 1;
+    }
+    (count as f32 / name.split_whitespace().count().max(1) as f32).min(1.)
+}
+
 impl Region {
     pub fn open(
         path: &Path,
         release: &str,
         cell: [u8; 2],
+        tiles: Option<HashSet<TileId>>,
+    ) -> Result<Self> {
+        Self::read(path, Some((release, cell)), tiles)
+    }
+
+    /// A single generation made from all local tiles, already clipped to coverage.
+    pub fn device(dir: &Path) -> Result<Self> {
+        Self::read(&pack::resolve_pack_path(dir)?, None, None)
+    }
+
+    fn read(
+        path: &Path,
+        expected: Option<(&str, [u8; 2])>,
         tiles: Option<HashSet<TileId>>,
     ) -> Result<Self> {
         let reader = Arc::new(pack::Reader::open(path)?);
@@ -72,13 +117,17 @@ impl Region {
                 .container()
                 .section(catalog::REGION, catalog::VERSION)?,
         )?;
-        ensure!(
-            region["release"] == release
-                && region["z"] == 8
-                && region["x"] == cell[0]
-                && region["y"] == cell[1],
-            "pack belongs to a different release or cell"
-        );
+        if let Some((release, cell)) = expected {
+            ensure!(
+                region["release"] == release
+                    && region["z"] == 8
+                    && region["x"] == cell[0]
+                    && region["y"] == cell[1],
+                "pack belongs to a different release or cell"
+            );
+        } else {
+            ensure!(region["device"] == true, "expected an on-device index");
+        }
         pack::places::Reader::open(
             &pack::places::sidecar_path(path),
             reader.container().fingerprint(),
@@ -98,6 +147,7 @@ impl Region {
             reader,
             searcher,
             places,
+            server: expected.is_some() && tiles.is_none(),
             tags,
             wof,
             gazetteer,
@@ -247,24 +297,41 @@ impl Region {
                 hits
             };
             let key = name_key(&intent.subject);
-            for (rank, h) in
+            let numbered = key.chars().any(char::is_numeric);
+            let typing = req.prefix && !req.text.ends_with(char::is_whitespace);
+            let phrase = key.contains(' ').then(|| format!(" {key} "));
+            // Global fame re-ranking loads a second multilingual category
+            // catalogue. Offline we already have the user's coverage, WOF
+            // context and the Cardinal category and distance scores below.
+            let hits = if self.server {
                 rank_places(&self.searcher, &opts, hits, &Caller::default(), !req.prefix)?
-                    .into_iter()
-                    .enumerate()
-            {
-                if !req.typos && h.signals.inexact_query_words > 0 {
+            } else {
+                hits
+            };
+            for (rank, h) in hits.into_iter().enumerate() {
+                let name = name_key(&h.record.name);
+                let matched = literal(&name, &key, typing);
+                if !req.typos && !matched && h.signals.inexact_query_words > 0 {
                     continue;
                 }
-                let exact = name_key(&h.record.name) == key || h.signals.house_level;
-                let weight = if exact {
-                    1.
+                // A typed prefix is a literal match even when the native
+                // engine reports the unfinished token as inexact. Category
+                // predictions for unfinished words can be unrelated.
+                let weight = if (numbered && h.signals.house_level) || matched {
+                    2.
+                } else if phrase
+                    .as_ref()
+                    .is_some_and(|p| format!(" {name} ").contains(p))
+                {
+                    1.5
                 } else {
-                    1. / (1.
-                        + f32::from(
-                            h.signals
-                                .missing_query_words
-                                .saturating_add(h.signals.inexact_query_words),
-                        ))
+                    coverage_score(&name, &key, typing)
+                        / (1.
+                            + f32::from(
+                                h.signals
+                                    .missing_query_words
+                                    .saturating_add(h.signals.inexact_query_words),
+                            ))
                 };
                 scores
                     .entry(h.record_id)
@@ -273,7 +340,7 @@ impl Region {
         }
         for id in intent.admins {
             if let Some(row) = catalog::lookup(&self.reader, &format!("wof:{id}"))? {
-                scores.insert(row, 1.);
+                scores.insert(row, 2.);
             }
         }
         // A code entered by itself is a direct request for the postal area.
@@ -287,6 +354,23 @@ impl Region {
         {
             terms = vec![(term.clone(), 1.)];
         }
+        let names = std::mem::take(&mut scores);
+        // A diet can be the only concrete request ("halal"). Do not
+        // confine those results to a predicted type of shop or restaurant.
+        if !intent.diets.is_empty()
+            && out
+                .info
+                .categories
+                .as_ref()
+                .is_some_and(|c| c.cuisines.is_empty())
+        {
+            for term in &intent.diets {
+                for &row in self.tags.get(term).into_iter().flatten() {
+                    let score = scores.entry(row).or_default();
+                    *score = score.max(0.7);
+                }
+            }
+        }
         let best = terms.iter().map(|(_, p)| *p).fold(0., f32::max);
         for (term, p) in terms {
             if p <= 0. {
@@ -298,6 +382,11 @@ impl Region {
                 let s = scores.entry(row).or_default();
                 *s = s.max(score);
             }
+        }
+        // Count the strongest category once. A name match corroborates
+        // the tag, particularly for queries like "banh mi".
+        for (row, score) in names {
+            *scores.entry(row).or_default() += score;
         }
         // Score the compact headers first. Only fetch variable-size records
         // until enough distinct results survive the hard filters.
@@ -388,4 +477,19 @@ fn coverage(tiles: &HashSet<TileId>) -> Vec<Rect<f64>> {
         out.push(Rect::new((lon(t.x), lat(y)), (lon(t.x + 1), lat(t.y))));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_completions_and_partial_names() {
+        assert!(literal("space needle", "space nee", true));
+        assert!(!literal("space needle", "space nee", false));
+        assert!(literal("fremont", "fremont", false));
+        assert!(!literal("fremont bridge", "fremont", true));
+        assert!(!literal("foo", "", true));
+        assert!(coverage_score("restaurant and bar", "bar", true) < 0.7);
+    }
 }

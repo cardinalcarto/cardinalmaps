@@ -1,7 +1,7 @@
 //! Convert Cardinal's existing offline documents to Open Geocode search records.
+use crate::documents::LOCAL_ID_TAG;
 use airmail::poi::{Kind, OsmType, ToIndexPoi as Doc};
 use anyhow::{Context, Result};
-use geocoder_flutter::documents::LOCAL_ID_TAG;
 use og::{country::CountryCode, record::*};
 
 pub fn tier(placetype: &str) -> PlaceLayer {

@@ -13,6 +13,7 @@ use flutter_rust_bridge::frb;
 use crate::api::extract::{ExtractError, ExtractErrorKind, GeocoderTile};
 use crate::build::{BuildCounts, BuildError, BuildOptions, IndexBuild};
 use crate::extract::{TileKey, poi_properties};
+use crate::pack_builder::DeviceBuild;
 use crate::search::{DeviceIndex, Query};
 use crate::wof::WofPlaces;
 
@@ -112,11 +113,27 @@ fn read_wof(paths: &[String]) -> Result<WofPlaces, IndexError> {
 /// A build of the index. Opaque to Dart.
 #[frb(opaque)]
 pub struct IndexBuilder {
-    inner: Option<IndexBuild>,
+    inner: Option<Writer>,
     wof: (usize, usize),
 }
 
+enum Writer {
+    Legacy(Box<IndexBuild>),
+    Device(Box<DeviceBuild>),
+}
+
 impl IndexBuilder {
+    /// One Open Geocode index of the ready map tiles and cached WOF responses.
+    pub fn create_pack(dir: String, wof_files: Vec<String>) -> Result<IndexBuilder, IndexError> {
+        let response =
+            crate::wof::combine(&wof_files).map_err(|e| error(IndexErrorKind::BadWof, e))?;
+        let inner = DeviceBuild::new(Path::new(&dir), response)?;
+        Ok(IndexBuilder {
+            wof: inner.wof_counts(),
+            inner: Some(Writer::Device(Box::new(inner))),
+        })
+    }
+
     /// Starts an index in `dir` (empty or not there yet) over the areas of the WOF
     /// responses at `wof_files`, with `heap_mb` MB of indexing memory over `threads`
     /// threads (at least 15 MB each).
@@ -136,7 +153,7 @@ impl IndexBuilder {
         };
         let inner = IndexBuild::new(Path::new(&dir), wof, options)?;
         Ok(IndexBuilder {
-            inner: Some(inner),
+            inner: Some(Writer::Legacy(Box::new(inner))),
             wof: counts,
         })
     }
@@ -153,9 +170,16 @@ impl IndexBuilder {
                 x: t.x,
                 y: t.y,
             };
-            inner.add_tile(key, &t.data)?;
+            match inner {
+                Writer::Legacy(b) => b.add_tile(key, &t.data)?,
+                Writer::Device(b) => b.add_tile(key, &t.data)?,
+            }
         }
-        Ok(stats(inner.counts(), self.wof))
+        let counts = match inner {
+            Writer::Legacy(b) => b.counts(),
+            Writer::Device(b) => b.counts()?,
+        };
+        Ok(stats(counts, self.wof))
     }
 
     /// Adds what's joined across tiles, the postcodes and the areas, and writes the index.
@@ -165,7 +189,10 @@ impl IndexBuilder {
             .inner
             .take()
             .ok_or_else(|| error(IndexErrorKind::Finished, "the build was finished already"))?;
-        let counts = inner.finish();
+        let counts = match inner {
+            Writer::Legacy(b) => b.finish(),
+            Writer::Device(b) => b.finish(),
+        };
         crate::allocator::release();
         Ok(stats(&counts?, self.wof))
     }
