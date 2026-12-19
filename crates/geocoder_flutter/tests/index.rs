@@ -72,6 +72,23 @@ fn build() -> tempfile::TempDir {
     dir
 }
 
+fn build_device() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index");
+    let mut build =
+        geocoder_flutter::pack_builder::DeviceBuild::new(&path, WOF.as_bytes().to_vec()).unwrap();
+    for key in [NORTH, NORTH, SOUTH] {
+        build.add_tile(key, &fixture(key)).unwrap();
+    }
+    let counts = build.finish().unwrap();
+    assert_eq!((counts.tiles, counts.repeated_tiles), (2, 1));
+    assert_eq!(counts.documents[2], 1);
+    assert!(counts.pointers > 10);
+    let pack = og::pack::resolve_pack_path(path.join("device")).unwrap();
+    cardinal_regional::catalog::verify(&pack).unwrap();
+    dir
+}
+
 fn search(index: &DeviceIndex, text: &str) -> Vec<Value> {
     index
         .search(&Query {
@@ -101,7 +118,15 @@ fn a_named_poi() -> (u64, String) {
 
 #[test]
 fn pois_are_pointers_to_their_tiles() {
-    let dir = build();
+    check_pois_are_pointers_to_their_tiles(build());
+}
+
+#[test]
+fn device_pois_are_pointers_to_their_tiles() {
+    check_pois_are_pointers_to_their_tiles(build_device());
+}
+
+fn check_pois_are_pointers_to_their_tiles(dir: tempfile::TempDir) {
     let index = DeviceIndex::open(&dir.path().join("index"), None, None).unwrap();
     let (poi_id, name) = a_named_poi();
     let results = search(&index, &name);
@@ -132,7 +157,15 @@ fn pois_are_pointers_to_their_tiles() {
 
 #[test]
 fn streets_and_areas_are_stored_whole() {
-    let dir = build();
+    check_streets_and_areas_are_stored_whole(build());
+}
+
+#[test]
+fn device_streets_and_areas_are_stored_whole() {
+    check_streets_and_areas_are_stored_whole(build_device());
+}
+
+fn check_streets_and_areas_are_stored_whole(dir: tempfile::TempDir) {
     let index = DeviceIndex::open(&dir.path().join("index"), None, None).unwrap();
     let seattle = &search(&index, "seattle")[0];
     assert_eq!(seattle["id"], "wof:101730401");
@@ -176,7 +209,15 @@ fn streets_and_areas_are_stored_whole() {
 /// ID, a joined street) by its `local:` ID.
 #[test]
 fn every_result_opens_by_its_id() {
-    let dir = build();
+    check_every_result_opens_by_its_id(build());
+}
+
+#[test]
+fn device_every_result_opens_by_its_id() {
+    check_every_result_opens_by_its_id(build_device());
+}
+
+fn check_every_result_opens_by_its_id(dir: tempfile::TempDir) {
     let index = DeviceIndex::open(&dir.path().join("index"), None, None).unwrap();
     let mut features = Vec::new();
     let mut extractor = RegionExtractor::new();
@@ -230,6 +271,31 @@ fn every_result_opens_by_its_id() {
     ] {
         assert!(index.place(id, None).unwrap().is_none(), "{id}");
     }
+}
+
+#[test]
+fn migrating_without_cached_areas_preserves_saved_tile_ids() {
+    let old_dir = build();
+    let old = DeviceIndex::open(&old_dir.path().join("index"), None, None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let response = geocoder_flutter::wof::combine(&[]).unwrap();
+    let mut writer =
+        geocoder_flutter::pack_builder::DeviceBuild::new(dir.path(), response).unwrap();
+    assert_eq!(writer.wof_counts(), (0, 0));
+    for tile in [NORTH, SOUTH] {
+        writer.add_tile(tile, &fixture(tile)).unwrap();
+    }
+    assert_eq!(writer.finish().unwrap().documents[2], 0);
+    let index = DeviceIndex::open(dir.path(), None, None).unwrap();
+    let (poi_id, name) = a_named_poi();
+    let id = format!("poi:{poi_id}");
+    let saved = old.place(&id, None).unwrap().unwrap();
+    let reopened = index.place(&id, None).unwrap().unwrap();
+    for field in ["id", "name", "kind", "pointer"] {
+        assert_eq!(reopened[field], saved[field], "{field}");
+    }
+    assert!(search(&index, &name).iter().any(|r| r["id"] == id));
+    assert!(index.place("wof:101730401", None).unwrap().is_none());
 }
 
 /// The app's path through the bridge: a build, then opening the index and searching it.

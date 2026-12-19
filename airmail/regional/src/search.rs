@@ -5,7 +5,7 @@ use crate::{catalog, intent::Gazetteer, wof::WofPlaces};
 use airmail::{
     geometry,
     index::{SearchHit, SearchRequest, SearchResults, name_key},
-    plan::Bias,
+    plan::{Bias, CATEGORY_MATCH, DIET_BONUS, UNSEEN_COVERAGE, mass, name_coverage},
     poi::{Kind, Pointer, TileId, iso_country_code},
 };
 use airmail_tagger::Tagger;
@@ -25,6 +25,7 @@ pub struct Region {
     reader: Arc<pack::Reader>,
     searcher: TextSearcher,
     places: TextSearcher,
+    server: bool,
     tags: BTreeMap<String, Vec<u64>>,
     wof: WofPlaces,
     gazetteer: Gazetteer,
@@ -66,19 +67,36 @@ impl Region {
         cell: [u8; 2],
         tiles: Option<HashSet<TileId>>,
     ) -> Result<Self> {
+        Self::read(path, Some((release, cell)), tiles)
+    }
+
+    /// A single generation made from all local tiles, already clipped to coverage.
+    pub fn device(dir: &Path) -> Result<Self> {
+        Self::read(&pack::resolve_pack_path(dir)?, None, None)
+    }
+
+    fn read(
+        path: &Path,
+        expected: Option<(&str, [u8; 2])>,
+        tiles: Option<HashSet<TileId>>,
+    ) -> Result<Self> {
         let reader = Arc::new(pack::Reader::open(path)?);
         let region: serde_json::Value = serde_json::from_slice(
             &reader
                 .container()
                 .section(catalog::REGION, catalog::VERSION)?,
         )?;
-        ensure!(
-            region["release"] == release
-                && region["z"] == 8
-                && region["x"] == cell[0]
-                && region["y"] == cell[1],
-            "pack belongs to a different release or cell"
-        );
+        if let Some((release, cell)) = expected {
+            ensure!(
+                region["release"] == release
+                    && region["z"] == 8
+                    && region["x"] == cell[0]
+                    && region["y"] == cell[1],
+                "pack belongs to a different release or cell"
+            );
+        } else {
+            ensure!(region["device"] == true, "expected an on-device index");
+        }
         pack::places::Reader::open(
             &pack::places::sidecar_path(path),
             reader.container().fingerprint(),
@@ -98,6 +116,7 @@ impl Region {
             reader,
             searcher,
             places,
+            server: expected.is_some() && tiles.is_none(),
             tags,
             wof,
             gazetteer,
@@ -247,24 +266,38 @@ impl Region {
                 hits
             };
             let key = name_key(&intent.subject);
-            for (rank, h) in
+            let numbered = key.chars().any(char::is_numeric);
+            let typing = req.prefix && !req.text.ends_with(char::is_whitespace);
+            let words = key.split_whitespace().collect::<Vec<_>>();
+            // Global fame re-ranking loads a second multilingual category
+            // catalogue. Offline we already have the user's coverage, WOF
+            // context and the Cardinal category and distance scores below.
+            let hits = if self.server {
                 rank_places(&self.searcher, &opts, hits, &Caller::default(), !req.prefix)?
-                    .into_iter()
-                    .enumerate()
-            {
-                if !req.typos && h.signals.inexact_query_words > 0 {
+            } else {
+                hits
+            };
+            for (rank, h) in hits.into_iter().enumerate() {
+                let name = name_key(&h.record.name);
+                // A prefix can be literal even when OG marks the final
+                // unfinished word as inexact. Check the same name coverage
+                // rule as global search before applying a typo penalty.
+                let tokens = name.split_whitespace().collect::<Vec<_>>();
+                let coverage = name_coverage(&tokens, &words, typing);
+                let inexact = h.signals.inexact_query_words;
+                if !req.typos && coverage.is_none() && inexact > 0 {
                     continue;
                 }
-                let exact = name_key(&h.record.name) == key || h.signals.house_level;
-                let weight = if exact {
+                // POIs with addresses have a house-level signal even
+                // during name searches. Only use it for numbered queries.
+                let weight = if numbered && h.signals.house_level {
                     1.
                 } else {
-                    1. / (1.
-                        + f32::from(
-                            h.signals
-                                .missing_query_words
-                                .saturating_add(h.signals.inexact_query_words),
-                        ))
+                    coverage.unwrap_or_else(|| {
+                        UNSEEN_COVERAGE
+                            / (1.
+                                + f32::from(h.signals.missing_query_words.saturating_add(inexact)))
+                    })
                 };
                 scores
                     .entry(h.record_id)
@@ -287,6 +320,7 @@ impl Region {
         {
             terms = vec![(term.clone(), 1.)];
         }
+        let names = std::mem::take(&mut scores);
         let best = terms.iter().map(|(_, p)| *p).fold(0., f32::max);
         for (term, p) in terms {
             if p <= 0. {
@@ -294,10 +328,15 @@ impl Region {
             }
             for &row in self.tags.get(&term).into_iter().flatten() {
                 let diet = intent.diets.iter().any(|t| self.has(row, t));
-                let score = 0.7 * p / best * if diet { 1.2 } else { 1. };
+                let score = CATEGORY_MATCH * p / best * if diet { DIET_BONUS } else { 1. };
                 let s = scores.entry(row).or_default();
                 *s = s.max(score);
             }
+        }
+        // Count at most one contribution from each independent source.
+        // Multiple matching category tags must not multiply a POI's score.
+        for (row, score) in names {
+            *scores.entry(row).or_default() += score;
         }
         // Score the compact headers first. Only fetch variable-size records
         // until enough distinct results survive the hard filters.
@@ -322,7 +361,7 @@ impl Region {
                 .prominence(row)?
                 .map_or(0., |p| f64::from(p.importance) / 255.);
             let near = bias.map_or(1., |b| b.weight([h.lon(), h.lat()], importance));
-            ranked.push((row, score * ((1. + 2. * importance) * near) as f32));
+            ranked.push((row, score * (mass(importance) * near) as f32));
         }
         ranked.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let boxes = req.bbox.map(geometry::bbox_rects);

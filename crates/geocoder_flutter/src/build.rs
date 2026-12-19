@@ -97,14 +97,14 @@ impl IndexSink {
 /// The tiles read: a sorted list while they come in order, as they do, and a set for any
 /// that don't.
 #[derive(Debug, Default)]
-struct SeenTiles {
+pub(crate) struct SeenTiles {
     ordered: Vec<u64>,
     other: HashSet<u64>,
 }
 
 impl SeenTiles {
     /// Notes a tile; false if it was read already.
-    fn insert(&mut self, tile: TileKey) -> bool {
+    pub(crate) fn insert(&mut self, tile: TileKey) -> bool {
         let key = (u64::from(tile.z) << 56) | (u64::from(tile.x) << 28) | u64::from(tile.y);
         if self.ordered.last().is_none_or(|&last| last < key) {
             self.ordered.push(key);
@@ -114,7 +114,7 @@ impl SeenTiles {
     }
 }
 
-fn kind_slot(kind: Kind) -> usize {
+pub(crate) fn kind_slot(kind: Kind) -> usize {
     Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
 

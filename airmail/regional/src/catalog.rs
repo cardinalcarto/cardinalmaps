@@ -256,7 +256,8 @@ pub fn verify(path: &std::path::Path) -> Result<()> {
     )?;
     let region: serde_json::Value =
         serde_json::from_slice(&pack.container().section(REGION, VERSION)?)?;
-    ensure!(region["z"] == 8, "unexpected cell zoom");
+    let device = region["device"] == true && region.get("z").is_none();
+    ensure!(device || region["z"] == 8, "unexpected cell zoom");
     let mut wof = crate::wof::WofPlaces::new();
     wof.add_response(&zstd::decode_all(
         pack.container().section(WOF, VERSION)?.as_slice(),
@@ -290,8 +291,8 @@ pub fn verify(path: &std::path::Path) -> Result<()> {
                     if let Some(tile) = d.tile {
                         ensure!(
                             tile.z == 14
-                                && region["x"] == tile.x >> 6
-                                && region["y"] == tile.y >> 6,
+                                && (device
+                                    || (region["x"] == tile.x >> 6 && region["y"] == tile.y >> 6)),
                             "tile {tile} outside pack"
                         );
                         ensure!(d.id.starts_with("poi:"), "invalid tile pointer");

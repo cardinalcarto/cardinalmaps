@@ -348,7 +348,7 @@ class OfflineAreas {
         final index = SearchIndex(
           root: '${await offlineFolder()}/search',
           wofUrl: wofUrl,
-          packs: geocoderUrl.isEmpty ? null : SearchPacks(geocoderUrl),
+          packs: searchPacksUrl.isEmpty ? null : SearchPacks(searchPacksUrl),
         );
         await index.load();
         return index;

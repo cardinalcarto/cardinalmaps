@@ -66,15 +66,15 @@ const MASS_WEIGHT: f64 = 2.0;
 const REACH_POWER: f64 = 5.0;
 const MIN_SCALE_KM: f64 = 5.0;
 /// The most a category match counts: a whole name counts for more.
-const CATEGORY_MATCH: f32 = 0.7;
+pub const CATEGORY_MATCH: f32 = 0.7;
 /// `rarity = 1 + RARITY_WEIGHT × log10(max(1, RARITY_COMMON_SHARE / share))`,
 /// where `share` is the share of documents with all the words in their names.
 const RARITY_WEIGHT: f32 = 15.0;
 const RARITY_COMMON_SHARE: f64 = 4e-6;
 /// `coverage` when a place was found without the words in any of its names, as
 /// by a transliteration or a typo.
-const UNSEEN_COVERAGE: f32 = 0.5;
-const DIET_BONUS: f32 = 1.2;
+pub const UNSEEN_COVERAGE: f32 = 0.5;
+pub const DIET_BONUS: f32 = 1.2;
 /// For matches found only with typos, and only by words in any field.
 const TYPO_DISCOUNT: f64 = 0.5;
 const ANY_FIELD_DISCOUNT: f64 = 0.25;
@@ -330,12 +330,36 @@ fn widened([west, south, east, north]: [f64; 4], km: f64) -> Option<[f64; 4]> {
     ])
 }
 
-fn mass(importance: f64) -> f64 {
+/// The importance factor used by both global and regional ranking.
+#[must_use]
+pub fn mass(importance: f64) -> f64 {
     1.0 + MASS_WEIGHT * importance
 }
 
 fn nearness(scaled_distance: f64, importance: f64) -> f64 {
     1.0 / (1.0 + scaled_distance / 10f64.powf(REACH_POWER * importance))
+}
+
+/// Fraction of the name covered by a query, if all query words occur.
+/// Both engines supply their own normalized tokens. Only the last word
+/// can be unfinished during autocomplete.
+#[must_use]
+pub fn name_coverage(
+    tokens: &[impl AsRef<str>],
+    words: &[impl AsRef<str>],
+    unfinished: bool,
+) -> Option<f32> {
+    let has_all = words.iter().enumerate().all(|(i, word)| {
+        tokens.iter().any(|t| {
+            if unfinished && i + 1 == words.len() {
+                t.as_ref().starts_with(word.as_ref())
+            } else {
+                t.as_ref() == word.as_ref()
+            }
+        })
+    });
+    (has_all && !tokens.is_empty() && !words.is_empty())
+        .then(|| (words.len() as f32 / tokens.len() as f32).min(1.0))
 }
 
 /// An area a query may mean.
@@ -1027,22 +1051,11 @@ impl<'a> Run<'a> {
                 .filter(|(k, _)| k == "name" || k.starts_with("name:") || k.ends_with("_name"))
                 .map(|(_, v)| v.as_str()),
         );
-        let last = sought.words.len() - 1;
         names
             .into_iter()
             .filter_map(|name| {
                 let tokens = self.index.tokens(&name.replace("'s", "s"));
-                let has_all = sought.words.iter().enumerate().all(|(i, word)| {
-                    tokens.iter().any(|t| {
-                        if sought.unfinished && i == last {
-                            t.starts_with(word.as_str())
-                        } else {
-                            t == word
-                        }
-                    })
-                });
-                (has_all && !tokens.is_empty())
-                    .then(|| (sought.words.len() as f32 / tokens.len() as f32).min(1.0))
+                name_coverage(&tokens, &sought.words, sought.unfinished)
             })
             .fold(None, |best: Option<f32>, coverage| {
                 Some(best.map_or(coverage, |b| b.max(coverage)))
@@ -1210,5 +1223,20 @@ mod test {
         let [west, _, east, _] = widened([179.99, 0.0, -179.99, 0.01], AREA_MARGIN_KM).unwrap();
         assert!(west > 179.0 && east < -179.0);
         assert!(widened([0.0, 0.0, 0.0, 0.0], 30_000.0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::name_coverage;
+
+    #[test]
+    fn only_the_final_word_can_be_a_prefix() {
+        let name = ["river", "market"];
+        assert_eq!(name_coverage(&name, &["river", "mar"], true), Some(1.));
+        assert_eq!(name_coverage(&name, &["river", "mar"], false), None);
+        assert_eq!(name_coverage(&name, &["riv", "market"], true), None);
+        assert_eq!(name_coverage(&name, &["river"], true), Some(0.5));
+        assert_eq!(name_coverage(&name, &["other"], true), None);
     }
 }

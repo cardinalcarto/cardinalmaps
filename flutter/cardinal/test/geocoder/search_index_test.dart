@@ -344,6 +344,114 @@ void main() {
     },
   );
 
+  Future<SearchIndexFiles> existingArea({required bool cachedWof}) async {
+    wofUp = cachedWof;
+    final prior = newIndex()..regionsChanged(sources([seattle]));
+    await prior.settled;
+    final old = prior.current.value!;
+    prior.close();
+    final file = File('${tmp.path}/search/current.json');
+    final legacy =
+        jsonDecode(await file.readAsString()) as Map<String, Object?>;
+    legacy.remove('engine');
+    await file.writeAsString(jsonEncode(legacy));
+    requests.clear();
+    builds.clear();
+    wofUp = true;
+    return old;
+  }
+
+  for (final cached in [true, false]) {
+    test(
+      'offline migration reuses tiles without requests (cached WOF $cached)',
+      () async {
+        final old = await existingArea(cachedWof: cached);
+        final index = newIndex();
+        await index.load();
+        index.regionsChanged(sources([seattle]));
+        expect(index.current.value, old);
+        await index.settled;
+        expect(requests, isEmpty);
+        expect(builds.single.basemap, old.basemap);
+        expect(builds.single.regions, [seattle.id]);
+        expect(builds.single.wofFiles, hasLength(cached ? 2 : 0));
+        expect(index.current.value!.dir, isNot(old.dir));
+        expect(await Directory(old.dir).exists(), isFalse);
+        index.close();
+        final again = newIndex();
+        await again.load();
+        again.regionsChanged(sources([seattle]));
+        await again.settled;
+        expect(requests, hasLength(cached ? 0 : 2));
+        expect(builds, hasLength(cached ? 1 : 2));
+        expect(builds.last.wofFiles, hasLength(2));
+        again.close();
+      },
+    );
+  }
+
+  test(
+    'failed cutover keeps legacy search live, cleans staging and retries',
+    () async {
+      final old = await existingArea(cachedWof: true);
+      var fallbacks = 0;
+      final index = SearchIndex(
+        root: '${tmp.path}/search',
+        wofUrl: '',
+        build: (job) async {
+          builds.add(job);
+          await Directory(job.dir).create(recursive: true);
+          if (builds.length == 1) throw StateError('failed validation');
+          return 'built';
+        },
+        fallback: (job) async {
+          fallbacks++;
+          return 'unexpected';
+        },
+      );
+      await index.load();
+      index.regionsChanged(sources([seattle]));
+      await index.settled;
+      expect(index.current.value, old);
+      expect(await Directory(old.dir).exists(), isTrue);
+      expect(await Directory(builds.single.dir).exists(), isFalse);
+      expect(fallbacks, 0);
+      index.retry();
+      await index.settled;
+      expect(index.current.value, isNot(old));
+      expect(await Directory(old.dir).exists(), isFalse);
+      index.close();
+    },
+  );
+
+  test('new coverage can use Airmail until a successful retry', () async {
+    final index = SearchIndex(
+      root: '${tmp.path}/search',
+      wofUrl: '',
+      build: (job) async {
+        builds.add(job);
+        await Directory(job.dir).create(recursive: true);
+        if (builds.length == 1) throw StateError('no records');
+        return 'built';
+      },
+      fallback: (job) async {
+        expect(await Directory(job.dir).exists(), isFalse);
+        await Directory(job.dir).create();
+        return 'fallback';
+      },
+    );
+    await index.load();
+    index.regionsChanged(sources([seattle]));
+    await index.settled;
+    final old = index.current.value!;
+    expect(index.failed.value, isEmpty);
+    index.retry();
+    await index.settled;
+    expect(index.current.value!.dir, isNot(old.dir));
+    expect(builds, hasLength(2));
+    index.close();
+  });
+
   SearchIndex packed({String? fault}) {
     const data = 'index bytes';
     final asset = {

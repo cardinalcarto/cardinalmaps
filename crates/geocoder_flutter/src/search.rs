@@ -121,7 +121,10 @@ impl DeviceIndex {
             .transpose()?;
         let model = categories.map(CategoryModel::open).transpose()?;
         let file = dir.join("packs.json");
-        let index = if file.try_exists()? {
+        let local = dir.join("device");
+        let index = if local.is_dir() {
+            Backend::Packs(vec![Region::device(&local)?], tagger.map(Box::new))
+        } else if file.try_exists()? {
             let installed: Installed = serde_json::from_slice(&std::fs::read(file)?)?;
             Backend::Packs(installed.open(dir)?, tagger.map(Box::new))
         } else {

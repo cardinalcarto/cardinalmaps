@@ -3,7 +3,7 @@ name = "geocoder_flutter"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "The offline geocoder on the device: builds the phone's airmail index from its z14 map tiles and Who's On First places, and searches it, through flutter_rust_bridge."
+description = "The offline geocoder on the device: builds the phone's Open Geocode index from its z14 map tiles and Who's On First places, and searches it, through flutter_rust_bridge."
 
 [lib]
 crate-type = ["cdylib", "staticlib", "lib"]
@@ -11,6 +11,8 @@ crate-type = ["cdylib", "staticlib", "lib"]
 # No SQLite here, bundled or not: the basemap is read through sparkle_flutter's SQLite, which
 # writes it (see offline_map::mbtiles), and its tiles come in from Dart.
 [dependencies]
+geojson = "1"
+og = { package = "open-geocode", git = "https://github.com/open-geocode-rs/open-geocode", rev = "af53fceeff19d35809d73d4069ed66f4433428f5" }
 cardinal-regional = { path = "../../airmail/regional" }
 # The phone's part of airmail: documents, the index and search, without tokio or zstd.
 airmail = { path = "../../airmail/airmail", default-features = false }

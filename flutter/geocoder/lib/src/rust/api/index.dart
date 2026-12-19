@@ -9,6 +9,7 @@ import 'extract.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `error`, `read_wof`, `signed`, `stats`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Writer`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`, `fmt`, `from`
 
 /// The feature of a pointer result: its properties as text, from the `poi` or `geocoder`
@@ -52,6 +53,15 @@ abstract class IndexBuilder implements RustOpaqueInterface {
     wofFiles: wofFiles,
     heapMb: heapMb,
     threads: threads,
+  );
+
+  /// One Open Geocode index of the ready map tiles and cached WOF responses.
+  static Future<IndexBuilder> createPack({
+    required String dir,
+    required List<String> wofFiles,
+  }) => RustLib.instance.api.crateApiIndexIndexBuilderCreatePack(
+    dir: dir,
+    wofFiles: wofFiles,
   );
 
   /// Adds what's joined across tiles, the postcodes and the areas, and writes the index.
