@@ -24,6 +24,7 @@ export 'src/rust/api/offline.dart'
         basemapClaim,
         basemapPrepare,
         basemapReadRegionTiles,
+        basemapRegionKeys,
         basemapReadTiles,
         basemapRegionTiles,
         basemapRegionZoomTiles,

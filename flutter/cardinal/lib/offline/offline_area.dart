@@ -16,6 +16,7 @@ import 'package:routing/routing.dart';
 
 import '../config.dart';
 import '../geocoder/search_index.dart';
+import '../geocoder/search_packs.dart';
 import '../map/tile_cache.dart';
 import 'downloads/bucket.dart';
 import 'downloads/database.dart';
@@ -347,6 +348,7 @@ class OfflineAreas {
         final index = SearchIndex(
           root: '${await offlineFolder()}/search',
           wofUrl: wofUrl,
+          packs: geocoderUrl.isEmpty ? null : SearchPacks(geocoderUrl),
         );
         await index.load();
         return index;

@@ -1,13 +1,13 @@
-/// Offline search's index on the device: one index of the pinned map release, built whole
-/// from the ready regions' map tiles and their Who's On First areas whenever the regions
-/// change (see the offline geocoder's decisions log, "Device index lifecycle").
+/// Offline search uses release-matched packs for all ready regions. Pins without
+/// packs still build a local Airmail index from their tiles and WOF responses.
 ///
 /// Laid out under `<offline folder>/search/`:
 ///
 /// - `wof/<region>/<n>.json`: the WOF service's responses for the region's bounding box,
 ///   fetched once when the region is ready, and `wof/<region>/done` once they all are, so
 ///   rebuilds work offline;
-/// - `index-<n>/`: an index, built into a new directory each time;
+/// - `packs/<hash>/`: one immutable z8 pack and its place table;
+/// - `index-<n>/`: a packs.json coverage file or a local index;
 /// - `current.json`: the index search uses and what it was built from. It's replaced
 ///   (atomically) once a new index is built, so the old one stays searchable meanwhile.
 library;
@@ -23,6 +23,7 @@ import 'package:sparkle/offline.dart' as sparkle;
 
 import '../offline/downloads/engine.dart';
 import '../user_agent.dart';
+import 'search_packs.dart';
 
 /// The index search uses, and the basemap its pointers point into.
 @immutable
@@ -61,6 +62,7 @@ class SearchIndex implements RegionIndexer {
   SearchIndex({
     required this.root,
     required this.wofUrl,
+    this.packs,
     http.Client? client,
     IndexBuildRunner? build,
     FutureOr<List<WofBox>> Function(GeoRectBox box)? boxes,
@@ -73,6 +75,7 @@ class SearchIndex implements RegionIndexer {
 
   /// The WOF service; empty for none, and the index has no areas.
   final String wofUrl;
+  final SearchPacks? packs;
   final http.Client _client;
   final IndexBuildRunner _build;
   final FutureOr<List<WofBox>> Function(GeoRectBox box) _boxes;
@@ -145,6 +148,67 @@ class SearchIndex implements RegionIndexer {
     failed.value = const {};
     pending.value = await _notIndexed(sources);
     await Directory(root).create(recursive: true);
+    if (sources.regions.isEmpty || sources.basemap == null) {
+      await _deleteQuietly(_currentFile);
+      current.value = null;
+      await _cleanUp(sources, keep: null);
+      await SearchPacks.prune(root, const []);
+      return;
+    }
+    final manifest = await _readManifest();
+    if (packs case final provider?) {
+      final prior = manifest?['sources'] as Map<String, Object?>?;
+      final sameMap =
+          prior?['map'] == sources.mapRelease &&
+          prior?['basemap'] == sources.basemap;
+      final wanted = {
+        'map': sources.mapRelease,
+        'basemap': sources.basemap,
+        'regions': [
+          for (final r in sources.regions) {'id': r.id},
+        ],
+      };
+      if (sameMap &&
+          manifest?['packs'] != null &&
+          jsonEncode(prior) == jsonEncode(wanted) &&
+          await SearchPacks.intact(root, manifest!)) {
+        await _cleanUp(sources, keep: manifest['dir'] as String);
+        await SearchPacks.prune(
+          root,
+          (manifest['packs'] as Map<String, Object?>).values.cast<String>(),
+        );
+        return;
+      }
+      final dir = '$root/index-${DateTime.now().microsecondsSinceEpoch}';
+      building.value = true;
+      try {
+        final keys = await provider.prepare(
+          root,
+          dir,
+          sources,
+          sameMap ? manifest : null,
+          _client,
+          () => _wanted != null && _wanted != sources,
+        );
+        if (_wanted != null && _wanted != sources) {
+          await _deleteDir(dir);
+          return;
+        }
+        await _publish({'dir': dir, 'sources': wanted, 'packs': keys});
+        await _cleanUp(sources, keep: dir);
+        await SearchPacks.prune(root, keys.values);
+        return;
+      } on Object catch (e) {
+        if (current.value?.dir == dir) rethrow;
+        await _deleteDir(dir);
+        if (_wanted != null && _wanted != sources) return;
+        debugPrint('search index: using local index after pack failure: $e');
+        // Older pins may never have packs. Keep an intact current index or
+        // use the device builder for the entire new coverage.
+      } finally {
+        building.value = false;
+      }
+    }
     // Areas for regions that have none yet; a failure leaves it for the next time.
     for (final region in sources.regions) {
       if (!await File('${_wofDir(region.id)}/done').exists()) {
@@ -159,18 +223,11 @@ class SearchIndex implements RegionIndexer {
           {'id': r.id, 'wof': await File('${_wofDir(r.id)}/done').exists()},
       ],
     };
-    final manifest = await _readManifest();
     if (manifest != null &&
+        manifest['packs'] == null &&
         jsonEncode(manifest['sources']) == jsonEncode(wanted) &&
         await Directory(manifest['dir'] as String).exists()) {
       await _cleanUp(sources, keep: manifest['dir'] as String);
-      return;
-    }
-    if (sources.regions.isEmpty || sources.basemap == null) {
-      await _deleteQuietly(_currentFile);
-      current.value = null;
-      await _cleanUp(sources, keep: null);
-      debugPrint('search index: no regions, no index');
       return;
     }
     final dir = '$root/index-${DateTime.now().microsecondsSinceEpoch}';
@@ -202,11 +259,20 @@ class SearchIndex implements RegionIndexer {
       building.value = false;
     }
     final next = {'dir': dir, 'sources': wanted};
+    if (_wanted != null && _wanted != sources) {
+      await _deleteDir(dir);
+      return;
+    }
+    await _publish(next);
+    await _cleanUp(sources, keep: dir);
+    await SearchPacks.prune(root, const []);
+  }
+
+  Future<void> _publish(Map<String, Object?> next) async {
     final part = File('${_currentFile.path}.part');
     await part.writeAsString(jsonEncode(next), flush: true);
     await part.rename(_currentFile.path);
     current.value = _files(next);
-    await _cleanUp(sources, keep: dir);
   }
 
   /// The regions of [sources] the index in use doesn't have.

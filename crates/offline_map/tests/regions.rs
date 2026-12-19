@@ -378,6 +378,10 @@ fn a_regions_tiles_read_back_page_by_page() {
         .collect();
     want.sort_unstable();
     want.dedup();
+    let mut keys = reader.region_keys(7, 14).unwrap();
+    keys.sort_unstable();
+    assert_eq!(keys, want);
+    assert!(reader.region_keys(8, 14).unwrap().is_empty());
     assert_eq!(reader.region_tile_count(7, 14).unwrap(), want.len() as u64);
     assert_eq!(reader.region_tile_count(8, 14).unwrap(), 0);
     // Pages of 3 (while the writer is still open) give every tile once, in (x, y) order.

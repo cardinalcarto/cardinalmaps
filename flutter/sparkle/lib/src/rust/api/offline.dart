@@ -104,6 +104,17 @@ Future<List<BasemapTile>> basemapReadTiles({
   keys: keys,
 );
 
+/// Coordinates for offline search coverage. Avoid paging the entire basemap through Dart.
+Future<List<BasemapTileKey>> basemapRegionKeys({
+  required String path,
+  required PlatformInt64 region,
+  required int zoom,
+}) => RustLib.instance.api.crateApiOfflineBasemapRegionKeys(
+  path: path,
+  region: region,
+  zoom: zoom,
+);
+
 /// How many tiles `region` holds in the basemap at `zoom`.
 Future<PlatformInt64> basemapRegionZoomTiles({
   required String path,
