@@ -116,6 +116,11 @@ impl Postcodes {
     /// Each postcode as a document: shaped like where its addresses are, and
     /// found by its code as written and without spaces.
     pub fn into_pois(self) -> impl Iterator<Item = ToIndexPoi> {
+        self.into_counted_pois().map(|(poi, _)| poi)
+    }
+
+    /// Each postcode and the number of source observations used to derive it.
+    pub fn into_counted_pois(self) -> impl Iterator<Item = (ToIndexPoi, usize)> {
         self.by_key.into_iter().filter_map(|(key, postcode)| {
             let mut points = postcode.sample;
             points.extend(postcode.extremes);
@@ -149,7 +154,7 @@ impl Postcodes {
             poi.admin_names = (*postcode.admin_names).clone();
             poi.country_code = Some(postcode.country);
             poi.importance = importance::POSTCODE_IMPORTANCE;
-            Some(poi)
+            Some((poi, postcode.seen))
         })
     }
 }
@@ -171,6 +176,15 @@ mod test {
         poi.admin_ids = vec![1, 2];
         poi.admin_names = vec![(AdminBand::Locality, "Toronto".into())];
         poi
+    }
+
+    #[test]
+    fn observations_count_spellings_of_the_same_code() {
+        let mut postcodes = Postcodes::default();
+        postcodes.add(&address("M2M1C8", (-79.40, 43.78)));
+        postcodes.add(&address("M2M 1C8", (-79.41, 43.79)));
+        let counts: Vec<_> = postcodes.into_counted_pois().map(|(_, n)| n).collect();
+        assert_eq!(counts, [2]);
     }
 
     #[test]

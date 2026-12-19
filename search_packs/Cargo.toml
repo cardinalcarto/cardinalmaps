@@ -1,0 +1,26 @@
+[package]
+name = "cardinal-search-packs"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+airmail = { path = "../airmail/airmail", default-features = false }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+geojson = "1"
+geocoder_flutter = { path = "../crates/geocoder_flutter" }
+offline_map = { path = "../crates/offline_map", default-features = false }
+# The low-level pack writer and reader are not part of the public API.
+og = { package = "open-geocode", git = "https://github.com/open-geocode-rs/open-geocode", rev = "af53fceeff19d35809d73d4069ed66f4433428f5" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tantivy-fst = "0.5"
+tempfile = "3"
+wof_service = { path = "../wof_service" }
+zstd = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+geo = { version = "0.33", default-features = false }

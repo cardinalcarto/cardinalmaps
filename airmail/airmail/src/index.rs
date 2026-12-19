@@ -1090,7 +1090,7 @@ fn with_exact_score(matcher: Box<dyn Query>, term: Term) -> Box<dyn Query> {
 /// The `key=value` terms a POI is found under by tag: its category tags,
 /// cuisines with every containing cuisine, and diets, with vegan implying
 /// vegetarian. Values are split on `;` and lowercased.
-fn indexed_tags(tags: &[(String, String)]) -> BTreeSet<String> {
+pub fn indexed_tags(tags: &[(String, String)]) -> BTreeSet<String> {
     let mut terms = BTreeSet::new();
     for (key, raw) in tags {
         for value in categories::split_values(raw) {
