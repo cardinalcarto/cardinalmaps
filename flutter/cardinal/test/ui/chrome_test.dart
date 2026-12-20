@@ -52,6 +52,35 @@ void main() {
       expect(find.byType(IconButton), findsNothing);
     });
 
+    for (final reduce in [false, true]) {
+      testWidgets('moves its lens between tabs with Reduce Motion $reduce', (
+        tester,
+      ) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(reduceMotion: reduce);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await pumpFakeApp(tester, platform: _ios);
+        final lens = find.descendant(
+          of: find.byType(AppNavigationBar),
+          matching: find.byType(FractionallySizedBox),
+        );
+        final start = tester.getCenter(_tab('Search')).dx;
+        final end = tester.getCenter(_tab('Saved')).dx;
+        expect(tester.getCenter(lens).dx, closeTo(start, 0.1));
+        await tester.tap(_tab('Saved'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(
+          tester.getCenter(lens).dx,
+          reduce ? closeTo(end, 0.1) : inExclusiveRange(end, start),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(lens).dx, closeTo(end, 0.1));
+      });
+    }
+
     testWidgets('marks the current page, and goes to the one tapped', (
       tester,
     ) async {

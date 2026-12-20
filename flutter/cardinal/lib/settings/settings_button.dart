@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -57,19 +58,39 @@ class SettingsButton extends StatelessWidget {
     );
     void open() => context.push(settingsLocation);
     if (isCupertinoOf(context)) {
-      return AppGlassLayer(
-        tintAmount: 0.8,
-        child: GlassSurface(
-          radius: size / 2,
-          floating: true,
-          child: Semantics(
-            button: true,
-            label: 'Settings',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: open,
-              child: SizedBox.square(dimension: size, child: picture),
-            ),
+      final colors = Theme.of(context).colorScheme;
+      return Semantics(
+        label: 'Settings',
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: open,
+          child: Stack(
+            alignment: AlignmentDirectional.bottomEnd,
+            children: [
+              AppGlassLayer(
+                tintAmount: 0.8,
+                child: GlassSurface(
+                  radius: size / 2,
+                  floating: true,
+                  child: SizedBox.square(dimension: size, child: picture),
+                ),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  shape: BoxShape.circle,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    CupertinoIcons.gear_solid,
+                    size: 17,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );
