@@ -1,4 +1,5 @@
 import 'package:cardinal/directions/journey_list.dart';
+import 'package:cardinal/directions/option_row.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -8,6 +9,23 @@ import 'package:material_ui/material_ui.dart';
 import 'picker_harness.dart';
 
 void main() {
+  test('the scroll edge protects the tabs and recedes into the footer', () {
+    double depth(double aboveFooter) => heldScrollEdgeDepth(
+      aboveFooter: aboveFooter,
+      pastHeader: aboveFooter - 180,
+      headerGap: 10,
+    );
+
+    expect(depth(215), 30);
+    expect(depth(185), 15);
+    expect(depth(180), 10);
+    expect(depth(175), 15);
+    expect(depth(90), 30);
+    expect(depth(8), 8);
+    expect(depth(0), 0);
+    expect(depth(-5), 0);
+  });
+
   testWidgets(
     'Switching to transit lifts a low sheet just enough for its controls',
     (tester) async {

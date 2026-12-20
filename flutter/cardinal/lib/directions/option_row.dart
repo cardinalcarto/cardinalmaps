@@ -242,17 +242,19 @@ class OptionRowFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final fills = _rowFills(context);
     final corners = BorderRadius.circular(metrics.radius);
+    // Keep the iOS fade inside the glass rim on both sides.
+    final inset = isCupertinoOf(context) ? metrics.margin / 2 : 0.0;
     return SizedBox(
       height: metrics.height,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          const Positioned(
-            left: 0,
-            right: 0,
+          Positioned(
+            left: inset,
+            right: inset,
             top: -_HeldShadow.depth,
             bottom: -_HeldShadow.depth,
-            child: _HeldShadow(),
+            child: _HeldShadow(headerGap: metrics.top),
           ),
           Positioned.fill(
             child: Padding(
@@ -291,10 +293,13 @@ class OptionRowFrame extends StatelessWidget {
 /// when it's held down from above. It fades in over the first [_fadeIn] pixels the row
 /// is from its place, so it never pops.
 class _HeldShadow extends StatefulWidget {
-  const _HeldShadow();
+  const _HeldShadow({required this.headerGap});
 
-  /// How far the shadow reaches from the row's edge.
-  static const depth = 10.0;
+  final double headerGap;
+
+  /// Room for either the short shadow or the softer iOS scroll edge.
+  static const depth = 30.0;
+  static const shadowDepth = 10.0;
 
   static const _fadeIn = 8.0;
 
@@ -308,76 +313,120 @@ class _HeldShadow extends StatefulWidget {
 double heldShadowStrength(double displacement) =>
     (displacement / _HeldShadow._fadeIn).clamp(-1.0, 1.0);
 
+/// The portion of the iOS scroll edge that fits above a docked row. Keep
+/// the tabs clear at the header, even for an alternate held far from its
+/// slot. As they pass behind the row the fade can spread out again, then
+/// recedes with the last sliver of content above the row.
+double heldScrollEdgeDepth({
+  required double aboveFooter,
+  required double pastHeader,
+  required double headerGap,
+}) => math
+    .min(headerGap + pastHeader.abs(), aboveFooter)
+    .clamp(0.0, _HeldShadow.depth);
+
+typedef _Edge = ({double strength, double depth});
+
 class _HeldShadowState extends State<_HeldShadow> {
   ValueListenable<double>? _displacement;
+  SheetView? _sheet;
+  bool _cupertino = false;
 
-  /// How much of the shadow shows, from 0 to 1, above the row (positive) or under it
-  /// (negative).
-  final _strength = ValueNotifier<double>(0);
+  // Only repaint while the edge actually changes. Most of a drag is at
+  // full strength and depth, whatever distance the row has moved.
+  final _edge = ValueNotifier<_Edge>((strength: 0, depth: 0));
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _cupertino = isCupertinoOf(context);
+    _sheet = _cupertino ? SheetScaffold.maybeViewOf(context) : null;
     final displacement = SheetSlot.displacementOf(context);
-    if (displacement == _displacement) return;
-    _displacement?.removeListener(_moved);
-    _displacement = displacement..addListener(_moved);
+    if (displacement != _displacement) {
+      _displacement?.removeListener(_moved);
+      _displacement = displacement..addListener(_moved);
+    }
     _moved();
   }
 
-  void _moved() => _strength.value = heldShadowStrength(_displacement!.value);
+  void _moved() {
+    final displacement = _displacement!.value;
+    var depth = _cupertino ? _HeldShadow.depth : _HeldShadow.shadowDepth;
+    final sheet = _sheet;
+    if (displacement > 0 && sheet != null) {
+      final footer = sheet.controller.anchors.firstOrNull?.extent;
+      final header = sheet.controller.ranges.firstOrNull?.lower;
+      if (footer != null && header != null) {
+        final shown = sheet.geometry.contentShown;
+        final current = shown(sheet.extent);
+        depth = heldScrollEdgeDepth(
+          aboveFooter: current - shown(footer),
+          pastHeader: current - shown(header),
+          headerGap: widget.headerGap,
+        );
+      }
+    }
+    _edge.value = (strength: heldShadowStrength(displacement), depth: depth);
+  }
 
   @override
   void dispose() {
     _displacement?.removeListener(_moved);
-    _strength.dispose();
+    _edge.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    // A layer of its own: as it fades, nothing else of the row is painted again.
-    child: RepaintBoundary(
-      child: CustomPaint(
-        painter: _HeldShadowPainter(
-          _strength,
-          Theme.of(context).colorScheme.shadow,
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      // A layer of its own: as it fades, nothing else of the row is painted again.
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _HeldShadowPainter(
+            _edge,
+            _cupertino
+                ? scheme.surfaceContainerLow.withValues(alpha: 0.92)
+                : scheme.shadow.withValues(alpha: 0.2),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _HeldShadowPainter extends CustomPainter {
-  _HeldShadowPainter(this.strength, this.color) : super(repaint: strength);
+  _HeldShadowPainter(this.edge, this.color) : super(repaint: edge);
 
-  final ValueListenable<double> strength;
+  final ValueListenable<_Edge> edge;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final value = strength.value;
-    if (value == 0) return;
-    const depth = _HeldShadow.depth;
-    final above = value > 0;
-    final rect = above
-        ? Rect.fromLTWH(0, 0, size.width, depth)
-        : Rect.fromLTWH(0, size.height - depth, size.width, depth);
-    final dark = color.withValues(alpha: 0.2 * value.abs());
+    final (:strength, :depth) = edge.value;
+    if (strength == 0 || depth == 0) return;
+    final above = strength > 0;
+    final top = above
+        ? _HeldShadow.depth - depth
+        : size.height - _HeldShadow.depth;
+    final rect = Rect.fromLTWH(0, top, size.width, depth);
     canvas.drawRect(
       rect,
       Paint()
         ..shader = LinearGradient(
           begin: above ? Alignment.bottomCenter : Alignment.topCenter,
           end: above ? Alignment.topCenter : Alignment.bottomCenter,
-          colors: [dark, dark.withValues(alpha: 0)],
+          colors: [
+            color.withValues(alpha: color.a * strength.abs()),
+            color.withValues(alpha: 0),
+          ],
         ).createShader(rect),
     );
   }
 
   @override
   bool shouldRepaint(_HeldShadowPainter oldDelegate) =>
-      strength != oldDelegate.strength || color != oldDelegate.color;
+      edge != oldDelegate.edge || color != oldDelegate.color;
 }
 
 /// What a list of routes shares, for their rows to compare: how long the slowest
