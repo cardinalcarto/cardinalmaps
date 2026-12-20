@@ -9,7 +9,8 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/ui/adaptive.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoListSection;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoIcons, CupertinoListSection;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' show LocationPermission;
@@ -816,6 +817,7 @@ void main() {
     ) async {
       await picker.open(tester);
       final sheet = sheetOf(tester);
+      final extent = sheet.extent;
       await tester.tap(find.widgetWithText(InkWell, 'To'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
@@ -835,30 +837,71 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(footerShown(tester), inExclusiveRange(0, 1));
       await tester.pumpAndSettle();
-      expect(sheet.restingAt, headerAnchor);
+      expect(sheet.extent, closeTo(extent, 0.1));
       expect(rows, findsNWidgets(4));
-      expect(rowRect(tester, 0).bottom, moreOrLessEquals(footerTop(tester)));
+      expect(rowRect(tester, 0).bottom, lessThanOrEqualTo(footerTop(tester)));
       expect(find.text('Museum of Flight'), findsOneWidget);
     });
 
-    testWidgets('the field\'s own button clears the end', (tester) async {
-      await picker.open(tester);
-      await tester.tap(find.widgetWithText(InkWell, 'From'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Clear'));
-      await tester.pumpAndSettle();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('My Location'), findsNothing);
-      expect(
-        find.text('Enter a start and a destination to get directions'),
-        findsOneWidget,
-      );
-      // Nothing is asked, so no tab has a time or a dash.
-      for (final mode in TravelMode.values) {
-        expect(tabTime(tester, mode), isNull);
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      final ios = platform == TargetPlatform.iOS;
+      for (final field in ['From', 'To']) {
+        testWidgets(
+          '${ios ? 'Cancel' : 'Back'} after clearing $field restores the trip at the same height',
+          (tester) async {
+            await picker.open(
+              tester,
+              platform: platform,
+              size: const Size(420, 1100),
+            );
+            // Put the named endpoint in the field under test. My Location starts
+            // with an empty search field and so has no clear button.
+            if (field == 'From') {
+              await tester.tap(
+                find.byIcon(
+                  ios ? CupertinoIcons.arrow_up_arrow_down : Icons.swap_vert,
+                ),
+              );
+              await tester.pumpAndSettle();
+            }
+            final routes = picker.routes.asked.length;
+            final plans = picker.transit.asked.length;
+            final sheet = sheetOf(tester);
+            final extent = sheet.extent;
+            expect(extent, greaterThan(extentOf(sheet, headerAnchor)));
+            await tester.tap(rows.at(1));
+            await tester.pumpAndSettle();
+            expect(selectedRows(tester).indexOf(true), 1);
+
+            await tester.tap(find.text(field));
+            await tester.pumpAndSettle();
+            final search = tester.widget<EditableText>(
+              find.byType(EditableText),
+            );
+            expect(search.controller.text, destination.name);
+            await tester.tap(
+              ios
+                  ? find.byIcon(CupertinoIcons.xmark_circle_fill)
+                  : find.byTooltip('Clear'),
+            );
+            await tester.pumpAndSettle();
+            expect(search.controller.text, isEmpty);
+            if (ios) {
+              await tester.tap(find.text('Cancel'));
+            } else {
+              await tester.binding.handlePopRoute();
+            }
+            await tester.pumpAndSettle();
+
+            expect(sheet.extent, closeTo(extent, 0.1));
+            expect(find.text(destination.name!), findsOneWidget);
+            expect(selectedRows(tester).indexOf(true), 1);
+            expect(picker.routes.asked, hasLength(routes));
+            expect(picker.transit.asked, hasLength(plans));
+          },
+        );
       }
-    });
+    }
   });
 
   group('the buttons', () {

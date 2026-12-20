@@ -127,7 +127,7 @@ const structureSettle = Duration(milliseconds: 400);
 /// | opening | | the sheet comes to rest on the header and up to three rows, in no more than 60% of the window; the trip shows nothing until the way last chosen is read, then fades in as that way |
 /// | showing the trip | a field is tapped | editing it: full, keyboard up, the field's text selected; the trip (ends, tabs, rows, the held row, buttons) fades out as the search fades in |
 /// | editing | a place or My Location is chosen | that's the end; showing the trip, at the header anchor, the keyboard going; the ends, tabs, rows and buttons fade in as the search, as it was, fades out where it was, not to be tapped |
-/// | editing | back | showing the trip, the same, the end as it was unless it was cleared |
+/// | editing | back | showing the trip, with both ends and the sheet as they were before editing |
 /// | showing the trip | X, or back | the place's card |
 /// | showing the trip | an end changes, or the ends are swapped | every way is asked again: placeholders, then its options, the first selected |
 /// | showing the trip | another tab is tapped | that way's options, as they were left, fading in over the last way's where each is; the held row and the buttons fade to its own in place; nothing is asked |
@@ -291,6 +291,9 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// How far the trip was scrolled when an end was last tapped, for it to fade out
   /// where it was.
   double _tripScrolled = 0;
+
+  /// Where to return on Cancel, relative to the header and full height.
+  double _beforeEditing = 0;
 
   late final AppLifecycleListener _lifecycle = watchAppVisibility(() {
     _scheduleRefresh();
@@ -1376,6 +1379,8 @@ class _DirectionsPageState extends State<DirectionsPage>
       final trip? => Scrollable.maybeOf(trip)?.position.pixels ?? 0,
       null => 0,
     };
+    final sheet = _sheet!;
+    _beforeEditing = sheet.ranges.firstOrNull?.fractionOf(sheet.extent) ?? 0;
     setState(() => _editing = field);
     _chrome.reverse();
     _focus.requestFocus();
@@ -1385,7 +1390,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Back to showing the trip, with the ends and tabs over the held row, as the search
   /// fades out where it is, however far it's scrolled.
-  void _stopEditing() {
+  void _stopEditing({bool committed = false}) {
     final field = _editing;
     if (field == null) return;
     final search = _search!;
@@ -1414,7 +1419,11 @@ class _DirectionsPageState extends State<DirectionsPage>
     setState(() => _editing = null);
     _chrome.forward();
     _focus.unfocus();
-    _sheet!.animateTo(DirectionsPage.headerAnchor);
+    if (!committed && _beforeEditing > 0) {
+      _sheet!.animateWithin(_tripRange, _beforeEditing);
+    } else {
+      _sheet!.animateTo(DirectionsPage.headerAnchor);
+    }
     _scheduleRefresh();
   }
 
@@ -1467,18 +1476,22 @@ class _DirectionsPageState extends State<DirectionsPage>
     }
     if (!mounted || _choosing != choice) return;
     _directions!.setEndpoint(field, RouteEndpoint.place(place));
-    _stopEditing();
+    _stopEditing(committed: true);
   }
 
   Future<void> _useMyLocation() async {
     final field = _editing;
     if (field == null) return;
     final location = DirectionsScope.of(context).location;
-    final result = await _directions!.useMyLocation(field);
-    if (!mounted) return;
+    _cancelChoice();
+    final choice = _choosing = Object();
+    bool current() => mounted && _choosing == choice;
+    final result = await _directions!.useMyLocation(field, isCurrent: current);
+    if (!mounted || _choosing != choice) return;
+    _choosing = null;
     switch (result) {
       case LocateResult.located:
-        _stopEditing();
+        _stopEditing(committed: true);
       case LocateResult.serviceOff:
         showSheetMessage(
           context,
@@ -1920,9 +1933,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// The field the end [field] is typed in.
   Widget _endInput(RouteField field) {
     void clear() {
+      // Clear just the query. Keep the trip until an endpoint is chosen,
+      // so Cancel and Back can restore it without replanning.
       _text.clear();
       _updateSearch('');
-      _directions!.setEndpoint(field, null);
       _focus.requestFocus();
     }
 
