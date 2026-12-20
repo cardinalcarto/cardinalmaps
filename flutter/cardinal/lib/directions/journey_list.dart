@@ -115,6 +115,11 @@ class JourneyRow extends StatelessWidget {
         ' – '
         '${clock(context, journey.arrival, utcOffset: offset)}';
     final facts = journeyFacts(journey);
+    // The times, transfers and walking duration are supporting facts.
+    // Use the iOS footnote style to leave room for the last one.
+    final detail = isCupertinoOf(context)
+        ? theme.textTheme.bodySmall!
+        : metrics.name;
     final moved = journey.legs.whereType<StreetLeg>().any(
       (leg) => leg.stopMoved.isNotEmpty,
     );
@@ -240,7 +245,7 @@ class JourneyRow extends StatelessWidget {
                             child: Text(
                               [range, ...facts].join(' · '),
                               key: ValueKey(facts.join(' · ')),
-                              style: metrics.name,
+                              style: detail,
                               maxLines: metrics.textLines,
                               overflow: TextOverflow.ellipsis,
                             ),

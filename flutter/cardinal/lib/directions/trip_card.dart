@@ -75,13 +75,17 @@ class TripCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cupertino = isCupertinoOf(context);
     final theme = Theme.of(context);
+    // Keep the two endpoints aligned as the From label scales up.
+    final labelWidth = cupertino
+        ? MediaQuery.textScalerOf(context).scale(36)
+        : 34.0;
     Widget end(RouteField field) {
       final label = field == RouteField.from ? 'From' : 'To';
       final endpoint = field == RouteField.from ? from : to;
       final content = Row(
         children: [
           ConstrainedBox(
-            constraints: BoxConstraints(minWidth: cupertino ? 36 : 34),
+            constraints: BoxConstraints(minWidth: labelWidth),
             child: Text(
               label,
               maxLines: 1,
