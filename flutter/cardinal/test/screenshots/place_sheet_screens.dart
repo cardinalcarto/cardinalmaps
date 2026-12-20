@@ -2,6 +2,7 @@
 // theme, a well-mapped café at its glance and at full height, scrolled through; and
 // a sparse restaurant, a viewpoint, a charger, a gas station and All tags.
 import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/place/place_hours.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
@@ -67,6 +68,8 @@ void main() {
         await screenshot(tester, 'place-$name-1-glance');
         _sheet(tester).animateTo(PlacePage.endAnchor);
         await screenshot(tester, 'place-$name-2-full');
+        await tester.tap(find.byType(HoursDisclosure));
+        await screenshot(tester, 'place-$name-hours');
         await tester.drag(find.text('Hours'), const Offset(0, -500));
         await screenshot(tester, 'place-$name-3-scrolled');
         await tester.drag(find.text('Contact'), const Offset(0, -700));

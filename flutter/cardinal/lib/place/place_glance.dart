@@ -1,10 +1,8 @@
 /// The top of a place's card, as far as its first anchor: the glance. Its title, what
 /// it is, where it is, whether it's open now, and what can be done there.
 ///
-/// The glance is drawn from the place as the card first had it, and never from a
-/// later, fuller copy (see `PlacePage`): a map pin's card shows what the tile carried
-/// from the first frame, and the geocoder's answer only fills in the sections below,
-/// so nothing in the glance moves or changes size under a finger once it's shown.
+/// The glance keeps the original fields and actions. An existing hours summary
+/// follows the current schedule. Hours first discovered later appear below.
 ///
 /// | Part        | From                                                         |
 /// |-------------|--------------------------------------------------------------|
@@ -22,7 +20,6 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../directions/transit_sheet.dart' show liveColor, warningColors;
 import '../geocoder/address.dart';
 import '../share_links.dart';
 import '../sheet/sheet.dart';
@@ -33,6 +30,7 @@ import '../ui/symbols.dart';
 import '../ui/toast.dart';
 import 'kinds.dart';
 import 'opening_hours.dart';
+import 'place_hours.dart';
 import 'place_links.dart';
 
 /// One of the glance's actions.
@@ -203,7 +201,7 @@ class PlaceGlance extends StatelessWidget {
     super.key,
     required this.place,
     required this.missing,
-    required this.now,
+    required this.hours,
     required this.actions,
     required this.onClose,
   });
@@ -214,8 +212,8 @@ class PlaceGlance extends StatelessWidget {
   /// Whether no place could be found by the card's ID.
   final bool missing;
 
-  /// The moment open-now is for, on the place's wall clock.
-  final DateTime now;
+  /// The hours if a summary was available when the card opened.
+  final PlaceHours? hours;
   final List<PlaceAction> actions;
   final VoidCallback onClose;
 
@@ -249,7 +247,7 @@ class PlaceGlance extends StatelessWidget {
                         ),
                     ],
                   )
-                : _Header(place: place, now: now),
+                : _Header(place: place),
           ),
         ),
         if (!pinned && place != null)
@@ -267,7 +265,12 @@ class PlaceGlance extends StatelessWidget {
             child: header,
           ),
           if (place != null) ...[
-            const SizedBox(height: 12),
+            if (hours case final hours?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: HoursDisclosure(hours: hours),
+              ),
+            SizedBox(height: hours == null ? 12 : 4),
             PlaceActionRow(actions: actions),
           ],
         ],
@@ -304,12 +307,11 @@ class _ShareButton extends StatelessWidget {
   );
 }
 
-/// The title, kind line, where line and open-now line.
+/// The title, kind line and where line.
 class _Header extends StatelessWidget {
-  const _Header({required this.place, required this.now});
+  const _Header({required this.place});
 
   final Place place;
-  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +320,6 @@ class _Header extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
     );
     final where = placeSubtitle(place);
-    final status = openNow(context, place.tags, now);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -346,11 +347,6 @@ class _Header extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(where, style: muted),
-          ),
-        if (status != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text.rich(status, style: theme.textTheme.bodyMedium),
           ),
       ],
     );
@@ -397,39 +393,6 @@ class KindBadge extends StatelessWidget {
       child: Icon(icon, size: size * 0.7, color: group.onColor(brightness)),
     );
   }
-}
-
-/// Whether [tags]' place is open at [now], as one line: its state in its color and
-/// bold, then when that changes ("Open · until 8 PM"); null if `opening_hours` is
-/// missing or can't be read.
-TextSpan? openNow(
-  BuildContext context,
-  Map<String, String> tags,
-  DateTime now,
-) {
-  final hours = PlaceHours.fromTags(tags)?.parsed;
-  if (hours == null) return null;
-  final status = hours.statusAt(now);
-  final (:head, :detail) = statusText(
-    status,
-    now,
-    h24: MediaQuery.alwaysUse24HourFormatOf(context),
-  );
-  final theme = Theme.of(context);
-  final color = switch (status.state) {
-    HoursState.open || HoursState.alwaysOpen => liveColor(theme),
-    HoursState.closingSoon => warningColors(theme).icon,
-    HoursState.closed => theme.colorScheme.error,
-  };
-  return TextSpan(
-    children: [
-      TextSpan(
-        text: head,
-        style: TextStyle(color: color, fontWeight: FontWeight.w600),
-      ),
-      if (detail != null) TextSpan(text: ' · $detail'),
-    ],
-  );
 }
 
 /// The actions of a place [tags] give, after Directions: Call and Website, when it has

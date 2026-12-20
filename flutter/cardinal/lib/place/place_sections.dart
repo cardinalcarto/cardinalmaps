@@ -7,7 +7,7 @@
 /// | Next departures, | [transitSections]: a stop's departures  | a transit stop or station  |
 /// | Routes here      | and routes (`place_departures.dart`)    | (see there)                |
 /// | kind modules     | [kindModules]: view, connectors, fuel   | their tags are there       |
-/// | Hours            | [PlaceHours.fromTags], as [HoursWeek]   | `opening_hours`            |
+/// | Hours            | [PlaceHours.fromTags], as a summary   | absent from the glance     |
 /// | Menu             | [menuOf]: diets, cuisine, drinks        | diets or drinks, or more   |
 /// |                  |                                         | than one cuisine           |
 /// | Good to know     | [goodToKnow], then [paymentMethods]     | any of either              |
@@ -32,7 +32,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../directions/transit_sheet.dart' show liveColor, warningColors;
+import '../directions/transit_sheet.dart' show warningColors;
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../units.dart';
@@ -54,6 +54,7 @@ class PlaceSections extends StatelessWidget {
     super.key,
     required this.place,
     required this.now,
+    required this.hours,
     required this.units,
     required this.settled,
     required this.onAllTags,
@@ -67,6 +68,9 @@ class PlaceSections extends StatelessWidget {
 
   /// The moment it is, on the place's wall clock.
   final DateTime now;
+
+  /// Hours that were unavailable or unreadable when the glance opened.
+  final PlaceHours? hours;
 
   /// How to measure heights: [UnitSystem.metric] or [UnitSystem.imperial].
   final UnitSystem units;
@@ -101,14 +105,11 @@ class PlaceSections extends StatelessWidget {
         ),
       ...transit,
       ...kindModules(tags),
-      if (PlaceHours.fromTags(tags) case final hours?)
+      if (hours case final hours?)
         PlaceSection(
           key: const ValueKey('hours'),
-          title: 'Hours',
-          aux: hours.checked == null
-              ? null
-              : _Checked(month: hours.checked!, now: now),
-          child: HoursWeek(hours: hours, now: now),
+          card: false,
+          child: HoursDisclosure(hours: hours),
         ),
       ?_menu(tags),
       ?_goodToKnow(tags),
@@ -317,36 +318,6 @@ class _Card extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
         child: child,
       ),
-    );
-  }
-}
-
-/// "Checked Oct 2026", in green within a year of [now], with a check; older, muted
-/// with a clock, as a mapper's check that may no longer hold.
-class _Checked extends StatelessWidget {
-  const _Checked({required this.month, required this.now});
-
-  final DateTime month;
-  final DateTime now;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fresh = now.difference(month).inDays < 366;
-    final style = theme.textTheme.bodySmall?.copyWith(
-      color: fresh ? liveColor(theme) : theme.colorScheme.onSurfaceVariant,
-    );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          fresh ? Icons.verified_outlined : Icons.history,
-          size: 14,
-          color: style?.color,
-        ),
-        const SizedBox(width: 3),
-        Flexible(child: Text('Checked ${monthYear(month)}', style: style)),
-      ],
     );
   }
 }

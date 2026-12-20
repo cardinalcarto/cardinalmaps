@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:cardinal/place/kinds.dart';
 import 'package:cardinal/place/link_opener.dart';
@@ -104,12 +105,13 @@ Future<GoRouter> _open(
   Brightness brightness = Brightness.light,
   Store? store,
   FakeGeocoder? offline,
+  DateTime Function() clock = _clock,
 }) async => pumpFakeApp(
   tester,
   store: store ?? await _storeWith(place),
   platform: platform,
   brightness: brightness,
-  clock: _clock,
+  clock: clock,
   offline: offline,
   location: placeLocation(place.id),
 );
@@ -184,6 +186,78 @@ void main() {
       );
     });
 
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      testWidgets(
+        '${platform.name}: opening hours expand in the glance and collapse back',
+        (tester) async {
+          await _open(tester, _full(samples.wayward), platform: platform);
+          final sheet = _sheet(tester);
+          final initial = sheet.extent;
+          final status = find.text(
+            'Closes soon · 2:30 PM, reopens 4 PM',
+            findRichText: true,
+          );
+          expect(status.hitTestable(), findsOneWidget);
+          final button = find.bySemanticsLabel(RegExp('Opening hours'));
+          final node = tester.getSemantics(button);
+          expect(node.flagsCollection.isExpanded, Tristate.isFalse);
+          expect(node.label, contains('reopens 4 PM'));
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          expect(find.byType(HoursWeek), findsNothing);
+          expect(find.text('Checked Oct 2026'), findsNothing);
+          node.owner!.performAction(node.id, SemanticsAction.tap);
+          await tester.pumpAndSettle();
+          expect(sheet.extent, greaterThan(initial));
+          expect(
+            tester.getSemantics(button).flagsCollection.isExpanded,
+            Tristate.isTrue,
+          );
+          expect(find.text('Checked Oct 2026'), findsOneWidget);
+          expect(find.text('Mon').hitTestable(), findsOneWidget);
+          expect(find.text('Sun').hitTestable(), findsOneWidget);
+          expect(_action('Directions').hitTestable(), findsOneWidget);
+          await tester.tap(status);
+          await tester.pumpAndSettle();
+          expect(find.byType(HoursWeek), findsNothing);
+          expect(sheet.extent, closeTo(initial, 1));
+        },
+      );
+    }
+
+    testWidgets('hours update through a break while the card stays open', (
+      tester,
+    ) async {
+      var now = _clock();
+      await _open(
+        tester,
+        _full(samples.wayward),
+        platform: TargetPlatform.iOS,
+        clock: () => now,
+      );
+      now = DateTime(2026, 12, 3, 14, 30);
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        find.text('Closed · opens 4 PM', findRichText: true),
+        findsOneWidget,
+      );
+      now = DateTime(2026, 12, 3, 16);
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        find.text('Open · until 8 PM', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an always-open place needs no disclosure', (tester) async {
+      await _open(tester, _full({...samples.wayward, 'opening_hours': '24/7'}));
+      expect(find.text('Open 24 hours', findRichText: true), findsOneWidget);
+      expect(find.byType(HoursWeek), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Opening hours')), findsNothing);
+    });
+
     testWidgets('an unnamed place is titled by its kind', (tester) async {
       await _open(tester, _full(samples.viewpoint));
       expect(find.text('Viewpoint'), findsOneWidget);
@@ -254,7 +328,7 @@ void main() {
           final sheet = _sheet(tester);
           final glance = sheet.extent;
           await tester.fling(
-            find.byType(PlaceActionRow),
+            _action('Directions'),
             const Offset(0, -170),
             3200,
           );
@@ -277,11 +351,7 @@ void main() {
         tester,
       ) async {
         await _open(tester, _full(samples.wayward), platform: platform);
-        await tester.fling(
-          find.byType(PlaceActionRow),
-          const Offset(0, -170),
-          3200,
-        );
+        await tester.fling(_action('Directions'), const Offset(0, -170), 3200);
         await tester.pumpAndSettle();
         expect(_sheet(tester).extent, appScreen.height);
         final scroll = Scrollable.of(tester.element(find.byType(PlaceSections)))
@@ -289,6 +359,31 @@ void main() {
         expect(scroll.pixels, greaterThan(0));
       });
     }
+
+    testWidgets(
+      'the top of a short card follows the hours in both directions',
+      (tester) async {
+        await _open(
+          tester,
+          _full(const {'name': 'Market', 'opening_hours': '08:00-18:00'}),
+          platform: TargetPlatform.iOS,
+        );
+        final sheet = _sheet(tester);
+        sheet.animateTo(PlacePage.endAnchor);
+        await tester.pumpAndSettle();
+        final short = sheet.extent;
+        expect(short, lessThan(appScreen.height));
+        final summary = find.bySemanticsLabel(RegExp('Opening hours'));
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        expect(sheet.isAtMax, isTrue);
+        expect(sheet.extent, greaterThan(short));
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        expect(sheet.isAtMax, isTrue);
+        expect(sheet.extent, closeTo(short, 1));
+      },
+    );
 
     testWidgets('a card with no sections ends at the glance', (tester) async {
       await _open(tester, _full(const {}), platform: TargetPlatform.iOS);
@@ -315,6 +410,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Contact'), findsOneWidget);
       expect(sheet.extent, appScreen.height);
+      expect(find.byType(HoursWeek), findsNothing);
+      await _tapBelow(tester, find.byType(HoursDisclosure));
+      expect(find.byType(HoursWeek), findsOneWidget);
     });
 
     testWidgets('pulled down out of sight, the card leaves for home', (
@@ -334,8 +432,6 @@ void main() {
       await tester.pumpAndSettle();
       final order = [
         'Cards only',
-        'Hours',
-        'Checked Oct 2026',
         'Menu',
         'Serves',
         'Good to know',
@@ -527,6 +623,8 @@ void main() {
         _full({...samples.wayward, 'opening_hours': 'Mo-Fr 08:00-09:00'}),
         platform: TargetPlatform.iOS,
       );
+      await tester.tap(find.byType(HoursDisclosure));
+      await tester.pumpAndSettle();
       final chart = find.byType(HoursWeek);
       final first = find.descendant(of: chart, matching: find.text('8 AM'));
       final last = find.descendant(of: chart, matching: find.text('9 AM'));
@@ -554,6 +652,7 @@ void main() {
       expect(save.right, lessThan(appScreen.width));
       expect(save.width, directions.width);
       expect(tester.getRect(_action('Call')).right, save.right);
+      await _tapBelow(tester, find.byType(HoursDisclosure));
       final hours = find.byType(HoursWeek);
       expect(
         find.descendant(of: hours, matching: find.text('8 AM')),
@@ -587,7 +686,8 @@ void main() {
       final initial = tester.getRect(close);
       final name = find.text('The Wayward Cafe');
       final height = tester.getSize(name).height;
-      final scroll = Scrollable.of(tester.element(find.text('Hours'))).position;
+      final scroll = Scrollable.of(tester.element(find.byType(HoursDisclosure)))
+          .position;
       scroll.jumpTo(16);
       await tester.pump();
       expect(tester.getRect(close), initial);

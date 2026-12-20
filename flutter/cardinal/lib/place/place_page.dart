@@ -24,6 +24,7 @@ import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
 import '../units.dart';
 import 'link_opener.dart';
+import 'opening_hours.dart';
 import 'place_about.dart';
 import 'place_departures.dart';
 import 'place_glance.dart';
@@ -47,9 +48,10 @@ import 'wikimedia.dart';
 /// ([goHomeCollapsed]): wherever it was opened from, as its close button does when
 /// there's nothing to go back to.
 ///
-/// The glance never changes once shown: it's drawn from the place as the card first had
-/// it. A map pin carries only the tile's tags, so the card asks the geocoder for the
-/// rest, once, and its answer fills in the sections below the glance:
+/// The glance keeps the fields present when the card opened. The hours summary
+/// tracks the clock and can expand in place. A map pin carries only the tile's
+/// tags, so the card asks the geocoder for the rest once. Its answer fills in
+/// the sections below the glance:
 ///
 /// | State                         | Glance              | Sections                  |
 /// |-------------------------------|---------------------|---------------------------|
@@ -610,6 +612,13 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final place = _place;
     final first = _first;
     final now = DirectionsScope.of(context).clock();
+    // A pin with no readable hours may acquire them later. Keep that
+    // disclosure in the details so the actions don't move under a finger.
+    final hours = place == null ? null : PlaceHours.fromTags(place.tags);
+    final inGlance =
+        hours?.parsed != null &&
+        (identical(first, place) ||
+            (first != null && PlaceHours.fromTags(first.tags)?.parsed != null));
     void close() => context.canPop() ? context.pop() : context.go('/');
     // Offline mode, turned on while the card is open, takes Wikimedia's sections away.
     final online = OfflineModeScope.maybeOf(context)?.value == false;
@@ -628,7 +637,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
             child: PlaceGlance(
               place: first,
               missing: _missing,
-              now: now,
+              hours: inGlance ? hours : null,
               actions: first == null ? const [] : _actions(first),
               onClose: close,
             ),
@@ -641,6 +650,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
                 ? const SizedBox.shrink()
                 : PlaceSections(
                     place: place,
+                    hours: inGlance ? null : hours,
                     now: now,
                     units: _units.onDevice,
                     settled: _settled,
