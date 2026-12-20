@@ -457,7 +457,7 @@ void main() {
     );
     expect(find.byType(CupertinoNavigationBar), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
-    expect(find.text('SUBSCRIPTION'), findsOneWidget);
+    expect(find.text('Subscription'), findsOneWidget);
     expect(find.text('Subscribe'), findsOneWidget);
   });
 

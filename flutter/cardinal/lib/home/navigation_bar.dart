@@ -313,10 +313,7 @@ class _TabItem extends StatelessWidget {
                   child: Text(
                     tab.label,
                     maxLines: 1,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10,
-                      color: color,
-                    ),
+                    style: theme.textTheme.labelSmall?.copyWith(color: color),
                   ),
                 ),
               ],

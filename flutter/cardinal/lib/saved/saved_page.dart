@@ -745,12 +745,15 @@ class _BrowsingHeader extends StatelessWidget {
                   padding: EdgeInsetsDirectional.only(
                     start: back == null ? 0 : 12,
                   ),
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      // Let the page title wrap at accessibility sizes. A
+                      // user-named folder can be arbitrarily long.
+                      maxLines: back == null ? null : 2,
+                      overflow: back == null ? null : TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineSmall,
                     ),
                   ),
                 ),

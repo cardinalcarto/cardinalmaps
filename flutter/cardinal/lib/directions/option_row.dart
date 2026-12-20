@@ -102,8 +102,27 @@ class OptionRowMetrics {
     final roomy = isRoomyText(scaler);
     final muted = theme.colorScheme.onSurfaceVariant;
     final text = theme.textTheme;
-    final headline = text.titleLarge!.copyWith(fontWeight: FontWeight.w700);
-    final arrival = text.bodySmall!.copyWith(color: muted);
+    // iOS Title 2 for the trip time and Subheadline for the arrival.
+    // These are single lines with a separate gap between them. Keep the
+    // existing 25 and 18 point line boxes so even at the largest text
+    // size the whole route can scroll clear of the pinned buttons.
+    const figures = [FontFeature.tabularFigures()];
+    final headline = cupertino
+        ? text.titleLarge!.copyWith(
+            fontSize: 22,
+            height: 25 / 22,
+            letterSpacing: -0.26,
+            fontWeight: FontWeight.w700,
+            fontFeatures: figures,
+          )
+        : text.titleLarge!.copyWith(fontWeight: FontWeight.w700);
+    final arrival = cupertino
+        ? text.bodyMedium!.copyWith(
+            height: 18 / 15,
+            color: muted,
+            fontFeatures: figures,
+          )
+        : text.bodySmall!.copyWith(color: muted);
     final name = text.titleSmall!;
     final caption = text.bodySmall!.copyWith(color: muted);
     double lines(TextStyle style, int count) =>

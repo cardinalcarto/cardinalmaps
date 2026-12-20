@@ -364,7 +364,15 @@ class _Header extends StatelessWidget {
         spacing: 8,
         runSpacing: 8,
         children: [
-          Text('Offline maps', style: Theme.of(context).textTheme.titleLarge),
+          Semantics(
+            header: true,
+            child: Text(
+              'Offline maps',
+              style: isCupertinoOf(context)
+                  ? Theme.of(context).textTheme.headlineSmall
+                  : Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
           if (onDownload case final onDownload?)
             _DownloadAreaButton(onDownload: onDownload, inHeader: true),
         ],
