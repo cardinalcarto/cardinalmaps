@@ -101,7 +101,7 @@ void main() {
 
   for (final platform in [null, TargetPlatform.iOS]) {
     final on = platform == TargetPlatform.iOS ? 'iOS' : 'Android';
-    final header = platform == TargetPlatform.iOS ? 'DEVELOPER' : 'Developer';
+    const header = 'Developer';
 
     group('on $on', () {
       testWidgets('seven taps of the version turn developer mode on', (
