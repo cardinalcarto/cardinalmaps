@@ -326,6 +326,7 @@ void main() {
     tripLiveActivity = TripLiveActivity(
       go: go,
       activity: ChannelGoLiveActivity(),
+      appName: appFlavor == 'beta' ? 'Cardinal Beta' : 'Cardinal',
       settings: store.settings,
     )..start();
   }

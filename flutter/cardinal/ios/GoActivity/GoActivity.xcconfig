@@ -3,3 +3,6 @@
 // extension's must match. Not Runner's Debug.xcconfig or Release.xcconfig: those bring
 // in the app's pods, which the extension doesn't link.
 #include "../Flutter/Generated.xcconfig"
+
+CARDINAL_DISPLAY_NAME = Cardinal
+CARDINAL_URL_SCHEME = cardinal

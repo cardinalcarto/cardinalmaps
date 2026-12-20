@@ -5,7 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cardinal</string>
+	<string>$(CARDINAL_DISPLAY_NAME)</string>
+	<key>CardinalURLScheme</key>
+	<string>$(CARDINAL_URL_SCHEME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

@@ -277,7 +277,15 @@ void main() {
 
     test('iOS has the App Store, with its key', () {
       expect(store(TargetPlatform.iOS), PremiumStore.appStore);
+      expect(
+        store(TargetPlatform.iOS, flavor: 'Runner'),
+        PremiumStore.appStore,
+      );
       expect(store(TargetPlatform.iOS, ios: ''), isNull);
+    });
+
+    test('iOS beta ignores a production App Store key', () {
+      expect(store(TargetPlatform.iOS, flavor: 'beta'), isNull);
     });
 
     test('desktops have none', () {

@@ -292,7 +292,11 @@ void main() {
       await screen.open(tester, goTrip(), from: startPoint);
       unawaited(screen.router.push('/saved'));
       await tester.pumpAndSettle();
-      await openLink(tester, goLink);
+      // Simulate the URL sent by the installed GoActivity extension.
+      await openLink(
+        tester,
+        appFlavor == 'beta' ? 'cardinal-beta:///go' : 'cardinal:///go',
+      );
       expect(find.byType(GoPage, skipOffstage: false), findsOneWidget);
       expect(screen.router.state.uri.path, goLocation);
       // Back: what go mode's screen was opened over.
