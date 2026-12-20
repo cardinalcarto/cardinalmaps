@@ -29,6 +29,7 @@ import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/app_visibility.dart';
+import '../ui/cupertino_search_row.dart';
 import '../units.dart';
 import 'place_search.dart';
 
@@ -381,14 +382,11 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
               ? const [_recentsRange]
               : const [],
           slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _SearchBarHeader(
-                height: _SearchBarHeader.heightOf(
-                  context,
-                  cupertino: cupertino,
-                  chips: _chipsShowing,
-                ),
+            PinnedHeaderSliver(
+              child: SheetBuilder(
+                // Clear over glass while the sheet peeks, solid as results scroll under it.
+                builder: (context, sheet, child) =>
+                    ColoredBox(color: sheet.surfaceColor, child: child),
                 child: SheetSection(
                   id: _bar,
                   child: Column(
@@ -474,67 +472,6 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
       ),
     );
   }
-}
-
-/// The search bar, pinned to the top of the sheet's content, on the sheet's color.
-class _SearchBarHeader extends SliverPersistentHeaderDelegate {
-  _SearchBarHeader({required this.height, required this.child});
-
-  final double height;
-  final Widget child;
-
-  /// Material's search bar's height, which it grows past when a line of its text is
-  /// taller.
-  static const double _materialBar = 56;
-
-  /// The bar and its padding, and a row of pinned places under it if [chips]: Material's
-  /// 56 high search bar, as tall as a line of its text at [context]'s text size if
-  /// that's taller, or iOS's 44 high search field.
-  static double heightOf(
-    BuildContext context, {
-    required bool cupertino,
-    required bool chips,
-  }) {
-    final height = switch ((cupertino, chips)) {
-      (false, false) => 72.0,
-      (false, true) => 112.0,
-      (true, false) => 64.0,
-      (true, true) => 104.0,
-    };
-    if (cupertino) return height;
-    final painter = TextPainter(
-      text: TextSpan(text: ' ', style: Theme.of(context).textTheme.bodyLarge),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout();
-    final line = painter.height;
-    painter.dispose();
-    return height + math.max(0, line - _materialBar);
-  }
-
-  @override
-  double get minExtent => height;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => SheetBuilder(
-    // Clear over glass while the sheet peeks; the sheet's color once results scroll
-    // under it.
-    builder: (context, sheet, child) =>
-        ColoredBox(color: sheet.surfaceColor, child: child),
-    child: child,
-  );
-
-  @override
-  bool shouldRebuild(_SearchBarHeader oldDelegate) =>
-      height != oldDelegate.height || child != oldDelegate.child;
 }
 
 /// A chip for each pinned place, which opens it.
@@ -826,8 +763,8 @@ class _CupertinoSearchField extends StatelessWidget {
     required this.onCancel,
   });
 
-  /// Apple's height for a search field.
-  static const double height = 44;
+  /// The field grows with Dynamic Type.
+  static const double minHeight = 44;
 
   final TextEditingController text;
   final FocusNode focus;
@@ -847,43 +784,34 @@ class _CupertinoSearchField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(
-      children: [
-        Expanded(
-          child: SizedBox(
-            height: height,
-            child: CupertinoSearchTextField(
-              controller: text,
-              focusNode: focus,
-              placeholder: 'Search',
-              style: theme.textTheme.bodyLarge,
-              itemSize: 20,
-              prefixIcon: loading
-                  ? const CupertinoActivityIndicator(radius: 8)
-                  : const Icon(CupertinoIcons.search),
-              borderRadius: BorderRadius.circular(height / 2),
-              padding: const EdgeInsetsDirectional.fromSTEB(6, 11, 8, 11),
-              prefixInsets: const EdgeInsetsDirectional.fromSTEB(12, 0, 0, 2),
-              suffixInsets: const EdgeInsetsDirectional.only(end: 10),
-              onTap: onTap,
-              onChanged: onChanged,
-              onSubmitted: (_) => onSubmitted(),
-              onSuffixTap: onClear,
-            ),
+    return CupertinoSearchRow(
+      onCancel: searching ? onCancel : null,
+      endPadding: 8,
+      field: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: minHeight),
+        child: CupertinoSearchTextField(
+          controller: text,
+          focusNode: focus,
+          placeholder: 'Search',
+          style: theme.textTheme.bodyLarge,
+          itemSize: 20,
+          prefixIcon: loading
+              ? const CupertinoActivityIndicator(radius: 8)
+              : const Icon(CupertinoIcons.search),
+          borderRadius: BorderRadius.circular(100),
+          padding: const EdgeInsetsDirectional.fromSTEB(6, 11, 8, 11),
+          prefixInsets: const EdgeInsetsDirectional.fromSTEB(12, 0, 0, 2),
+          suffixInsets: const EdgeInsetsDirectional.only(end: 10),
+          onTap: onTap,
+          onChanged: onChanged,
+          onSubmitted: (_) => onSubmitted(),
+          suffixIcon: const Icon(
+            CupertinoIcons.xmark_circle_fill,
+            semanticLabel: 'Clear',
           ),
+          onSuffixTap: onClear,
         ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          child: searching
-              ? CupertinoButton(
-                  padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
-                  onPressed: onCancel,
-                  child: const Text('Cancel'),
-                )
-              : const SizedBox(width: 8),
-        ),
-      ],
+      ),
     );
   }
 }

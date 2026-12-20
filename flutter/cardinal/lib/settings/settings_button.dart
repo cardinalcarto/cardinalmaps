@@ -47,6 +47,7 @@ class SettingsButton extends StatelessWidget {
         scale: 1.1,
         child: Image.asset(
           _picture,
+          excludeFromSemantics: true,
           width: size,
           height: size,
           cacheWidth: (size * ratio).round(),
@@ -64,7 +65,6 @@ class SettingsButton extends StatelessWidget {
           child: Semantics(
             button: true,
             label: 'Settings',
-            excludeSemantics: true,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: open,

@@ -215,6 +215,7 @@ class _RoundButton extends StatelessWidget {
       enabled: onPressed != null,
       label: label,
       excludeSemantics: true,
+      onTap: onPressed,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
         minimumSize: const Size.square(44),

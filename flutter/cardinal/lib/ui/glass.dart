@@ -5,15 +5,55 @@
 /// Put glass that sits together in one [AppGlassLayer] to share that copy.
 library;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/services.dart' show EventChannel;
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'adaptive.dart';
 
-/// Whether glass draws: on iOS, unless more contrast is asked for, Flutter's nearest
-/// to iOS's Reduce Transparency.
-bool glassEnabledOf(BuildContext context) =>
-    isCupertinoOf(context) && !MediaQuery.highContrastOf(context);
+/// Tracks iOS's Reduce Transparency independently of Increase Contrast.
+class GlassPreferences extends StatelessWidget {
+  const GlassPreferences({super.key, required this.child});
+
+  final Widget child;
+
+  static final _updates = const EventChannel(
+    'cardinal/display/reduceTransparency',
+  ).receiveBroadcastStream().cast<bool>();
+
+  @override
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return child;
+    return StreamBuilder<bool>(
+      stream: _updates,
+      // Stay opaque until the device reports the initial value.
+      initialData: true,
+      builder: (context, snapshot) =>
+          _ReduceTransparency(enabled: snapshot.data ?? true, child: child),
+    );
+  }
+}
+
+class _ReduceTransparency extends InheritedWidget {
+  const _ReduceTransparency({required this.enabled, required super.child});
+
+  final bool enabled;
+
+  @override
+  bool updateShouldNotify(_ReduceTransparency oldWidget) =>
+      enabled != oldWidget.enabled;
+}
+
+/// Whether the current theme and accessibility settings allow glass.
+bool glassEnabledOf(BuildContext context) {
+  if (!isCupertinoOf(context) || MediaQuery.highContrastOf(context)) {
+    return false;
+  }
+  final preference = context
+      .dependOnInheritedWidgetOfExactType<_ReduceTransparency>();
+  return preference?.enabled != true;
+}
 
 /// How far toward tinted the app's glass is on iOS 27's Liquid Glass slider, from 0
 /// (clear) to 1 (tinted): partway, so chrome over a busy map stays legible.

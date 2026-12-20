@@ -771,17 +771,21 @@ class _BrowsingHeader extends StatelessWidget {
                 child: const Text('New List'),
               ),
             ],
-            builder: (context, controller, child) => Semantics(
-              label: 'More options',
-              button: true,
-              excludeSemantics: true,
-              child: CupertinoButton(
-                padding: const EdgeInsets.all(8),
-                onPressed: () =>
-                    controller.isOpen ? controller.close() : controller.open(),
-                child: const Icon(CupertinoIcons.ellipsis_circle),
-              ),
-            ),
+            builder: (context, controller, child) {
+              void toggle() =>
+                  controller.isOpen ? controller.close() : controller.open();
+              return Semantics(
+                label: 'More options',
+                onTap: toggle,
+                button: true,
+                excludeSemantics: true,
+                child: CupertinoButton(
+                  padding: const EdgeInsets.all(8),
+                  onPressed: toggle,
+                  child: const Icon(CupertinoIcons.ellipsis_circle),
+                ),
+              );
+            },
           ),
         ],
       ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/place/facts_page.dart';
@@ -170,6 +171,9 @@ void main() {
     expect(_facts, findsNothing);
     await tester.ensureVisible(find.text('Wikipedia'));
     await tester.pumpAndSettle();
+    final article = tester.getSemantics(find.bySemanticsLabel('Wikipedia'));
+    expect(article.flagsCollection.isLink, isTrue);
+    expect(article.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     await tester.tap(find.text('Wikipedia'));
     expect(opened, [_summary.uri]);
   });

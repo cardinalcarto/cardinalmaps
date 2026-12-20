@@ -35,12 +35,13 @@ class MapControl extends StatelessWidget {
         child: RotatedBox(quarterTurns: quarterTurns, child: Icon(icon)),
       );
     }
-    return Tooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        excludeSemantics: true,
+    return Semantics(
+      button: true,
+      label: tooltip,
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: Tooltip(
+        message: tooltip,
         child: CupertinoButton(
           padding: EdgeInsets.zero,
           minimumSize: const Size.square(size),

@@ -87,7 +87,6 @@ class Compass extends StatelessWidget {
               child: Semantics(
                 button: true,
                 label: 'Turn north up',
-                excludeSemantics: true,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: turn,

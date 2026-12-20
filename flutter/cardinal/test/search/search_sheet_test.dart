@@ -337,7 +337,7 @@ void main() {
         Rect box() => tester.getRect(
           find
               .descendant(
-                of: find.byType(SliverPersistentHeader),
+                of: find.byType(PinnedHeaderSliver),
                 matching: find.byType(ColoredBox),
               )
               .first,

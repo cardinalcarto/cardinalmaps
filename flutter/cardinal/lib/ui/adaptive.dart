@@ -430,6 +430,7 @@ class AppCloseButton extends StatelessWidget {
       button: true,
       label: 'Close',
       excludeSemantics: true,
+      onTap: onPressed,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
         minimumSize: const Size.square(44),
@@ -544,7 +545,9 @@ class AppActionButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      enabled: onPressed != null,
       excludeSemantics: true,
+      onTap: onPressed,
       child: filled
           ? CupertinoButton.filled(
               padding: padding,

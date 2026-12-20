@@ -282,16 +282,18 @@ class _TabItem extends StatelessWidget {
     final color = selected
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurface;
+    void open() => AppNavigationBar._go(context, tab);
     return Semantics(
       button: true,
       selected: selected,
+      onTap: open,
       label: update ? _updateLabel : tab.label,
       excludeSemantics: true,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
         minimumSize: Size.zero,
         pressedOpacity: 0.6,
-        onPressed: () => AppNavigationBar._go(context, tab),
+        onPressed: open,
         child: DecoratedBox(
           // The lens iOS puts under the current page.
           decoration: ShapeDecoration(
