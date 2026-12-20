@@ -52,6 +52,7 @@ import '../fakes/fake_navigation.dart';
 import '../fakes/fake_routes.dart';
 import '../fakes/fake_transit.dart';
 import '../navigation/lanes_test.dart' show exitLanes, offRamp;
+import 'picker_harness.dart' show tabFor;
 
 final destination = Place(
   id: 'poi:1',
@@ -192,7 +193,7 @@ void main() {
       await tester.tap(find.byIcon(TravelMode.walking.icon));
       await tester.pumpAndSettle();
       expect(shownMode(tester), TravelMode.driving);
-      await tester.tap(find.byIcon(TravelMode.transit.icon));
+      await tester.tap(tabFor(tester, TravelMode.transit));
       await tester.pumpAndSettle();
       expect(shownMode(tester), TravelMode.transit);
       expect(routes.asked, hasLength(1));
@@ -323,7 +324,7 @@ void main() {
       transit.asked.single.answer.completeError(const NoOfflineArea());
       await tester.pumpAndSettle();
       for (final mode in TravelMode.values) {
-        await tester.tap(find.byIcon(mode.icon));
+        await tester.tap(tabFor(tester, mode));
         await tester.pumpAndSettle();
         expect(
           find.textContaining('Download an offline area to get directions'),

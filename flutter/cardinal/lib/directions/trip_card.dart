@@ -5,14 +5,11 @@ library;
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show
-        CupertinoButton,
-        CupertinoIcons,
-        CupertinoListSection,
-        CupertinoListTile;
+    show CupertinoListSection, CupertinoListTile;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/adaptive.dart';
+import '../ui/symbols.dart';
 import 'directions.dart';
 import 'option_row.dart' show textLinesHeight;
 
@@ -49,9 +46,6 @@ class TripCard extends StatelessWidget {
   /// Above and below a row's text on Android, and the line between the rows.
   static const _rowPadding = 8.0, _divider = 1.0;
 
-  /// Above the buttons beside iOS's card, which has room above it.
-  static const _buttonsTop = 8.0;
-
   /// Above and below iOS's grouped rows: the margins
   /// [CupertinoListSection.insetGrouped] puts round them.
   static const _sectionTop = 20.0, _sectionBottom = 10.0;
@@ -71,10 +65,7 @@ class TripCard extends StatelessWidget {
     if (cupertino) {
       final row = math.max(_minRow, line);
       final divider = 1 / MediaQuery.devicePixelRatioOf(context);
-      return math.max(
-        _sectionTop + 2 * row + divider + _sectionBottom,
-        _buttonsTop + buttons,
-      );
+      return _sectionTop + 2 * row + divider + _sectionBottom;
     }
     final row = math.max(_minRow, 2 * _rowPadding + line);
     return math.max(2 * row + _divider, buttons);
@@ -128,6 +119,11 @@ class TripCard extends StatelessWidget {
       );
     }
 
+    Widget action(Widget child) {
+      final button = SizedBox.square(dimension: _minRow, child: child);
+      return cupertino ? Expanded(child: Center(child: button)) : button;
+    }
+
     final ends = [end(RouteField.from), end(RouteField.to)];
     return Padding(
       padding: EdgeInsets.only(
@@ -162,78 +158,28 @@ class TripCard extends StatelessWidget {
                     ),
             ),
             Padding(
-              // Beside the card itself: iOS's has room above it.
-              padding: EdgeInsets.only(top: cupertino ? _buttonsTop : 0),
+              // Center each action on its row, including at larger text sizes.
+              padding: cupertino
+                  ? const EdgeInsets.only(
+                      top: _sectionTop,
+                      bottom: _sectionBottom,
+                    )
+                  : EdgeInsets.zero,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  SizedBox.square(
-                    dimension: _minRow,
-                    child: AppCloseButton(onPressed: onClose),
-                  ),
-                  SizedBox.square(
-                    dimension: _minRow,
-                    child: cupertino
-                        ? _RoundButton(
-                            label: _swap,
-                            icon: CupertinoIcons.arrow_up_arrow_down,
-                            onPressed: onSwap,
-                          )
-                        : IconButton(
-                            tooltip: _swap,
-                            icon: const Icon(Icons.swap_vert),
-                            onPressed: onSwap,
-                          ),
+                  action(AppCloseButton(onPressed: onClose)),
+                  action(
+                    AppRoundButton(
+                      label: _swap,
+                      icon: AppSymbols.of(context).swap,
+                      onPressed: onSwap,
+                    ),
                   ),
                 ],
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// iOS's round grey button with a glyph, as its close button is.
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String label;
-  final IconData icon;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      enabled: onPressed != null,
-      label: label,
-      excludeSemantics: true,
-      onTap: onPressed,
-      child: CupertinoButton(
-        padding: EdgeInsets.zero,
-        minimumSize: const Size.square(44),
-        onPressed: onPressed,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.onSurface.withValues(alpha: 0.08),
-            shape: BoxShape.circle,
-          ),
-          child: SizedBox.square(
-            dimension: 30,
-            child: Icon(
-              icon,
-              size: 14,
-              weight: 700,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
         ),
       ),
     );

@@ -130,7 +130,7 @@ const structureSettle = Duration(milliseconds: 400);
 /// | editing | back | showing the trip, with both ends and the sheet as they were before editing |
 /// | showing the trip | X, or back | the place's card |
 /// | showing the trip | an end changes, or the ends are swapped | every way is asked again: placeholders, then its options, the first selected |
-/// | showing the trip | another tab is tapped | that way's options, as they were left, fading in over the last way's where each is; the held row and the buttons fade to its own in place; nothing is asked |
+/// | showing the trip | another tab is tapped | that way's options, as they were left, fading in over the last way's where each is; the held row and the buttons fade to its own in place; nothing is asked; iOS makes room for the transit controls if needed |
 /// | a way loading, or the start being found | | three placeholder rows, the first held; its tab's time empty; the buttons disabled |
 /// | a way loading | its options arrive | its rows fade in where the placeholders were, the first selected; its tab's time fades in |
 /// | a way loading | there's no route or journey, or asking failed | the message in the first row's place, held; a dash on its tab; the buttons disabled |
@@ -1241,6 +1241,20 @@ class _DirectionsPageState extends State<DirectionsPage>
     directions.setMode(mode);
     if (directions.mode == was) return;
     unawaited(_settings!.set(lastTravelMode, mode));
+
+    // At the header the held journey would cover the entire transit strip.
+    // Lift just enough to expose it, leaving a higher sheet or a drag alone.
+    if (mode != TravelMode.transit || !isCupertinoOf(context)) return;
+    final sheet = _sheet!;
+    final range = sheet.ranges.firstOrNull;
+    if (!sheet.isResting || range == null) return;
+    final geometry = SheetScaffold.viewOf(context).geometry;
+    final target = geometry.extentShowing(
+      geometry.contentShown(range.lower) + TransitStrip.heightOf(context),
+    );
+    if (target > sheet.extent) {
+      sheet.animateWithin(_tripRange, range.fractionOf(target));
+    }
   }
 
   void _setTransitAccess(TransitAccess access) {
