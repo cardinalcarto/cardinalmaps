@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:cardinal/ui/adaptive.dart';
 import 'package:cardinal/ui/glass.dart';
 import 'package:cardinal/ui/symbols.dart';
@@ -157,6 +159,42 @@ void main() {
     }
   });
 
+  testWidgets(
+    'Close floats on glass only over content and keeps its hit target',
+    (tester) async {
+      var taps = 0;
+      for (final floating in [false, true]) {
+        await _pump(
+          tester,
+          _ios,
+          AppCloseButton(onPressed: () => taps++, floating: floating),
+        );
+        expect(
+          find.byType(LiquidGlass),
+          floating ? findsOneWidget : findsNothing,
+        );
+        expect(
+          tester.getSize(find.byType(CupertinoButton)),
+          const Size.square(44),
+        );
+        final node = tester.getSemantics(find.bySemanticsLabel('Close'));
+        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        await tester.tapAt(
+          tester.getTopLeft(find.byType(CupertinoButton)) + const Offset(3, 3),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(taps, 2);
+      await _pump(
+        tester,
+        _ios,
+        AppCloseButton(onPressed: () {}, floating: true),
+        highContrast: true,
+      );
+      expect(find.byType(LiquidGlass), findsNothing);
+    },
+  );
+
   group('GlassSurface', () {
     Widget surface() => const AppGlassLayer(
       child: GlassSurface(child: SizedBox.square(dimension: 48)),
@@ -209,6 +247,8 @@ void main() {
     );
     // The app animates from the iOS theme to this one.
     await tester.pumpAndSettle();
+    expect(ios.save, CupertinoIcons.star);
+    expect(ios.saved, CupertinoIcons.star_fill);
     expect(ios.close, CupertinoIcons.xmark);
     expect(android.close, Icons.close);
     expect(ios.swap, CupertinoIcons.arrow_up_arrow_down);

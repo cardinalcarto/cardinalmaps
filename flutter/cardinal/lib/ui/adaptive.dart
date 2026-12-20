@@ -16,6 +16,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoSwitch;
 import 'package:material_ui/material_ui.dart';
 
+import 'glass.dart';
 import 'haptics.dart';
 import 'theme.dart';
 
@@ -409,50 +410,77 @@ Future<T?> showAppDialog<T>({
   );
 }
 
-/// Closes a sheet or page: on iOS a glyph in a small grey circle, as Apple closes its
-/// cards; elsewhere an icon button.
-class AppCloseButton extends StatelessWidget {
-  const AppCloseButton({super.key, required this.onPressed});
+/// An icon action on a sheet. Only controls floating over scrolling content
+/// need their own glass. Inline actions share the sheet's material.
+class AppRoundButton extends StatelessWidget {
+  const AppRoundButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.floating = false,
+  });
 
-  final VoidCallback onPressed;
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
     if (!isCupertinoOf(context)) {
-      return IconButton(
-        tooltip: 'Close',
-        icon: const Icon(Icons.close),
-        onPressed: onPressed,
-      );
+      return IconButton(tooltip: label, icon: Icon(icon), onPressed: onPressed);
     }
     final colors = Theme.of(context).colorScheme;
+    const diameter = 34.0;
+    final glyph = SizedBox.square(
+      dimension: diameter,
+      child: Icon(
+        icon,
+        size: 18,
+        color: onPressed == null
+            ? Theme.of(context).disabledColor
+            : colors.onSurface,
+      ),
+    );
     return Semantics(
-      button: true,
-      label: 'Close',
-      excludeSemantics: true,
-      onTap: onPressed,
+      label: label,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
         minimumSize: const Size.square(44),
         onPressed: onPressed,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.onSurface.withValues(alpha: 0.08),
-            shape: BoxShape.circle,
-          ),
-          child: SizedBox.square(
-            dimension: 30,
-            child: Icon(
-              CupertinoIcons.xmark,
-              size: 14,
-              weight: 700,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-        ),
+        child: floating
+            ? GlassSurface(radius: diameter / 2, floating: true, child: glyph)
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.onSurface.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: glyph,
+              ),
       ),
     );
   }
+}
+
+/// Closes a sheet or page.
+class AppCloseButton extends StatelessWidget {
+  const AppCloseButton({
+    super.key,
+    required this.onPressed,
+    this.floating = false,
+  });
+
+  final VoidCallback onPressed;
+  final bool floating;
+
+  @override
+  Widget build(BuildContext context) => AppRoundButton(
+    label: 'Close',
+    icon: isCupertinoOf(context) ? CupertinoIcons.xmark : Icons.close,
+    onPressed: onPressed,
+    floating: floating,
+  );
 }
 
 /// One of a row of actions, as a place card has: on iOS a rounded button with its

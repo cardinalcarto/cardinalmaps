@@ -30,8 +30,8 @@ class AppSymbols {
   IconData get swap =>
       _pick(CupertinoIcons.arrow_up_arrow_down, Icons.swap_vert);
   IconData get refresh => _pick(CupertinoIcons.arrow_clockwise, Icons.refresh);
-  IconData get save => _pick(CupertinoIcons.heart, Icons.favorite_border);
-  IconData get saved => _pick(CupertinoIcons.heart_fill, Icons.favorite);
+  IconData get save => _pick(CupertinoIcons.star, Icons.favorite_border);
+  IconData get saved => _pick(CupertinoIcons.star_fill, Icons.favorite);
   IconData get delete => _pick(CupertinoIcons.trash, Icons.delete_outline);
   IconData get edit => _pick(CupertinoIcons.pencil, Icons.edit_outlined);
   IconData get check => _pick(CupertinoIcons.checkmark, Icons.check);
