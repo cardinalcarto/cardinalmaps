@@ -65,7 +65,7 @@ void main() {
           location: placeLocation('poi:1'),
         );
         await screenshot(tester, 'place-$name-1-glance');
-        _sheet(tester).animateTo(const SheetAnchor.full());
+        _sheet(tester).animateTo(PlacePage.endAnchor);
         await screenshot(tester, 'place-$name-2-full');
         await tester.drag(find.text('Hours'), const Offset(0, -500));
         await screenshot(tester, 'place-$name-3-scrolled');
@@ -98,7 +98,7 @@ void main() {
           size: const Size(400, 860),
           location: placeLocation('poi:1'),
         );
-        _sheet(tester).animateTo(const SheetAnchor.full());
+        _sheet(tester).animateTo(PlacePage.endAnchor);
         await screenshot(tester, 'place-$os-$slug');
       });
     }

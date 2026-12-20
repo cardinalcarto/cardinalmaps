@@ -137,7 +137,7 @@ void main() {
       clock: () => now,
       location: placeLocation(place.id),
     );
-    sheet(tester).animateTo(const SheetAnchor.full());
+    sheet(tester).animateTo(PlacePage.endAnchor);
     await tester.pumpAndSettle();
     return router;
   }

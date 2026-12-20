@@ -131,6 +131,7 @@ class PlaceSections extends StatelessWidget {
         _Footer(place: place, now: now, onAllTags: onAllTags),
       ],
     ];
+    if (sections.isEmpty && footer.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
       child: Column(

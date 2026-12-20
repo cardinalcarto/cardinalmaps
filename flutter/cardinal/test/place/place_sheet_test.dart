@@ -4,6 +4,7 @@ import 'package:cardinal/place/kinds.dart';
 import 'package:cardinal/place/link_opener.dart';
 import 'package:cardinal/place/place_glance.dart';
 import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/place/place_sections.dart';
 import 'package:cardinal/place/place_hours.dart';
 import 'package:cardinal/place/all_tags_page.dart';
 import 'package:cardinal/routes.dart';
@@ -113,9 +114,9 @@ Future<GoRouter> _open(
   location: placeLocation(place.id),
 );
 
-/// Brings [finder] into view at full height, and taps it.
+/// Brings [finder] into view with the card expanded, and taps it.
 Future<void> _tapBelow(WidgetTester tester, Finder finder) async {
-  _sheet(tester).animateTo(const SheetAnchor.full());
+  _sheet(tester).animateTo(PlacePage.endAnchor);
   await tester.pumpAndSettle();
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
@@ -245,6 +246,77 @@ void main() {
       expect(sheet.extent, appScreen.height);
     });
 
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        '${platform.name}: a fling stops at the end of a short card',
+        (tester) async {
+          await _open(tester, _full(samples.elSombrero), platform: platform);
+          final sheet = _sheet(tester);
+          final glance = sheet.extent;
+          await tester.fling(
+            find.byType(PlaceActionRow),
+            const Offset(0, -170),
+            3200,
+          );
+          await tester.pumpAndSettle();
+
+          expect(sheet.isAtMax, isTrue);
+          expect(sheet.extent, greaterThan(glance));
+          expect(sheet.extent, lessThan(appScreen.height));
+          final sections = find.byType(PlaceSections);
+          expect(
+            tester.getRect(sections).bottom,
+            closeTo(appScreen.height - appNavigationBar, 1),
+          );
+          final scroll = Scrollable.of(tester.element(sections)).position;
+          expect(scroll.maxScrollExtent, closeTo(0, 1));
+        },
+      );
+
+      testWidgets('${platform.name}: a fling carries on through a long card', (
+        tester,
+      ) async {
+        await _open(tester, _full(samples.wayward), platform: platform);
+        await tester.fling(
+          find.byType(PlaceActionRow),
+          const Offset(0, -170),
+          3200,
+        );
+        await tester.pumpAndSettle();
+        expect(_sheet(tester).extent, appScreen.height);
+        final scroll = Scrollable.of(tester.element(find.byType(PlaceSections)))
+            .position;
+        expect(scroll.pixels, greaterThan(0));
+      });
+    }
+
+    testWidgets('a card with no sections ends at the glance', (tester) async {
+      await _open(tester, _full(const {}), platform: TargetPlatform.iOS);
+      expect(_sheet(tester).isAtMax, isTrue);
+    });
+
+    testWidgets('the expanded card follows the end when more details arrive', (
+      tester,
+    ) async {
+      final geocoder = _LaterGeocoder(_full(samples.wayward));
+      final pin = Place(
+        id: _pin.id,
+        kind: _pin.kind,
+        name: _pin.name,
+        center: _pin.center,
+      );
+      await _open(tester, pin, offline: geocoder, platform: TargetPlatform.iOS);
+      final sheet = _sheet(tester);
+      sheet.animateTo(PlacePage.endAnchor);
+      await tester.pumpAndSettle();
+      expect(sheet.extent, lessThan(appScreen.height));
+      expect(sheet.isAtMax, isTrue);
+      geocoder.answer.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Contact'), findsOneWidget);
+      expect(sheet.extent, appScreen.height);
+    });
+
     testWidgets('pulled down out of sight, the card leaves for home', (
       tester,
     ) async {
@@ -258,7 +330,7 @@ void main() {
   group('sections', () {
     testWidgets('come from the tags, in order', (tester) async {
       await _open(tester, _full(samples.wayward));
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       final order = [
         'Cards only',
@@ -313,7 +385,7 @@ void main() {
     ) async {
       const hours = 'Mo-Fr 09:00-17:00; Dec 25 off';
       await _open(tester, _full({...samples.wayward, 'opening_hours': hours}));
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       expect(find.text(hours), findsOneWidget);
       expect(find.byKey(const ValueKey('hours day 0')), findsNothing);
@@ -325,7 +397,7 @@ void main() {
       final store = await _storeWith(_full(samples.waterTower));
       await store.settings.set(unitSystem, UnitSystem.metric);
       await _open(tester, _full(samples.waterTower), store: store);
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Height'));
       expect(find.text('23 m'), findsOneWidget);
@@ -510,7 +582,7 @@ void main() {
       );
       expect(buttons, findsNWidgets(2));
       expect(tester.widget<AppCloseButton>(close).floating, isFalse);
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       final initial = tester.getRect(close);
       final name = find.text('The Wayward Cafe');
@@ -543,7 +615,7 @@ void main() {
           platform: TargetPlatform.iOS,
         );
         if (full) {
-          _sheet(tester).animateTo(const SheetAnchor.full());
+          _sheet(tester).animateTo(PlacePage.endAnchor);
           await tester.pumpAndSettle();
         }
         await tester.tap(_action('Save'));
@@ -587,7 +659,7 @@ void main() {
             KindGroup.amenity.dark,
           );
           // All the way down, without a fault.
-          _sheet(tester).animateTo(const SheetAnchor.full());
+          _sheet(tester).animateTo(PlacePage.endAnchor);
           await tester.pumpAndSettle();
           await tester.ensureVisible(find.text('Fix something'));
           await tester.pumpAndSettle();
@@ -605,7 +677,7 @@ void main() {
     geocoder.answer.complete();
     await tester.pumpAndSettle();
     expect(find.text('More details are on their way'), findsNothing);
-    _sheet(tester).animateTo(const SheetAnchor.full());
+    _sheet(tester).animateTo(PlacePage.endAnchor);
     await tester.pumpAndSettle();
     expect(find.text('Fix something'), findsOneWidget);
   });

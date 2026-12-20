@@ -40,10 +40,10 @@ import 'wikimedia.dart';
 /// route), fetches it from the geocoder. The map flies to show it in what the sheet
 /// leaves uncovered, following the sheet as it settles and moves.
 ///
-/// The sheet rests at one anchor, the glance ([PlaceGlance]: the header and actions),
-/// and anywhere from there up to the full screen, a free range whose fling carries on
-/// into scrolling the sections ([PlaceSections]). Pulled down out of sight, the card
-/// leaves for home, collapsed there too, and the app's bar comes back
+/// The sheet rests at the glance ([PlaceGlance]) and anywhere from there up to
+/// the end of the card ([endAnchor]). If the card fills the screen, a fling
+/// carries on into scrolling the sections ([PlaceSections]). Pulled down out
+/// of sight, the card leaves for home, collapsed there too, and the bar comes back
 /// ([goHomeCollapsed]): wherever it was opened from, as its close button does when
 /// there's nothing to go back to.
 ///
@@ -88,6 +88,11 @@ class PlacePage extends StatefulWidget {
 
   final String id;
 
+  static const _end = #placeEnd;
+
+  /// All the card showing, or the full screen if it's longer.
+  static const endAnchor = SheetAnchor.section(_end);
+
   @override
   State<PlacePage> createState() => _PlacePageState();
 }
@@ -98,11 +103,10 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// The one anchor: the glance showing.
   static const _glance = SheetAnchor.section(_header);
 
-  /// From the glance up to the full screen, the sheet rests wherever it's let go, and
-  /// a fling up carries on into scrolling, so reading down the card is one motion.
+  /// A fling up carries on into scrolling, so reading the card is one motion.
   static const _range = SheetRange(
     _glance,
-    SheetAnchor.full(),
+    PlacePage.endAnchor,
     carriesIntoScroll: true,
   );
 
@@ -630,27 +634,31 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
             ),
           ),
         ),
-        if (place != null)
-          SliverToBoxAdapter(
-            child: PlaceSections(
-              place: place,
-              now: now,
-              units: _units.onDevice,
-              settled: _settled,
-              onAllTags: _showTags,
-              wiki: online ? _wiki : null,
-              onFacts: _showFacts,
-              transit: transitSections(
-                tags: place.tags,
-                // Until it's settled, the skeleton; then only if it's asking.
-                stop:
-                    OsmStop.of(place.tags, place.center) != null &&
-                    (!_settled || _departures != null),
-                departures: _departures,
-                onOpen: _openRoute,
-              ),
-            ),
+        SliverToBoxAdapter(
+          child: SheetSection(
+            id: PlacePage._end,
+            child: place == null
+                ? const SizedBox.shrink()
+                : PlaceSections(
+                    place: place,
+                    now: now,
+                    units: _units.onDevice,
+                    settled: _settled,
+                    onAllTags: _showTags,
+                    wiki: online ? _wiki : null,
+                    onFacts: _showFacts,
+                    transit: transitSections(
+                      tags: place.tags,
+                      // Until it's settled, the skeleton; then only if it's asking.
+                      stop:
+                          OsmStop.of(place.tags, place.center) != null &&
+                          (!_settled || _departures != null),
+                      departures: _departures,
+                      onOpen: _openRoute,
+                    ),
+                  ),
           ),
+        ),
       ],
     );
   }
