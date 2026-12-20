@@ -6,9 +6,9 @@ import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
 
-/// Shows [message]: on iOS a glass toast at the top of the screen; elsewhere a snack
-/// bar above a partly raised sheet or near the bottom of a full one. Set
-/// [aboveSheet] to false to keep it near the bottom at any sheet height.
+/// Shows [message] as an iOS toast or a Material snack bar. Place feedback
+/// ([aboveSheet] false) avoids covering its actions when peeking and its
+/// title and controls when full.
 void showSheetMessage(
   BuildContext context,
   String message, {
@@ -17,11 +17,17 @@ void showSheetMessage(
   double above = 0,
   bool aboveSheet = true,
 }) {
+  final view = SheetScaffold.maybeViewOf(context);
   if (isCupertinoOf(context)) {
-    showToast(context, message, action: action, onAction: onAction);
+    showToast(
+      context,
+      message,
+      action: action,
+      onAction: onAction,
+      bottom: !aboveSheet && view != null && view.expansion > 0,
+    );
     return;
   }
-  final view = SheetScaffold.maybeViewOf(context);
   final double bottom;
   if (view == null) {
     bottom = MediaQuery.viewPaddingOf(context).bottom;

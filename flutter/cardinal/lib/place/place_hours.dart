@@ -10,6 +10,7 @@
 /// |                              | times in words ("Closed" for a day off); under  |
 /// |                              | them an axis of the first, middle and last hour  |
 ///
+/// Where the chart doesn't fit, the times take its space and may wrap.
 /// Today's row is emphasized: its name and times in the body color and bold, its bars
 /// in the accent, and a line across its track at [HoursWeek.now] if that's within the
 /// axis.
@@ -66,8 +67,8 @@ class HoursWeek extends StatelessWidget {
           )
         : small?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     Widget cell(Widget child, {Alignment align = Alignment.centerLeft}) =>
-        SizedBox(
-          height: rowHeight,
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: rowHeight),
           child: Align(alignment: align, child: child),
         );
     final mid = (lo + hi) ~/ 120 * 60;
@@ -75,102 +76,124 @@ class HoursWeek extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
       fontSize: 10,
     );
-    return Table(
-      columnWidths: const {
-        0: IntrinsicColumnWidth(),
-        1: FlexColumnWidth(),
-        2: IntrinsicColumnWidth(),
-      },
-      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-      children: [
-        for (var d = 0; d < 7; d++)
-          TableRow(
-            key: ValueKey('hours day $d'),
-            children: [
-              cell(Text(weekdayNames[d], style: dayStyle(d == today))),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: SizedBox(
-                  height: rowHeight,
-                  child: CustomPaint(
-                    painter: _TrackPainter(
-                      spans: parsed.days[d],
-                      lo: lo,
-                      hi: hi,
-                      now: d == today && lo <= nowMinute && nowMinute <= hi
-                          ? nowMinute
-                          : null,
-                      today: d == today,
-                      bar: d == today
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.outline.withValues(alpha: 0.55),
-                      rule: theme.colorScheme.outlineVariant,
-                      nowLine: theme.colorScheme.onSurface,
+    final times = [
+      for (final day in parsed.days)
+        day.isEmpty
+            ? 'Closed'
+            : day.map((s) => spanText(s, h24: h24)).join(', '),
+    ];
+    final first = hoursClock(lo, h24: h24);
+    final middle = hoursClock(mid, h24: h24);
+    final last = hoursClock(hi, h24: h24);
+    double width(String label, TextStyle? style) => TextPainter.computeWidth(
+      text: TextSpan(text: label, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    ).ceilToDouble();
+    double widest(List<String> labels) => [
+      for (final (day, label) in labels.indexed)
+        width(label, dayStyle(day == today)),
+    ].reduce(math.max);
+    const gap = 10.0;
+    final namesWidth = widest(weekdayNames);
+    final timesWidth = widest(times);
+    final startWidth = width(first, axisStyle);
+    final endWidth = width(last, axisStyle);
+    final halfMiddle = width(middle, axisStyle) / 2;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final track = constraints.maxWidth - namesWidth - timesWidth - 2 * gap;
+        // Keep the ends before the middle. For a one-hour range the middle
+        // rounds down to the start, so it must not get a second label.
+        final chart = track >= startWidth + endWidth + gap;
+        final x = (mid - lo) / (hi - lo) * track;
+        final showMiddle =
+            x >= startWidth + halfMiddle + gap &&
+            track - x >= endWidth + halfMiddle + gap;
+        return Table(
+          columnWidths: {
+            0: FixedColumnWidth(namesWidth),
+            1: const FlexColumnWidth(),
+            if (chart) 2: FixedColumnWidth(timesWidth),
+          },
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          children: [
+            for (var d = 0; d < 7; d++)
+              TableRow(
+                key: ValueKey('hours day $d'),
+                children: [
+                  cell(Text(weekdayNames[d], style: dayStyle(d == today))),
+                  if (chart)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: gap),
+                      child: SizedBox(
+                        height: rowHeight,
+                        child: CustomPaint(
+                          painter: _TrackPainter(
+                            spans: parsed.days[d],
+                            lo: lo,
+                            hi: hi,
+                            now:
+                                d == today && lo <= nowMinute && nowMinute <= hi
+                                ? nowMinute
+                                : null,
+                            today: d == today,
+                            bar: d == today
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.outline.withValues(
+                                    alpha: 0.55,
+                                  ),
+                            rule: theme.colorScheme.outlineVariant,
+                            nowLine: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: EdgeInsets.only(left: chart ? 0 : gap),
+                    child: cell(
+                      Text(
+                        times[d],
+                        textAlign: TextAlign.end,
+                        style: dayStyle(d == today),
+                      ),
+                      align: Alignment.centerRight,
                     ),
                   ),
-                ),
+                ],
               ),
-              cell(
-                Text(
-                  parsed.days[d].isEmpty
-                      ? 'Closed'
-                      : parsed.days[d]
-                            .map((s) => spanText(s, h24: h24))
-                            .join(', '),
-                  style: dayStyle(d == today),
-                ),
-                align: Alignment.centerRight,
-              ),
-            ],
-          ),
-        TableRow(
-          children: [
-            const SizedBox(),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: SizedBox(
-                height: 14,
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth;
-                    double x(int m) => (m - lo) / (hi - lo) * width;
-                    return Stack(
-                      clipBehavior: Clip.none,
+            if (chart)
+              TableRow(
+                children: [
+                  const SizedBox(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: gap),
+                    child: Stack(
                       children: [
-                        Positioned(
-                          left: 0,
-                          child: Text(
-                            hoursClock(lo, h24: h24),
-                            style: axisStyle,
-                          ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(first, style: axisStyle),
+                            Text(last, style: axisStyle),
+                          ],
                         ),
-                        Positioned(
-                          left: x(mid),
-                          child: FractionalTranslation(
-                            translation: const Offset(-0.5, 0),
-                            child: Text(
-                              hoursClock(mid, h24: h24),
-                              style: axisStyle,
+                        if (showMiddle)
+                          Positioned(
+                            left: x,
+                            child: FractionalTranslation(
+                              translation: const Offset(-0.5, 0),
+                              child: Text(middle, style: axisStyle),
                             ),
                           ),
-                        ),
-                        Positioned(
-                          right: 0,
-                          child: Text(
-                            hoursClock(hi, h24: h24),
-                            style: axisStyle,
-                          ),
-                        ),
                       ],
-                    );
-                  },
-                ),
+                    ),
+                  ),
+                  const SizedBox(),
+                ],
               ),
-            ),
-            const SizedBox(),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 

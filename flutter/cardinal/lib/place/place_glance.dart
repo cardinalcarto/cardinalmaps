@@ -15,6 +15,8 @@
 /// | Actions     | Directions, Call and Website when known, and Save            |
 library;
 
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoActivityIndicator, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
@@ -23,8 +25,10 @@ import 'package:share_plus/share_plus.dart';
 import '../directions/transit_sheet.dart' show liveColor, warningColors;
 import '../geocoder/address.dart';
 import '../share_links.dart';
+import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/glass.dart';
 import '../ui/symbols.dart';
 import '../ui/toast.dart';
 import 'kinds.dart';
@@ -56,6 +60,142 @@ class PlaceAction {
   final bool filled;
 }
 
+/// On iOS the title and controls stay in reach when the card scrolls. Let the
+/// full name set the scroll extent, even when it wraps over several lines.
+class PlaceTitleBar extends StatelessWidget {
+  const PlaceTitleBar({super.key, required this.place, required this.onClose});
+
+  final Place place;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final link = sharePlaceLink(place);
+    final title = placeTitle(place);
+    final text = Theme.of(context).textTheme;
+    const padding = EdgeInsets.fromLTRB(16, 4, 8, 4);
+    final compact = text.titleMedium!;
+    final line =
+        MediaQuery.textScalerOf(context).scale(compact.fontSize!) *
+        (compact.height ?? 1);
+    final rowHeight = math.max(44.0, line.ceilToDouble());
+    final height = rowHeight + padding.vertical;
+    // The prototype sizes the sliver. Only the visible title is announced.
+    final prototype = ExcludeSemantics(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: height),
+        child: Padding(
+          padding: padding.add(EdgeInsets.only(right: link == null ? 44 : 88)),
+          child: RichText(
+            text: TextSpan(text: title, style: text.headlineSmall),
+            textScaler: MediaQuery.textScalerOf(context),
+          ),
+        ),
+      ),
+    );
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final offset = constraints.scrollOffset;
+        return SliverResizingHeader(
+          minExtentPrototype: SizedBox(height: height),
+          maxExtentPrototype: prototype,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              // A short title compacts as details slide under it. A wrapped
+              // one first scrolls down to its last line.
+              final remaining = box.maxHeight - height;
+              const travel = 32.0;
+              final t = (math.min(offset, travel - remaining) / travel).clamp(
+                0.0,
+                1.0,
+              );
+              final floating = offset > 0 && remaining == 0;
+              final controls = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (link != null)
+                    _ShareButton(link: link, floating: floating),
+                  AppCloseButton(onPressed: onClose, floating: floating),
+                ],
+              );
+              final surface = SheetScaffold.viewOf(context).surfaceColor;
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: floating
+                      ? LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0, 0.84, 1],
+                          colors: [
+                            surface,
+                            surface,
+                            surface.withValues(alpha: 0),
+                          ],
+                        )
+                      : null,
+                ),
+                child: Padding(
+                  padding: padding,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _name(title, text, t, rowHeight)),
+                      if (floating)
+                        AppGlassLayer(child: controls)
+                      else
+                        controls,
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  // Slide the full name upward without rewrapping words at intermediate sizes.
+  Widget _name(String title, TextTheme text, double t, double height) {
+    Widget line(double position, Text name) => Positioned(
+      left: 0,
+      right: 0,
+      bottom: height * position,
+      child: Opacity(
+        opacity: 1 - position.abs(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: height),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            heightFactor: 1,
+            child: name,
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      header: true,
+      label: title,
+      excludeSemantics: true,
+      child: Stack(
+        children: [
+          if (t < 1) line(t, Text(title, style: text.headlineSmall)),
+          if (t > 0)
+            line(
+              t - 1,
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.titleMedium,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The glance: [place]'s header and [actions], or while there's no place, its title
 /// ("Place not found" if [missing]) and a progress bar.
 class PlaceGlance extends StatelessWidget {
@@ -84,12 +224,14 @@ class PlaceGlance extends StatelessWidget {
     final place = this.place;
     final theme = Theme.of(context);
     final cupertino = isCupertinoOf(context);
+    // PlaceTitleBar draws the name and both controls for a loaded iOS card.
+    final pinned = cupertino && place != null;
     final header = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.only(top: 2),
+            padding: EdgeInsets.only(top: pinned ? 0 : 2),
             child: place == null
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -110,18 +252,18 @@ class PlaceGlance extends StatelessWidget {
                 : _Header(place: place, now: now),
           ),
         ),
-        if (place != null)
+        if (!pinned && place != null)
           if (sharePlaceLink(place) case final link?) _ShareButton(link: link),
-        AppCloseButton(onPressed: onClose),
+        if (!pinned) AppCloseButton(onPressed: onClose),
       ],
     );
     return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 16),
+      padding: EdgeInsets.only(top: pinned ? 0 : 4, bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+            padding: EdgeInsets.fromLTRB(16, 0, pinned ? 16 : 8, 0),
             child: header,
           ),
           if (place != null) ...[
@@ -134,17 +276,18 @@ class PlaceGlance extends StatelessWidget {
   }
 }
 
-/// Always in sight, even when the action row scrolls. The iPad popover
-/// needs the rectangle of the button that opened it.
+/// The iPad popover needs the rectangle of the button that opened it.
 class _ShareButton extends StatelessWidget {
-  const _ShareButton({required this.link});
+  const _ShareButton({required this.link, this.floating = false});
 
   final Uri link;
+  final bool floating;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Share place',
-    icon: Icon(AppSymbols.of(context).share),
+  Widget build(BuildContext context) => AppRoundButton(
+    label: 'Share place',
+    floating: floating,
+    icon: AppSymbols.of(context).share,
     onPressed: () async {
       final box = context.findRenderObject()! as RenderBox;
       try {
@@ -179,7 +322,8 @@ class _Header extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(placeTitle(place), style: theme.textTheme.headlineSmall),
+        if (!isCupertinoOf(context))
+          Text(placeTitle(place), style: theme.textTheme.headlineSmall),
         if (_kindLine(place) case (final kind, final line))
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -206,12 +350,7 @@ class _Header extends StatelessWidget {
         if (status != null)
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Text.rich(
-              status,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium,
-            ),
+            child: Text.rich(status, style: theme.textTheme.bodyMedium),
           ),
       ],
     );
@@ -308,7 +447,7 @@ List<ContactLink> glanceLinks(Map<String, String> tags) {
 /// | Platform | Row                                                                  |
 /// |----------|----------------------------------------------------------------------|
 /// | iOS      | equal tiles, icon over label, across the card, as Apple's place cards |
-/// |          | have, if each gets [_minTile] (scaled with the text); else scrolling |
+/// |          | have, wrapping to more rows at larger text sizes |
 /// | Others   | labelled buttons at their own widths, scrolling sideways: at large  |
 /// |          | display sizes they don't fit, and icons alone wouldn't say what they do |
 class PlaceActionRow extends StatelessWidget {
@@ -333,41 +472,38 @@ class PlaceActionRow extends StatelessWidget {
           onPressed: action.onPressed,
         ),
     ];
-    Widget scrolling(List<Widget> children) => SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: _inset),
-      child: Row(
-        children: [
-          for (final (i, child) in children.indexed) ...[
-            if (i > 0) const SizedBox(width: _gap),
-            child,
-          ],
-        ],
-      ),
+    const padding = EdgeInsets.symmetric(horizontal: _inset);
+    if (!isCupertinoOf(context)) {
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: padding,
+        child: Row(spacing: _gap, children: buttons),
+      );
+    }
+    Widget row(Iterable<Widget> items) => Row(
+      spacing: _gap,
+      children: [for (final button in items) Expanded(child: button)],
     );
-    if (!isCupertinoOf(context)) return scrolling(buttons);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final tile = MediaQuery.textScalerOf(context).scale(_minTile);
-        final room =
-            constraints.maxWidth - 2 * _inset - _gap * (buttons.length - 1);
-        if (room >= tile * buttons.length) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: _inset),
-            child: Row(
-              children: [
-                for (final (i, button) in buttons.indexed) ...[
-                  if (i > 0) const SizedBox(width: _gap),
-                  Expanded(child: button),
-                ],
-              ],
-            ),
+    return Padding(
+      padding: padding,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tile = MediaQuery.textScalerOf(context).scale(_minTile);
+          bool fits(int n) => constraints.maxWidth >= tile * n + _gap * (n - 1);
+          if (fits(buttons.length)) return row(buttons);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: _gap,
+            children: fits(2)
+                ? [
+                    // Give Directions the full first row for three actions.
+                    row(buttons.take(buttons.length - 2)),
+                    row(buttons.skip(buttons.length - 2)),
+                  ]
+                : buttons,
           );
-        }
-        return scrolling([
-          for (final button in buttons) SizedBox(width: tile, child: button),
-        ]);
-      },
+        },
+      ),
     );
   }
 }

@@ -606,6 +606,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final place = _place;
     final first = _first;
     final now = DirectionsScope.of(context).clock();
+    void close() => context.canPop() ? context.pop() : context.go('/');
     // Offline mode, turned on while the card is open, takes Wikimedia's sections away.
     final online = OfflineModeScope.maybeOf(context)?.value == false;
     return SheetContent(
@@ -615,6 +616,8 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       anchors: const [_glance],
       freeRanges: const [_range],
       slivers: [
+        if (first != null && isCupertinoOf(context))
+          PlaceTitleBar(place: first, onClose: close),
         SliverToBoxAdapter(
           child: SheetSection(
             id: _header,
@@ -623,7 +626,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
               missing: _missing,
               now: now,
               actions: first == null ? const [] : _actions(first),
-              onClose: () => context.canPop() ? context.pop() : context.go('/'),
+              onClose: close,
             ),
           ),
         ),

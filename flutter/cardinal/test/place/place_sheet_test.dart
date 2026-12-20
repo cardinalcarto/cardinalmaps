@@ -4,6 +4,7 @@ import 'package:cardinal/place/kinds.dart';
 import 'package:cardinal/place/link_opener.dart';
 import 'package:cardinal/place/place_glance.dart';
 import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/place/place_hours.dart';
 import 'package:cardinal/place/all_tags_page.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
@@ -446,7 +447,23 @@ void main() {
       );
     });
 
-    testWidgets('iOS: tiles too narrow for the text scroll instead', (
+    testWidgets('iOS: an hour-long chart has distinct endpoints', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        _full({...samples.wayward, 'opening_hours': 'Mo-Fr 08:00-09:00'}),
+        platform: TargetPlatform.iOS,
+      );
+      final chart = find.byType(HoursWeek);
+      final first = find.descendant(of: chart, matching: find.text('8 AM'));
+      final last = find.descendant(of: chart, matching: find.text('9 AM'));
+      expect(first, findsOneWidget);
+      expect(last, findsOneWidget);
+      expect(tester.getRect(first).right, lessThan(tester.getRect(last).left));
+    });
+
+    testWidgets('iOS: actions reflow and split hours have room to wrap', (
       tester,
     ) async {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -457,9 +474,97 @@ void main() {
           of: find.byType(PlaceActionRow),
           matching: find.byType(SingleChildScrollView),
         ),
-        findsOneWidget,
+        findsNothing,
+      );
+      final directions = tester.getRect(_action('Directions'));
+      final save = tester.getRect(_action('Save'));
+      expect(save.top, greaterThan(directions.bottom));
+      expect(save.right, lessThan(appScreen.width));
+      expect(save.width, directions.width);
+      expect(tester.getRect(_action('Call')).right, save.right);
+      final hours = find.byType(HoursWeek);
+      expect(
+        find.descendant(of: hours, matching: find.text('8 AM')),
+        findsNothing,
+      );
+      final monday = find.text('8 AM–2:30 PM, 4–8 PM').first;
+      expect(tester.getRect(monday).right, lessThan(appScreen.width));
+      expect(
+        tester.getRect(monday).bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Tue')).top),
       );
     });
+
+    testWidgets('iOS: name compacts and both controls stay in reach', (
+      tester,
+    ) async {
+      final router = await _open(
+        tester,
+        _full(samples.wayward),
+        platform: TargetPlatform.iOS,
+      );
+      final close = find.byType(AppCloseButton);
+      final buttons = find.descendant(
+        of: find.byType(PlaceTitleBar),
+        matching: find.byType(AppRoundButton),
+      );
+      expect(buttons, findsNWidgets(2));
+      expect(tester.widget<AppCloseButton>(close).floating, isFalse);
+      _sheet(tester).animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      final initial = tester.getRect(close);
+      final name = find.text('The Wayward Cafe');
+      final height = tester.getSize(name).height;
+      final scroll = Scrollable.of(tester.element(find.text('Hours'))).position;
+      scroll.jumpTo(16);
+      await tester.pump();
+      expect(tester.getRect(close), initial);
+      expect(find.bySemanticsLabel('The Wayward Cafe'), findsOneWidget);
+      await tester.ensureVisible(find.text('Fix something'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(name).height, lessThan(height));
+      expect(tester.getRect(close), initial);
+      expect(buttons.hitTestable(), findsNWidgets(2));
+      for (final button in tester.widgetList<AppRoundButton>(buttons)) {
+        expect(button.floating, isTrue);
+      }
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, '/');
+    });
+
+    for (final full in [false, true]) {
+      testWidgets('iOS: Save clears the ${full ? "full" : "peeking"} header', (
+        tester,
+      ) async {
+        await _open(
+          tester,
+          _full(samples.wayward),
+          platform: TargetPlatform.iOS,
+        );
+        if (full) {
+          _sheet(tester).animateTo(const SheetAnchor.full());
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(_action('Save'));
+        await tester.pumpAndSettle();
+        final move = tester.getRect(find.text('Move…'));
+        if (full) {
+          expect(
+            move.top,
+            greaterThan(tester.getRect(_action('Manage')).bottom),
+          );
+        } else {
+          expect(
+            move.bottom,
+            lessThan(tester.getRect(find.byType(AppCloseButton)).top),
+          );
+        }
+        expect(find.text('Move…').hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+      });
+    }
 
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
       testWidgets(
