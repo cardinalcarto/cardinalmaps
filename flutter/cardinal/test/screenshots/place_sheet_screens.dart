@@ -70,7 +70,7 @@ void main() {
         await screenshot(tester, 'place-$name-2-full');
         await tester.tap(find.byType(HoursDisclosure));
         await screenshot(tester, 'place-$name-hours');
-        await tester.drag(find.text('Hours'), const Offset(0, -500));
+        await tester.drag(find.byType(HoursWeek), const Offset(0, -500));
         await screenshot(tester, 'place-$name-3-scrolled');
         await tester.drag(find.text('Contact'), const Offset(0, -700));
         await screenshot(tester, 'place-$name-4-end');

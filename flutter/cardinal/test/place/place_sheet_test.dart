@@ -188,7 +188,7 @@ void main() {
 
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       testWidgets(
-        '${platform.name}: opening hours expand in the glance and collapse back',
+        '${platform.name}: hours expand below the actions and collapse back',
         (tester) async {
           await _open(tester, _full(samples.wayward), platform: platform);
           final sheet = _sheet(tester);
@@ -198,6 +198,21 @@ void main() {
             findRichText: true,
           );
           expect(status.hitTestable(), findsOneWidget);
+          final actions = find.byType(PlaceActionRow);
+          final row = find.byType(HoursDisclosure);
+          expect(row, findsOneWidget);
+          expect(
+            tester.getRect(row).top,
+            greaterThan(tester.getRect(actions).bottom),
+          );
+          expect(
+            tester.getRect(row).bottom,
+            lessThanOrEqualTo(appScreen.height - appNavigationBar),
+          );
+          expect(
+            tester.getRect(find.text('Cards only')).top,
+            greaterThanOrEqualTo(appScreen.height),
+          );
           final button = find.bySemanticsLabel(RegExp('Opening hours'));
           final node = tester.getSemantics(button);
           expect(node.flagsCollection.isExpanded, Tristate.isFalse);
@@ -216,6 +231,15 @@ void main() {
             Tristate.isTrue,
           );
           expect(find.text('Checked Oct 2026'), findsOneWidget);
+          expect(find.text('Hours'), findsNothing);
+          expect(
+            tester.getRect(status).top,
+            greaterThan(tester.getRect(actions).bottom),
+          );
+          expect(
+            tester.getRect(find.byType(HoursWeek)).top,
+            greaterThan(tester.getRect(status).bottom),
+          );
           expect(find.text('Mon').hitTestable(), findsOneWidget);
           expect(find.text('Sun').hitTestable(), findsOneWidget);
           expect(_action('Directions').hitTestable(), findsOneWidget);
@@ -230,12 +254,22 @@ void main() {
     testWidgets('hours update through a break while the card stays open', (
       tester,
     ) async {
-      var now = _clock();
+      var now = DateTime(2026, 12, 3, 13, 59);
       await _open(
         tester,
         _full(samples.wayward),
         platform: TargetPlatform.iOS,
         clock: () => now,
+      );
+      expect(
+        find.text('Open · until 2:30 PM, reopens 4 PM', findRichText: true),
+        findsOneWidget,
+      );
+      now = DateTime(2026, 12, 3, 14);
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        find.text('Closes soon · 2:30 PM, reopens 4 PM', findRichText: true),
+        findsOneWidget,
       );
       now = DateTime(2026, 12, 3, 14, 30);
       await tester.pump(const Duration(minutes: 1));
@@ -292,10 +326,10 @@ void main() {
       ]);
       final glance = sheet.anchors.last.extent;
       expect(sheet.extent, glance);
-      // The glance shows down to the end of the actions, no further.
+      // The glance includes the opening status below the actions.
       final top = appScreen.height - glance;
       expect(
-        tester.getRect(find.byType(PlaceActionRow)).bottom,
+        tester.getRect(find.byType(HoursDisclosure)).bottom,
         lessThanOrEqualTo(appScreen.height - appNavigationBar),
       );
       expect(
@@ -410,6 +444,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Contact'), findsOneWidget);
       expect(sheet.extent, appScreen.height);
+      final row = find.byType(HoursDisclosure);
+      expect(row, findsOneWidget);
+      expect(
+        tester.getRect(row).top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.byType(PlaceActionRow)).bottom,
+        ),
+      );
+      expect(
+        tester.getRect(row).bottom,
+        lessThan(tester.getRect(find.text('Cards only')).top),
+      );
       expect(find.byType(HoursWeek), findsNothing);
       await _tapBelow(tester, find.byType(HoursDisclosure));
       expect(find.byType(HoursWeek), findsOneWidget);

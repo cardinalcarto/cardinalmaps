@@ -3,11 +3,11 @@
 ///
 /// | Section          | From                                    | Shown when                 |
 /// |------------------|-----------------------------------------|----------------------------|
+/// | Hours            | [PlaceHours.fromTags], as a summary     | absent from the glance     |
 /// | heads-up notes   | [headsUpNotes]                          | any                        |
 /// | Next departures, | [transitSections]: a stop's departures  | a transit stop or station  |
 /// | Routes here      | and routes (`place_departures.dart`)    | (see there)                |
 /// | kind modules     | [kindModules]: view, connectors, fuel   | their tags are there       |
-/// | Hours            | [PlaceHours.fromTags], as a summary   | absent from the glance     |
 /// | Menu             | [menuOf]: diets, cuisine, drinks        | diets or drinks, or more   |
 /// |                  |                                         | than one cuisine           |
 /// | Good to know     | [goodToKnow], then [paymentMethods]     | any of either              |
@@ -33,6 +33,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../directions/transit_sheet.dart' show warningColors;
+import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../units.dart';
@@ -96,6 +97,12 @@ class PlaceSections extends StatelessWidget {
     final tags = place.tags;
     final wiki = wikiSections(this.wiki, onFacts: onFacts ?? () {});
     final sections = <Widget>[
+      if (hours case final hours?)
+        PlaceSection(
+          key: const ValueKey('hours'),
+          card: false,
+          child: HoursDisclosure(hours: hours),
+        ),
       if (headsUpNotes(tags) case final notes when notes.isNotEmpty)
         PlaceSection(
           key: const ValueKey('heads-up'),
@@ -105,12 +112,6 @@ class PlaceSections extends StatelessWidget {
         ),
       ...transit,
       ...kindModules(tags),
-      if (hours case final hours?)
-        PlaceSection(
-          key: const ValueKey('hours'),
-          card: false,
-          child: HoursDisclosure(hours: hours),
-        ),
       ?_menu(tags),
       ?_goodToKnow(tags),
       ?_contact(tags),
@@ -134,7 +135,13 @@ class PlaceSections extends StatelessWidget {
     ];
     if (sections.isEmpty && footer.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+      // Keep the first detail below the screen when resting at the glance.
+      padding: EdgeInsets.fromLTRB(
+        16,
+        SheetScaffold.viewOf(context).geometry.padding.bottom,
+        16,
+        40,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

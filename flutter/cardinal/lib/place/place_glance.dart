@@ -9,8 +9,8 @@
 /// | Title       | [placeTitle]: the name, else the kind ("Viewpoint")          |
 /// | Kind line   | the kind's badge in its color, then [kindLine]               |
 /// | Where       | [placeSubtitle]: the street address, else city and region    |
-/// | Open now    | `opening_hours`, if it can be read; nothing otherwise        |
 /// | Actions     | Directions, Call and Website when known, and Save            |
+/// | Open now    | `opening_hours`, if it can be read; nothing otherwise        |
 library;
 
 import 'dart:math' as math;
@@ -256,7 +256,15 @@ class PlaceGlance extends StatelessWidget {
       ],
     );
     return Padding(
-      padding: EdgeInsets.only(top: pinned ? 0 : 4, bottom: 16),
+      // The glance anchor already leaves the bottom safe area visible.
+      // PlaceSections puts that part of the gap after the anchor.
+      padding: EdgeInsets.only(
+        top: pinned ? 0 : 4,
+        bottom: math.max(
+          0,
+          16 - SheetScaffold.viewOf(context).geometry.padding.bottom,
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -265,13 +273,13 @@ class PlaceGlance extends StatelessWidget {
             child: header,
           ),
           if (place != null) ...[
+            const SizedBox(height: 12),
+            PlaceActionRow(actions: actions),
             if (hours case final hours?)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                 child: HoursDisclosure(hours: hours),
               ),
-            SizedBox(height: hours == null ? 12 : 4),
-            PlaceActionRow(actions: actions),
           ],
         ],
       ),

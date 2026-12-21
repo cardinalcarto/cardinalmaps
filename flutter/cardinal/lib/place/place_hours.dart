@@ -95,34 +95,30 @@ class _HoursDisclosureState extends State<HoursDisclosure> {
         ? TextSpan(text: hours.raw)
         : _summary(context, parsed.statusAt(now), now);
     final summary = Text.rich(status, style: theme.textTheme.bodyMedium);
+    final ios = isCupertinoOf(context);
+    Widget row({Widget? trailing}) => Row(
+      children: [
+        Icon(
+          ios ? CupertinoIcons.clock : Icons.schedule,
+          size: ios ? 18 : 20,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: summary),
+        if (trailing != null) ...[const SizedBox(width: 8), trailing],
+      ],
+    );
     if (parsed == null || parsed.alwaysOpen) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Wrap(
-          spacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (parsed == null)
-              Row(
-                children: [
-                  Icon(
-                    Icons.schedule,
-                    size: 20,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(child: summary),
-                ],
-              )
-            else
-              summary,
-            ?note,
-          ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [row(), ?note],
         ),
       );
     }
 
-    final ios = isCupertinoOf(context);
     final reduced =
         MediaQuery.disableAnimationsOf(context) ||
         View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
@@ -131,19 +127,15 @@ class _HoursDisclosureState extends State<HoursDisclosure> {
       maintainState: false,
       animationStyle: reduced ? AnimationStyle.noAnimation : null,
       headerBuilder: (context, animation) {
-        final label = Row(
-          children: [
-            Flexible(child: summary),
-            const SizedBox(width: 6),
-            Transform.rotate(
-              angle: math.pi * animation.value,
-              child: Icon(
-                ios ? CupertinoIcons.chevron_down : Icons.expand_more,
-                size: ios ? 14 : 20,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+        final label = row(
+          trailing: Transform.rotate(
+            angle: math.pi * animation.value,
+            child: Icon(
+              ios ? CupertinoIcons.chevron_down : Icons.expand_more,
+              size: ios ? 14 : 20,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
-          ],
+          ),
         );
         return Semantics(
           label: 'Opening hours, ${status.toPlainText()}',
@@ -171,9 +163,14 @@ class _HoursDisclosureState extends State<HoursDisclosure> {
         padding: const EdgeInsets.only(bottom: 12),
         child: PlaceSection(
           first: true,
-          title: 'Hours',
-          aux: note,
-          child: HoursWeek(hours: parsed, now: now),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              HoursWeek(hours: parsed, now: now),
+              ?note,
+            ],
+          ),
         ),
       ),
     );
