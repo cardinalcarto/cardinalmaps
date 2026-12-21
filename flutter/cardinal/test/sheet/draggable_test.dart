@@ -58,6 +58,81 @@ void main() {
     expect(sheet.extent, greaterThan(before));
   });
 
+  for (final fromHandle in [false, true]) {
+    testWidgets(
+      'an upward pull on the ${fromHandle ? "handle" : "body"} unwinds before lowering',
+      (tester) async {
+        final sheet = await _pump(tester, draggable: true, rows: 4);
+        sheet.animateTo(_high);
+        await tester.pumpAndSettle();
+        final top = sheet.extent;
+        final row = _rowTop(tester);
+        final drag = await tester.startGesture(
+          Offset(200, _screen.height - top + (fromHandle ? 12 : 80)),
+        );
+        await drag.moveBy(const Offset(0, -56));
+        await tester.pump();
+        await drag.moveBy(const Offset(0, -40));
+        await tester.pump();
+        final lift = sheet.extent - top;
+        expect(lift, greaterThan(0));
+        expect(_rowTop(tester), closeTo(row - lift, 0.01));
+
+        await drag.moveBy(const Offset(0, 20));
+        await tester.pump();
+        expect(sheet.extent, inExclusiveRange(top, top + lift));
+        await drag.moveBy(const Offset(0, 120));
+        await tester.pump();
+        expect(sheet.extent, lessThan(top));
+        expect(_rowTop(tester), closeTo(row + top - sheet.extent, 0.01));
+        await drag.up();
+        await tester.pumpAndSettle();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+
+  testWidgets(
+    'a finger can catch the spring above an anchor without starting a content bounce',
+    (tester) async {
+      final sheet = await _pump(tester, draggable: true, rows: 4);
+      sheet.animateTo(_high);
+      await tester.pumpAndSettle();
+      final top = sheet.extent;
+      final row = _rowTop(tester);
+      final position = Scrollable.of(tester.element(find.text('row 0')))
+          .position;
+      const start = Offset(200, 320);
+      await tester.flingFrom(start, const Offset(0, -120), 1600);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+      final caught = sheet.extent;
+      expect(caught, greaterThan(top));
+      final finger = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(sheet.extent, caught);
+      expect(position.pixels, 0);
+      expect(_rowTop(tester), closeTo(row + top - caught, 0.01));
+
+      // The returning spring's travel belongs to the previous gesture. A
+      // new downward drag should follow the finger immediately.
+      await finger.moveBy(const Offset(0, 32));
+      await tester.pump(const Duration(milliseconds: 16));
+      await finger.moveBy(const Offset(0, 20));
+      await tester.pump(const Duration(milliseconds: 16));
+      final from = sheet.extent;
+      await finger.moveBy(const Offset(0, 20));
+      await tester.pump();
+      expect(sheet.extent, closeTo(from - 20, 0.01));
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(sheet.restingAt, _high);
+      expect(sheet.extent, top);
+      expect(position.pixels, 0);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets(
     'lowering the sheet during a bounce leaves the content at its top',
     (tester) async {

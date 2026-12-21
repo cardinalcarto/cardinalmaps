@@ -155,7 +155,7 @@ class SheetController extends ChangeNotifier
         : math.min(range, _anchors.first.extent);
   }
 
-  /// The highest the sheet goes: its highest anchor, or the top of a range above it.
+  /// The highest the sheet rests: its highest anchor, or the top of a range above it.
   double get _max {
     final range = _ranges.map((r) => r.upper).maxOrNull;
     if (_anchors.isEmpty) return range ?? _maxExtent;
@@ -168,7 +168,7 @@ class SheetController extends ChangeNotifier
   bool get isDraggable => _draggable;
   bool _draggable = true;
 
-  /// Whether the sheet is as high as it goes, where dragging scrolls its content.
+  /// Whether the sheet has reached its top stop, where any longer content scrolls.
   bool get isAtMax => extent >= _max - _epsilon;
 
   /// Whether a finger (or a mouse wheel) is moving the sheet.
@@ -294,11 +294,16 @@ class SheetController extends ChangeNotifier
     _wheelSettle?.cancel();
     _phase = _Phase.held;
     _holder = holder;
+    _stretchFrom = extent;
     _carryOn = null;
     _rest = null;
   }
 
   Object? _holder;
+
+  /// A drag that catches a spring above the top can lower it immediately.
+  /// Only unwind the extra stretch this finger added.
+  double _stretchFrom = 0;
 
   /// Whether [holder] is holding the sheet.
   bool isHeldBy(Object? holder) => isHeld && _holder == holder;
@@ -306,12 +311,21 @@ class SheetController extends ChangeNotifier
   /// Moves a held sheet by [delta] logical pixels (positive upwards), as far as its
   /// anchors allow, and returns how much of [delta] it took: the rest is for the content
   /// to scroll by. Below the lowest anchor the sheet follows with resistance, down to
-  /// the keyboard's top while it shows.
-  double dragBy(double delta) {
+  /// the keyboard's top while it shows. With [stretch], it also follows above
+  /// its highest stop when there is no content to scroll.
+  double dragBy(double delta, {bool stretch = false}) {
     if (!isHeld || _anchors.isEmpty) return 0;
     var extent = this.extent;
     var rest = delta;
     final resistance = _physics.overdragResistance;
+    final top = _max;
+    final lift = _physics._stretchResistance;
+    final stretchedFrom = math.max(top, _stretchFrom);
+    if (extent > stretchedFrom && rest < 0 && lift > 0) {
+      final step = math.max(rest, (stretchedFrom - extent) / lift);
+      extent += step * lift;
+      rest -= step;
+    }
     if (rest < 0) {
       final free = math.max(0.0, extent - _min);
       final step = math.max(rest, -free);
@@ -327,10 +341,15 @@ class SheetController extends ChangeNotifier
         extent += step * resistance;
         rest -= step;
       }
-      final step = math.min(rest, math.max(0.0, _max - extent));
+      final step = math.min(rest, math.max(0.0, top - extent));
       extent += step;
       rest -= step;
+      if (stretch && rest > 0) {
+        extent = math.min(_maxExtent, extent + rest * lift);
+        rest = 0;
+      }
     }
+    _stretchFrom = math.min(_stretchFrom, extent);
     _set(extent);
     return delta - rest;
   }
@@ -442,6 +461,18 @@ class SheetController extends ChangeNotifier
     if (_anchors.isEmpty) {
       _phase = _Phase.idle;
       return null;
+    }
+    // The highest stop can be the end of a free range with no anchor.
+    // Spring back there, without falling through to the anchor below it.
+    final top = _max;
+    if (extent > top) {
+      final decision = _physics.decide(_anchors, _ranges, top, 0);
+      final rest = switch (decision.range) {
+        final range? => _restIn(range, top),
+        null => _AtAnchor(decision.anchor!.anchor),
+      };
+      _springTo(rest, top, velocity * _physics._stretchResistance);
+      return decision;
     }
     final decision = _physics.decide(_anchors, _ranges, extent, velocity);
     // Pulled down past the bottom of a range, with no anchor from here up to it: back
