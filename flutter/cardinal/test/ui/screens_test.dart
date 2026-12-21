@@ -244,7 +244,7 @@ void main() {
       await open(tester);
       await tester.tap(find.text('Steps'));
       await tester.pumpAndSettle();
-      expect(find.text('STEPS'), findsOneWidget);
+      expect(find.text('Steps'), findsOneWidget);
       expect(find.text('Drive north.'), findsOneWidget);
     });
 

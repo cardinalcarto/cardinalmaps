@@ -237,16 +237,23 @@ class _GlassTabBar extends StatelessWidget {
                   floating: true,
                   child: Padding(
                     padding: const EdgeInsets.all(4),
-                    child: Row(
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        for (final (i, tab) in _tabs.indexed)
-                          Expanded(
-                            child: _TabItem(
-                              tab: tab,
-                              selected: i == current,
-                              update: update && tab.icon == AppIcons.offline,
-                            ),
-                          ),
+                        if (current != null) _TabLens(index: current),
+                        Row(
+                          children: [
+                            for (final (i, tab) in _tabs.indexed)
+                              Expanded(
+                                child: _TabItem(
+                                  tab: tab,
+                                  selected: i == current,
+                                  update:
+                                      update && tab.icon == AppIcons.offline,
+                                ),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -256,6 +263,39 @@ class _GlassTabBar extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// A single highlight moves behind the buttons without moving their hit
+/// targets. While collapsed there is no selection to animate from.
+class _TabLens extends StatelessWidget {
+  const _TabLens({required this.index});
+
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
+    return AnimatedAlign(
+      alignment: AlignmentDirectional(2 * index / (_tabs.length - 1) - 1, 0),
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: FractionallySizedBox(
+        widthFactor: 1 / _tabs.length,
+        heightFactor: 1,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: const StadiumBorder(),
+            color: Theme.of(context).colorScheme.primary
+                .withValues(alpha: 0.14),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -294,33 +334,21 @@ class _TabItem extends StatelessWidget {
         minimumSize: Size.zero,
         pressedOpacity: 0.6,
         onPressed: open,
-        child: DecoratedBox(
-          // The lens iOS puts under the current page.
-          decoration: ShapeDecoration(
-            shape: const StadiumBorder(),
-            color: selected
-                ? theme.colorScheme.primary.withValues(alpha: 0.14)
-                : null,
-          ),
-          child: SizedBox.expand(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _tabIcon(tab, update, size: 22, color: color),
-                const SizedBox(height: 2),
-                MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: _maxTextScale,
-                  child: Text(
-                    tab.label,
-                    maxLines: 1,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10,
-                      color: color,
-                    ),
-                  ),
+        child: SizedBox.expand(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _tabIcon(tab, update, size: 22, color: color),
+              const SizedBox(height: 2),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: _maxTextScale,
+                child: Text(
+                  tab.label,
+                  maxLines: 1,
+                  style: theme.textTheme.labelSmall?.copyWith(color: color),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

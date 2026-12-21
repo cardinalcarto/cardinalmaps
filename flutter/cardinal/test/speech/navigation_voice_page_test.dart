@@ -827,8 +827,8 @@ void main() {
       await page.pump(tester, platform: TargetPlatform.iOS);
       expect(find.byType(CupertinoNavigationBar), findsOneWidget);
       expect(find.byType(AppBar), findsNothing);
-      expect(find.text('MY VOICES'), findsOneWidget);
-      expect(find.text('BUILT-IN VOICES'), findsOneWidget);
+      expect(find.text('My voices'), findsOneWidget);
+      expect(find.text('Built-in voices'), findsOneWidget);
       await tester.tap(find.text('Mum'));
       await tester.pumpAndSettle();
       expect(_tickedOf(_all), ['Mum']);

@@ -84,8 +84,9 @@ void main() {
       await _pump(tester, _ios, section());
       expect(find.byType(CupertinoListSection), findsOneWidget);
       expect(find.byType(CupertinoListTile), findsNWidgets(2));
-      // iOS heads grouped rows in capitals.
-      expect(find.text('LISTS'), findsOneWidget);
+      final heading = tester.widget<Text>(find.text('Lists'));
+      expect(heading.style?.fontSize, 17);
+      expect(heading.style?.fontWeight, FontWeight.w600);
     });
 
     testWidgets('is a card of list tiles on Android', (tester) async {

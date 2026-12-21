@@ -165,10 +165,15 @@ class AppListSection extends StatelessWidget {
         ),
         // The margin above is for a header; without one, just a little room.
         topMargin: header == null ? 8 : null,
-        // iOS heads and foots grouped rows in small grey text.
         header: header == null
             ? null
-            : Text(header!.toUpperCase(), style: _sectionNote(context)),
+            : Semantics(
+                header: true,
+                child: Text(
+                  header!,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
         footer: footer == null
             ? null
             : Text(footer!, style: _sectionNote(context)),
@@ -228,7 +233,7 @@ Color groupedRowColor(BuildContext context) {
 Color groupedRowTint(BuildContext context) =>
     groupedRowColor(context).withValues(alpha: 0.7);
 
-/// The style of an [AppListSection]'s header and footer on iOS: Footnote, secondary.
+/// The style of an [AppListSection]'s footer on iOS: Footnote, secondary.
 TextStyle? _sectionNote(BuildContext context) {
   final theme = Theme.of(context);
   return theme.textTheme.bodySmall?.copyWith(

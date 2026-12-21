@@ -481,9 +481,14 @@ class _Header extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 48),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          'Nearby transit',
-          style: Theme.of(context).textTheme.titleLarge,
+        child: Semantics(
+          header: true,
+          child: Text(
+            'Nearby transit',
+            style: isCupertinoOf(context)
+                ? Theme.of(context).textTheme.headlineSmall
+                : Theme.of(context).textTheme.titleLarge,
+          ),
         ),
       ),
     ),
