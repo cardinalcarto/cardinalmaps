@@ -188,7 +188,16 @@ class SheetController extends ChangeNotifier
   /// or while it builds, and the sheet goes to where the new content has [anchor], in
   /// one motion from where it is: staying where it is, if that's where it rests
   /// already. If the new content hasn't got it, that's a page that doesn't have it yet.
-  void animateTo(SheetAnchor anchor) {
+  void animateTo(SheetAnchor anchor) => _animateTo(_AtAnchor(anchor));
+
+  /// Springs to a position within [range], following layout changes just as
+  /// [animateTo] does. Zero is the lower end and one the upper.
+  void animateWithin(SheetRange range, double fraction) {
+    assert(fraction >= 0 && fraction <= 1);
+    _animateTo(_InRange(range, fraction));
+  }
+
+  void _animateTo(_Rest goal) {
     _awaited = null;
     _asked = null;
     final scheduler = SchedulerBinding.instance;
@@ -197,13 +206,13 @@ class SheetController extends ChangeNotifier
     if (laidOut) {
       // After a frame the page is laid out, though the scaffold may not have said so
       // yet: from where the sheet is, before it follows anything that moved.
-      _asked = anchor;
+      _asked = goal;
       _takeAnchors?.call();
       _asked = null;
     }
-    final target = _placeOf(anchor);
+    final target = _placeOf(goal);
     if (isTransitioning || target == null) {
-      _awaited = anchor;
+      _awaited = goal;
       return;
     }
     _springTo(
@@ -212,9 +221,9 @@ class SheetController extends ChangeNotifier
       _phase == _Phase.settling ? _spring.velocity : 0,
     );
     if (laidOut) return;
-    // Sprung from where it is, towards where the page had the anchor last frame:
+    // Sprung from where it is, towards where the page had the goal last frame:
     // [_setAnchors] turns it to where this frame has it before the spring first moves.
-    _asked = anchor;
+    _asked = goal;
     scheduler
       ..addPostFrameCallback((_) {
         if (_asked == null) return;
@@ -224,21 +233,25 @@ class SheetController extends ChangeNotifier
       ..ensureVisualUpdate();
   }
 
-  /// The anchor to spring to as soon as the current page has it.
-  SheetAnchor? _awaited;
+  /// The rest to spring to as soon as the current page has it.
+  _Rest? _awaited;
 
-  /// The anchor [animateTo] sprang the sheet to, until the frame it was asked in is
+  /// The rest [_animateTo] sprang the sheet to, until the frame it was asked in is
   /// laid out: the page may place it elsewhere in that frame, or drop it.
-  SheetAnchor? _asked;
+  _Rest? _asked;
 
   /// Has the scaffold showing this sheet give it the current page's anchors as they're
   /// laid out now (see [_setAnchors]), rather than after the frame.
   VoidCallback? _takeAnchors;
 
-  /// Where [anchor] is on the current page, as a rest and its extent: one of its anchors,
-  /// or else an end of one of its ranges.
-  (_Rest, double)? _placeOf(SheetAnchor? anchor) {
-    if (anchor == null) return null;
+  /// Where [goal] is on this page. An anchor can also name a range's end.
+  (_Rest, double)? _placeOf(_Rest? goal) {
+    if (goal == null) return null;
+    if (goal is _InRange) {
+      final extent = goal.extentIn(_anchors, _ranges);
+      return extent == null ? null : (goal, extent);
+    }
+    final anchor = (goal as _AtAnchor).anchor;
     if (_anchors.firstWhereOrNull((a) => a.anchor == anchor) case final a?) {
       return (_AtAnchor(a.anchor), a.extent);
     }

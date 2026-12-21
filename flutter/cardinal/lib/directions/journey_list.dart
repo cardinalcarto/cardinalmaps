@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
+import '../ui/symbols.dart';
 import 'animated_rows.dart';
 import 'connections.dart';
 import 'format.dart';
@@ -114,6 +115,11 @@ class JourneyRow extends StatelessWidget {
         ' – '
         '${clock(context, journey.arrival, utcOffset: offset)}';
     final facts = journeyFacts(journey);
+    // The times, transfers and walking duration are supporting facts.
+    // Use the iOS footnote style to leave room for the last one.
+    final detail = isCupertinoOf(context)
+        ? theme.textTheme.bodySmall!
+        : metrics.name;
     final moved = journey.legs.whereType<StreetLeg>().any(
       (leg) => leg.stopMoved.isNotEmpty,
     );
@@ -239,7 +245,7 @@ class JourneyRow extends StatelessWidget {
                             child: Text(
                               [range, ...facts].join(' · '),
                               key: ValueKey(facts.join(' · ')),
-                              style: metrics.name,
+                              style: detail,
                               maxLines: metrics.textLines,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -697,8 +703,32 @@ class TransitStrip extends StatelessWidget {
   final TransitAccess access;
   final ValueChanged<TransitAccess> onAccess;
 
-  /// The least the control is tall, to be tapped.
-  static const _controlHeight = 36.0;
+  static const _bottom = 2.0;
+
+  static ({double line, double control, double status}) _heights(
+    BuildContext context,
+  ) {
+    final line = textLinesHeight(
+      context,
+      Theme.of(context).textTheme.bodySmall!,
+    );
+    final minimum = isCupertinoOf(context) ? 44.0 : 36.0;
+    final roomy = isRoomyText(MediaQuery.textScalerOf(context));
+    return (
+      line: line,
+      control: math.max(minimum, line + 12),
+      status: roomy ? math.max(line, minimum) : 0.0,
+    );
+  }
+
+  /// How much more to show above a held journey when switching to transit.
+  static double heightOf(BuildContext context) {
+    final heights = _heights(context);
+    return heights.status +
+        heights.control +
+        TimelineTicks.heightOf(context) +
+        _bottom;
+  }
 
   /// The most of the line's width the control takes, the rest being the status's.
   static const _controlShare = 0.6;
@@ -708,14 +738,14 @@ class TransitStrip extends StatelessWidget {
     final theme = Theme.of(context);
     final metrics = OptionRowMetrics.of(context);
     final style = theme.textTheme.bodySmall!;
-    final line = textLinesHeight(context, style);
+    final heights = _heights(context);
     final summary = plan == null ? null : realtimeSummary(plan!);
     final color = summary?.live ?? false
         ? liveColor(theme)
         : theme.colorScheme.onSurfaceVariant;
     final refresh = summary != null && summary.refreshable ? onRefresh : null;
     final content = SizedBox(
-      height: line,
+      height: heights.line,
       child: summary == null
           ? null
           : Row(
@@ -747,12 +777,12 @@ class TransitStrip extends StatelessWidget {
                 ),
                 if (refresh != null) ...[
                   const SizedBox(width: 4),
-                  Icon(Icons.refresh, size: 16, color: color),
+                  Icon(AppSymbols.of(context).refresh, size: 16, color: color),
                 ],
               ],
             ),
     );
-    final controlHeight = math.max(_controlHeight, line + 12);
+    final controlHeight = heights.control;
     // The status, as tall as [height], its taps (if it has them) reaching across it.
     Widget status({required double height}) {
       final box = SizedBox(
@@ -781,14 +811,14 @@ class TransitStrip extends StatelessWidget {
     );
     final inset = metrics.margin + metrics.padding.left;
     return Padding(
-      padding: EdgeInsets.fromLTRB(inset, 0, inset, 2),
+      padding: EdgeInsets.fromLTRB(inset, 0, inset, _bottom),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (metrics.roomy) ...[
             // On a line to itself, as tall as the control is for its taps, whatever
             // it says, so that nothing moves when it can be tapped.
-            status(height: math.max(line, _controlHeight)),
+            status(height: heights.status),
             Align(alignment: AlignmentDirectional.centerStart, child: control),
           ] else
             // The control at the end of the line, as wide as it is and no wider
@@ -857,13 +887,17 @@ class _AccessControl extends StatelessWidget {
               maxLines: 1,
               softWrap: false,
             ),
-            // The arrow's glyph ends short of its box, so the box is cut to where
-            // the arrow ends: the control then ends flush with what's under it.
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              widthFactor: _arrowInk,
-              child: Icon(Icons.arrow_drop_down, size: 20, color: primary),
-            ),
+            if (isCupertinoOf(context)) ...[
+              const SizedBox(width: 4),
+              Icon(CupertinoIcons.chevron_down, size: 14, color: primary),
+            ] else
+              // The arrow's glyph ends short of its box, so the box is cut to where
+              // the arrow ends: the control then ends flush with what's under it.
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                widthFactor: _arrowInk,
+                child: Icon(Icons.arrow_drop_down, size: 20, color: primary),
+              ),
           ],
         ),
       ),

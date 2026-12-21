@@ -449,6 +449,12 @@ class AppRoundButton extends StatelessWidget {
       ),
     );
     return Semantics(
+      // CupertinoButton can still expose a tap when disabled. Mirror the
+      // actual callback so an unavailable Swap has no VoiceOver action.
+      button: true,
+      enabled: onPressed != null,
+      excludeSemantics: true,
+      onTap: onPressed,
       label: label,
       child: CupertinoButton(
         padding: EdgeInsets.zero,

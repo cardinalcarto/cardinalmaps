@@ -604,6 +604,20 @@ void main() {
   });
 
   group('choosing My Location', () {
+    test(
+      'a location lookup cancelled while pending leaves the end alone',
+      () async {
+        var cancelled = false;
+        final pending = directions.useMyLocation(
+          RouteField.to,
+          isCurrent: () => !cancelled,
+        );
+        cancelled = true;
+        await pending;
+        expect(directions.to, isNull);
+      },
+    );
+
     test('allowed: fills the field', () async {
       expect(
         await directions.useMyLocation(RouteField.to),

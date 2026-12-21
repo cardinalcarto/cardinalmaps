@@ -5,7 +5,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoSlidingSegmentedControl;
+    show CupertinoIcons, CupertinoSlidingSegmentedControl;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/adaptive.dart';
@@ -182,7 +182,11 @@ class ModeTabs extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: _segmentPadding),
               child: _TabLabel(
-                icon: mode.iconFor(wheelchair: wheelchair),
+                icon: switch (mode) {
+                  TravelMode.driving => CupertinoIcons.car_fill,
+                  TravelMode.transit => CupertinoIcons.tram_fill,
+                  _ => mode.iconFor(wheelchair: wheelchair),
+                },
                 time: times[mode],
                 emphasized: mode == selected,
               ),

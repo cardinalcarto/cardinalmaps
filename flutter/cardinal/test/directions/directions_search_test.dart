@@ -440,6 +440,26 @@ void main() {
     },
   );
 
+  testWidgets('typing more supersedes a choice still being saved', (
+    tester,
+  ) async {
+    await open(tester);
+    await showGarage(tester);
+    places.writing = Completer();
+    await tester.tap(find.text('Parkside garage'));
+    await tester.pump();
+    expect(places.chosen, [_garage]);
+    await tester.enterText(input, 'Parkside hotel');
+    places.writing!.complete();
+    await tester.pump();
+    expect(input, findsOneWidget);
+    expect(routes.asked, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text(destination.name!), findsOneWidget);
+    expect(routes.asked, isEmpty);
+  });
+
   const failedWrite = "Couldn't save this place. Try again.";
   testWidgets('a failed write leaves the result available for a retry', (
     tester,

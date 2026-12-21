@@ -224,10 +224,15 @@ void main() {
         );
         final headline = tester.getRect(goIn).bottom;
         expect(headline, content.top + metrics.headlineHeight);
-        // Its times and the rest, as a street row's name.
+        // Its times and the rest occupy the street name's line.
         final second = tester.widget<Text>(times);
         expect(second.data, '5:30 PM – 6:32 PM · 3 transfers · 14 min walking');
-        expect(second.style, metrics.name);
+        expect(
+          second.style,
+          platform == TargetPlatform.iOS
+              ? Theme.of(tester.element(row)).textTheme.bodySmall
+              : metrics.name,
+        );
         expect(second.maxLines, 1);
         expect(
           tester.getRect(times),

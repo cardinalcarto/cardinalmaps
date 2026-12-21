@@ -1,4 +1,5 @@
 import 'package:cardinal/directions/directions_page.dart';
+import 'package:cardinal/directions/journey_list.dart';
 import 'package:cardinal/directions/mode_tabs.dart';
 import 'package:cardinal/directions/option_row.dart';
 import 'package:cardinal/directions/route_source.dart';
@@ -520,11 +521,35 @@ void main() {
         );
       }
       for (final mode in TravelMode.values.reversed) {
-        final tab = find.descendant(of: tabs, matching: find.byIcon(mode.icon));
+        final tab = tabFor(tester, mode);
         expectTappable(tester, tab, 'the tab of $mode');
         await tester.tap(tab);
         await tester.pumpAndSettle();
         expect(tester.widget<ModeTabs>(tabs).selected, mode);
+        if (platform == TargetPlatform.iOS && mode == TravelMode.transit) {
+          // Where the largest text leaves too little room, the sheet
+          // reaches full height and the strip can be scrolled into view.
+          final sheet = sheetOf(tester);
+          final strip = find.byType(TransitStrip);
+          final need = tester.getSize(strip).height;
+          final geometry = SheetScaffold.viewOf(tester.element(tabs)).geometry;
+          final room =
+              geometry.fullContentHeight -
+              geometry.contentHeight(extentOf(sheet, headerAnchor));
+          if (room < need) {
+            expect(sheet.isAtMax, isTrue);
+            await Scrollable.ensureVisible(tester.element(strip));
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('Walking to stops').hitTestable(), findsOneWidget);
+          if (room < need) {
+            await Scrollable.ensureVisible(
+              tester.element(find.byType(TripCard)),
+            );
+            await tester.pumpAndSettle();
+          }
+          await moveTo(tester, headerAnchor);
+        }
         expect(sheetOf(tester).restingAt, headerAnchor);
         final buttons = find.descendant(
           of: footer,

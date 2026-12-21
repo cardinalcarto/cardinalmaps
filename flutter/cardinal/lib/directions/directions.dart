@@ -342,7 +342,11 @@ class Directions extends ChangeNotifier {
   }
 
   /// Sets [field] to where you are, asking for permission first if it hasn't been given.
-  Future<LocateResult> useMyLocation(RouteField field) async {
+  /// If [isCurrent] returns false the choice was cancelled during the lookup.
+  Future<LocateResult> useMyLocation(
+    RouteField field, {
+    bool Function()? isCurrent,
+  }) async {
     try {
       if (!await _location.serviceEnabled()) return LocateResult.serviceOff;
       var permission = await _location.checkPermission();
@@ -355,7 +359,9 @@ class Directions extends ChangeNotifier {
       if (!locationAllowed(permission)) return LocateResult.denied;
       final point = await _position();
       if (point == null) return LocateResult.unavailable;
-      if (!_disposed) setEndpoint(field, RouteEndpoint.myLocation(point));
+      if (!_disposed && (isCurrent?.call() ?? true)) {
+        setEndpoint(field, RouteEndpoint.myLocation(point));
+      }
       return LocateResult.located;
     } on Object {
       return LocateResult.unavailable;

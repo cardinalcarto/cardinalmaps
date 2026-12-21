@@ -12,6 +12,7 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -267,9 +268,20 @@ Future<void> moveTo(WidgetTester tester, SheetAnchor anchor) async {
   await tester.pumpAndSettle();
 }
 
+/// The tab of [mode], by the icon it shows on this platform.
+Finder tabFor(WidgetTester tester, TravelMode mode) {
+  final ios = Theme.of(tester.element(tabs)).platform == TargetPlatform.iOS;
+  final icon = switch (mode) {
+    TravelMode.driving when ios => CupertinoIcons.car_fill,
+    TravelMode.transit when ios => CupertinoIcons.tram_fill,
+    _ => mode.icon,
+  };
+  return find.descendant(of: tabs, matching: find.byIcon(icon));
+}
+
 /// Taps the tab of [mode].
 Future<void> showMode(WidgetTester tester, TravelMode mode) async {
-  await tester.tap(find.descendant(of: tabs, matching: find.byIcon(mode.icon)));
+  await tester.tap(tabFor(tester, mode));
   await tester.pumpAndSettle();
 }
 
