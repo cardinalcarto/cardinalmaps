@@ -10,7 +10,7 @@ import 'package:flutter/services.dart' show EventChannel;
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'adaptive.dart';
+import 'theme.dart';
 
 /// Tracks iOS's Reduce Transparency independently of Increase Contrast.
 class GlassPreferences extends StatelessWidget {
@@ -47,7 +47,8 @@ class _ReduceTransparency extends InheritedWidget {
 
 /// Whether the current theme and accessibility settings allow glass.
 bool glassEnabledOf(BuildContext context) {
-  if (!isCupertinoOf(context) || MediaQuery.highContrastOf(context)) {
+  if (!isCupertino(Theme.of(context).platform) ||
+      MediaQuery.highContrastOf(context)) {
     return false;
   }
   final preference = context
