@@ -15,8 +15,7 @@ class SheetPhysics {
     ),
   });
 
-  /// Whose scrolling a fling of the sheet slows as (see [coast]); null follows
-  /// [defaultTargetPlatform].
+  /// The platform for fling deceleration and stretch. Defaults to [defaultTargetPlatform].
   final TargetPlatform? platform;
 
   /// The gravity of anchors that don't set their own (see [SheetAnchor.gravity]).
@@ -26,9 +25,17 @@ class SheetPhysics {
   /// anchor rather than counting as a fling.
   final double minFlingVelocity;
 
-  /// How far the sheet follows a finger dragging it below its lowest anchor, as a
+  /// How far the sheet follows a finger dragging it past its stops, as a
   /// fraction of the finger's travel.
   final double overdragResistance;
+
+  /// The lift above the top stop. Match the light stretch of Android's
+  /// overscroll indicator and the longer pull of a bouncing iOS viewport.
+  double get _stretchResistance => switch (platform ?? defaultTargetPlatform) {
+    TargetPlatform.iOS || TargetPlatform.macOS => overdragResistance,
+    TargetPlatform.android => overdragResistance / 4,
+    _ => 0,
+  };
 
   /// The spring the sheet settles on. By default Material 3's standard spatial spring,
   /// with a damping ratio of 0.9: quick to arrive, with no long drift at the end.

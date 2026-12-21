@@ -431,8 +431,10 @@ class _SheetScaffoldState extends State<SheetScaffold>
                     controller,
                     GestureDetector(
                       onVerticalDragStart: (_) => controller.hold(),
-                      onVerticalDragUpdate: (details) =>
-                          controller.dragBy(-details.primaryDelta!),
+                      onVerticalDragUpdate: (details) => controller.dragBy(
+                        -details.primaryDelta!,
+                        stretch: true,
+                      ),
                       onVerticalDragEnd: (details) =>
                           controller.release(-details.primaryVelocity!),
                       onVerticalDragCancel: () => controller.release(0),

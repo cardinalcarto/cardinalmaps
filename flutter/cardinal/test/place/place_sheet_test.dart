@@ -356,11 +356,56 @@ void main() {
 
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
       testWidgets(
+        '${platform.name}: pulling past a short card keeps its header and details together',
+        (tester) async {
+          await _open(tester, _full(samples.elSombrero), platform: platform);
+          final sheet = _sheet(tester)..animateTo(PlacePage.endAnchor);
+          await tester.pumpAndSettle();
+          final top = sheet.extent;
+          final details = find.byType(PlaceSections);
+          final scroll = Scrollable.of(tester.element(details)).position;
+          final title = find.text('El Sombrero');
+          final header = tester.getRect(title);
+          final body = tester.getRect(details);
+          final drag = await tester.startGesture(tester.getCenter(details));
+          for (var i = 0; i < 8; i++) {
+            await drag.moveBy(const Offset(0, -16));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+
+          final lift = sheet.extent - top;
+          expect(lift, inExclusiveRange(0, 128));
+          expect(scroll.pixels, 0);
+          expect(
+            tester.getRect(title),
+            rectMoreOrLessEquals(header.translate(0, -lift)),
+          );
+          expect(
+            tester.getRect(details),
+            rectMoreOrLessEquals(body.translate(0, -lift)),
+          );
+
+          await drag.up();
+          await tester.pumpAndSettle();
+          expect(sheet.extent, top);
+          expect(scroll.pixels, 0);
+          expect(tester.getRect(title), header);
+        },
+        variant: TargetPlatformVariant.only(platform),
+      );
+
+      testWidgets(
         '${platform.name}: a fling stops at the end of a short card',
         (tester) async {
           await _open(tester, _full(samples.elSombrero), platform: platform);
           final sheet = _sheet(tester);
           final glance = sheet.extent;
+          final sections = find.byType(PlaceSections);
+          final scroll = Scrollable.of(tester.element(sections)).position;
+          // Catch a handoff into a content bounce even if the offset is
+          // back to zero once the sheet has settled.
+          final offsets = <double>[];
+          scroll.addListener(() => offsets.add(scroll.pixels));
           await tester.fling(
             _action('Directions'),
             const Offset(0, -170),
@@ -371,14 +416,14 @@ void main() {
           expect(sheet.isAtMax, isTrue);
           expect(sheet.extent, greaterThan(glance));
           expect(sheet.extent, lessThan(appScreen.height));
-          final sections = find.byType(PlaceSections);
           expect(
             tester.getRect(sections).bottom,
             closeTo(appScreen.height - appNavigationBar, 1),
           );
-          final scroll = Scrollable.of(tester.element(sections)).position;
           expect(scroll.maxScrollExtent, closeTo(0, 1));
+          expect(offsets, everyElement(closeTo(0, 0.5)));
         },
+        variant: TargetPlatformVariant.only(platform),
       );
 
       testWidgets('${platform.name}: a fling carries on through a long card', (

@@ -39,6 +39,9 @@ class _SheetScrollPosition extends ScrollPositionWithSingleContext {
   final SheetController sheet;
   final bool Function() isActive;
 
+  // The viewport is measured at the highest stop, even while the sheet is down.
+  bool get _fits => maxScrollExtent - minScrollExtent < _epsilon;
+
   bool get _atTop => pixels <= minScrollExtent;
 
   bool _disposed = false;
@@ -46,7 +49,7 @@ class _SheetScrollPosition extends ScrollPositionWithSingleContext {
   /// Scrolls on at [velocity] from where a glide of the sheet left off (see
   /// [SheetRange.carriesIntoScroll]).
   void _carryOn(double velocity) {
-    if (_disposed || !isActive() || !hasContentDimensions) return;
+    if (_disposed || !isActive() || !hasContentDimensions || _fits) return;
     // Not held now, so this is the content's own fling.
     goBallistic(velocity);
   }
@@ -76,7 +79,12 @@ class _SheetScrollPosition extends ScrollPositionWithSingleContext {
       return super.applyUserOffset(delta);
     }
     if (sheet.isTransitioning) return;
-    if (delta < 0) {
+    // Without a scroll range, the sheet owns the whole drag. Even a small
+    // offset would collapse a pinned title on iOS, and Android's overscroll
+    // indicator would stretch the content independently of the handle.
+    if (_fits) {
+      sheet.dragBy(-delta, stretch: true);
+    } else if (delta < 0) {
       final rest = delta + sheet.dragBy(-delta);
       if (rest != 0) super.applyUserOffset(rest);
     } else {
@@ -92,8 +100,8 @@ class _SheetScrollPosition extends ScrollPositionWithSingleContext {
     // sheet this content's finger is holding settles, not one held by the drag handle.
     if (isActive() && sheet.isHeldBy(this)) {
       // A positive velocity is the content moving up, as the sheet does when raised.
-      if (!sheet.isAtMax || (_atTop && velocity < 0)) {
-        sheet.release(velocity, holder: this, carryOn: _carryOn);
+      if (_fits || !sheet.isAtMax || (_atTop && velocity < 0)) {
+        sheet.release(velocity, holder: this, carryOn: _fits ? null : _carryOn);
         // The sheet takes the fling, but a drag that caught the iOS bounce
         // can leave the content past its edge. Let it spring back on its own.
         super.goBallistic(0);
