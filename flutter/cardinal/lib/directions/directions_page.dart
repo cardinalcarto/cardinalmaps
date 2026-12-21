@@ -8,11 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show
-        CupertinoActivityIndicator,
-        CupertinoButton,
-        CupertinoIcons,
-        CupertinoSearchTextField;
+    show CupertinoActivityIndicator, CupertinoIcons, CupertinoSearchTextField;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart';
@@ -38,6 +34,7 @@ import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/app_visibility.dart';
+import '../ui/cupertino_search_row.dart';
 import '../units.dart';
 import 'callouts.dart';
 import 'connections.dart';
@@ -1932,27 +1929,22 @@ class _DirectionsPageState extends State<DirectionsPage>
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: isCupertinoOf(context)
-          // With Cancel beside it, as iOS has for a search, doing what back does.
-          ? Row(
-              children: [
-                Expanded(
-                  child: CupertinoSearchTextField(
-                    controller: _text,
-                    focusNode: _focus,
-                    placeholder: field == RouteField.from
-                        ? 'Search for a start'
-                        : 'Search for a destination',
-                    onChanged: _updateSearch,
-                    onSubmitted: _submit,
-                    onSuffixTap: clear,
-                  ),
+          ? CupertinoSearchRow(
+              onCancel: _stopEditing,
+              field: CupertinoSearchTextField(
+                controller: _text,
+                focusNode: _focus,
+                placeholder: field == RouteField.from
+                    ? 'Search for a start'
+                    : 'Search for a destination',
+                onChanged: _updateSearch,
+                onSubmitted: _submit,
+                suffixIcon: const Icon(
+                  CupertinoIcons.xmark_circle_fill,
+                  semanticLabel: 'Clear',
                 ),
-                CupertinoButton(
-                  padding: const EdgeInsetsDirectional.only(start: 12),
-                  onPressed: _stopEditing,
-                  child: const Text('Cancel'),
-                ),
-              ],
+                onSuffixTap: clear,
+              ),
             )
           : TextField(
               controller: _text,

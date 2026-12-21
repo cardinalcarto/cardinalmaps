@@ -76,6 +76,7 @@ import 'store/legacy_traffic.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
+import 'ui/glass.dart';
 import 'ui/theme.dart';
 
 /// The simulated trip navigation follows, with `CARDINAL_SIMULATE_NAVIGATION`, for
@@ -427,7 +428,9 @@ void main() {
                                 service: VoiceSharing.instance,
                                 settings: store.settings,
                                 onTrip: tripUnderWay,
-                                child: MainApp(router: router),
+                                child: GlassPreferences(
+                                  child: MainApp(router: router),
+                                ),
                               ),
                             ),
                           ),

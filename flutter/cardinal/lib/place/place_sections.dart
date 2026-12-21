@@ -545,8 +545,6 @@ class _SocialChip extends StatelessWidget {
     final radius = BorderRadius.circular(cupertino ? 15 : 8);
     return Semantics(
       link: true,
-      label: '${link.label}, ${link.display}',
-      excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -568,6 +566,7 @@ class _SocialChip extends StatelessWidget {
               widthFactor: 1,
               child: Text(
                 link.label,
+                semanticsLabel: '${link.label}, ${link.display}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontWeight: FontWeight.w500,
                   color: cupertino

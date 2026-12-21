@@ -33,6 +33,8 @@ import UIKit
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  private var transparency: FlutterEventChannel?
+
   /// Navigation's own location updates, kept for as long as the engine is.
   private var navigationFixes: FlutterEventChannel?
   /// Whether those are needed with the screen off, as that changes.
@@ -48,6 +50,10 @@ import UIKit
 
   private func register(with engine: FlutterEngine) {
     GeneratedPluginRegistrant.register(with: engine)
+    let transparency = FlutterEventChannel(
+      name: "cardinal/display/reduceTransparency", binaryMessenger: engine.binaryMessenger)
+    transparency.setStreamHandler(ReduceTransparency())
+    self.transparency = transparency
     // The Duo's safe area excludes a whole column for the status bar. Report
     // the actual occlusions so Flutter can use the space below it.
     let display = FlutterMethodChannel(
@@ -98,5 +104,32 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "CardinalGoActivity") {
       GoLiveActivity.shared.attach(messenger: registrar.messenger())
     }
+  }
+}
+
+/// Flutter exposes Increase Contrast but iOS allows Reduce Transparency independently.
+private final class ReduceTransparency: NSObject, FlutterStreamHandler {
+  private var observer: NSObjectProtocol?
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
+    -> FlutterError?
+  {
+    _ = onCancel(withArguments: nil)
+    observer = NotificationCenter.default.addObserver(
+      forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+      object: nil, queue: .main
+    ) { _ in
+      events(UIAccessibility.isReduceTransparencyEnabled)
+    }
+    events(UIAccessibility.isReduceTransparencyEnabled)
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    if let observer {
+      NotificationCenter.default.removeObserver(observer)
+      self.observer = nil
+    }
+    return nil
   }
 }

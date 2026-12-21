@@ -213,6 +213,7 @@ class _EndButton extends StatelessWidget {
       button: true,
       label: label,
       excludeSemantics: true,
+      onTap: onPressed,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
         minimumSize: const Size.square(_cupertinoSize),

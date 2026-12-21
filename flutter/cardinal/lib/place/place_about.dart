@@ -108,8 +108,6 @@ class _Summary extends StatelessWidget {
         const SizedBox(height: 6),
         Semantics(
           link: true,
-          label: 'Wikipedia',
-          excludeSemantics: true,
           child: InkWell(
             borderRadius: BorderRadius.circular(4),
             onTap: () => openPlaceLink(summary.uri),
