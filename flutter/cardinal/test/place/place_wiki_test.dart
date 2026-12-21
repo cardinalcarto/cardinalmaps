@@ -121,7 +121,7 @@ Future<GoRouter> _open(
 
 /// Brings the card's end into view.
 Future<void> _toEnd(WidgetTester tester) async {
-  _sheet(tester).animateTo(const SheetAnchor.full());
+  _sheet(tester).animateTo(PlacePage.endAnchor);
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text('Fix something'));
   await tester.pumpAndSettle();

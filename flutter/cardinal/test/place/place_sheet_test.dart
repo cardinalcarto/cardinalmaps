@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:cardinal/place/kinds.dart';
 import 'package:cardinal/place/link_opener.dart';
 import 'package:cardinal/place/place_glance.dart';
 import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/place/place_sections.dart';
+import 'package:cardinal/place/place_hours.dart';
 import 'package:cardinal/place/all_tags_page.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
@@ -102,19 +105,20 @@ Future<GoRouter> _open(
   Brightness brightness = Brightness.light,
   Store? store,
   FakeGeocoder? offline,
+  DateTime Function() clock = _clock,
 }) async => pumpFakeApp(
   tester,
   store: store ?? await _storeWith(place),
   platform: platform,
   brightness: brightness,
-  clock: _clock,
+  clock: clock,
   offline: offline,
   location: placeLocation(place.id),
 );
 
-/// Brings [finder] into view at full height, and taps it.
+/// Brings [finder] into view with the card expanded, and taps it.
 Future<void> _tapBelow(WidgetTester tester, Finder finder) async {
-  _sheet(tester).animateTo(const SheetAnchor.full());
+  _sheet(tester).animateTo(PlacePage.endAnchor);
   await tester.pumpAndSettle();
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
@@ -182,6 +186,112 @@ void main() {
       );
     });
 
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      testWidgets(
+        '${platform.name}: hours expand below the actions and collapse back',
+        (tester) async {
+          await _open(tester, _full(samples.wayward), platform: platform);
+          final sheet = _sheet(tester);
+          final initial = sheet.extent;
+          final status = find.text(
+            'Closes soon · 2:30 PM, reopens 4 PM',
+            findRichText: true,
+          );
+          expect(status.hitTestable(), findsOneWidget);
+          final actions = find.byType(PlaceActionRow);
+          final row = find.byType(HoursDisclosure);
+          expect(row, findsOneWidget);
+          expect(
+            tester.getRect(row).top,
+            greaterThan(tester.getRect(actions).bottom),
+          );
+          expect(
+            tester.getRect(row).bottom,
+            lessThanOrEqualTo(appScreen.height - appNavigationBar),
+          );
+          expect(
+            tester.getRect(find.text('Cards only')).top,
+            greaterThanOrEqualTo(appScreen.height),
+          );
+          final button = find.bySemanticsLabel(RegExp('Opening hours'));
+          final node = tester.getSemantics(button);
+          expect(node.flagsCollection.isExpanded, Tristate.isFalse);
+          expect(node.label, contains('reopens 4 PM'));
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          expect(find.byType(HoursWeek), findsNothing);
+          expect(find.text('Checked Oct 2026'), findsNothing);
+          node.owner!.performAction(node.id, SemanticsAction.tap);
+          await tester.pumpAndSettle();
+          expect(sheet.extent, greaterThan(initial));
+          expect(
+            tester.getSemantics(button).flagsCollection.isExpanded,
+            Tristate.isTrue,
+          );
+          expect(find.text('Checked Oct 2026'), findsOneWidget);
+          expect(find.text('Hours'), findsNothing);
+          expect(
+            tester.getRect(status).top,
+            greaterThan(tester.getRect(actions).bottom),
+          );
+          expect(
+            tester.getRect(find.byType(HoursWeek)).top,
+            greaterThan(tester.getRect(status).bottom),
+          );
+          expect(find.text('Mon').hitTestable(), findsOneWidget);
+          expect(find.text('Sun').hitTestable(), findsOneWidget);
+          expect(_action('Directions').hitTestable(), findsOneWidget);
+          await tester.tap(status);
+          await tester.pumpAndSettle();
+          expect(find.byType(HoursWeek), findsNothing);
+          expect(sheet.extent, closeTo(initial, 1));
+        },
+      );
+    }
+
+    testWidgets('hours update through a break while the card stays open', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 12, 3, 13, 59);
+      await _open(
+        tester,
+        _full(samples.wayward),
+        platform: TargetPlatform.iOS,
+        clock: () => now,
+      );
+      expect(
+        find.text('Open · until 2:30 PM, reopens 4 PM', findRichText: true),
+        findsOneWidget,
+      );
+      now = DateTime(2026, 12, 3, 14);
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        find.text('Closes soon · 2:30 PM, reopens 4 PM', findRichText: true),
+        findsOneWidget,
+      );
+      now = DateTime(2026, 12, 3, 14, 30);
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        find.text('Closed · opens 4 PM', findRichText: true),
+        findsOneWidget,
+      );
+      now = DateTime(2026, 12, 3, 16);
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        find.text('Open · until 8 PM', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an always-open place needs no disclosure', (tester) async {
+      await _open(tester, _full({...samples.wayward, 'opening_hours': '24/7'}));
+      expect(find.text('Open 24 hours', findRichText: true), findsOneWidget);
+      expect(find.byType(HoursWeek), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Opening hours')), findsNothing);
+    });
+
     testWidgets('an unnamed place is titled by its kind', (tester) async {
       await _open(tester, _full(samples.viewpoint));
       expect(find.text('Viewpoint'), findsOneWidget);
@@ -216,10 +326,10 @@ void main() {
       ]);
       final glance = sheet.anchors.last.extent;
       expect(sheet.extent, glance);
-      // The glance shows down to the end of the actions, no further.
+      // The glance includes the opening status below the actions.
       final top = appScreen.height - glance;
       expect(
-        tester.getRect(find.byType(PlaceActionRow)).bottom,
+        tester.getRect(find.byType(HoursDisclosure)).bottom,
         lessThanOrEqualTo(appScreen.height - appNavigationBar),
       );
       expect(
@@ -244,6 +354,113 @@ void main() {
       expect(sheet.extent, appScreen.height);
     });
 
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        '${platform.name}: a fling stops at the end of a short card',
+        (tester) async {
+          await _open(tester, _full(samples.elSombrero), platform: platform);
+          final sheet = _sheet(tester);
+          final glance = sheet.extent;
+          await tester.fling(
+            _action('Directions'),
+            const Offset(0, -170),
+            3200,
+          );
+          await tester.pumpAndSettle();
+
+          expect(sheet.isAtMax, isTrue);
+          expect(sheet.extent, greaterThan(glance));
+          expect(sheet.extent, lessThan(appScreen.height));
+          final sections = find.byType(PlaceSections);
+          expect(
+            tester.getRect(sections).bottom,
+            closeTo(appScreen.height - appNavigationBar, 1),
+          );
+          final scroll = Scrollable.of(tester.element(sections)).position;
+          expect(scroll.maxScrollExtent, closeTo(0, 1));
+        },
+      );
+
+      testWidgets('${platform.name}: a fling carries on through a long card', (
+        tester,
+      ) async {
+        await _open(tester, _full(samples.wayward), platform: platform);
+        await tester.fling(_action('Directions'), const Offset(0, -170), 3200);
+        await tester.pumpAndSettle();
+        expect(_sheet(tester).extent, appScreen.height);
+        final scroll = Scrollable.of(tester.element(find.byType(PlaceSections)))
+            .position;
+        expect(scroll.pixels, greaterThan(0));
+      });
+    }
+
+    testWidgets(
+      'the top of a short card follows the hours in both directions',
+      (tester) async {
+        await _open(
+          tester,
+          _full(const {'name': 'Market', 'opening_hours': '08:00-18:00'}),
+          platform: TargetPlatform.iOS,
+        );
+        final sheet = _sheet(tester);
+        sheet.animateTo(PlacePage.endAnchor);
+        await tester.pumpAndSettle();
+        final short = sheet.extent;
+        expect(short, lessThan(appScreen.height));
+        final summary = find.bySemanticsLabel(RegExp('Opening hours'));
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        expect(sheet.isAtMax, isTrue);
+        expect(sheet.extent, greaterThan(short));
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        expect(sheet.isAtMax, isTrue);
+        expect(sheet.extent, closeTo(short, 1));
+      },
+    );
+
+    testWidgets('a card with no sections ends at the glance', (tester) async {
+      await _open(tester, _full(const {}), platform: TargetPlatform.iOS);
+      expect(_sheet(tester).isAtMax, isTrue);
+    });
+
+    testWidgets('the expanded card follows the end when more details arrive', (
+      tester,
+    ) async {
+      final geocoder = _LaterGeocoder(_full(samples.wayward));
+      final pin = Place(
+        id: _pin.id,
+        kind: _pin.kind,
+        name: _pin.name,
+        center: _pin.center,
+      );
+      await _open(tester, pin, offline: geocoder, platform: TargetPlatform.iOS);
+      final sheet = _sheet(tester);
+      sheet.animateTo(PlacePage.endAnchor);
+      await tester.pumpAndSettle();
+      expect(sheet.extent, lessThan(appScreen.height));
+      expect(sheet.isAtMax, isTrue);
+      geocoder.answer.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Contact'), findsOneWidget);
+      expect(sheet.extent, appScreen.height);
+      final row = find.byType(HoursDisclosure);
+      expect(row, findsOneWidget);
+      expect(
+        tester.getRect(row).top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.byType(PlaceActionRow)).bottom,
+        ),
+      );
+      expect(
+        tester.getRect(row).bottom,
+        lessThan(tester.getRect(find.text('Cards only')).top),
+      );
+      expect(find.byType(HoursWeek), findsNothing);
+      await _tapBelow(tester, find.byType(HoursDisclosure));
+      expect(find.byType(HoursWeek), findsOneWidget);
+    });
+
     testWidgets('pulled down out of sight, the card leaves for home', (
       tester,
     ) async {
@@ -257,12 +474,10 @@ void main() {
   group('sections', () {
     testWidgets('come from the tags, in order', (tester) async {
       await _open(tester, _full(samples.wayward));
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       final order = [
         'Cards only',
-        'Hours',
-        'Checked Oct 2026',
         'Menu',
         'Serves',
         'Good to know',
@@ -312,7 +527,7 @@ void main() {
     ) async {
       const hours = 'Mo-Fr 09:00-17:00; Dec 25 off';
       await _open(tester, _full({...samples.wayward, 'opening_hours': hours}));
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       expect(find.text(hours), findsOneWidget);
       expect(find.byKey(const ValueKey('hours day 0')), findsNothing);
@@ -324,7 +539,7 @@ void main() {
       final store = await _storeWith(_full(samples.waterTower));
       await store.settings.set(unitSystem, UnitSystem.metric);
       await _open(tester, _full(samples.waterTower), store: store);
-      _sheet(tester).animateTo(const SheetAnchor.full());
+      _sheet(tester).animateTo(PlacePage.endAnchor);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Height'));
       expect(find.text('23 m'), findsOneWidget);
@@ -446,7 +661,25 @@ void main() {
       );
     });
 
-    testWidgets('iOS: tiles too narrow for the text scroll instead', (
+    testWidgets('iOS: an hour-long chart has distinct endpoints', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        _full({...samples.wayward, 'opening_hours': 'Mo-Fr 08:00-09:00'}),
+        platform: TargetPlatform.iOS,
+      );
+      await tester.tap(find.byType(HoursDisclosure));
+      await tester.pumpAndSettle();
+      final chart = find.byType(HoursWeek);
+      final first = find.descendant(of: chart, matching: find.text('8 AM'));
+      final last = find.descendant(of: chart, matching: find.text('9 AM'));
+      expect(first, findsOneWidget);
+      expect(last, findsOneWidget);
+      expect(tester.getRect(first).right, lessThan(tester.getRect(last).left));
+    });
+
+    testWidgets('iOS: actions reflow and split hours have room to wrap', (
       tester,
     ) async {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -457,9 +690,99 @@ void main() {
           of: find.byType(PlaceActionRow),
           matching: find.byType(SingleChildScrollView),
         ),
-        findsOneWidget,
+        findsNothing,
+      );
+      final directions = tester.getRect(_action('Directions'));
+      final save = tester.getRect(_action('Save'));
+      expect(save.top, greaterThan(directions.bottom));
+      expect(save.right, lessThan(appScreen.width));
+      expect(save.width, directions.width);
+      expect(tester.getRect(_action('Call')).right, save.right);
+      await _tapBelow(tester, find.byType(HoursDisclosure));
+      final hours = find.byType(HoursWeek);
+      expect(
+        find.descendant(of: hours, matching: find.text('8 AM')),
+        findsNothing,
+      );
+      final monday = find.text('8 AM–2:30 PM, 4–8 PM').first;
+      expect(tester.getRect(monday).right, lessThan(appScreen.width));
+      expect(
+        tester.getRect(monday).bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Tue')).top),
       );
     });
+
+    testWidgets('iOS: name compacts and both controls stay in reach', (
+      tester,
+    ) async {
+      final router = await _open(
+        tester,
+        _full(samples.wayward),
+        platform: TargetPlatform.iOS,
+      );
+      final close = find.byType(AppCloseButton);
+      final buttons = find.descendant(
+        of: find.byType(PlaceTitleBar),
+        matching: find.byType(AppRoundButton),
+      );
+      expect(buttons, findsNWidgets(2));
+      expect(tester.widget<AppCloseButton>(close).floating, isFalse);
+      _sheet(tester).animateTo(PlacePage.endAnchor);
+      await tester.pumpAndSettle();
+      final initial = tester.getRect(close);
+      final name = find.text('The Wayward Cafe');
+      final height = tester.getSize(name).height;
+      final scroll = Scrollable.of(tester.element(find.byType(HoursDisclosure)))
+          .position;
+      scroll.jumpTo(16);
+      await tester.pump();
+      expect(tester.getRect(close), initial);
+      expect(find.bySemanticsLabel('The Wayward Cafe'), findsOneWidget);
+      await tester.ensureVisible(find.text('Fix something'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(name).height, lessThan(height));
+      expect(tester.getRect(close), initial);
+      expect(buttons.hitTestable(), findsNWidgets(2));
+      for (final button in tester.widgetList<AppRoundButton>(buttons)) {
+        expect(button.floating, isTrue);
+      }
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, '/');
+    });
+
+    for (final full in [false, true]) {
+      testWidgets('iOS: Save clears the ${full ? "full" : "peeking"} header', (
+        tester,
+      ) async {
+        await _open(
+          tester,
+          _full(samples.wayward),
+          platform: TargetPlatform.iOS,
+        );
+        if (full) {
+          _sheet(tester).animateTo(PlacePage.endAnchor);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(_action('Save'));
+        await tester.pumpAndSettle();
+        final move = tester.getRect(find.text('Move…'));
+        if (full) {
+          expect(
+            move.top,
+            greaterThan(tester.getRect(_action('Manage')).bottom),
+          );
+        } else {
+          expect(
+            move.bottom,
+            lessThan(tester.getRect(find.byType(AppCloseButton)).top),
+          );
+        }
+        expect(find.text('Move…').hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+      });
+    }
 
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
       testWidgets(
@@ -482,7 +805,7 @@ void main() {
             KindGroup.amenity.dark,
           );
           // All the way down, without a fault.
-          _sheet(tester).animateTo(const SheetAnchor.full());
+          _sheet(tester).animateTo(PlacePage.endAnchor);
           await tester.pumpAndSettle();
           await tester.ensureVisible(find.text('Fix something'));
           await tester.pumpAndSettle();
@@ -500,7 +823,7 @@ void main() {
     geocoder.answer.complete();
     await tester.pumpAndSettle();
     expect(find.text('More details are on their way'), findsNothing);
-    _sheet(tester).animateTo(const SheetAnchor.full());
+    _sheet(tester).animateTo(PlacePage.endAnchor);
     await tester.pumpAndSettle();
     expect(find.text('Fix something'), findsOneWidget);
   });

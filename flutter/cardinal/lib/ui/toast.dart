@@ -11,6 +11,8 @@ import 'glass.dart';
 /// clear of the map's controls and the sheet, it fades away by itself, and a new one
 /// takes its place.
 ///
+/// Set [bottom] to keep the top clear for a full sheet's controls.
+///
 /// [overlay] is where it goes, for a caller whose [context] is above every overlay,
 /// like the root navigator's own; otherwise it's the root overlay over [context].
 void showToast(
@@ -19,12 +21,14 @@ void showToast(
   String? action,
   VoidCallback? onAction,
   OverlayState? overlay,
+  bool bottom = false,
 }) {
   overlay ??= Overlay.of(context, rootOverlay: true);
   _Toast.current?.dismiss(immediately: true);
   late final OverlayEntry entry;
   final toast = _Toast(
     message: message,
+    bottom: bottom,
     action: action,
     onAction: onAction,
     remove: () => entry.remove(),
@@ -38,6 +42,7 @@ void showToast(
 class _Toast {
   _Toast({
     required this.message,
+    required this.bottom,
     required this.action,
     required this.onAction,
     required this.remove,
@@ -46,6 +51,7 @@ class _Toast {
   static _Toast? current;
 
   final String message;
+  final bool bottom;
   final String? action;
   final VoidCallback? onAction;
   final VoidCallback remove;
@@ -113,10 +119,12 @@ class _ToastViewState extends State<_ToastView>
     final toast = widget.toast;
     final theme = Theme.of(context);
     final curve = CurvedAnimation(parent: _shown, curve: Curves.easeOutCubic);
+    final padding = MediaQuery.viewPaddingOf(context);
     return Positioned(
       left: 16,
       right: 16,
-      top: MediaQuery.viewPaddingOf(context).top + 8,
+      top: toast.bottom ? null : padding.top + 8,
+      bottom: toast.bottom ? padding.bottom + 8 : null,
       child: SafeArea(
         top: false,
         bottom: false,
@@ -125,7 +133,7 @@ class _ToastViewState extends State<_ToastView>
             opacity: curve,
             child: SlideTransition(
               position: Tween(
-                begin: const Offset(0, -0.4),
+                begin: Offset(0, toast.bottom ? 0.4 : -0.4),
                 end: Offset.zero,
               ).animate(curve),
               child: Semantics(

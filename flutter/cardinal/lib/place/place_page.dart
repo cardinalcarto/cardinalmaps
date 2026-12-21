@@ -24,6 +24,7 @@ import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
 import '../units.dart';
 import 'link_opener.dart';
+import 'opening_hours.dart';
 import 'place_about.dart';
 import 'place_departures.dart';
 import 'place_glance.dart';
@@ -40,16 +41,17 @@ import 'wikimedia.dart';
 /// route), fetches it from the geocoder. The map flies to show it in what the sheet
 /// leaves uncovered, following the sheet as it settles and moves.
 ///
-/// The sheet rests at one anchor, the glance ([PlaceGlance]: the header and actions),
-/// and anywhere from there up to the full screen, a free range whose fling carries on
-/// into scrolling the sections ([PlaceSections]). Pulled down out of sight, the card
-/// leaves for home, collapsed there too, and the app's bar comes back
+/// The sheet rests at the glance ([PlaceGlance]) and anywhere from there up to
+/// the end of the card ([endAnchor]). If the card fills the screen, a fling
+/// carries on into scrolling the sections ([PlaceSections]). Pulled down out
+/// of sight, the card leaves for home, collapsed there too, and the bar comes back
 /// ([goHomeCollapsed]): wherever it was opened from, as its close button does when
 /// there's nothing to go back to.
 ///
-/// The glance never changes once shown: it's drawn from the place as the card first had
-/// it. A map pin carries only the tile's tags, so the card asks the geocoder for the
-/// rest, once, and its answer fills in the sections below the glance:
+/// The glance keeps the fields present when the card opened. The hours summary
+/// tracks the clock and can expand in place. A map pin carries only the tile's
+/// tags, so the card asks the geocoder for the rest once. Its answer fills in
+/// the sections below the glance:
 ///
 /// | State                         | Glance              | Sections                  |
 /// |-------------------------------|---------------------|---------------------------|
@@ -88,6 +90,11 @@ class PlacePage extends StatefulWidget {
 
   final String id;
 
+  static const _end = #placeEnd;
+
+  /// All the card showing, or the full screen if it's longer.
+  static const endAnchor = SheetAnchor.section(_end);
+
   @override
   State<PlacePage> createState() => _PlacePageState();
 }
@@ -98,11 +105,10 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// The one anchor: the glance showing.
   static const _glance = SheetAnchor.section(_header);
 
-  /// From the glance up to the full screen, the sheet rests wherever it's let go, and
-  /// a fling up carries on into scrolling, so reading down the card is one motion.
+  /// A fling up carries on into scrolling, so reading the card is one motion.
   static const _range = SheetRange(
     _glance,
-    SheetAnchor.full(),
+    PlacePage.endAnchor,
     carriesIntoScroll: true,
   );
 
@@ -606,6 +612,14 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final place = _place;
     final first = _first;
     final now = DirectionsScope.of(context).clock();
+    // A pin with no readable hours may acquire them later. Keep that
+    // disclosure in the details so the actions don't move under a finger.
+    final hours = place == null ? null : PlaceHours.fromTags(place.tags);
+    final inGlance =
+        hours?.parsed != null &&
+        (identical(first, place) ||
+            (first != null && PlaceHours.fromTags(first.tags)?.parsed != null));
+    void close() => context.canPop() ? context.pop() : context.go('/');
     // Offline mode, turned on while the card is open, takes Wikimedia's sections away.
     final online = OfflineModeScope.maybeOf(context)?.value == false;
     return SheetContent(
@@ -615,39 +629,46 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       anchors: const [_glance],
       freeRanges: const [_range],
       slivers: [
+        if (first != null && isCupertinoOf(context))
+          PlaceTitleBar(place: first, onClose: close),
         SliverToBoxAdapter(
           child: SheetSection(
             id: _header,
             child: PlaceGlance(
               place: first,
               missing: _missing,
-              now: now,
+              hours: inGlance ? hours : null,
               actions: first == null ? const [] : _actions(first),
-              onClose: () => context.canPop() ? context.pop() : context.go('/'),
+              onClose: close,
             ),
           ),
         ),
-        if (place != null)
-          SliverToBoxAdapter(
-            child: PlaceSections(
-              place: place,
-              now: now,
-              units: _units.onDevice,
-              settled: _settled,
-              onAllTags: _showTags,
-              wiki: online ? _wiki : null,
-              onFacts: _showFacts,
-              transit: transitSections(
-                tags: place.tags,
-                // Until it's settled, the skeleton; then only if it's asking.
-                stop:
-                    OsmStop.of(place.tags, place.center) != null &&
-                    (!_settled || _departures != null),
-                departures: _departures,
-                onOpen: _openRoute,
-              ),
-            ),
+        SliverToBoxAdapter(
+          child: SheetSection(
+            id: PlacePage._end,
+            child: place == null
+                ? const SizedBox.shrink()
+                : PlaceSections(
+                    place: place,
+                    hours: inGlance ? null : hours,
+                    now: now,
+                    units: _units.onDevice,
+                    settled: _settled,
+                    onAllTags: _showTags,
+                    wiki: online ? _wiki : null,
+                    onFacts: _showFacts,
+                    transit: transitSections(
+                      tags: place.tags,
+                      // Until it's settled, the skeleton; then only if it's asking.
+                      stop:
+                          OsmStop.of(place.tags, place.center) != null &&
+                          (!_settled || _departures != null),
+                      departures: _departures,
+                      onOpen: _openRoute,
+                    ),
+                  ),
           ),
+        ),
       ],
     );
   }

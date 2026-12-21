@@ -137,7 +137,7 @@ void main() {
       clock: () => now,
       location: placeLocation(place.id),
     );
-    sheet(tester).animateTo(const SheetAnchor.full());
+    sheet(tester).animateTo(PlacePage.endAnchor);
     await tester.pumpAndSettle();
     return router;
   }
@@ -205,7 +205,7 @@ void main() {
     );
   });
 
-  testWidgets('departures come right after the heads-up, before the hours', (
+  testWidgets('departures lead the details when hours are in the glance', (
     tester,
   ) async {
     await open(tester, _busStop({...samples.busStop, 'opening_hours': '24/7'}));
@@ -216,7 +216,8 @@ void main() {
         .toList();
     expect(sections.indexOf('departures'), 0);
     expect(sections.indexOf('routes here'), 1);
-    expect(sections.indexOf('hours'), greaterThan(1));
+    expect(find.text('Open 24 hours', findRichText: true), findsOneWidget);
+    expect(sections, isNot(contains('hours')));
   });
 
   testWidgets('a stop matching no GTFS stop shows no departures', (
