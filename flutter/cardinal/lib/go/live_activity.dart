@@ -384,7 +384,7 @@ abstract interface class GoLiveActivity {
 
   /// Each tap on an alert or a question posted as a notification in the activity's
   /// place ([alert], [update]), which opens the app: go mode's screen should show, as
-  /// a tap on the activity shows it (`cardinal:///go`).
+  /// a tap on the activity shows it via the app’s own URL scheme.
   Stream<void> get opened;
 }
 

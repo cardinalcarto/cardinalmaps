@@ -88,6 +88,34 @@ Output locations (relative to this directory):
 - APK: `build/app/outputs/flutter-apk/app-sideload-release.apk`
 - IPA: `build/ios/ipa/`
 
+### Cardinal Beta on iOS
+
+Use the shared `beta` scheme to keep a test install alongside Cardinal. From
+`flutter/cardinal` on a Mac, with the two permission flags above exported, run
+
+```sh
+flutter run --flavor beta --release --dart-define-from-file=dart_defines.json
+```
+
+Select your iPhone when prompted. For this direct install, Xcode needs development
+signing for both Beta targets. The navy icon and **Cardinal Beta** label identify
+the separate install. It starts with its own settings, saved places and downloads.
+Both builds use the backend configured in the defines file.
+
+Beta ignores the production RevenueCat key and has no Premium store yet. It
+leaves universal links, CarPlay, Maps directions and default navigation to
+stable. The Beta Live Activity returns to Beta via `cardinal-beta:///go`.
+Keep shared privacy descriptions and background modes in sync between
+`ios/Runner/Info.plist` and `ios/Runner/Info-beta.plist`.
+
+For TestFlight, create a separate App Store Connect app for
+`com.cardinalcarto.cardinal.beta`. The embedded extension is
+`com.cardinalcarto.cardinal.beta.GoActivity`. To build
+locally, run `bundle exec fastlane ios release flavor:beta`. Fastlane checks
+the exported app and extension identifiers and URL schemes. Upload the
+verified IPA to the Beta app with Transporter. The default Runner scheme
+and all release tags (including tags containing `beta`) still use stable IDs.
+
 ### GitHub Actions
 
 The **App release builds** workflow runs for tags matching `v*` or `app-v*`, or manually

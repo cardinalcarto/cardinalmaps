@@ -48,9 +48,9 @@ const playFlavor = 'play';
 const sideloadFlavor = 'sideload';
 
 /// Where a build on [platform], of [flavor], buys, with the key it buys with; null if
-/// it has no store. Android takes its store and key from the flavor; iOS has the App
-/// Store; desktops have none for now. The sideload flavor needs its purchase link and
-/// its links' scheme as well as its key.
+/// it has no store. Only the stable iOS app uses the App Store key. Beta has
+/// a separate bundle ID and no store yet. Android takes its store from the flavor.
+/// Sideload needs its purchase link and scheme as well as its key.
 ({PremiumStore store, String key})? storeFor({
   required TargetPlatform platform,
   required String? flavor,
@@ -71,7 +71,8 @@ const sideloadFlavor = 'sideload';
           ? ''
           : sideloadKey,
     ),
-    (TargetPlatform.iOS, _) => (PremiumStore.appStore, iosKey),
+    // Runner pins its name in Xcode. Without an explicit flavor Flutter uses null.
+    (TargetPlatform.iOS, null || 'Runner') => (PremiumStore.appStore, iosKey),
     _ => (null, ''),
   };
   if (store == null || key.isEmpty) return null;

@@ -15,9 +15,9 @@ struct GoActivityBundle: WidgetBundle {
 }
 
 /// What a tap on the activity opens: go mode's screen (`goLink` in `lib/routes.dart`,
-/// taken by `GoLinkObserver`). The app's `cardinal` URL scheme is in
-/// `Runner/Info.plist`.
-let goLink = URL(string: "cardinal:///go")
+/// taken by `GoLinkObserver`). Each install has its own URL scheme.
+let goLink = (Bundle.main.object(forInfoDictionaryKey: "CardinalURLScheme") as? String)
+  .flatMap { URL(string: "\($0):///go") }
 
 struct GoActivityWidget: Widget {
   var body: some WidgetConfiguration {

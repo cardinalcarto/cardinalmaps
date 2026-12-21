@@ -3,11 +3,17 @@ require 'tempfile'
 
 APP_ROOT = File.expand_path('..', __dir__)
 BUNDLE_ID = 'com.cardinalcarto.cardinal'
-# Each signed iOS target and its bundle ID; every one needs its own App Store profile.
-IOS_TARGETS = {
-  'Runner' => BUNDLE_ID,
-  'GoActivity' => "#{BUNDLE_ID}.GoActivity"
-}.freeze
+
+# Never fall back to stable when a beta flavor is misspelled, especially when
+# regenerating provisioning profiles.
+def ios_targets(flavor)
+  id = case flavor
+       when nil then BUNDLE_ID
+       when 'beta' then "#{BUNDLE_ID}.beta"
+       else UI.user_error!("Unknown iOS flavor: #{flavor}")
+       end
+  { 'Runner' => id, 'GoActivity' => "#{id}.GoActivity" }
+end
 
 # Both platforms use Flutter so native Rust plugins and Dart assets are built
 # exactly as they are in a normal Flutter release.
@@ -64,13 +70,14 @@ platform :ios do
   #   ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=~/.keys/AuthKey_....p8 \
   #     bundle exec fastlane ios refresh_profiles
   desc 'Regenerate the App Store provisioning profiles in match'
-  lane :refresh_profiles do
+  lane :refresh_profiles do |options|
+    targets = ios_targets(options[:flavor])
     app_store_connect_api_key(
       key_id: ENV.fetch('ASC_KEY_ID'),
       issuer_id: ENV.fetch('ASC_ISSUER_ID'),
       key_filepath: File.expand_path(ENV.fetch('ASC_KEY_PATH'))
     )
-    match(type: 'appstore', app_identifier: IOS_TARGETS.values, readonly: false, force: true)
+    match(type: 'appstore', app_identifier: targets.values, readonly: false, force: true)
   end
 
   desc 'Build a signed App Store IPA (macOS only)'
@@ -80,21 +87,26 @@ platform :ios do
     ENV['BYPASS_PERMISSION_IOSADDTOPHOTOLIBRARY'] = '1'
     ENV['BYPASS_PERMISSION_IOSCHANGEPHOTOLIBRARY'] = '1'
 
+    flavor = options[:flavor]
+    targets = ios_targets(flavor)
+    configuration = flavor ? "Release-#{flavor}" : 'Release'
     args = release_args(options)
+    args += ['--flavor', flavor] if flavor
+    started = Time.now
     if is_ci
       setup_ci
-      match(type: 'appstore', app_identifier: IOS_TARGETS.values, readonly: true)
+      match(type: 'appstore', app_identifier: targets.values, readonly: true)
       mapping = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
-      profiles = IOS_TARGETS.values.to_h { |id| [id, mapping.fetch(id)] }
+      profiles = targets.values.to_h { |id| [id, mapping.fetch(id)] }
       team = ENV.fetch('APPLE_TEAM_ID')
       project = File.join(APP_ROOT, 'ios/Runner.xcodeproj')
       pbxproj = File.join(project, 'project.pbxproj')
       original = File.binread(pbxproj)
       begin
-        IOS_TARGETS.each do |target, id|
+        targets.each do |target, id|
           update_code_signing_settings(
             path: project, use_automatic_signing: false, targets: [target],
-            build_configurations: ['Release'], team_id: team,
+            build_configurations: [configuration], team_id: team,
             code_sign_identity: 'Apple Distribution', profile_name: profiles.fetch(id)
           )
         end
@@ -119,5 +131,13 @@ platform :ios do
       end
       flutter_build('ipa', args)
     end
+
+    # Both schemes export into the same directory. A failed export can leave
+    # an older IPA there, including an install that would replace stable.
+    ipas = Dir[File.join(APP_ROOT, 'build/ios/ipa/*.ipa')]
+    fresh = ipas.select { |path| File.mtime(path) >= started }
+    UI.user_error!('Expected one newly exported IPA') unless fresh.one?
+    UI.user_error!('Extra IPA in the artifact directory') if is_ci && !ipas.one?
+    sh('python3', File.join(APP_ROOT, 'tool/check_ios_identity.py'), flavor || 'stable', fresh.first)
   end
 end
