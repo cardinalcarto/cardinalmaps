@@ -1,27 +1,22 @@
-"""The geocoder step: the SquashFS image of everything the geocoder serves, for servers, and
-the models a phone's offline search downloads.
+"""Publish a server artifact and/or offline phone models under geocoder/DATE/.
 
-A geocoder release is `geocoder/DATE/`, holding, for one `data_pipeline` `build`:
+The OG service reads the pack and catalog from geocoder.tar using the
+byte ranges and hashes in the manifest's archive field. Airmail reads
+geocoder.sqfs using the image field and checks its index schema version.
 
-- `geocoder.sqfs`, the SquashFS image `build` writes (the index as `index/`, with `categories/`
-  and `tagger.model`), for servers. `release.json` records its size and SHA-256 and the index's
-  schema version, from the `geocoder.json` written beside the image: a geocoder only reads
-  indexes of the schema it was built for, so a server can tell whether it can serve a
-  release without downloading it.
-- `tagger.model` and `categorical/LANG.amcats`, the query tagger and each language's
-  categorical model `build` was given (the ones in the image), loose, for phones. A phone reads each one's size and SHA-256 from a
-  `HEAD` (`Content-Length` and `x-amz-meta-sha256`), so they go up as single objects: a
-  multipart upload doesn't carry the SHA-256 header. `release.json` lists them too.
-
-Either part may be left out, but a phone only uses a release with a tagger, so `latest`
-won't name one without it as `latest.json`'s `geocoder`.
+Phones download tagger.model and categorical/LANG.amcats as loose
+objects with SHA-256 metadata. Only releases with a tagger can be
+selected as latest.json's geocoder.
 """
 
 import json
 import re
 import sys
+import tarfile
 from pathlib import Path
 
+from . import geocoder_archive
+from .archive import publish_file
 from .common import (
     CACHE_RELEASE_MARKER, OCTET_STREAM, PublishError, Upload, publisher_commit, release_prefix, sha256_file,
 )
@@ -68,14 +63,17 @@ def model_files(tagger: Path, categories: Path | None):
 
 
 def run(publisher, image: Path | None, metadata: Path | None, date: str, source: str | None,
-        build_commit: str | None, part_size: int, tagger: Path | None = None, categories: Path | None = None):
+        build_commit: str | None, part_size: int, tagger: Path | None = None, categories: Path | None = None,
+        archive: Path | None = None):
     prefix = release_prefix("geocoder", date)
+    if archive is not None and (image is not None or metadata is not None):
+        raise PublishError("--archive cannot be combined with --image or --metadata")
     if (image is None) != (metadata is None):
         raise PublishError("--image and --metadata go together")
     if categories is not None and tagger is None:
         raise PublishError("--categories needs --tagger: a phone only uses categorical models with the tagger")
-    if image is None and tagger is None:
-        raise PublishError("a geocoder release needs --image and --metadata, or --tagger, or both")
+    if image is None and tagger is None and archive is None:
+        raise PublishError("a geocoder release needs --image and --metadata, or --tagger, or --archive")
     if image is not None:
         check_squashfs(image, IMAGE_FILE)
     schema = schema_version(metadata) if metadata is not None else None
@@ -85,6 +83,8 @@ def run(publisher, image: Path | None, metadata: Path | None, date: str, source:
     if existing:
         print(f"geocoder {date} is published already; checking it matches, uploading nothing", file=sys.stderr)
         publisher = publisher.checking()
+        if bool(existing.get("archive")) != (archive is not None):
+            raise PublishError(f"geocoder {date} was published with a different archive selection")
         if existing.get("image") and image is None:
             raise PublishError(f"geocoder {date} is published with an image; pass --image and --metadata to check it")
         if existing.get("tagger") and tagger is None:
@@ -100,6 +100,21 @@ def run(publisher, image: Path | None, metadata: Path | None, date: str, source:
     }
     expected = set()
     changed = 0
+
+    if archive is not None:
+        try:
+            info = geocoder_archive.describe(archive)
+        except (OSError, ValueError, tarfile.TarError) as error:
+            raise PublishError(f"invalid geocoder archive {archive}: {error}") from error
+        key = prefix + geocoder_archive.FILE
+        previous = existing["archive"] if existing else None
+        recorded = (previous["bytes"], previous["sha256"]) if previous else None
+        size, digest, uploaded = publish_file(publisher, archive, key, part_size, recorded, OCTET_STREAM)
+        if size != info["bytes"]:
+            raise PublishError(f"archive size changed during publication: {archive}")
+        expected.add(key)
+        changed += uploaded
+        release["archive"] = dict(info, sha256=digest)
 
     if models:
         uploads = []

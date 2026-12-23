@@ -1,0 +1,15 @@
+*
+!airmail/Cargo.toml
+!airmail/airmail/
+!airmail/airmail_importance/
+!airmail/airmail_indexer/Cargo.toml
+!airmail/airmail_indexer/src/
+!airmail/airmail_service/
+!airmail/airmail_tagger/
+!airmail/dictionaries/
+!geocoder/Cargo.toml
+!geocoder/Cargo.lock
+!geocoder/src/
+!geocoder/unpack.py
+!publish/src/cardinal_publish/geocoder_archive.py
+**/target/

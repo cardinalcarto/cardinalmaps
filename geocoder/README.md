@@ -72,19 +72,74 @@ curl 'http://127.0.0.1:8080/v1/explore' -H 'Content-Type: application/json' \
 
 ## Single release archive
 
-Keep the memory-mapped pack on the host filesystem and compress both
-SQLite files together with 16 KiB SquashFS blocks. The archive omits
-build caches, audit files and optional POI status data. Package only a
-finished, immutable directory. Allow space for both the image and tar.
+Package a finished, immutable build with `mksquashfs` installed. The tar
+keeps the OG pack uncompressed for memory mapping and stores both SQLite
+files in one zstd SquashFS image with 16 KiB blocks. Build caches, audit
+files and optional POI status data stay behind. The builder needs space
+for the temporary catalog image and the tar at the same time.
 
 ```sh
-python3 geocoder/package.py wa wa.tar --level 3
-mkdir -p release/data
-tar xf wa.tar -C release
-sudo mount -t squashfs -o loop,ro release/catalog.sqfs release/data
-ln -s data/catalog.sqlite data/areas.sqlite release/
-"$bin" serve --dir release
+python3 geocoder/package.py planet planet.tar --level 3
 ```
+
+For a local smoke test, use a trusted tar and a fresh destination on
+Linux with Python 3.11 or newer. The installer checks the archive layout,
+copies and verifies the four members, and creates the database symlinks.
+Omit `--mount` to unpack without privileges.
+
+```sh
+sudo python3 geocoder/unpack.py planet.tar release --mount
+geocoder/target/release/cardinal-geocoder serve --dir release --bind 127.0.0.1:8080
+# After stopping the server
+sudo umount release/data
+```
+
+## Production rollout
+
+1. Choose a new immutable release date (`YYYY-MM-DD` or `YYYY-MM-DD.N`).
+   Set `RELEASE` to that date and `BUILD_COMMIT` to the commit used to build
+   the data. From the repository root, use the [publisher](../publish/README.md#geocoder)
+   with the bucket credentials in the environment.
+
+   ```sh
+   uv run --project publish --locked cardinal-publish geocoder \
+     --target s3://cardinal-carto-public --archive planet.tar \
+     --date "$RELEASE" --build-commit "$BUILD_COMMIT"
+   ```
+
+   Check that `releases/geocoder/$RELEASE/release.json` is available and
+   the origin serves single byte ranges of `geocoder.tar` with HTTP 206.
+   Leave the phone model release in `latest.json` unchanged.
+2. Wait for the Images workflow on main to publish `cardinal-geocoder`.
+   Check that each site can pull the image and has room for the new
+   snapshot alongside retained releases. In **one** `cardinal_backend`
+   change, set `GEOCODER_RELEASE` in `base/geocoder/release.env` to the new
+   date and update the existing image mapping in `base/kustomization.yaml`.
+   Keep the `name` key matching the Deployment and substitute the built tag.
+
+   ```yaml
+   - name: cardinal-airmail-flyio
+     newName: ghcr.io/cardinalcarto/cardinal-geocoder
+     newTag: sha-<seven-character-commit>
+   ```
+
+3. Watch the Flux rollout and check `/geocoder/health` through each site's
+   public route. Verify search, stable ID lookup and Explore against the
+   release. Roll back by reverting the paired pins together.
+
+The existing privileged Deployment runs `base/geocoder/download.sh` first.
+It handles retention and loop devices. The new manifest uses `archive`,
+so the wrapper skips its legacy `image` download and hands off to
+`/usr/local/bin/geocoder-entrypoint`. The entrypoint reads the pinned
+manifest from `GEOCODER_RELEASES_URL` and downloads each member directly
+into `/data/.snapshot.partial` by byte range. A node needs only one copy
+of the new data. Interrupted transfers resume at the file's current size.
+
+The installer verifies every member's size and SHA-256 before renaming
+the directory to `/data/snapshot`. It loop-mounts the catalog read-only at
+`snapshot/data` and starts the server on port 3000. Restarts recheck the
+files and reuse an intact snapshot. A mismatch in a completed snapshot
+stops startup so a pod sharing the release can keep serving its files.
 
 ## Coverage and limits
 

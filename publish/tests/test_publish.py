@@ -652,6 +652,57 @@ def test_routing_refuses_an_image_that_isnt_squashfs(tmp_path):
     assert not (tmp_path / "bucket/releases/routing/2026-11-11").exists()
 
 
+def test_geocoder_archive_publishes_exact_ranges_without_changing_phone_releases(tmp_path):
+    import hashlib
+
+    path = tmp_path / "planet.tar"
+    parts = {"pack/CURRENT": b"v1\n", "pack/generations/v1/pack.ogp": b"places" * 12000,
+             "pack/generations/v1/pack.ogp.places": b"table", "catalog.sqfs": b"hsqs" + bytes(32)}
+    with tarfile.open(path, "w") as tar:
+        for name, content in parts.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+
+    def publish():
+        return geocoder.run(dir_publisher(tmp_path), None, None, "2026-12-23", None, None,
+                            1 << 16, archive=path)
+
+    release = publish()
+    folder = tmp_path / "bucket/releases/geocoder/2026-12-23"
+    raw = (folder / "geocoder.tar").read_bytes()
+    assert raw == path.read_bytes()
+    assert "image" not in release and "tagger" not in release
+    archive = json.loads((folder / "release.json").read_text())["archive"]
+    assert archive["format"] == "cardinal-geocoder-v1"
+    assert archive["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert archive["bytes"] == len(raw)
+    assert set(archive["members"]) == set(parts)
+    for name, entry in archive["members"].items():
+        start = entry["offset"]
+        assert raw[start:start + entry["bytes"]] == parts[name]
+        assert entry["sha256"] == hashlib.sha256(parts[name]).hexdigest()
+    publish()
+    path.write_bytes(raw.replace(b"table", b"other"))
+    with pytest.raises(PublishError, match="next release"):
+        publish()
+    assert (folder / "geocoder.tar").read_bytes() == raw
+
+
+def test_geocoder_archive_rejects_mixed_formats_and_links(tmp_path):
+    path = tmp_path / "planet.tar"
+    with tarfile.open(path, "w") as tar:
+        link = tarfile.TarInfo("pack/CURRENT")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "../other"
+        tar.addfile(link)
+    with pytest.raises(PublishError, match="invalid geocoder archive"):
+        geocoder.run(dir_publisher(tmp_path), None, None, "2026-12-23", None, None, 1 << 16, archive=path)
+    with pytest.raises(PublishError, match="cannot be combined"):
+        geocoder.run(dir_publisher(tmp_path), path, path, "2026-12-23", None, None, 1 << 16, archive=path)
+    assert not (tmp_path / "bucket/releases/geocoder").exists()
+
+
 def test_geocoder_publishes_the_image_with_its_schema_version(tmp_path):
     image = tmp_path / "geocoder.sqfs"
     data = write_sqfs(image)

@@ -57,8 +57,9 @@ def parser():
     step.add_argument("--part-size-mib", type=int, default=128, help="the image's multipart part size (default: 128 MiB)")
 
     step = steps.add_parser("geocoder",
-                            help="publish the geocoder index's SquashFS image, for servers, and its models, for phones")
+                            help="publish a geocoder server archive or image, and/or offline models")
     add_target_args(step)
+    step.add_argument("--archive", type=Path, help="the Cardinal geocoder tar from geocoder/package.py")
     step.add_argument("--image", type=Path, help="the build's geocoder.sqfs")
     step.add_argument("--metadata", type=Path,
                       help="the build's geocoder.json, which gives the index's schema version (with --image)")
@@ -218,7 +219,7 @@ def run(args):
 
             geocoder.run(publisher, resolved(args.image), resolved(args.metadata), check_date(args.date),
                          args.source, args.build_commit, args.part_size_mib << 20,
-                         resolved(args.tagger), resolved(args.categories))
+                         resolved(args.tagger), resolved(args.categories), resolved(args.archive))
         elif args.step == "speech":
             speech.run(publisher, args.languages.resolve(), check_date(args.date), args.source, args.build_commit)
         elif args.step == "image":
