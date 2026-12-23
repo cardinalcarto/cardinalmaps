@@ -213,6 +213,7 @@ Place placeFromResult(Map<String, Object?> result) {
   final bbox = feature?['bbox'] as List<Object?>?;
   final geometry = feature?['geometry'] as _Json?;
   final address = result['address'] as _Json?;
+  final matchedAddress = result['matched_address'] as _Json?;
   final poi = result['poi'] as _Json?;
   final osm = result['osm'] as _Json?;
   final tags = osm?['tags'] as _Json?;
@@ -234,6 +235,9 @@ Place placeFromResult(Map<String, Object?> result) {
     // A point says no more than the center.
     shape: geometry == null || geometry['type'] == 'Point' ? null : geometry,
     address: address == null ? null : Address.fromJson(address),
+    matchedAddress: matchedAddress == null
+        ? null
+        : Address.fromJson(matchedAddress),
     admins: [
       for (final a in result['admins'] as List<Object?>? ?? const [])
         AdminRef.fromJson(a as _Json),

@@ -184,6 +184,7 @@ class Place {
     this.bbox,
     this.shape,
     this.address,
+    this.matchedAddress,
     this.admins,
     this.tags = const {},
     this.osm,
@@ -226,6 +227,10 @@ class Place {
   final Map<String, Object?>? shape;
 
   final Address? address;
+
+  /// The address that matched this search, even when the catalog resolves
+  /// it to a named POI. Only search rows use it. Never persisted.
+  final Address? matchedAddress;
 
   /// The administrative areas containing the place, smallest first.
   final List<AdminRef>? admins;
@@ -283,6 +288,7 @@ class Place {
       other.bbox == bbox &&
       _deep.equals(other.shape, shape) &&
       other.address == address &&
+      other.matchedAddress == matchedAddress &&
       _deep.equals(other.admins, admins) &&
       _deep.equals(other.tags, tags) &&
       other.osm == osm;

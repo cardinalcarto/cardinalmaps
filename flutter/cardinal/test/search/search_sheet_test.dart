@@ -155,6 +155,23 @@ void main() {
     expect(find.text('400 Broad Street, Seattle, WA 98109'), findsOneWidget);
   });
 
+  testWidgets('an address result opens and saves the canonical POI', (
+    tester,
+  ) async {
+    final result = spaceNeedle();
+    result['matched_address'] = result['address'];
+    final store = await _pumpApp(tester, results: [result]);
+    await tester.tap(find.byType(SearchBar));
+    await tester.enterText(find.byType(TextField), '400 broad s');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Space Needle · Seattle, WA 98109'), findsOneWidget);
+    await tester.tap(find.text('400 Broad Street'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(PlacePage, 'Space Needle'), findsOneWidget);
+    expect(store.places.cached('poi:97175')?.name, 'Space Needle');
+  });
+
   testWidgets('a result opens its place, stored, and closing it comes back', (
     tester,
   ) async {
