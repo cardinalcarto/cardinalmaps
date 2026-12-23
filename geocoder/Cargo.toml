@@ -1,0 +1,29 @@
+[package]
+name = "cardinal-geocoder"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+airmail = { path = "../airmail/airmail" }
+airmail_service = { path = "../airmail/airmail_service" }
+airmail_importance = { path = "../airmail/airmail_importance" }
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+geo = "0.33"
+geojson = "0.24.2"
+chrono = "0.4"
+opening-hours = { version = "1.1.5", features = ["auto-timezone"] }
+# tzf-rs 1.x uses the topology API removed in later prereleases.
+tzf-dist = "=0.0.2026-c-fix1"
+open-geocode = { git = "https://github.com/open-geocode-rs/open-geocode", rev = "af53fceeff19d35809d73d4069ed66f4433428f5" }
+osmpbf = "0.3.8"
+rayon = "1.12"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+tempfile = "3"
