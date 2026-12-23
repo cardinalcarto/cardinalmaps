@@ -18,6 +18,20 @@ fn parse(contents: &str) -> HashMap<&str, Vec<&str>> {
         .collect()
 }
 
+/// Raw cuisine values that also match a broader query. Build the inverse
+/// once for Explore, using exactly the closure used to index each cuisine.
+pub(crate) fn descendants() -> HashMap<String, Vec<&'static str>> {
+    let mut children = HashMap::<String, Vec<_>>::new();
+    for &child in PARENTS.keys() {
+        for parent in with_ancestors(child) {
+            if child != parent {
+                children.entry(parent).or_default().push(child);
+            }
+        }
+    }
+    children
+}
+
 /// `cuisine` and every cuisine containing it, e.g. `vietnamese` gives
 /// `asian` and `vietnamese`.
 #[must_use]

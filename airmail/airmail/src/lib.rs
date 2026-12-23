@@ -9,6 +9,7 @@ pub mod categories;
 pub mod countries;
 pub mod cuisine;
 pub mod error;
+pub mod explore;
 pub mod gazetteer;
 pub mod geometry;
 pub use airmail_importance::importance;
