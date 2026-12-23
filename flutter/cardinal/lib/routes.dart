@@ -11,6 +11,8 @@ import 'directions/followed_journey.dart';
 import 'directions/route_source.dart' show TravelMode;
 import 'directions/steps_page.dart';
 import 'directions/trip_details_page.dart';
+import 'explore/explore.dart';
+import 'explore/explore_sheet.dart';
 import 'go/go_bubble.dart';
 import 'go/go_page.dart';
 import 'home/navigation_bar.dart';
@@ -245,7 +247,7 @@ Page<void> _fullScreenPage(
       );
 
 /// The pages of the sheet.
-List<RouteBase> sheetRoutes() => [
+List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
   GoRoute(
     path: '/',
     // The search sheet decides its own focus: see `SearchSheet`.
@@ -352,6 +354,7 @@ List<RouteBase> sheetRoutes() => [
       ),
     ],
   ),
+  _topLevel('/explore', ExploreSheet(source: exploreSource)),
   _topLevel(
     '/transit',
     const NearbyTransitPage(),

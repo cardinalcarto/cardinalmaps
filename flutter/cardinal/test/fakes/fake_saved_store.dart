@@ -18,6 +18,11 @@ class FakeSavedStore implements SavedStore {
   int _nextId = 1;
   int _nextEntry = 1;
 
+  @override
+  Future<Map<String, Map<String, String>>> recentTags() async => {
+    for (final saved in _tree.allPlaces) saved.id: saved.place.tags,
+  };
+
   SavedTree get _tree {
     final lists = [..._lists]..sort((a, b) => a.position - b.position);
     final places = [..._places]..sort((a, b) => a.position - b.position);

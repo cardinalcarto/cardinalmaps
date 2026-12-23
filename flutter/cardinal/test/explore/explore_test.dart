@@ -1,0 +1,708 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:cardinal/explore/explore.dart';
+import 'package:cardinal/explore/explore_sheet.dart';
+import 'package:cardinal/home/navigation_bar.dart';
+import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/place/opening_hours.dart';
+import 'package:cardinal/sheet/sheet.dart';
+import 'package:cardinal/store/store.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSearchTextField;
+import 'package:drift/native.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:geocoder/geocoder.dart';
+import 'package:material_ui/material_ui.dart'
+    show SearchBar, ActionChip, InputChip;
+
+import '../fakes/fake_app.dart';
+import '../fakes/fake_map.dart';
+
+class PannableMap extends FakeMap {
+  @override
+  final ValueNotifier<int> cameraMoved = ValueNotifier(0);
+}
+
+class FakeSource extends ExploreSource {
+  final requests = <(List<String>, String?)>[];
+  late Completer<ExplorePlan?> current;
+
+  @override
+  Future<ExplorePlan?> plan(List<String> selected, String? search) {
+    requests.add((selected, search));
+    current = Completer<ExplorePlan?>();
+    return current.future;
+  }
+
+  void finish(
+    List<(String, String)> options, {
+    String? selection,
+    String? label,
+  }) => current.complete(
+    ExplorePlan(
+      selection: selection == null
+          ? null
+          : ExploreChoice(expression: selection, label: label!),
+      choices: [
+        for (final option in options)
+          ExploreChoice(label: option.$1, expression: option.$2),
+      ],
+    ),
+  );
+
+  void suggest(String label, String expression) =>
+      finish([(label, expression)]);
+
+  @override
+  ExploreQuery? translate(List<String> expressions) {
+    if (expressions.any(['invalid', 'UNSUPPORTED'].contains)) return null;
+    return ExploreQuery(
+      canonical: expressions
+          .map(
+            (expression) => expressions.length > 1 && expression.contains('|')
+                ? '($expression)'
+                : expression,
+          )
+          .join(' & '),
+      raw: jsonEncode({'all': expressions}),
+    );
+  }
+}
+
+Future<void> pumpExplore(
+  WidgetTester tester,
+  FakeSource source, {
+  FakeMap? map,
+  OfflineMode? offlineMode,
+  TargetPlatform platform = TargetPlatform.iOS,
+  double width = 390,
+  Brightness brightness = Brightness.light,
+}) async {
+  await pumpFakeApp(
+    tester,
+    platform: platform,
+    offlineMode: offlineMode,
+    map: map,
+    brightness: brightness,
+    size: Size(width, 844),
+    exploreSource: source,
+  );
+  final tab = find.descendant(
+    of: find.byType(AppNavigationBar),
+    matching: find.text('Explore'),
+  );
+  await tester.tap(tab);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(milliseconds: 300));
+  expect(find.byType(ExploreSheet), findsOneWidget);
+}
+
+Future<void> frame(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 250));
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'Explore rests freely and restores the drag height on ${platform.name}',
+      (tester) async {
+        final source = FakeSource();
+        await pumpExplore(tester, source, platform: platform);
+        source.suggest('Coffee', 'coffee');
+        await tester.pumpAndSettle();
+        final context = tester.element(find.byType(ExploreSheet));
+        final size = MediaQuery.sizeOf(context);
+        final sheet = SheetScaffold.controllerOf(context);
+        final range = sheet.ranges.single;
+        expect(range.lower, closeTo(size.height * .4, 1));
+        expect(range.upper, closeTo(size.height, 1));
+        sheet.animateTo(const SheetAnchor.fraction(.4));
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(range.lower, 1));
+        await tester.timedDragFrom(
+          Offset(size.width / 2, size.height - sheet.extent + 12),
+          const Offset(0, -120),
+          const Duration(seconds: 2),
+        );
+        final released = sheet.extent;
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(released, 5));
+        expect(sheet.extent, greaterThan(range.lower + 60));
+        expect(sheet.restingIn, range.range);
+        final height = sheet.extent;
+        final android = platform == TargetPlatform.android;
+        final field = find.byType(
+          android ? SearchBar : CupertinoSearchTextField,
+        );
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(range.upper, 1));
+        await tester.tap(
+          android ? find.byTooltip('Cancel') : find.text('Cancel'),
+        );
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(height, 1));
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        await tester.enterText(field, 'coffee');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await frame(tester);
+        source.finish([], selection: 'coffee', label: 'Coffee');
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(height, 1));
+      },
+    );
+  }
+
+  testWidgets('Android search offers choices and keeps prior filters', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    await pumpExplore(
+      tester,
+      source,
+      platform: TargetPlatform.android,
+      width: 360,
+    );
+    source.suggest('Open now', 'open_now');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ActionChip));
+    await frame(tester);
+    source.finish([]);
+    await tester.pumpAndSettle();
+
+    final field = find.byType(SearchBar);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'bouldering gym');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await frame(tester);
+    expect(source.requests.last.$1, ['open_now']);
+    expect(source.requests.last.$2, 'bouldering gym');
+    source.finish([
+      ('Climbing gym', 'climbing & sports_center'),
+      ('Climbing', 'climbing'),
+      ('Gym', 'gym'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Did you mean…'), findsOneWidget);
+    expect(find.byTooltip('Cancel'), findsOneWidget);
+    await tester.tap(find.text('Climbing gym'));
+    await frame(tester);
+    expect(source.requests.last.$1, ['open_now', 'climbing & sports_center']);
+    source.suggest('Indoors', 'indoor');
+    await tester.pumpAndSettle();
+    expect(find.byType(InputChip), findsNWidgets(2));
+    expect(tester.widget<SearchBar>(field).controller!.text, isEmpty);
+    expect(find.text('open_now & climbing & sports_center'), findsOneWidget);
+    await tester.tap(find.text('Climbing gym'));
+    await frame(tester);
+    expect(source.requests.last.$1, ['open_now']);
+    source.finish([]);
+    await tester.pumpAndSettle();
+  });
+
+  test('hours use the place clock, including overnight and closing soon', () {
+    final friday = DateTime(2026, 12, 18, 23, 59);
+    final saturday = DateTime(2026, 12, 19, 0, 55);
+    final weekly = OpeningHours.parse('Fr 17:00-01:00; Sa 10:00-17:00');
+    expect(ExploreHours.openNow.matches(weekly, friday), isTrue);
+    expect(ExploreHours.openNow.matches(weekly, saturday), isTrue);
+    expect(
+      ExploreHours.openNow.matches(weekly, DateTime(2026, 12, 19, 1)),
+      isFalse,
+    );
+    expect(ExploreHours.open24Hours.matches(weekly, saturday), isFalse);
+    for (final filter in ExploreHours.values) {
+      expect(filter.matches(null, friday), isFalse);
+      expect(
+        filter.matches(OpeningHours.parse('sunrise-sunset'), friday),
+        isFalse,
+      );
+      expect(filter.matches(OpeningHours.parse('24/7'), friday), isTrue);
+      expect(
+        filter.matches(OpeningHours.parse('Mo-Su 00:00-24:00'), friday),
+        isTrue,
+      );
+    }
+  });
+
+  test('personalization reads current data, respects history deletion and deduplicates Saved', () async {
+    final store = Store(CardinalDatabase(NativeDatabase.memory()));
+    addTearDown(store.close);
+    final source = ExploreSource(store: store);
+    final a = Place(
+      id: 'a',
+      kind: 'poi',
+      center: const LngLat(0, 0),
+      tags: const {
+        'amenity': 'restaurant',
+        'name': 'Private name',
+        'diet:vegan': 'yes',
+      },
+    );
+    final b = Place(
+      id: 'b',
+      kind: 'poi',
+      center: const LngLat(0, 0),
+      tags: const {'shop': 'bakery'},
+    );
+    for (final place in [a, b]) {
+      await store.places.put(place);
+      await store.recentSearches.record(place);
+    }
+    await store.saved.savePlace(a.id);
+    source.remember(['coffee']);
+    final first = await source.context(const {'amenity', 'shop'});
+    expect(first.saved, [
+      {'amenity': 'restaurant'},
+    ]);
+    expect(first.recent, [b.tags]);
+    expect(first.selections, hasLength(1));
+    await store.settings.set(saveSearchHistory, false);
+    final second = await source.context(const {'amenity', 'shop'});
+    expect(second.saved, [
+      {'amenity': 'restaurant'},
+    ]);
+    expect(second.recent, isEmpty);
+    expect(second.selections, isEmpty);
+    await store.settings.set(saveSearchHistory, true);
+    expect(
+      (await source.context(const {'amenity', 'shop'})).selections,
+      isEmpty,
+    );
+  });
+
+  testWidgets('only offline refinements follow camera movements', (
+    tester,
+  ) async {
+    final mode = OfflineMode.fixed(false);
+    addTearDown(mode.dispose);
+    final source = FakeSource();
+    final map = PannableMap();
+    await pumpExplore(tester, source, map: map, offlineMode: mode);
+    source.suggest('Trailhead', 'trailhead');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trailhead'));
+    await frame(tester);
+    source.suggest('No fee', 'free');
+    await tester.pumpAndSettle();
+    map.cameraMoved.value++;
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(source.requests, hasLength(2));
+    await mode.set(true);
+    await frame(tester);
+    expect(source.requests.last.$1, ['trailhead']);
+    expect(source.requests, hasLength(3));
+    source.finish([]);
+    await tester.pumpAndSettle();
+    await mode.set(false);
+    await frame(tester);
+    source.suggest('No fee', 'free');
+    await tester.pumpAndSettle();
+    expect(find.text('No fee'), findsOneWidget);
+    expect(source.requests.last.$1, ['trailhead']);
+  });
+
+  testWidgets(
+    'a settled camera refresh preserves selections and ignores stale results',
+    (tester) async {
+      final source = FakeSource();
+      final map = PannableMap();
+      await pumpExplore(tester, source, map: map);
+      source.suggest('Coffee', 'coffee');
+      await frame(tester);
+      await tester.tap(find.text('Coffee'));
+      await frame(tester);
+      source.suggest('Wi-Fi', 'wifi');
+      await frame(tester);
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(milliseconds: 200));
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(source.requests, hasLength(2));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(source.requests, hasLength(3));
+      expect(source.requests.last.$1, ['coffee']);
+      expect(find.text('Wi-Fi'), findsOneWidget);
+      final old = source.current;
+      await tester.tap(find.text('Wi-Fi'));
+      await frame(tester);
+      old.complete(
+        const ExplorePlan(
+          choices: [ExploreChoice(label: 'Stale', expression: 'stale')],
+        ),
+      );
+      source.suggest('Open now', 'open_now');
+      await tester.pumpAndSettle();
+      expect(find.text('Stale'), findsNothing);
+      expect(find.text('Open now'), findsOneWidget);
+      expect(source.requests.last.$1, ['coffee', 'wifi']);
+    },
+  );
+
+  testWidgets(
+    'a typed failure retries the same search, an empty plan does not retry',
+    (tester) async {
+      final source = FakeSource();
+      await pumpExplore(tester, source);
+      source.finish([]);
+      await frame(tester);
+      expect(find.text('Try again'), findsNothing);
+      final field = find.byType(CupertinoSearchTextField);
+      await tester.enterText(field, 'pizza');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await frame(tester);
+      source.current.completeError(StateError('failed'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try again'));
+      await frame(tester);
+      expect(source.requests.last.$2, 'pizza');
+      source.finish([], selection: 'pizza', label: 'Pizza');
+      await tester.pumpAndSettle();
+      expect(source.requests, hasLength(3));
+      expect(find.text('Try again'), findsNothing);
+      expect(
+        tester.widget<CupertinoSearchTextField>(field).controller!.text,
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets('an inferred destination stays a choice until tapped', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    await pumpExplore(tester, source);
+    source.suggest('Open now', 'open_now');
+    await frame(tester);
+    await tester.tap(find.text('Open now'));
+    await frame(tester);
+    source.finish([]);
+    await frame(tester);
+    final field = find.byType(CupertinoSearchTextField);
+    await tester.enterText(field, 'bouldering gym');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await frame(tester);
+    source.finish([
+      ('Climbing gym', 'climbing & sports_center'),
+      ('Climbing', 'climbing'),
+      ('Gym', 'gym'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Did you mean…'), findsOneWidget);
+    expect(find.text('Gym'), findsOneWidget);
+    expect(find.text('Climbing'), findsOneWidget);
+    expect(
+      tester.widget<CupertinoSearchTextField>(field).controller!.text,
+      'bouldering gym',
+    );
+    expect(find.text('open_now'), findsOneWidget);
+    await tester.tap(find.text('Climbing gym'));
+    await frame(tester);
+    expect(source.requests.last.$1, ['open_now', 'climbing & sports_center']);
+    expect(source.requests.last.$2, isNull);
+    expect(
+      tester.widget<CupertinoSearchTextField>(field).controller!.text,
+      isEmpty,
+    );
+    source.finish([]);
+    await tester.pumpAndSettle();
+    expect(find.text('Did you mean…'), findsNothing);
+    expect(find.text('open_now & climbing & sports_center'), findsOneWidget);
+  });
+
+  testWidgets('a confident match shows its actual label and refinements', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    await pumpExplore(tester, source);
+    source.finish([]);
+    await frame(tester);
+    final field = find.byType(CupertinoSearchTextField);
+    await tester.enterText(field, 'bouldering');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await frame(tester);
+    source.finish(
+      [('Outdoors', 'outdoor')],
+      selection: 'climbing',
+      label: 'Climbing',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Climbing'), findsOneWidget);
+    expect(find.text('Outdoors'), findsOneWidget);
+    expect(find.text('Did you mean…'), findsNothing);
+    expect(
+      tester.widget<CupertinoSearchTextField>(field).controller!.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('cancel a choice without changing the active filters', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    await pumpExplore(tester, source, width: 320, brightness: Brightness.dark);
+    source.suggest('Open now', 'open_now');
+    await frame(tester);
+    await tester.tap(find.text('Open now'));
+    await frame(tester);
+    source.finish([]);
+    await frame(tester);
+    final field = find.byType(CupertinoSearchTextField);
+    await tester.enterText(field, 'bouldering gym');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await frame(tester);
+    source.finish([
+      ('Climbing gym', 'climbing & sports_center'),
+      ('Climbing', 'climbing'),
+      ('Gym', 'gym'),
+    ]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await frame(tester);
+    expect(source.requests.last.$1, ['open_now']);
+    expect(source.requests.last.$2, isNull);
+    source.suggest('Coffee', 'coffee');
+    await tester.pumpAndSettle();
+    expect(find.text('Climbing gym'), findsNothing);
+    expect(find.text('Did you mean…'), findsNothing);
+    expect(find.text('Coffee'), findsOneWidget);
+    expect(find.text('open_now'), findsOneWidget);
+  });
+
+  testWidgets('hours remain selected when a typed destination is added', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    await pumpExplore(tester, source);
+    source.finish([
+      ('Open now', 'open_now'),
+      ('Open 24 hours', 'open_24_hours'),
+    ]);
+    await frame(tester);
+    expect(find.text('Open 24 hours'), findsOneWidget);
+    expect(find.text('No filters selected'), findsOneWidget);
+    await tester.tap(find.text('Open now'));
+    await frame(tester);
+    expect(source.requests.last.$1, ['open_now']);
+    await tester.enterText(find.byType(CupertinoSearchTextField), 'coffee');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await frame(tester);
+    source.finish([], selection: 'coffee', label: 'Coffee');
+    await tester.pumpAndSettle();
+    expect(find.text('Open now'), findsOneWidget);
+    expect(find.text('open_now & coffee'), findsOneWidget);
+  });
+
+  test(
+    'device hour is sampled on each request and no query text is retained',
+    () async {
+      var now = DateTime(2026, 12, 19, 8, 30);
+      final source = ExploreSource(clock: () => now);
+      expect((await source.context(const {'amenity', 'shop'})).hour, 8);
+      now = DateTime(2026, 12, 20, 17, 5);
+      source.remember(['coffee', 'vegan_options']);
+      final context = await source.context(const {'amenity', 'shop'});
+      expect(context.hour, 17);
+      expect(context.selections, [
+        ['coffee', 'vegan_options'],
+      ]);
+      expect(context.viewport, isNull);
+    },
+  );
+
+  testWidgets(
+    'collapsing preserves active chips and reopening keeps the same suggestions',
+    (tester) async {
+      final source = FakeSource();
+      await pumpExplore(tester, source);
+      source.suggest('Coffee', 'coffee');
+      await frame(tester);
+      await tester.tap(find.text('Coffee'));
+      await frame(tester);
+      source.suggest('Wi-Fi', 'wifi');
+
+      await tester.pumpAndSettle();
+      final sheet = SheetScaffold.controllerOf(
+        tester.element(find.byType(ExploreSheet)),
+      );
+      sheet.animateTo(const SheetAnchor.collapsed());
+      await tester.pumpAndSettle();
+      expect(sheet.isCollapsed, isTrue);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppNavigationBar),
+          matching: find.text('Explore'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(sheet.isCollapsed, isFalse);
+      expect(find.text('Coffee'), findsOneWidget);
+      expect(source.requests, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'deduplicates and refreshes for each selection, removal and clear',
+    (tester) async {
+      final source = FakeSource();
+      await pumpExplore(tester, source);
+      expect(source.requests.single.$1, isEmpty);
+      source.finish([
+        ('Coffee', 'coffee'),
+        ('Museums', 'museum'),
+        ('Duplicate', 'coffee'),
+      ]);
+      await frame(tester);
+      expect(find.text('Duplicate'), findsNothing);
+      await tester.tap(find.text('Museums'));
+      await frame(tester);
+      expect(source.requests.last.$1, ['museum']);
+      expect(find.text('{"all":["museum"]}'), findsOneWidget);
+      source.finish([
+        ('Museums', 'museum'),
+        ('Accessible', 'wheelchair_accessible'),
+      ]);
+      await frame(tester);
+      expect(find.text('Museums'), findsOneWidget);
+
+      await tester.tap(find.text('Accessible'));
+      await frame(tester);
+      expect(source.requests.last.$1, ['museum', 'wheelchair_accessible']);
+      await tester.tap(find.text('Museums'));
+      await frame(tester);
+      expect(source.requests.last.$1, ['wheelchair_accessible']);
+      source.suggest('Coffee', 'coffee');
+      await frame(tester);
+      await tester.tap(find.text('Coffee'));
+      await frame(tester);
+      await tester.tap(find.text('Clear all'));
+      await frame(tester);
+      expect(source.requests.last.$1, isEmpty);
+      expect(find.text('No filters selected'), findsOneWidget);
+      expect(source.requests, hasLength(6));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppNavigationBar),
+          matching: find.text('Saved'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      source.suggest('Late', 'coffee');
+      await frame(tester);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'typed requests preserve prior chips and display the inferred destination',
+    (tester) async {
+      final source = FakeSource();
+      await pumpExplore(tester, source);
+      source.suggest('Accessible', 'wheelchair_accessible');
+      await frame(tester);
+      await tester.tap(find.text('Accessible'));
+      await frame(tester);
+      final field = find.byType(CupertinoSearchTextField);
+      final sheet = SheetScaffold.controllerOf(tester.element(field));
+      final previousHeight = sheet.extent;
+      await tester.tap(field);
+      await frame(tester);
+      expect(sheet.extent, greaterThan(previousHeight));
+      await tester.enterText(field, 'take-out');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await frame(tester);
+      expect(source.requests.last.$2, 'take-out');
+      expect(find.text('{"all":["wheelchair_accessible"]}'), findsOneWidget);
+      source.finish(
+        [('Open now', 'open_now')],
+        selection: 'takeout',
+        label: 'Takeout',
+      );
+
+      await tester.pumpAndSettle();
+      expect(sheet.extent, closeTo(previousHeight, 1));
+      expect(find.text('Takeout'), findsOneWidget);
+      expect(find.text('wheelchair_accessible & takeout'), findsOneWidget);
+      expect(find.text('Open now'), findsOneWidget);
+      expect(
+        find.text('{"all":["wheelchair_accessible","takeout"]}'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Airmail query'));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsOneWidget);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Takeout'));
+      await frame(tester);
+      expect(source.requests.last.$1, ['wheelchair_accessible']);
+    },
+  );
+
+  testWidgets(
+    'unsupported searches stay editable, changing the input cancels a pending search',
+    (tester) async {
+      final source = FakeSource();
+      await pumpExplore(tester, source);
+      final field = find.byType(CupertinoSearchTextField);
+      await tester.enterText(field, 'something else');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await frame(tester);
+      source.current.complete(null);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Try describing the place another way.'),
+        findsOneWidget,
+      );
+      expect(find.text('something else'), findsOneWidget);
+      expect(find.text('No filters selected'), findsOneWidget);
+      await tester.enterText(field, 'coffee');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await frame(tester);
+      final old = source.current;
+      await tester.enterText(field, 'park');
+      await frame(tester);
+      old.complete(
+        const ExplorePlan(
+          selection: ExploreChoice(label: 'Coffee', expression: 'coffee'),
+          choices: [],
+        ),
+      );
+      source.finish([]);
+      await frame(tester);
+      expect(find.text('park'), findsOneWidget);
+      expect(find.text('No filters selected'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'failed ranking can retry and long labels fit a narrow dark sheet',
+    (tester) async {
+      final source = FakeSource();
+      await pumpExplore(
+        tester,
+        source,
+        width: 320,
+        brightness: Brightness.dark,
+      );
+      source.current.completeError(StateError('failed'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Couldn’t load suggestions'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await frame(tester);
+      expect(source.requests, hasLength(2));
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      source.suggest('Accessible museums and galleries', 'museum');
+
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

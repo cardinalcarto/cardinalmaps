@@ -32,7 +32,13 @@ double _barTop(WidgetTester tester) =>
 
 Finder _tab(String tooltip) => find.byTooltip(tooltip);
 
-const _tooltips = ['Saved places', 'Search', 'Nearby transit', 'Offline maps'];
+const _tooltips = [
+  'Saved places',
+  'Explore',
+  'Search',
+  'Nearby transit',
+  'Offline maps',
+];
 
 /// The tabs the bar shows as the current page: filled, and selected to a screen reader.
 List<String> _selected(WidgetTester tester) => [
@@ -98,14 +104,14 @@ void main() {
     expect(search, lessThanOrEqualTo(_barTop(tester)));
   });
 
-  testWidgets('has the four pages, in order, without Nearby places', (
+  testWidgets('has the five pages, in order, without Nearby places', (
     tester,
   ) async {
     await pumpFakeApp(tester, store: _store());
     final xs = [for (final tip in _tooltips) tester.getCenter(_tab(tip)).dx];
     expect(xs, orderedEquals([...xs]..sort()));
     expect(_tab('Nearby places'), findsNothing);
-    for (final label in ['Saved', 'Search', 'Transit', 'Offline']) {
+    for (final label in ['Saved', 'Explore', 'Search', 'Transit', 'Offline']) {
       expect(
         find.descendant(
           of: find.byType(AppNavigationBar),
@@ -119,7 +125,7 @@ void main() {
         of: find.byType(AppNavigationBar),
         matching: find.byType(InkWell),
       ),
-      findsNWidgets(4),
+      findsNWidgets(_tooltips.length),
     );
   });
 
@@ -232,8 +238,11 @@ void main() {
     await pumpFakeApp(tester, store: _store());
     expect(_selected(tester), ['Search']);
     expect(
-      [for (final t in _tooltips) _filled(tester, t)],
-      [false, true, false, false],
+      [
+        for (final t in _tooltips)
+          if (_filled(tester, t)) t,
+      ],
+      ['Search'],
     );
 
     await tester.tap(_tab('Nearby transit'));
@@ -491,13 +500,21 @@ void main() {
       matching: find.text(text),
     );
     expect(label('Nearby'), findsNothing);
+    expect(
+      tester.getCenter(label('Saved')).dx,
+      lessThan(tester.getCenter(label('Explore')).dx),
+    );
+    expect(
+      tester.getCenter(label('Explore')).dx,
+      lessThan(tester.getCenter(label('Search')).dx),
+    );
     final heights = <double, double>{};
     for (final scale in [1.0, 1.3, 1.5, 2.0, 3.1]) {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$scale×');
       heights[scale] = tester.getSize(label('Saved')).height;
-      for (final text in ['Saved', 'Search', 'Transit', 'Offline']) {
+      for (final text in ['Saved', 'Explore', 'Search', 'Transit', 'Offline']) {
         // Within its tab, under its icon.
         final tab = tester.getRect(
           find.ancestor(of: label(text), matching: find.byType(Column)).first,

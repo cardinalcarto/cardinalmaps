@@ -8,6 +8,15 @@ The [vocabulary](../airmail/airmail/dictionaries/explore.txt) maps `takeout`, `t
 
 The dictionary-only `&!key` syntax requires absence alongside a positive tag on the same POI. The raw preview represents it as `{"term":{"missing":"takeaway"}}`. The model never emits that syntax. A missing column in a data source cannot establish absence on a POI. The [basemap producer](../planetiler-openmaptiles/src/main/java/org/openmaptiles/layers/Poi.java) omits `takeaway`, so the ranker leaves the count unknown. Actual pin filtering is still outside this prototype.
 
+## Free text
+
+- All valid submissions use the [bundled classifier](../crates/geocoder_flutter/src/classifier.rs). The sheet caps input at 240 UTF-16 units. Rust checks for an alphanumeric character, at most 512 bytes and 3–512 tokens including special tokens.
+- [Training choices and data](../airmail/categorical/explore/README.md) cover the 549 canonical filters and six whole combinations. Only the classifier's output labels and selected chips go through the symbolic parser. The six combinations have explicit English display titles in `rank::label`.
+- The [bridge](../crates/geocoder_flutter/src/api/explore.rs) applies the first label at ≥90% calibrated probability across all 555 classes. Otherwise the sheet offers up to three alternatives in score order. It removes existing selections and duplicate labels without renormalizing or filling vacancies. A duplicate automatic selection leaves the query unchanged. Previously selected chips remain required.
+- The model has no unknown class. It can choose an unrelated destination confidently or drop part of a request like “Thai or Indian”. No code repairs individual predictions. In particular, both models still predict a water park for the water polo probe.
+
+The inherited symbolic vocabulary still contains explicit equivalences and hierarchies, including the broad thrift match on `second_hand=yes/only` that can include used car dealers.
+
 ## Refinement priorities
 
 [Refinement judgments](../airmail/airmail/dictionaries/explore_refinements.txt) contain 2,944 ordered preferences including a 23-item initial list, 25 group defaults and 487 individual rows. These control suggestions after a selection and on the empty sheet. They do not score typed searches. For example, restaurants omit Indoors while tennis includes it. An omitted candidate has little opportunity to surface.
@@ -71,8 +80,39 @@ On the full Washington extract, 469 of the 941 new pairs narrowed a nonempty set
 | Diversity and presentation | Subtract 0.16 per already shown member of a group. Explicit OR alternatives are exempt. At most ten options, labels no longer than 48 bytes. Default sentence case on IDs, with all display overrides in `label` including hours, abbreviations, No fee, sports venues, lighting, indoor/outdoor and exclusive diets. Other conjunctions use + and unions use “or”. These labels are English only. |
 | Implication | Conservative recursive comparison of tag predicates plus 24-hour opening implying open now. No complete logical solver. Hidden duplicates may remain. |
 
+## Personalization and UI
+
+[Source and controller](../flutter/cardinal/lib/explore/explore.dart), [sheet](../flutter/cardinal/lib/explore/explore_sheet.dart), [Saved](../flutter/cardinal/lib/store/src/saved.dart) and [Recents](../flutter/cardinal/lib/store/src/recent_searches.dart)
+
+- At most 100 distinct saved places and the existing 50 recent opened results. Copies count once. Saved wins over recent for the same ID. Use tags only for scoring. Saved weight 1, recent 0.5, both divided by (1 + zero-based position / 20). This is an order proxy for recency.
+- Passive signals and local fallback use Dining, Drinks, Cuisines, Dishes, Food shopping, Shopping, Culture, Entertainment, Outdoors, Facilities, Sports, Lodging and Driving. Exclude broad Food, places of worship, monasteries and cemeteries. Reusing this allowlist for local fallback biases discovery away from omitted groups.
+- “Clear all” remembers up to 20 completed selections within the sheet lifetime only. Individual removals are not positive feedback. Single-chip sessions usually never reach Clear all. Skip any selection containing OR. Each distinct eligible term or explicitly selected diet adds 3.0. No raw text is saved. Disabling search history clears this session memory. Saved can still inform ranking.
+- A familiar destination needs weight ≥ 1.5 to enter the starting set directly. Score bonus is 0.55 × weight / (weight + 2). Only an exact two-term selection seen twice becomes a composite, requiring a destination and another destination or diet. No general frequent-pattern learner.
+- Explore on Android and iOS uses a single atomic result on the native worker pool. The latest request wins. Offline camera changes debounce for 300 ms. Online camera movement does not rerank the sheet. Keep old chips during a pan and avoid disturbing pending searches. Inventory failures allow general suggestions. A runtime ranking failure allows retry. Empty results and unsupported text are distinct states.
+
+## Map-specific handling
+
+[Viewport reader](../flutter/cardinal/lib/explore/inventory.dart), [native inventory](../crates/geocoder_flutter/src/api/inventory.rs) and [tile extraction](../crates/geocoder_flutter/src/extract.rs)
+
+- Online Explore uses the matrix, clock and preferences with unknown result coverage. The prototype previews the Airmail query without sending it. A local download previously vetoed every suggestion when no matching POIs were in the viewport, even for online searches. Changing modes refreshes the ranking and preserves selected chips. A pending text request or choice is left alone.
+- In offline mode, read only a downloaded basemap. Use the uncovered viewport's bounding rectangle, handle antimeridian wrap and reuse the previous bounds when the sheet covers everything. Rotated views can include offscreen corners. Skip cameras below zoom 9. Read z14 with caps of 25 tiles, 8 MiB compressed and 4,096 places. These are provisional latency and memory safeguards.
+- Cache a complete snapshot by path and bounds. Missing, duplicate, invalid or oversized tile batches fall back to unknown coverage. Retry partial reads. Updating a file in place without changing bounds could leave a stale complete snapshot.
+- Require selectable point features and deduplicate by stable POI ID. Keep vocabulary keys and subclass only. Discard the renderer's derived indoor flag. Recover a missing kind from an unambiguous subclass only when no primary key is present.
+- `tile_key` mirrors the available basemap keys, plus diet and toilets prefixes. It can drift from the tile producer. Unknown columns and hours with no local wall clock cannot establish zero. Evaluate known required clauses to bound possible matches for ranking only. No pins or raw query constraints are relaxed. A supported key absent on an individual POI provides no positive evidence.
+
+## Ranking and UI review log
+
+| Trigger | Final handling | Tradeoff |
+| --- | --- | --- |
+| Narrowing one OR hid alternatives for every OR | Check each union against other required terms independently. | Strict logical implication is still incomplete. |
+| Adding open now erased the entire venue constraint when computing candidates | Unknown terms in a required condition can be true for purposes of finding an upper bound. Known necessary conditions still filter. Hide counts for an uncertain result. | Suggestions can have no actual open match. The raw query is unchanged. |
+| Food → Restaurant still offered Fast food via the broader row | Suppress strictly implied ancestor rows while ranking. Kept all active expressions. | Siblings from other applicable rows are still eligible. |
+| Open now + dietary need produced fuel suggestions | Give domain-specific modifiers priority over generic rows, as listed above. | Multiple overlapping domains can still mix. |
+| Pan left stale results, failed typed requests lost retry, recent geometry decoded on every request | Added a debounced camera listener, a separate failure-only retry retaining the request, and tags-only queries. | Full map coverage is still optional. Only keys derived from the destination index now cross the local Rust bridge for Saved and Recents. The indices can include multiple kinds for the same place. |
+
 ## Results and reproducibility
 
+- The [138 held-out examples](../airmail/categorical/explore/test.tsv) all have a representable target. Running the bundled model through the Rust bridge gave 92 correct automatic choices out of 93 and the intended label among the alternatives in 37 of 45 other cases. That makes 129/138 reachable if the user always chooses the intended label. It does not measure unsupported requests or real user choices.
 - The [ranking scenarios](../airmail/airmail/tests/fixtures/explore_ranking.tsv) were authored by the same judge as the priorities, without seeing output. They use no history or inventory and retain the original sibling expectations.
 - All 105 ranking scenarios had a desired filter among the top five. Seven also had a discouraged option in the first ten, leaving 98/105 meeting both checks. The seven contexts were thrift + clothing, Catholic school, tennis court, climbing center, indoor pool, pediatric doctor and accessible restroom. The earlier 105/105 included the removed sibling rule. The original expectations remain unchanged for auditability.
 
@@ -80,11 +120,13 @@ On the full Washington extract, 469 of the 941 new pairs narrowed a nonempty set
 - The first planet-based draft scored 97/105 and 43/52. I reviewed four new discouraged suggestions after seeing those results and left them out along with related cases. The decision log identifies these as fixture review. The final 98/105 and 46/52 are regression results after this review.
 - Across 549 single-filter starts and 24 hours with no personal or local evidence, the ranker surfaced 370 distinct refinements, up from 276. At noon 78 starts had three or fewer choices, down from 150. At that hour 802 new pairs appeared across 372 starting filters. Total visible directed pairs rose from 3,272 to 3,796 because the ten-chip limit displaces some previous choices.
 
-Run from the repository root.
+Run from the repository root. The release test includes the otherwise skipped full classifier evaluation.
 
 ```sh
 cargo test --locked --manifest-path airmail/Cargo.toml -p airmail --test explore --test explore_rank
 cargo run --locked --manifest-path airmail/Cargo.toml -p airmail --example evaluate_explore
 cargo test --locked --manifest-path airmail/Cargo.toml -p airmail_indexer --example explore_pairs
 cargo run --release --locked --manifest-path airmail/Cargo.toml -p airmail_indexer --example explore_pairs -- /mnt/maps/cardinal/planets/planet-261109.osm.pbf > /tmp/explore-pairs.tsv
+cargo test --locked --manifest-path crates/Cargo.toml --release -p geocoder_flutter --lib -- --include-ignored --nocapture
+(cd flutter/cardinal && flutter test --no-pub test/explore test/screenshots/explore_screens.dart)
 ```

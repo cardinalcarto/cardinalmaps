@@ -1,4 +1,5 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,12 +11,12 @@ import '../ui/glass.dart';
 import 'app_icons.dart';
 
 /// The bar along the bottom of the app's top-level pages: Saved Places,
-/// Search, Nearby Transit and Offline Maps.
+/// Explore (iOS and Android), Search, Nearby Transit and Offline Maps.
 ///
 /// On iOS it floats on glass, with the current page tinted on a lens. Elsewhere
 /// it uses Material 3's labeled destinations and pill-shaped active indicator. While the
 /// sheet is collapsed no page is current, and tapping the page under it brings the
-/// sheet back. Only Search and Nearby Transit stay collapsed; Saved and Offline, pulled
+/// sheet back. Search, Explore and Nearby Transit stay collapsed; Saved and Offline, pulled
 /// down out of sight, leave for Search, collapsed ([goHomeCollapsed]).
 class AppNavigationBar extends StatelessWidget {
   const AppNavigationBar({super.key});
@@ -32,7 +33,8 @@ class AppNavigationBar extends StatelessWidget {
     final router = GoRouter.of(context);
     final sheet = SheetScaffold.controllerOf(context);
     final path = router.state.uri.path;
-    if (sheet.isCollapsed && _tabs[_currentTab(path)] == tab) {
+    final tabs = _tabsOf(context);
+    if (sheet.isCollapsed && tabs[_currentTab(path, tabs)] == tab) {
       sheet.expand();
     } else if (tab.location == '/' && path == '/') {
       searchRequests.value++;
@@ -57,13 +59,23 @@ class AppNavigationBar extends StatelessWidget {
 /// A top-level page of the bar: its visible [label] and Material [tooltip].
 typedef _Tab = ({IconData icon, String label, String tooltip, String location});
 
-const List<_Tab> _tabs = [
+List<_Tab> _tabsOf(BuildContext context) => [
   (
     icon: AppIcons.saved,
     label: 'Saved',
     tooltip: 'Saved places',
     location: '/saved',
   ),
+  if (Theme.of(context).platform == TargetPlatform.iOS ||
+      Theme.of(context).platform == TargetPlatform.android)
+    (
+      icon: isCupertinoOf(context)
+          ? CupertinoIcons.compass
+          : Icons.explore_outlined,
+      label: 'Explore',
+      tooltip: 'Explore',
+      location: '/explore',
+    ),
   (icon: AppIcons.search, label: 'Search', tooltip: 'Search', location: '/'),
   (
     icon: AppIcons.transit,
@@ -79,15 +91,15 @@ const List<_Tab> _tabs = [
   ),
 ];
 
-/// Which of [_tabs] [path] is on: Search, the home page, for any path of its own.
-int _currentTab(String path) {
-  final i = _tabs.indexWhere(
+/// Which of [_tabsOf] [path] is on: Search, the home page, for any path of its own.
+int _currentTab(String path, List<_Tab> tabs) {
+  final i = tabs.indexWhere(
     (t) => t.location != '/' && path.startsWith(t.location),
   );
-  return i == -1 ? _tabs.indexWhere((t) => t.location == '/') : i;
+  return i == -1 ? tabs.indexWhere((t) => t.location == '/') : i;
 }
 
-/// Builds [builder] with which of [_tabs] is selected: the one the router's on, or none
+/// Builds [builder] with which of [_tabsOf] is selected: the one the router's on, or none
 /// while the sheet is collapsed or returning home collapsed.
 class _SelectedTab extends StatelessWidget {
   const _SelectedTab({required this.builder});
@@ -106,7 +118,10 @@ class _SelectedTab extends StatelessWidget {
         // when it stays out of sight the whole way home.
         sheet.isCollapsed || sheet.arrivingCollapsed
             ? null
-            : _currentTab(router.routerDelegate.currentConfiguration.uri.path),
+            : _currentTab(
+                router.routerDelegate.currentConfiguration.uri.path,
+                _tabsOf(context),
+              ),
       ),
     );
   }
@@ -151,7 +166,7 @@ class _MaterialBar extends StatelessWidget {
         child: _SelectedTab(
           builder: (context, selected) => Row(
             children: [
-              for (final (i, tab) in _tabs.indexed)
+              for (final (i, tab) in _tabsOf(context).indexed)
                 Expanded(
                   child: Semantics(
                     selected: i == selected,
@@ -243,7 +258,7 @@ class _GlassTabBar extends StatelessWidget {
                         if (current != null) _TabLens(index: current),
                         Row(
                           children: [
-                            for (final (i, tab) in _tabs.indexed)
+                            for (final (i, tab) in _tabsOf(context).indexed)
                               Expanded(
                                 child: _TabItem(
                                   tab: tab,
@@ -279,14 +294,15 @@ class _TabLens extends StatelessWidget {
     final reduceMotion =
         MediaQuery.disableAnimationsOf(context) ||
         View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
+    final count = _tabsOf(context).length;
     return AnimatedAlign(
-      alignment: AlignmentDirectional(2 * index / (_tabs.length - 1) - 1, 0),
+      alignment: AlignmentDirectional(2 * index / (count - 1) - 1, 0),
       duration: reduceMotion
           ? Duration.zero
           : const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
       child: FractionallySizedBox(
-        widthFactor: 1 / _tabs.length,
+        widthFactor: 1 / count,
         heightFactor: 1,
         child: DecoratedBox(
           decoration: ShapeDecoration(

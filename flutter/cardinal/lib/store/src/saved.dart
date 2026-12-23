@@ -248,6 +248,26 @@ class SavedStore {
   final CardinalDatabase _db;
   final DateTime Function() _now;
 
+  /// A bounded, distinct sample for Explore. Reading tags must not touch
+  /// access times or load shapes, personal names, notes and list contents.
+  Future<Map<String, Map<String, String>>> recentTags() async {
+    final p = _db.places;
+    final s = _db.savedPlaces;
+    final query =
+        _db.selectOnly(s).join([
+            innerJoin(p, p.id.equalsExp(s.placeId), useColumns: false),
+          ])
+          ..addColumns([p.id, p.tags])
+          ..groupBy([p.id])
+          ..orderBy([OrderingTerm.desc(s.savedAt.max())])
+          ..limit(100);
+    return {
+      for (final row in await query.get())
+        row.read(p.id)!: (jsonDecode(row.read(p.tags)!) as Map)
+            .cast<String, String>(),
+    };
+  }
+
   /// All of Saved, and again whenever it changes.
   Stream<SavedTree> watch() {
     late final StreamController<SavedTree> controller;

@@ -20,6 +20,7 @@ import 'developer/session_logs.dart';
 import 'directions/map_requests.dart';
 import 'directions/online_routing.dart';
 import 'directions/route_source.dart';
+import 'explore/explore_licenses.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
 import 'go/go_controller.dart';
@@ -98,6 +99,10 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   registerMapFontLicenses();
   registerSpeechLicenses();
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android) {
+    registerExploreLicenses();
+  }
   // Draw under the system bars; the sheet keeps its content clear of them. Asked again
   // each time the app comes to the screen: on Android this may have started for a car,
   // with no screen of the phone's to ask it of yet (see `AppEngine.kt`).
