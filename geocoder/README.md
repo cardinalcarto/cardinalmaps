@@ -101,6 +101,10 @@ ln -s data/catalog.sqlite data/areas.sqlite release/
   a resolvable source are skipped. Clipped polygons can lack a usable
   shape. An explicit label or administrative seat can stand in for a
   missing boundary. Routes use member lines, node groups a member point.
+  Nonpolygon groups made up entirely of relations use a representative
+  point from the direct members with usable geometry. This is one hop,
+  independent of source order. The group retains its own ID and tags.
+  Deeper groups without a directly located member remain unresolved.
 * OG ranks a bounded set before Cardinal filters by kind, tags, WOF area
   and shape. Selective filters can underfill. OG applies point bounds
   first, so a shape crossing the box may be absent. `typos=false`
