@@ -62,6 +62,8 @@ pub(crate) mod allocator {
 
 pub mod api;
 pub mod build;
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+mod classifier;
 pub mod documents;
 pub mod extract;
 mod frb_generated;

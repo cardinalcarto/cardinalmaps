@@ -2080,10 +2080,13 @@ dependencies = [
  "mlt-core",
  "offline_map",
  "s2",
+ "safetensors",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokenizers",
+ "xn",
 ]
 
 [[package]]

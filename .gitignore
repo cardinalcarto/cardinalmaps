@@ -7,3 +7,9 @@ target/
 k8s/local/
 deploy/hostname-proxy/wrangler.toml
 deploy/hostname-proxy/.wrangler/
+
+# Git LFS generates these locally when core.hooksPath points to .githooks.
+/.githooks/post-checkout
+/.githooks/post-commit
+/.githooks/post-merge
+/.githooks/pre-push

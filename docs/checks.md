@@ -29,6 +29,14 @@ system package dependencies for Linux are listed in the workflow. Python current
 has no repository-wide formatter configured. Device integration tests, large-data
 oracles, and ignored Rust tests are not part of these checks.
 
+## Explore classifier weights
+
+Install Git LFS before checking out the mobile app. The mobile builds and
+`geocoder_flutter` Rust tests embed the [Explore classifier](../airmail/categorical/explore/README.md).
+For an existing checkout, run `git lfs pull --include="crates/geocoder_flutter/models/explore.safetensors"`.
+If you use the shared hook directory below, run `git lfs install --local`
+after setting the hooks path so LFS can install its local upload hook.
+
 ## Install the pre-commit hook
 
 From the repository root, run:
