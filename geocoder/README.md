@@ -25,15 +25,100 @@ different coverage by design.
   Airmail's point representation, ordered by distance from focus or the
   viewport center. The default limit is 10 and the maximum is 50.
 
+## Planet release
+
+From the repository root, use `geocoder/planet.py` for the OG server
+release. The [planet guide](../data_pipeline/PLANET.md) covers the input
+downloads, environment variables and POI database. Its Dagger geocoder
+step builds the older Airmail image.
+
+### Prepare the inputs
+
+Use one immutable set of files throughout. Record the OSM date, POI
+checkpoint, WOF and QRank snapshots and the Git commit with the build log.
+Install Rust, Python 3.11+, osmium-tool and squashfs-tools with zstd support.
+Allow outbound downloads for Cargo and OG's typed queries and admin areas.
+
+| Argument | Required input |
+| --- | --- |
+| `--og-pbf` | Original planet with element versions, Wikidata tags and all nodes. OG needs even the untagged way nodes. |
+| `--pbf` | The same planet patched with versioned Cardinal POI IDs and locations on ways. Use the same POI checkpoint as the map. |
+| `--wof-db` | Full Who’s On First admin SpatiaLite database. The script streams its places, boundaries and ancestors to `wof.json`. |
+| `--qrank` | [QRank CSV or CSV.gz](https://qrank.toolforge.org/download/qrank.csv.gz). Supply the same file to the POI patch and OG. The patch's importance tags alone cannot populate OG's ranking data. |
+
+Reuse the [POI patch](../poi_service/README.md#adding-identifiers-to-an-extract)
+`--locations-output` if available. Otherwise, on the host with the POI
+database, prepare it in a fresh directory using the planet guide's variables.
+Run these commands in a shell that stops on errors.
+
+```sh
+set -eu
+work="$CARDINAL_OUT/geocoder-$RELEASE_DATE"
+mkdir "$work"
+export PATCHED_PBF="$work/planet-low-ids.osm.pbf"
+DATABASE_URL="$POI_DATABASE_URL" "$POI_SERVICE" covers --input "$PLANET_PBF"
+osmium add-locations-to-ways --keep-member-nodes -i "dense_file_array,$work/nodes.idx" \
+  -o "$work/planet-low.osm.pbf" "$PLANET_PBF"
+DATABASE_URL="$POI_DATABASE_URL" "$POI_SERVICE" patch \
+  --input "$PLANET_PBF" --output "$work/planet-ids.osm.pbf" \
+  --locations "$work/planet-low.osm.pbf" --locations-output "$PATCHED_PBF" \
+  --qrank "$QRANK"
+```
+
+### Build, check and recover
+
+Put the work directory and SQLite temporary files on a large disk.
+The earlier planet smoke test used about 137 GB for the raw OSM catalog
+alone. Allow additional space for the pack, OG scratch, WOF export,
+area catalog, SQLite indexes, temporary SquashFS image and final tar.
+Preparing the patched PBF also needs the disk-backed node index and
+three PBF outputs. OG defaults here to 16 threads and a 24 GiB budget.
+Override with `RAYON_NUM_THREADS` and `--memory-mib`. Peak memory can
+exceed that budget.
+
+```sh
+export TMPDIR="$CARDINAL_OUT"
+build="$CARDINAL_OUT/og-$RELEASE_DATE"
+archive="$CARDINAL_OUT/geocoder-$RELEASE_DATE.tar"
+python3 -B geocoder/planet.py --og-pbf "$PLANET_PBF" --pbf "$PATCHED_PBF" \
+  --wof-db "$WOF_DB" --qrank "$QRANK" --dir "$build" --output "$archive" --level 3
+```
+
+Append `--check` for a preflight without writing output. It checks the
+tools, input files, matching replication timestamps, way-location header,
+WOF place table and the first QRank row. Confirm both PBFs cover the same
+area. Header checks cannot prove this or verify the POI checkpoint.
+
+The build exports WOF, builds the OG pack and both SQLite catalogs, then
+packages the tar. Check the log for stable POIs, WOF polygons and ranked
+places. Keep `pack/generations/<generation>/audit/build-report.json` with
+the build records. Packaging checks this report for nonzero QRank items
+and ranked places. A pack built without QRank needs a fresh build.
+The standalone packager's `--allow-unranked` is for test data only.
+
+If interrupted during OSM catalog import, keep all inputs and the binary
+unchanged. Resume the catalog and then package it. If only packaging
+failed, rerun just the second command. Earlier stages require a fresh
+directory.
+
+```sh
+cargo run --release --locked --manifest-path geocoder/Cargo.toml -- \
+  resume-catalog --pbf "$PATCHED_PBF" --dir "$build"
+python3 geocoder/package.py "$build" "$archive" --level 3
+```
+
+Run the [checks](#checks) and [mount the archive](#single-release-archive)
+before [publishing](#production-rollout). The script stops after packaging.
+
 ## Build and run
 
-From the repository root, supply one immutable OSM PBF with element
-versions, all nodes, way locations and the POI tags from
-[poi_service patch](../poi_service/README.md#adding-identifiers-to-an-extract).
-Use its `--locations-output` or run `osmium add-locations-to-ways -n` on
-a patched extract. Supply the corresponding wof_service JSON response
-with a top-level `places` array and boundaries. For prominence ranking, pass the QRank CSV or gzipped CSV used
-by Cardinal's POI pipeline. OG reads the file directly, using Wikidata IDs
+For a regional experiment, the example below uses a single immutable
+OSM PBF with element versions, all nodes, way locations and the POI tags
+from [poi_service patch](../poi_service/README.md#adding-identifiers-to-an-extract).
+Run `osmium add-locations-to-ways -n` on a patched full extract to keep
+all nodes. Supply the corresponding wof_service JSON response with a
+top-level `places` array and boundaries. For prominence ranking, pass
+the QRank CSV or gzipped CSV used by Cardinal's POI pipeline. OG reads the file directly, using Wikidata IDs
 from the original extract. Omitting it leaves the pack without QRank
 importance. Adding it later requires rebuilding the pack. OG may download
 other build resources on first use.

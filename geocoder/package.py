@@ -1,6 +1,7 @@
 """Bundle a finished immutable build with a raw OG pack and compressed catalogs."""
 
 import argparse
+import json
 import re
 import sqlite3
 import subprocess
@@ -10,12 +11,24 @@ from contextlib import closing
 from pathlib import Path
 
 
-def package(directory: Path, output: Path, level: int):
+def check_qrank(pack: Path):
+    report = pack / "audit/build-report.json"
+    if not report.is_file():
+        raise ValueError(f"cannot verify QRank without {report}")
+    qrank = json.loads(report.read_text()).get("qrank")
+    if not qrank or qrank.get("items", 0) <= 0 or qrank.get("ranked_places", 0) <= 0:
+        raise ValueError("OG reported no QRank matches. Rebuild the pack with --qrank.")
+    print(f'QRank: {qrank["items"]:,} items, {qrank["ranked_places"]:,} ranked places', flush=True)
+
+
+def package(directory: Path, output: Path, level: int, *, allow_unranked=False):
     current = directory / "pack/CURRENT"
     generation = current.read_text().strip()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", generation):
         raise ValueError("invalid pack generation")
     pack = current.parent / "generations" / generation
+    if not allow_unranked:
+        check_qrank(pack)
     files = [current, pack / "pack.ogp", pack / "pack.ogp.places"]
     for path in files:
         if not path.is_file():
@@ -53,5 +66,6 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--level", type=int, default=3)
+    parser.add_argument("--allow-unranked", action="store_true", help="package a test build without QRank")
     args = parser.parse_args()
-    package(args.directory, args.output, args.level)
+    package(args.directory, args.output, args.level, allow_unranked=args.allow_unranked)

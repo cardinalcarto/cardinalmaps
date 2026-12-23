@@ -289,6 +289,57 @@ impl Database {
         Ok(places.into_values().collect())
     }
 
+    /// Stream the full geocoder input without building a planet-sized HTTP
+    /// response in memory. Keep only IDs to resolve ancestor-only records.
+    pub fn export(&self, output: &Path) -> anyhow::Result<()> {
+        use std::collections::HashSet;
+        use std::io::{BufWriter, Write};
+
+        self.connection.execute_batch("PRAGMA cache_size=-1500000; PRAGMA mmap_size=1073741824;")?;
+        let mut query = self.connection.prepare("SELECT id,type FROM place WHERE source='wof' ORDER BY rowid")?;
+        let mut rows = query.query([])?;
+        let mut out = BufWriter::new(std::fs::File::create_new(output)?);
+        out.write_all(br#"{"places":["#)?;
+        let mut found = HashSet::new();
+        let mut parents = HashSet::new();
+        let simplification = Simplification::default();
+        while let Some(row) = rows.next()? {
+            let Some(id) = parse_id(&row.get::<_, Text>(0)?.0) else { continue };
+            let placetype = row.get::<_, Text>(1)?.0;
+            if EXCLUDED_PLACETYPES.contains(&placetype.as_str()) {
+                continue;
+            }
+            let names = self.names(id)?;
+            if !names.iter().any(|n| !n.2) {
+                continue;
+            }
+            let shape = self.shape(id, true)?;
+            if shape.label.is_none() && shape.boundary.is_none() {
+                continue;
+            }
+            let place = self.place(id, placetype, names, shape, simplification, false)?;
+            parents.extend(place.ancestors.iter().copied());
+            if !found.is_empty() {
+                out.write_all(b",\n")?;
+            }
+            anyhow::ensure!(found.insert(id), "duplicate WOF place {id}");
+            serde_json::to_writer(&mut out, &place)?;
+        }
+        anyhow::ensure!(!found.is_empty(), "empty WOF export");
+        let mut missing: Vec<_> = parents.difference(&found).copied().collect();
+        missing.sort_unstable();
+        for id in missing {
+            let Some(placetype) = self.placetype(id)? else { continue };
+            let place = self.place(id, placetype, self.names(id)?, self.shape(id, false)?, simplification, true)?;
+            out.write_all(b",\n")?;
+            serde_json::to_writer(&mut out, &place)?;
+        }
+        out.write_all(b"]}\n")?;
+        out.flush()?;
+        eprintln!("Exported {} WOF places plus their ancestors", found.len());
+        Ok(())
+    }
+
     fn place(
         &self,
         id: u64,

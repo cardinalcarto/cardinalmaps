@@ -224,6 +224,26 @@ fn place(response: &Value, id: u64) -> &Value {
     response["places"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()
 }
 
+#[test]
+fn exports_full_shapes_and_missing_ancestors_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = build(dir.path());
+    // A parent without its own shape is still needed for the hierarchy.
+    Connection::open(&path).unwrap().execute("DELETE FROM geometry WHERE id=?1", [FAR_ANCESTOR.to_string()]).unwrap();
+    let db = wof_service::places::Database::open(&path).unwrap();
+    let output = dir.path().join("wof.json");
+    db.export(&output).unwrap();
+    assert!(db.export(&output).is_err());
+    let data: Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    let exported = ids(&data);
+    assert!(!exported.contains(&CAMPUS));
+    assert!(!exported.contains(&ABBR_ONLY));
+    assert!(exported.contains(&FAR_POINT));
+    assert_eq!(place(&data, LOCALITY)["geometry"]["type"], "Polygon");
+    assert_eq!(place(&data, FAR_ANCESTOR)["ancestor_only"], true);
+    assert_eq!(exported.iter().filter(|&&id| id == FAR_ANCESTOR).count(), 1);
+}
+
 #[tokio::test]
 async fn serves_places_in_a_bbox() {
     let dir = tempfile::tempdir().unwrap();
