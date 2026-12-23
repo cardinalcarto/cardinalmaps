@@ -259,6 +259,39 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn administrative_layers_require_an_unambiguous_containing_namesake() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("wof.json");
+        let places = [
+            ("county", "West County"),
+            ("borough", "West"),
+            ("locality", "West"),
+            ("localadmin", "West"),
+            ("macroregion", "Ouest"),
+        ];
+        let data: Vec<_>=places.iter().enumerate().map(|(i,(kind,name))|json!({
+            "id":i+1,"placetype":kind,"names":[["eng","preferred",false,name]],"label":[1.,1.]
+        })).collect();
+        std::fs::write(&source, serde_json::to_vec(&json!({"places":data}))?)?;
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("ATTACH DATABASE ':memory:' AS wof")?;
+        write_areas(&source, &db)?;
+        let areas = Areas::open(dir.path(), "test");
+        let lookup = |layer: &str, names: &[&str]| -> Result<Option<u64>> {
+            Ok(areas
+                .link(&db, layer, names.iter().copied(), Point::new(1., 1.))?
+                .and_then(|hit| hit.wof.map(|a| a.id)))
+        };
+        assert_eq!(lookup("district", &["West County"])?, Some(1));
+        assert_eq!(lookup("district", &["West"])?, Some(2));
+        assert_eq!(lookup("locality", &["West"])?, Some(3));
+        assert_eq!(lookup("region", &["West", "Ouest"])?, Some(5));
+        assert_eq!(lookup("district", &["West", "West County"])?, None);
+        assert_eq!(lookup("country", &["West"])?, None);
+        Ok(())
+    }
+
+    #[test]
     fn link_compact_wof_export_by_containment_and_name() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("wof.json");
@@ -281,9 +314,9 @@ mod tests {
         let areas = Areas::open(dir.path(), "first");
         areas.attach(&db)?;
         let inside = Point::new(0.5, 0.5);
-        let area = areas.link(&db, "locality", "seattle", inside)?.unwrap();
+        let area = areas.link(&db, "locality", ["seattle"], inside)?.unwrap();
         assert_eq!(area.wof.unwrap().id, 23);
-        assert!(areas.link(&db, "locality", "Tacoma", inside)?.is_none());
+        assert!(areas.link(&db, "locality", ["Tacoma"], inside)?.is_none());
         assert!(areas.at(&db, Point::new(1.5, 1.5))?.is_empty());
         assert!(
             Areas::open(dir.path(), "second")

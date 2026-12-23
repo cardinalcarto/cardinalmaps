@@ -253,7 +253,7 @@ impl Anchor {
 
 /// Use the stronger bias for each match, even when the two areas overlap.
 #[derive(Clone, Copy)]
-struct Bias {
+pub struct Bias {
     primary: Anchor,
     secondary: Option<Anchor>,
 }
@@ -266,7 +266,9 @@ impl Bias {
         }
     }
 
-    fn for_map(viewport: Option<[f64; 4]>, focus: Option<[f64; 2]>) -> Option<Self> {
+    /// Construct the map bias from validated WGS84 bounds and/or a focus.
+    #[must_use]
+    pub fn for_map(viewport: Option<[f64; 4]>, focus: Option<[f64; 2]>) -> Option<Self> {
         let focus = focus.map(|point| Anchor::new(point, MIN_SCALE_KM));
         match viewport {
             Some(bounds) => Some(Self {
@@ -275,6 +277,16 @@ impl Bias {
             }),
             None => focus.map(Self::single),
         }
+    }
+
+    /// Evaluate the stronger of the viewport and focus boosts at a
+    /// longitude/latitude, with the same scale as the index collector.
+    #[must_use]
+    pub fn proximity(&self, [lon, lat]: [f64; 2], importance: f64) -> f64 {
+        self.nearness(
+            s2::latlng::LatLng::from_degrees(lat, lon).into(),
+            importance,
+        )
     }
 
     fn nearness(&self, point: s2::point::Point, importance: f64) -> f64 {
