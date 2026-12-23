@@ -3,8 +3,10 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/explore.dart';
 import 'api/extract.dart';
 import 'api/index.dart';
+import 'api/inventory.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -68,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1557913576;
+  int get rustContentHash => -1996607634;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -129,6 +131,26 @@ abstract class RustLibApi extends BaseApi {
   });
 
   RegionExtraction crateApiExtractRegionExtractionNew();
+
+  Future<List<String>> crateApiExploreExploreHistoryKeys();
+
+  Future<List<Map<String, String>>?> crateApiInventoryExploreInventory({
+    required List<GeocoderTile> tiles,
+    required double west,
+    required double south,
+    required double east,
+    required double north,
+  });
+
+  Future<ExplorePlan?> crateApiExploreExplorePlan({
+    required List<String> chips,
+    String? search,
+    required ExploreContext context,
+  });
+
+  ExploreQuery? crateApiExploreExploreQuery({required List<String> chips});
+
+  Future<String> crateApiExploreExploreVocabulary();
 
   Future<PoiFeature?> crateApiIndexPoiFeature({
     required GeocoderTile tile,
@@ -564,6 +586,160 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "RegionExtraction_new", argNames: []);
 
   @override
+  Future<List<String>> crateApiExploreExploreHistoryKeys() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiExploreExploreHistoryKeysConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExploreExploreHistoryKeysConstMeta =>
+      const TaskConstMeta(debugName: "explore_history_keys", argNames: []);
+
+  @override
+  Future<List<Map<String, String>>?> crateApiInventoryExploreInventory({
+    required List<GeocoderTile> tiles,
+    required double west,
+    required double south,
+    required double east,
+    required double north,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_geocoder_tile(tiles, serializer);
+          sse_encode_f_64(west, serializer);
+          sse_encode_f_64(south, serializer);
+          sse_encode_f_64(east, serializer);
+          sse_encode_f_64(north, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_list_Map_String_String_None,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiInventoryExploreInventoryConstMeta,
+        argValues: [tiles, west, south, east, north],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiInventoryExploreInventoryConstMeta =>
+      const TaskConstMeta(
+        debugName: "explore_inventory",
+        argNames: ["tiles", "west", "south", "east", "north"],
+      );
+
+  @override
+  Future<ExplorePlan?> crateApiExploreExplorePlan({
+    required List<String> chips,
+    String? search,
+    required ExploreContext context,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_String(chips, serializer);
+          sse_encode_opt_String(search, serializer);
+          sse_encode_box_autoadd_explore_context(context, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_explore_plan,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiExploreExplorePlanConstMeta,
+        argValues: [chips, search, context],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExploreExplorePlanConstMeta => const TaskConstMeta(
+    debugName: "explore_plan",
+    argNames: ["chips", "search", "context"],
+  );
+
+  @override
+  ExploreQuery? crateApiExploreExploreQuery({required List<String> chips}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_String(chips, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_explore_query,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiExploreExploreQueryConstMeta,
+        argValues: [chips],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExploreExploreQueryConstMeta =>
+      const TaskConstMeta(debugName: "explore_query", argNames: ["chips"]);
+
+  @override
+  Future<String> crateApiExploreExploreVocabulary() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiExploreExploreVocabularyConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExploreExploreVocabularyConstMeta =>
+      const TaskConstMeta(debugName: "explore_vocabulary", argNames: []);
+
+  @override
   Future<PoiFeature?> crateApiIndexPoiFeature({
     required GeocoderTile tile,
     required BigInt poiId,
@@ -577,7 +753,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 17,
             port: port_,
           );
         },
@@ -614,7 +790,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(east, serializer);
           sse_encode_f_64(north, serializer);
           sse_encode_f_64(side, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_wof_box,
@@ -759,6 +935,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExploreChoice dco_decode_box_autoadd_explore_choice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_explore_choice(raw);
+  }
+
+  @protected
+  ExploreContext dco_decode_box_autoadd_explore_context(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_explore_context(raw);
+  }
+
+  @protected
+  ExplorePlan dco_decode_box_autoadd_explore_plan(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_explore_plan(raw);
+  }
+
+  @protected
+  ExploreQuery dco_decode_box_autoadd_explore_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_explore_query(raw);
+  }
+
+  @protected
   GeocoderTile dco_decode_box_autoadd_geocoder_tile(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_geocoder_tile(raw);
@@ -774,6 +974,57 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PoiFeature dco_decode_box_autoadd_poi_feature(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_poi_feature(raw);
+  }
+
+  @protected
+  ExploreChoice dco_decode_explore_choice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExploreChoice(
+      expression: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  ExploreContext dco_decode_explore_context(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return ExploreContext(
+      hour: dco_decode_u_8(arr[0]),
+      viewport: dco_decode_opt_list_Map_String_String_None(arr[1]),
+      saved: dco_decode_list_Map_String_String_None(arr[2]),
+      recent: dco_decode_list_Map_String_String_None(arr[3]),
+      selections: dco_decode_list_list_String(arr[4]),
+    );
+  }
+
+  @protected
+  ExplorePlan dco_decode_explore_plan(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExplorePlan(
+      selection: dco_decode_opt_box_autoadd_explore_choice(arr[0]),
+      choices: dco_decode_list_explore_choice(arr[1]),
+    );
+  }
+
+  @protected
+  ExploreQuery dco_decode_explore_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExploreQuery(
+      canonical: dco_decode_String(arr[0]),
+      raw: dco_decode_String(arr[1]),
+    );
   }
 
   @protected
@@ -905,9 +1156,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Map<String, String>> dco_decode_list_Map_String_String_None(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_Map_String_String_None)
+        .toList();
+  }
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<ExploreChoice> dco_decode_list_explore_choice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_explore_choice).toList();
   }
 
   @protected
@@ -920,6 +1187,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<LayerStats> dco_decode_list_layer_stats(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_layer_stats).toList();
+  }
+
+  @protected
+  List<List<String>> dco_decode_list_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_list_String).toList();
   }
 
   @protected
@@ -971,9 +1244,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExploreChoice? dco_decode_opt_box_autoadd_explore_choice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_explore_choice(raw);
+  }
+
+  @protected
+  ExplorePlan? dco_decode_opt_box_autoadd_explore_plan(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_explore_plan(raw);
+  }
+
+  @protected
+  ExploreQuery? dco_decode_opt_box_autoadd_explore_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_explore_query(raw);
+  }
+
+  @protected
   PoiFeature? dco_decode_opt_box_autoadd_poi_feature(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_poi_feature(raw);
+  }
+
+  @protected
+  List<Map<String, String>>? dco_decode_opt_list_Map_String_String_None(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_Map_String_String_None(raw);
   }
 
   @protected
@@ -1179,6 +1478,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExploreChoice sse_decode_box_autoadd_explore_choice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_explore_choice(deserializer));
+  }
+
+  @protected
+  ExploreContext sse_decode_box_autoadd_explore_context(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_explore_context(deserializer));
+  }
+
+  @protected
+  ExplorePlan sse_decode_box_autoadd_explore_plan(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_explore_plan(deserializer));
+  }
+
+  @protected
+  ExploreQuery sse_decode_box_autoadd_explore_query(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_explore_query(deserializer));
+  }
+
+  @protected
   GeocoderTile sse_decode_box_autoadd_geocoder_tile(
     SseDeserializer deserializer,
   ) {
@@ -1198,6 +1529,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PoiFeature sse_decode_box_autoadd_poi_feature(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_poi_feature(deserializer));
+  }
+
+  @protected
+  ExploreChoice sse_decode_explore_choice(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_expression = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    return ExploreChoice(expression: var_expression, label: var_label);
+  }
+
+  @protected
+  ExploreContext sse_decode_explore_context(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_hour = sse_decode_u_8(deserializer);
+    var var_viewport = sse_decode_opt_list_Map_String_String_None(deserializer);
+    var var_saved = sse_decode_list_Map_String_String_None(deserializer);
+    var var_recent = sse_decode_list_Map_String_String_None(deserializer);
+    var var_selections = sse_decode_list_list_String(deserializer);
+    return ExploreContext(
+      hour: var_hour,
+      viewport: var_viewport,
+      saved: var_saved,
+      recent: var_recent,
+      selections: var_selections,
+    );
+  }
+
+  @protected
+  ExplorePlan sse_decode_explore_plan(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_selection = sse_decode_opt_box_autoadd_explore_choice(deserializer);
+    var var_choices = sse_decode_list_explore_choice(deserializer);
+    return ExplorePlan(selection: var_selection, choices: var_choices);
+  }
+
+  @protected
+  ExploreQuery sse_decode_explore_query(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_canonical = sse_decode_String(deserializer);
+    var var_raw = sse_decode_String(deserializer);
+    return ExploreQuery(canonical: var_canonical, raw: var_raw);
   }
 
   @protected
@@ -1340,6 +1712,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Map<String, String>> sse_decode_list_Map_String_String_None(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Map<String, String>>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_Map_String_String_None(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1347,6 +1733,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ExploreChoice> sse_decode_list_explore_choice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ExploreChoice>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_explore_choice(deserializer));
     }
     return ans_;
   }
@@ -1373,6 +1773,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <LayerStats>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_layer_stats(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <List<String>>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_String(deserializer));
     }
     return ans_;
   }
@@ -1452,6 +1864,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExploreChoice? sse_decode_opt_box_autoadd_explore_choice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_explore_choice(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ExplorePlan? sse_decode_opt_box_autoadd_explore_plan(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_explore_plan(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ExploreQuery? sse_decode_opt_box_autoadd_explore_query(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_explore_query(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PoiFeature? sse_decode_opt_box_autoadd_poi_feature(
     SseDeserializer deserializer,
   ) {
@@ -1459,6 +1910,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_poi_feature(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  List<Map<String, String>>? sse_decode_opt_list_Map_String_String_None(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_Map_String_String_None(deserializer));
     } else {
       return null;
     }
@@ -1681,6 +2145,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_explore_choice(
+    ExploreChoice self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_explore_choice(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_explore_context(
+    ExploreContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_explore_context(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_explore_plan(
+    ExplorePlan self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_explore_plan(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_explore_query(
+    ExploreQuery self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_explore_query(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_geocoder_tile(
     GeocoderTile self,
     SseSerializer serializer,
@@ -1705,6 +2205,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_poi_feature(self, serializer);
+  }
+
+  @protected
+  void sse_encode_explore_choice(ExploreChoice self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.expression, serializer);
+    sse_encode_String(self.label, serializer);
+  }
+
+  @protected
+  void sse_encode_explore_context(
+    ExploreContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_8(self.hour, serializer);
+    sse_encode_opt_list_Map_String_String_None(self.viewport, serializer);
+    sse_encode_list_Map_String_String_None(self.saved, serializer);
+    sse_encode_list_Map_String_String_None(self.recent, serializer);
+    sse_encode_list_list_String(self.selections, serializer);
+  }
+
+  @protected
+  void sse_encode_explore_plan(ExplorePlan self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_explore_choice(self.selection, serializer);
+    sse_encode_list_explore_choice(self.choices, serializer);
+  }
+
+  @protected
+  void sse_encode_explore_query(ExploreQuery self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.canonical, serializer);
+    sse_encode_String(self.raw, serializer);
   }
 
   @protected
@@ -1818,11 +2352,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_Map_String_String_None(
+    List<Map<String, String>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_Map_String_String_None(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_explore_choice(
+    List<ExploreChoice> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_explore_choice(item, serializer);
     }
   }
 
@@ -1847,6 +2405,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_layer_stats(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_list_String(
+    List<List<String>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_String(item, serializer);
     }
   }
 
@@ -1915,6 +2485,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_explore_choice(
+    ExploreChoice? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_explore_choice(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_explore_plan(
+    ExplorePlan? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_explore_plan(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_explore_query(
+    ExploreQuery? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_explore_query(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_poi_feature(
     PoiFeature? self,
     SseSerializer serializer,
@@ -1924,6 +2533,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_poi_feature(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_Map_String_String_None(
+    List<Map<String, String>>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_Map_String_String_None(self, serializer);
     }
   }
 
