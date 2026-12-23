@@ -330,13 +330,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
           );
   }
 
-  Future<void> _open(Place place) async {
-    final store = StoreScope.of(context);
-    final merged = await store.places.put(place);
-    await store.recentSearches.record(merged);
-    if (!mounted) return;
-    await context.push<void>(placeLocation(place.id));
-  }
+  Future<void> _open(Place place) => openSearchResult(context, place);
 
   /// Whether the pinned places' chips show, under the bar while browsing.
   bool get _chipsShowing => !_searching && _pinned.isNotEmpty;
@@ -527,8 +521,9 @@ class _Recents extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (places.isEmpty)
+    if (places.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     final cupertino = isCupertinoOf(context);
     // The bounded list is laid out together so the section end is known even
     // while it is below the peek or taller than the full sheet.
@@ -654,35 +649,12 @@ class _Results extends StatelessWidget {
               ),
             ),
           ),
-        if (cupertino && search.text.trim().isNotEmpty && results.isNotEmpty)
-          // Straight on the sheet, as iOS lists what a search finds, with the
-          // separators starting at the text.
-          SliverPadding(
-            padding: const EdgeInsets.only(bottom: 12),
-            sliver: SliverList.builder(
-              itemCount: results.length,
-              itemBuilder: (context, i) => Column(
-                children: [
-                  _ResultRow(
-                    place: results[i],
-                    here: search.userLocation,
-                    units: units,
-                    onTap: onTap,
-                  ),
-                  if (i < results.length - 1)
-                    const Divider(indent: _ResultRow.textInset, height: 0.5),
-                ],
-              ),
-            ),
-          )
-        else if (!cupertino && search.text.trim().isNotEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-            sliver: SliverList.builder(
-              itemCount: results.length,
-              itemBuilder: (context, i) =>
-                  _ResultCard(place: results[i], onTap: onTap),
-            ),
+        if (search.text.trim().isNotEmpty && results.isNotEmpty)
+          SearchResultList(
+            results: results,
+            here: search.userLocation,
+            units: units,
+            onTap: onTap,
           ),
       ],
     );
@@ -717,6 +689,57 @@ class _TryOnline extends StatelessWidget {
             onPressed: search.searchOnlineOnce,
           ),
         ],
+      ),
+    );
+  }
+}
+
+Future<void> openSearchResult(BuildContext context, Place place) async {
+  final store = StoreScope.of(context);
+  final merged = await store.places.put(place);
+  await store.recentSearches.record(merged);
+  if (!context.mounted) return;
+  await context.push<void>(placeLocation(place.id));
+}
+
+/// The same place rows and navigation for typed searches and Explore.
+class SearchResultList extends StatelessWidget {
+  const SearchResultList({
+    super.key,
+    required this.results,
+    required this.onTap,
+    this.here,
+    this.units = UnitSystem.locale,
+  });
+
+  final List<Place> results;
+  final ValueChanged<Place> onTap;
+  final LngLat? here;
+  final UnitSystem units;
+
+  @override
+  Widget build(BuildContext context) {
+    final cupertino = isCupertinoOf(context);
+    return SliverPadding(
+      padding: cupertino
+          ? const EdgeInsets.only(bottom: 12)
+          : const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      sliver: SliverList.builder(
+        itemCount: results.length,
+        itemBuilder: (context, i) => cupertino
+            ? Column(
+                children: [
+                  _ResultRow(
+                    place: results[i],
+                    here: here,
+                    units: units,
+                    onTap: onTap,
+                  ),
+                  if (i < results.length - 1)
+                    const Divider(indent: _ResultRow.textInset, height: 0.5),
+                ],
+              )
+            : _ResultCard(place: results[i], onTap: onTap),
       ),
     );
   }

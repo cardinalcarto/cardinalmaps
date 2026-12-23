@@ -33,7 +33,14 @@ unicode-segmentation = "1.13.3"
 unicode-normalization = "0.1.26"
 unicode-script = "0.5.8"
 
+# The server and the offline Explore reader evaluate schedules in the place's time zone.
+chrono = { version = "0.4", optional = true }
+opening-hours = { version = "1.4", features = ["auto-timezone"], optional = true }
+# tzf-rs 1.x needs the topology API removed in later prereleases.
+tzf-dist = { version = "=0.0.2026-c-fix1", optional = true }
+
 [features]
+explore-search = ["dep:chrono", "dep:opening-hours", "dep:tzf-dist"]
 # What the service and indexer use. A device build turns default features off.
 default = ["tokio", "zstd"]
 # Async `lookup` and `num_docs`, run on tokio's blocking pool.

@@ -8,8 +8,10 @@ import 'extract.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `result`, `valid`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Place`
+
 /// Decode on the native worker pool. None means the inventory isn't reliable.
-/// Bounds are geographic degrees. West > east crosses the antimeridian.
 Future<List<Map<String, String>>?> exploreInventory({
   required List<GeocoderTile> tiles,
   required double west,
@@ -23,3 +25,76 @@ Future<List<Map<String, String>>?> exploreInventory({
   east: east,
   north: north,
 );
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>
+abstract class ExploreWindow implements RustOpaqueInterface {
+  /// Bounds are geographic degrees. West > east crosses the antimeridian.
+  static Future<ExploreWindow?> decode({
+    required List<GeocoderTile> tiles,
+    required double west,
+    required double south,
+    required double east,
+    required double north,
+  }) => RustLib.instance.api.crateApiInventoryExploreWindowDecode(
+    tiles: tiles,
+    west: west,
+    south: south,
+    east: east,
+    north: north,
+  );
+
+  /// Only the vocabulary columns are needed to suggest refinements.
+  Future<List<Map<String, String>>> inventory();
+
+  /// None means an unsupported tile version or an invalid request. Empty
+  /// means the complete viewport really has no matches.
+  Future<List<ExploreMatch>?> search({
+    required List<String> chips,
+    Float64List? focus,
+    required BigInt limit,
+  });
+}
+
+/// A selected feature, with the same properties a POI tap would read.
+class ExploreMatch {
+  final BigInt id;
+  final int x;
+  final int y;
+  final double lon;
+  final double lat;
+  final String layer;
+  final Map<String, String> properties;
+
+  const ExploreMatch({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.lon,
+    required this.lat,
+    required this.layer,
+    required this.properties,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      lon.hashCode ^
+      lat.hashCode ^
+      layer.hashCode ^
+      properties.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExploreMatch &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          x == other.x &&
+          y == other.y &&
+          lon == other.lon &&
+          lat == other.lat &&
+          layer == other.layer &&
+          properties == other.properties;
+}

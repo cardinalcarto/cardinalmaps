@@ -25,6 +25,23 @@ different coverage by design.
   Airmail's point representation, ordered by distance from focus or the
   viewport center. The default limit is 10 and the maximum is 50.
 
+### Offline Explore
+
+In offline mode, the Explore sheet searches the unobscured map viewport
+using the pinned [z14 basemap](../planetiler-openmaptiles/README.md#offline-explore).
+It needs the rebuilt tiles with stable POI IDs and `cardinal:explore=1` in
+both the `poi` and `geocoder` layers. There is no separate Explore index.
+Autocomplete can omit unnamed places, so Explore reads the tile features
+directly and reuses the decoded window for refinements.
+
+The app displays the ten nearest matches to the viewport center. The same
+Airmail chip expressions and place-local schedule evaluator run on the
+device and the server. Changing the camera or map release invalidates the
+window. The app requires complete coverage within 25 tiles, 8 MiB of tile
+data and 4,096 candidate IDs. When coverage is incomplete or exceeds those
+limits, zoom in on a downloaded area. Older maps still supply conservative
+refinement counts. Update the map to see matching places.
+
 ## Planet release
 
 From the repository root, use `geocoder/planet.py` for the OG server

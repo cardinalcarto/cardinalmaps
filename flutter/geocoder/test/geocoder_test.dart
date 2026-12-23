@@ -41,6 +41,39 @@ void main() {
   });
 
   test(
+    'Explore reuses a native window for inventory and selected places',
+    () async {
+      final window = (await ExploreWindow.decode(
+        tiles: [
+          GeocoderTile(
+            z: 14,
+            x: 2624,
+            y: 5721,
+            data: File('$fixtures/explore-v1.mlt.gz').readAsBytesSync(),
+          ),
+        ],
+        west: -123,
+        south: 47,
+        east: -122,
+        north: 48,
+      ))!;
+      final rows = await window.inventory();
+      expect(rows, hasLength(3));
+      expect(rows.any((row) => row.containsKey('name')), isFalse);
+      final hits = await window.search(
+        chips: ['thai | coffee', 'open_now'],
+        limit: BigInt.one,
+      );
+      expect(hits!.single.id, BigInt.from(101));
+      expect(hits.single.properties['name'], 'One');
+      expect(hits.single.properties['cardinal:indoor'], 'no');
+      final tower = await window.search(chips: ['lit'], limit: BigInt.one);
+      expect(tower!.single.layer, 'geocoder');
+      expect(tower.single.properties['name'], 'Three');
+    },
+  );
+
+  test(
     'Explore translates independent chips without opening an index',
     () async {
       final vocabulary = await exploreVocabulary();

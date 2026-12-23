@@ -18,6 +18,8 @@ use std::fmt;
 
 mod parser;
 pub mod rank;
+#[cfg(feature = "explore-search")]
+pub mod search;
 mod vocabulary;
 
 pub use parser::{ParseError, parse};

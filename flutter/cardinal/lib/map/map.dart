@@ -100,7 +100,6 @@ class CardinalMap extends StatefulWidget {
 
 class _CardinalMapState extends State<CardinalMap> {
   Future<List<String>?>? _args;
-  late final Future<Map<int, WofArea>> _wofAreas = _loadWofAreas();
   Object? _error;
   Timer? _retry;
   int _retrySeconds = 2;
@@ -376,29 +375,8 @@ class _CardinalMapState extends State<CardinalMap> {
     }
     final poi = features.where((f) => f.sourceLayer == poiLayer).firstOrNull;
     if (poi == null) return;
-    // Now, while the tile is sure to be loaded: it names the smaller areas.
-    final inTile = <int, WofArea>{};
-    for (final MapEntry(key: placetype, value: id) in poiAdmins(
-      poi.properties,
-    ).entries) {
-      if (namedInApp.contains(placetype)) continue;
-      final names = widget.controller.featureBeside(
-        poi,
-        adminsLayer,
-        id,
-      )?[adminNames];
-      if (names != null) {
-        inTile[id] = WofArea(jsonDecode(names) as Map<String, Object?>);
-      }
-    }
-    final inApp = await _wofAreas;
+    final place = await placeFromMapFeature(poi, widget.controller);
     if (!mounted) return;
-    final place = placeFromPoi(
-      poi,
-      lang: PlatformDispatcher.instance.locale.languageCode,
-      area: (placetype, id) =>
-          namedInApp.contains(placetype) ? inApp[id] : inTile[id],
-    );
     await StoreScope.of(context).places.put(place);
     if (!mounted) return;
     openPlaceFromMap(GoRouter.of(context), place.id);
@@ -452,6 +430,34 @@ class _CardinalMapState extends State<CardinalMap> {
     );
   }
 }
+
+/// Resolve a tap or an offline Explore result with the same local assets.
+/// Small areas are only available while the renderer has this tile loaded.
+Future<Place> placeFromMapFeature(
+  ClickedFeature poi,
+  SparkleMapController? map,
+) async {
+  final inTile = <int, WofArea>{};
+  final admins = poiAdmins(poi.properties);
+  for (final MapEntry(key: placetype, value: id) in admins.entries) {
+    if (namedInApp.contains(placetype)) continue;
+    final names = map?.featureBeside(poi, adminsLayer, id)?[adminNames];
+    if (names != null) {
+      inTile[id] = WofArea(jsonDecode(names) as Map<String, Object?>);
+    }
+  }
+  final inApp = admins.keys.any(namedInApp.contains)
+      ? await _wofAreas
+      : const <int, WofArea>{};
+  return placeFromPoi(
+    poi,
+    lang: PlatformDispatcher.instance.locale.languageCode,
+    area: (placetype, id) =>
+        namedInApp.contains(placetype) ? inApp[id] : inTile[id],
+  );
+}
+
+final _wofAreas = _loadWofAreas();
 
 /// The names of the large areas that tiles leave out, from `tool/wof_areas.py`.
 Future<Map<int, WofArea>> _loadWofAreas() async {

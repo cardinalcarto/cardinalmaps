@@ -101,6 +101,11 @@ class ExploreSource {
     );
   }
 
+  Future<ExploreResults?> results(List<String> chips) async {
+    if (chips.isEmpty || await offlineMode?.current() != true) return null;
+    return inventory?.search(chips);
+  }
+
   rust.ExploreQuery? translate(List<String> expressions) =>
       rust.exploreQuery(chips: expressions);
 }
@@ -124,6 +129,7 @@ class ExploreController extends ChangeNotifier {
   final active = <ExploreChip>[];
   final suggestions = <ExploreChip>[];
   rust.ExploreQuery? query;
+  ExploreResults? results;
   String? message;
   String? pending;
   bool loading = false;
@@ -170,6 +176,7 @@ class ExploreController extends ChangeNotifier {
 
   void refresh([String? search]) {
     canRetry = false;
+    results = null;
     final generation = ++_generation;
     pending = search;
     message = null;
@@ -187,6 +194,7 @@ class ExploreController extends ChangeNotifier {
   }
 
   Future<void> _start(int generation, String? search) async {
+    var findingPlaces = false;
     try {
       final plan = await source.plan(_expressions, search);
       if (generation != _generation) return;
@@ -206,6 +214,10 @@ class ExploreController extends ChangeNotifier {
         query = next;
         pending = null;
       }
+      findingPlaces = pending == null && active.isNotEmpty;
+      final matches = findingPlaces ? await source.results(_expressions) : null;
+      if (generation != _generation) return;
+      results = matches;
       message = null;
       canRetry = false;
       suggestions.clear();
@@ -221,7 +233,7 @@ class ExploreController extends ChangeNotifier {
           suggestions.add(chip);
         }
       }
-      if (suggestions.isEmpty) {
+      if (suggestions.isEmpty && results == null) {
         message = pending != null
             ? 'Try describing the place another way.'
             : active.isEmpty
@@ -231,7 +243,10 @@ class ExploreController extends ChangeNotifier {
     } catch (error) {
       if (generation != _generation) return;
       canRetry = true;
-      message = 'Couldn’t load suggestions. Please try again.';
+      results = null;
+      message = findingPlaces
+          ? 'Couldn’t load places. Please try again.'
+          : 'Couldn’t load suggestions. Please try again.';
     } finally {
       if (generation == _generation) {
         loading = false;

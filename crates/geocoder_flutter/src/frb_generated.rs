@@ -29,6 +29,7 @@
 
 use crate::api::extract::*;
 use crate::api::index::*;
+use crate::api::inventory::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
 use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
@@ -41,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1996607634;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1585889632;
 
 // Section: executor
 
@@ -49,6 +50,153 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__inventory__ExploreWindow_decode_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ExploreWindow_decode",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_tiles = <Vec<crate::api::extract::GeocoderTile>>::sse_decode(&mut deserializer);
+            let api_west = <f64>::sse_decode(&mut deserializer);
+            let api_south = <f64>::sse_decode(&mut deserializer);
+            let api_east = <f64>::sse_decode(&mut deserializer);
+            let api_north = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::inventory::ExploreWindow::decode(
+                        api_tiles, api_west, api_south, api_east, api_north,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__inventory__ExploreWindow_inventory_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ExploreWindow_inventory",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(crate::api::inventory::ExploreWindow::inventory(
+                        &*api_that_guard,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__inventory__ExploreWindow_search_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ExploreWindow_search",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>,
+            >>::sse_decode(&mut deserializer);
+            let api_chips = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_focus = <Option<Vec<f64>>>::sse_decode(&mut deserializer);
+            let api_limit = <usize>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(crate::api::inventory::ExploreWindow::search(
+                        &*api_that_guard,
+                        api_chips,
+                        api_focus,
+                        api_limit,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__index__IndexBuilder_add_tiles_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -805,6 +953,9 @@ fn wire__crate__api__index__wof_boxes_impl(
 // Section: related_funcs
 
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<IndexBuilder>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
@@ -815,6 +966,16 @@ flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
 );
 
 // Section: dart2rust
+
+impl SseDecode for ExploreWindow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
 
 impl SseDecode for IndexBuilder {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -851,6 +1012,16 @@ impl SseDecode for std::collections::HashMap<String, String> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <Vec<(String, String)>>::sse_decode(deserializer);
         return inner.into_iter().collect();
+    }
+}
+
+impl SseDecode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
     }
 }
 
@@ -928,6 +1099,29 @@ impl SseDecode for crate::api::explore::ExploreContext {
             saved: var_saved,
             recent: var_recent,
             selections: var_selections,
+        };
+    }
+}
+
+impl SseDecode for crate::api::inventory::ExploreMatch {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <u64>::sse_decode(deserializer);
+        let mut var_x = <u32>::sse_decode(deserializer);
+        let mut var_y = <u32>::sse_decode(deserializer);
+        let mut var_lon = <f64>::sse_decode(deserializer);
+        let mut var_lat = <f64>::sse_decode(deserializer);
+        let mut var_layer = <String>::sse_decode(deserializer);
+        let mut var_properties =
+            <std::collections::HashMap<String, String>>::sse_decode(deserializer);
+        return crate::api::inventory::ExploreMatch {
+            id: var_id,
+            x: var_x,
+            y: var_y,
+            lon: var_lon,
+            lat: var_lat,
+            layer: var_layer,
+            properties: var_properties,
         };
     }
 }
@@ -1168,6 +1362,20 @@ impl SseDecode for Vec<crate::api::explore::ExploreChoice> {
     }
 }
 
+impl SseDecode for Vec<crate::api::inventory::ExploreMatch> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::inventory::ExploreMatch>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::extract::GeocoderTile> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1289,6 +1497,17 @@ impl SseDecode for Option<String> {
     }
 }
 
+impl SseDecode for Option<ExploreWindow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<ExploreWindow>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::explore::ExploreChoice> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1344,6 +1563,19 @@ impl SseDecode for Option<Vec<std::collections::HashMap<String, String>>> {
             return Some(
                 <Vec<std::collections::HashMap<String, String>>>::sse_decode(deserializer),
             );
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<crate::api::inventory::ExploreMatch>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::api::inventory::ExploreMatch>>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -1441,38 +1673,56 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => {
+        1 => wire__crate__api__inventory__ExploreWindow_decode_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        2 => wire__crate__api__inventory__ExploreWindow_inventory_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        3 => wire__crate__api__inventory__ExploreWindow_search_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        4 => {
             wire__crate__api__index__IndexBuilder_add_tiles_impl(port, ptr, rust_vec_len, data_len)
         }
-        2 => wire__crate__api__index__IndexBuilder_create_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__index__IndexBuilder_finish_impl(port, ptr, rust_vec_len, data_len),
-        5 => {
+        5 => wire__crate__api__index__IndexBuilder_create_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__index__IndexBuilder_finish_impl(port, ptr, rust_vec_len, data_len),
+        8 => {
             wire__crate__api__index__OfflineIndex_documents_impl(port, ptr, rust_vec_len, data_len)
         }
-        6 => wire__crate__api__index__OfflineIndex_open_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__index__OfflineIndex_place_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__index__OfflineIndex_search_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__extract__RegionExtraction_add_tiles_impl(
+        9 => wire__crate__api__index__OfflineIndex_open_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__index__OfflineIndex_place_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__index__OfflineIndex_search_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__extract__RegionExtraction_add_tiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => wire__crate__api__extract__RegionExtraction_finish_impl(
+        13 => wire__crate__api__extract__RegionExtraction_finish_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => {
+        15 => {
             wire__crate__api__explore__explore_history_keys_impl(port, ptr, rust_vec_len, data_len)
         }
-        13 => {
+        16 => {
             wire__crate__api__inventory__explore_inventory_impl(port, ptr, rust_vec_len, data_len)
         }
-        14 => wire__crate__api__explore__explore_plan_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__explore__explore_vocabulary_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__index__poi_feature_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__explore__explore_plan_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__explore__explore_vocabulary_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__index__poi_feature_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1485,15 +1735,30 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        4 => wire__crate__api__index__OfflineIndex_dir_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__extract__RegionExtraction_new_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__explore__explore_query_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__index__wof_boxes_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__index__OfflineIndex_dir_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__extract__RegionExtraction_new_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__explore__explore_query_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__index__wof_boxes_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
 
 // Section: rust2dart
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<ExploreWindow> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<ExploreWindow> {}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<ExploreWindow>> for ExploreWindow {
+    fn into_into_dart(self) -> FrbWrapper<ExploreWindow> {
+        self.into()
+    }
+}
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for FrbWrapper<IndexBuilder> {
@@ -1582,6 +1847,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::explore::ExploreContext>
     for crate::api::explore::ExploreContext
 {
     fn into_into_dart(self) -> crate::api::explore::ExploreContext {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::inventory::ExploreMatch {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.x.into_into_dart().into_dart(),
+            self.y.into_into_dart().into_dart(),
+            self.lon.into_into_dart().into_dart(),
+            self.lat.into_into_dart().into_dart(),
+            self.layer.into_into_dart().into_dart(),
+            self.properties.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::inventory::ExploreMatch
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::inventory::ExploreMatch>
+    for crate::api::inventory::ExploreMatch
+{
+    fn into_into_dart(self) -> crate::api::inventory::ExploreMatch {
         self
     }
 }
@@ -1884,6 +2175,13 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::index::WofBox> for crate::api
     }
 }
 
+impl SseEncode for ExploreWindow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>>::sse_encode(flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self), serializer);
+    }
+}
+
 impl SseEncode for IndexBuilder {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1909,6 +2207,17 @@ impl SseEncode for std::collections::HashMap<String, String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<(String, String)>>::sse_encode(self.into_iter().collect(), serializer);
+    }
+}
+
+impl SseEncode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
     }
 }
 
@@ -1978,6 +2287,19 @@ impl SseEncode for crate::api::explore::ExploreContext {
         <Vec<std::collections::HashMap<String, String>>>::sse_encode(self.saved, serializer);
         <Vec<std::collections::HashMap<String, String>>>::sse_encode(self.recent, serializer);
         <Vec<Vec<String>>>::sse_encode(self.selections, serializer);
+    }
+}
+
+impl SseEncode for crate::api::inventory::ExploreMatch {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.id, serializer);
+        <u32>::sse_encode(self.x, serializer);
+        <u32>::sse_encode(self.y, serializer);
+        <f64>::sse_encode(self.lon, serializer);
+        <f64>::sse_encode(self.lat, serializer);
+        <String>::sse_encode(self.layer, serializer);
+        <std::collections::HashMap<String, String>>::sse_encode(self.properties, serializer);
     }
 }
 
@@ -2156,6 +2478,16 @@ impl SseEncode for Vec<crate::api::explore::ExploreChoice> {
     }
 }
 
+impl SseEncode for Vec<crate::api::inventory::ExploreMatch> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::inventory::ExploreMatch>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::extract::GeocoderTile> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2250,6 +2582,16 @@ impl SseEncode for Option<String> {
     }
 }
 
+impl SseEncode for Option<ExploreWindow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <ExploreWindow>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::explore::ExploreChoice> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2296,6 +2638,16 @@ impl SseEncode for Option<Vec<std::collections::HashMap<String, String>>> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <Vec<std::collections::HashMap<String, String>>>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<crate::api::inventory::ExploreMatch>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::api::inventory::ExploreMatch>>::sse_encode(value, serializer);
         }
     }
 }
@@ -2382,6 +2734,7 @@ mod io {
     use super::*;
     use crate::api::extract::*;
     use crate::api::index::*;
+    use crate::api::inventory::*;
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
@@ -2391,6 +2744,20 @@ mod io {
     // Section: boilerplate
 
     flutter_rust_bridge::frb_generated_boilerplate_io!();
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_geocoder_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_geocoder_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>::decrement_strong_count(ptr as _);
+    }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_geocoder_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(
@@ -2448,6 +2815,7 @@ mod web {
     use super::*;
     use crate::api::extract::*;
     use crate::api::index::*;
+    use crate::api::inventory::*;
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
@@ -2459,6 +2827,20 @@ mod web {
     // Section: boilerplate
 
     flutter_rust_bridge::frb_generated_boilerplate_web!();
+
+    #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExploreWindow>>::decrement_strong_count(ptr as _);
+    }
 
     #[wasm_bindgen]
     pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(

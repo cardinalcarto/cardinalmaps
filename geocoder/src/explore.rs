@@ -1,6 +1,7 @@
 use crate::catalog::Catalog;
+pub use airmail::explore::search::{midpoint, warm_timezone};
 use airmail::{
-    explore::{HoursFilter, OsmQuery, Predicate, parse},
+    explore::{OsmQuery, Predicate, parse, search::hours},
     geometry::bbox_rects,
     index::SearchHit,
 };
@@ -9,12 +10,8 @@ use airmail_service::{
     error::Problem,
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use geo::{Distance, Haversine, Point};
-use opening_hours::{
-    Context, OpeningHours,
-    localization::{Coordinates, TzLocation},
-};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
 
@@ -30,44 +27,6 @@ pub struct Request {
 
 fn valid([x, y]: [f64; 2]) -> bool {
     (-180.0..=180.).contains(&x) && (-90.0..=90.).contains(&y)
-}
-
-pub fn midpoint([w, s, e, n]: [f64; 4]) -> [f64; 2] {
-    let x = (w + e) / 2.;
-    [
-        if w <= e {
-            x
-        } else if x > 0. {
-            x - 180.
-        } else {
-            x + 180.
-        },
-        (s + n) / 2.,
-    ]
-}
-
-pub fn warm_timezone() {
-    let _ = TzLocation::from_coords(Coordinates::new(0., 0.).unwrap());
-}
-
-fn hours(filter: HoursFilter, raw: &str, p: Point, now: DateTime<Utc>) -> bool {
-    if raw == "24/7" {
-        return true;
-    }
-    let Ok(schedule) = OpeningHours::parse(raw) else {
-        return false;
-    };
-    if matches!(filter, HoursFilter::Open24Hours) {
-        return schedule.normalize().to_string() == "24/7";
-    }
-    let Some(coords) = Coordinates::new(p.y(), p.x()) else {
-        return false;
-    };
-    let locale = TzLocation::from_coords(coords);
-    let local = now.with_timezone(locale.get_timezone());
-    schedule
-        .with_context(Context::default().with_locale(locale))
-        .is_open(local)
 }
 
 impl Request {
@@ -228,7 +187,7 @@ fn anchors(q: &OsmQuery, counts: &HashMap<String, i64>) -> Option<BTreeSet<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airmail::explore::filters;
+    use airmail::explore::{HoursFilter, filters};
     use serde_json::json;
 
     #[test]

@@ -21,7 +21,8 @@ export 'src/rust/api/explore.dart'
         exploreHistoryKeys,
         exploreVocabulary,
         explorePlan;
-export 'src/rust/api/inventory.dart' show exploreInventory;
+export 'src/rust/api/inventory.dart'
+    show ExploreWindow, ExploreMatch, exploreInventory;
 export 'src/rust/api/extract.dart'
     show
         ExtractError,

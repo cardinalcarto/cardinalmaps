@@ -55,7 +55,7 @@ pub struct ExplorePlan {
     pub choices: Vec<ExploreChoice>,
 }
 
-fn parse_chips(inputs: &[String]) -> Option<Vec<explore::Query>> {
+pub(super) fn parse_chips(inputs: &[String]) -> Option<Vec<explore::Query>> {
     inputs
         .iter()
         .map(|chip| explore::parse(chip).ok())

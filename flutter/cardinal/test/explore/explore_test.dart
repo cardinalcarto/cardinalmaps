@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:cardinal/explore/explore.dart';
 import 'package:cardinal/explore/explore_sheet.dart';
+import 'package:cardinal/explore/inventory.dart';
 import 'package:cardinal/home/navigation_bar.dart';
+import 'package:cardinal/place/place_page.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/place/opening_hours.dart';
 import 'package:cardinal/sheet/sheet.dart';
@@ -67,6 +69,17 @@ class FakeSource extends ExploreSource {
           .join(' & '),
       raw: jsonEncode({'all': expressions}),
     );
+  }
+}
+
+class OfflineSource extends FakeSource {
+  final searches = <Completer<ExploreResults>>[];
+
+  @override
+  Future<ExploreResults?> results(List<String> chips) {
+    final request = Completer<ExploreResults>();
+    searches.add(request);
+    return request.future;
   }
 }
 
@@ -276,6 +289,46 @@ void main() {
       isEmpty,
     );
   });
+
+  testWidgets(
+    'a pan supersedes a place search and the new result opens its place card',
+    (tester) async {
+      final source = OfflineSource();
+      final map = PannableMap();
+      await pumpExplore(tester, source, map: map);
+      source.suggest('Coffee', 'coffee');
+      await frame(tester);
+      await tester.tap(find.text('Coffee'));
+      await frame(tester);
+      source.finish([]);
+      await frame(tester);
+      expect(source.searches, hasLength(1));
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(milliseconds: 400));
+      source.finish([]);
+      await frame(tester);
+      expect(source.searches, hasLength(2));
+      final place = Place(
+        id: 'poi:101',
+        kind: 'poi',
+        name: 'Coffee House',
+        center: const LngLat(-122.326, 47.613),
+        tags: const {'amenity': 'cafe'},
+      );
+      source.searches.last.complete((places: [place], message: null));
+      await frame(tester);
+      source.searches.first.complete((
+        places: <Place>[],
+        message: "Old viewport",
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Old viewport'), findsNothing);
+      expect(find.text('Places in this area'), findsOneWidget);
+      await tester.tap(find.text('Coffee House'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(PlacePage, 'Coffee House'), findsOneWidget);
+    },
+  );
 
   testWidgets('only offline refinements follow camera movements', (
     tester,

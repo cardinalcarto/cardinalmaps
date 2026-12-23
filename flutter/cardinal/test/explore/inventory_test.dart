@@ -6,10 +6,32 @@ import 'package:cardinal/explore/inventory.dart';
 import 'package:cardinal/offline/downloads/geometry.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geocoder/geocoder.dart' as rust;
 import 'package:sparkle/offline.dart' as sparkle;
 
 sparkle.BasemapTile tile(sparkle.BasemapTileKey k) =>
     sparkle.BasemapTile(z: k.z, x: k.x, y: k.y, data: Uint8List(1));
+
+class FakeWindow extends Fake implements rust.ExploreWindow {
+  FakeWindow([this.rows = const []]);
+
+  final ExplorePlaces rows;
+  List<rust.ExploreMatch>? hits;
+  List<String>? selected;
+
+  @override
+  Future<List<rust.ExploreMatch>?> search({
+    required List<String> chips,
+    required BigInt limit,
+    Float64List? focus,
+  }) async {
+    selected = chips;
+    return hits;
+  }
+
+  @override
+  Future<ExplorePlaces> inventory() async => rows;
+}
 
 void main() {
   const GeoRect near = (west: 0.001, south: 0.001, east: 0.01, north: 0.01);
@@ -29,10 +51,11 @@ void main() {
           },
           viewport: () => near,
           load: (_, keys) async => keys.map(tile).toList(),
-          decode: (_, _) async => [],
+          decode: (_, _) async => FakeWindow(),
         ),
       );
       expect((await source.context({})).viewport, isNull);
+      expect(await source.results(['coffee']), isNull);
       expect(reads, 0);
       await mode.set(true);
       expect((await source.context({})).viewport, isEmpty);
@@ -41,6 +64,61 @@ void main() {
       expect(reads, 1);
     },
   );
+
+  test('one snapshot yields suggestions and tap-compatible places', () async {
+    final window = FakeWindow([
+      {'amenity': 'cafe'},
+    ]);
+    var reads = 0;
+    final inventory = ExploreInventory(
+      basemap: () async => 'download',
+      viewport: () => near,
+      load: (_, keys) async => keys.map(tile).toList(),
+      decode: (_, _) async {
+        reads++;
+        return window;
+      },
+    );
+    final mode = OfflineMode.fixed(true);
+    addTearDown(mode.dispose);
+    final source = ExploreSource(offlineMode: mode, inventory: inventory);
+    expect((await source.context({})).viewport, window.rows);
+    expect((await source.results(['coffee']))!.message, contains('Update'));
+    window.hits = [];
+    expect(
+      (await source.results(['coffee']))!.message,
+      contains('No matching'),
+    );
+    window.hits = [
+      rust.ExploreMatch(
+        id: BigInt.from(101),
+        x: 8192,
+        y: 8191,
+        lon: .005,
+        lat: .005,
+        layer: 'poi',
+        properties: const {
+          'name': 'Coffee House',
+          'cardinal:version': '4',
+          'cardinal:indoor': 'no',
+          'cardinal:explore': '1',
+          'amenity': 'cafe',
+          'addr:street': 'Pine St',
+        },
+      ),
+    ];
+    final results = (await source.results(['coffee', 'wifi']))!;
+    expect(window.selected, ['coffee', 'wifi']);
+    expect(results.message, isNull);
+    final place = results.places.single;
+    expect(place.id, 'poi:101');
+    expect(place.version, 4);
+    expect(place.name, 'Coffee House');
+    expect(place.address?.street, 'Pine St');
+    expect(place.tags['indoor'], 'no');
+    expect(place.tags.containsKey('cardinal:explore'), isFalse);
+    expect(reads, 1);
+  });
 
   test(
     'only complete views are cached and a new release invalidates them',
@@ -60,7 +138,7 @@ void main() {
         decode: (bounds, tiles) async {
           expect(bounds, view);
           expect(tiles, hasLength(1));
-          return [];
+          return FakeWindow();
         },
       );
       expect(await inventory.read(), isNull);
@@ -95,10 +173,10 @@ void main() {
         },
         decode: (_, _) async {
           decodes++;
-          return [
+          return FakeWindow([
             {'subclass': 'playground'},
             {'subclass': 'playground', 'leisure': 'park'},
-          ];
+          ]);
         },
       );
       expect(await inventory.read(), isNull);
@@ -125,6 +203,10 @@ void main() {
         },
       );
       expect(await inventory.read(), isNull);
+      expect(
+        (await inventory.search(['coffee'])).message,
+        contains('downloaded'),
+      );
       path = 'release';
       expect(await inventory.read(), isNull);
       expect(reads, 0);
@@ -140,7 +222,7 @@ void main() {
       decode: (_, _) async {
         attempts++;
         if (attempts == 1) throw const FormatException();
-        return [];
+        return FakeWindow();
       },
     );
     expect(await inventory.read(), isNull);
@@ -163,7 +245,7 @@ void main() {
         }
         return keys.map(tile).toList();
       },
-      decode: (_, _) async => [],
+      decode: (_, _) async => FakeWindow(),
     );
     final first = inventory.read();
     await started.future;

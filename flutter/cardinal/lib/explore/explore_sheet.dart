@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../directions/route_source.dart';
 import '../sheet/sheet.dart';
+import '../search/search_sheet.dart';
 import '../map/map.dart';
 import '../offline/offline_mode.dart';
 import '../store/store.dart';
@@ -215,6 +216,7 @@ class _ExploreSheetState extends State<ExploreSheet> {
       builder: (context, _) {
         final active = _filters.active;
         final query = _filters.query;
+        final results = _filters.results;
         final heading = switch ((
           _filters.pending,
           _filters.loading,
@@ -231,7 +233,9 @@ class _ExploreSheetState extends State<ExploreSheet> {
           freeRanges: const [_range],
           initialSection: _end,
           initialMaxFraction: .61,
-          footer: _QueryFooter(raw: query?.raw, expression: query?.canonical),
+          footer: _filters.source.offlineMode?.value == true || results != null
+              ? null
+              : _QueryFooter(raw: query?.raw, expression: query?.canonical),
           slivers: [
             PinnedHeaderSliver(
               child: SheetBuilder(
@@ -370,6 +374,28 @@ class _ExploreSheetState extends State<ExploreSheet> {
                 ),
               ),
             ),
+            if (results != null) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: Semantics(
+                    header: results.places.isNotEmpty,
+                    liveRegion: true,
+                    child: Text(
+                      results.message ?? 'Places in this area',
+                      style: results.places.isEmpty
+                          ? theme.textTheme.bodyMedium
+                          : theme.textTheme.titleMedium,
+                    ),
+                  ),
+                ),
+              ),
+              if (results.places.isNotEmpty)
+                SearchResultList(
+                  results: results.places,
+                  onTap: (place) => openSearchResult(context, place),
+                ),
+            ],
             const SliverToBoxAdapter(child: SheetSection(id: _end)),
           ],
         );

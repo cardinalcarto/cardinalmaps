@@ -3,14 +3,19 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:geocoder/geocoder.dart' as rust;
 import 'package:sparkle/offline.dart' as sparkle;
+import 'package:sparkle/sparkle.dart' show ClickedFeature, SparkleMapController;
 
 import '../map/map.dart';
 import '../offline/downloads/geometry.dart';
 import '../offline/offline_scope.dart';
 import '../place/kinds.dart';
 import '../sheet/sheet.dart';
+import '../store/store.dart';
 
 typedef ExplorePlaces = List<Map<String, String>>;
+
+typedef ExploreResults = ({List<Place> places, String? message});
+typedef _Snapshot = ({ExplorePlaces tags, rust.ExploreWindow window});
 
 /// One sheet's view of the downloaded basemap. A null snapshot means unknown
 /// coverage, including a partially downloaded view. Never count that as zero.
@@ -18,6 +23,7 @@ class ExploreInventory {
   ExploreInventory({
     required this.basemap,
     required this.viewport,
+    this.map,
     this.load = _load,
     this.decode = _decode,
   });
@@ -31,6 +37,7 @@ class ExploreInventory {
     return ExploreInventory(
       // MapScope.tilesOf can resolve an unpinned release over the network.
       // Only read the pinned release already in the downloads database.
+      map: map,
       basemap: () async => (await downloads)?.basemap(),
       viewport: () {
         if (!context.mounted || map == null) return null;
@@ -68,6 +75,7 @@ class ExploreInventory {
     );
   }
 
+  final SparkleMapController? map;
   final Future<String?> Function() basemap;
   final GeoRect? Function() viewport;
   final Future<List<sparkle.BasemapTile>> Function(
@@ -75,13 +83,60 @@ class ExploreInventory {
     List<sparkle.BasemapTileKey>,
   )
   load;
-  final Future<ExplorePlaces?> Function(GeoRect, List<rust.GeocoderTile>)
+  final Future<rust.ExploreWindow?> Function(GeoRect, List<rust.GeocoderTile>)
   decode;
 
   (String, GeoRect)? _key;
-  Future<ExplorePlaces?>? _snapshot;
+  Future<_Snapshot?>? _snapshot;
 
-  Future<ExplorePlaces?> read() async {
+  Future<ExplorePlaces?> read() async => (await _current())?.tags;
+
+  /// Reuse the same native tile snapshot as the chip suggestions. Results
+  /// are ordered around the center of the unobscured map.
+  Future<ExploreResults> search(List<String> chips) async {
+    if (chips.length > 16) {
+      return (places: const <Place>[], message: 'Choose up to 16 filters.');
+    }
+    final snapshot = await _current();
+    if (snapshot == null) {
+      return (
+        places: const <Place>[],
+        message: 'Zoom in on a downloaded area to see places.',
+      );
+    }
+    final hits = await snapshot.window.search(
+      chips: chips,
+      limit: BigInt.from(10),
+    );
+    if (hits == null) {
+      return (
+        places: const <Place>[],
+        message: 'Update your downloaded map to use Explore here.',
+      );
+    }
+    return (
+      places: await Future.wait([
+        for (final hit in hits)
+          placeFromMapFeature(
+            ClickedFeature(
+              source: 'openmaptiles',
+              sourceLayer: hit.layer,
+              tileZ: 14,
+              tileX: hit.x,
+              tileY: hit.y,
+              id: hit.id,
+              lng: hit.lon,
+              lat: hit.lat,
+              properties: hit.properties,
+            ),
+            map,
+          ),
+      ]),
+      message: hits.isEmpty ? 'No matching places in this area.' : null,
+    );
+  }
+
+  Future<_Snapshot?> _current() async {
     try {
       final path = await basemap();
       if (path == null) return null;
@@ -91,7 +146,7 @@ class ExploreInventory {
       if (key == _key) return await _snapshot;
       _key = key;
       final job = _snapshot = _read(path, bounds);
-      ExplorePlaces? result;
+      _Snapshot? result;
       try {
         result = await job;
         return result;
@@ -109,7 +164,7 @@ class ExploreInventory {
     }
   }
 
-  Future<ExplorePlaces?> _read(String path, GeoRect bounds) async {
+  Future<_Snapshot?> _read(String path, GeoRect bounds) async {
     const z = 14;
     const side = 1 << z;
     if (bounds.north <= bounds.south || bounds.west == bounds.east) return null;
@@ -133,8 +188,9 @@ class ExploreInventory {
       tiles.add(rust.GeocoderTile(z: t.z, x: t.x, y: t.y, data: t.data));
     }
     if (missing.isNotEmpty) return null;
-    final places = await decode(bounds, tiles);
-    if (places == null) return null;
+    final window = await decode(bounds, tiles);
+    if (window == null) return null;
+    final places = await window.inventory();
     // Older releases only had the style subclass for some kinds. Recover
     // unambiguous ones just as placeFromPoi does, never replacing a real tag.
     for (final tags in places) {
@@ -143,7 +199,7 @@ class ExploreInventory {
       final tag = kindTagOfValue(value);
       if (tag != null) tags[tag.$1] = tag.$2;
     }
-    return places;
+    return (tags: places, window: window);
   }
 
   static Future<List<sparkle.BasemapTile>> _load(
@@ -154,12 +210,12 @@ class ExploreInventory {
     return sparkle.basemapReadTiles(path: path, keys: keys);
   }
 
-  static Future<ExplorePlaces?> _decode(
+  static Future<rust.ExploreWindow?> _decode(
     GeoRect b,
     List<rust.GeocoderTile> tiles,
   ) async {
     await rust.initGeocoder();
-    return rust.exploreInventory(
+    return rust.ExploreWindow.decode(
       tiles: tiles,
       west: b.west,
       south: b.south,
