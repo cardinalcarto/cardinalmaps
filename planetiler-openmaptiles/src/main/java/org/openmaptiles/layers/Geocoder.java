@@ -19,8 +19,8 @@ import org.openmaptiles.util.WofAdmins;
  * <p>
  * It takes what airmail's indexer would make a POI of (an element with a name, that isn't a road, a boundary or an
  * administrative place, which Who's On First covers), leaving out {@code power=*}. Each feature has the element's
- * names, its {@link #DEFINING_KEYS defining tag} as {@code key=value}, its {@code addr:*} tags, the Who's On First
- * areas it's in, its {@code cardinal:importance}, and its poi_id as its ID.
+ * names, its {@link #DEFINING_KEYS defining tag}, its Explore and {@code addr:*} tags, the Who's On First areas it's
+ * in, its {@code cardinal:importance}, and its poi_id as its ID.
  * <p>
  * The profile runs it after every other layer, since what it takes depends on what they made of an element.
  */
@@ -29,10 +29,9 @@ public class Geocoder implements Layer {
   public static final String LAYER_NAME = "geocoder";
   private static final int ZOOM = 14;
   private static final double BUFFER_SIZE = 4;
-  private static final String ADDRESS_PREFIX = "addr:";
   private static final String STREET_TAG = "addr:street";
 
-  /** The tags that say what an element is, most telling first. A feature carries the first one it has. */
+  /** The tags that say what an element is, most telling first. Keep the first even when Explore does not use it. */
   static final List<String> DEFINING_KEYS = List.of("amenity", "shop", "craft", "office", "tourism", "leisure",
     "historic", "man_made", "military", "emergency", "healthcare", "aeroway", "railway", "public_transport",
     "aerialway", "natural", "water", "waterway", "place", "landuse", "building", "sport");
@@ -126,13 +125,9 @@ public class Geocoder implements Layer {
         break;
       }
     }
-    for (var tag : source.tags().entrySet()) {
-      if (tag.getKey().startsWith(ADDRESS_PREFIX)) {
-        feature.setAttr(tag.getKey(), tag.getValue());
-      }
-    }
     feature.setAttr(STREET_TAG, streets.streetOf(source));
     feature.setId(Poi.poiId(source));
+    Poi.addIncludedTags(feature, source);
     Poi.addAdmins(admins, stats, feature, source);
   }
 

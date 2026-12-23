@@ -161,6 +161,15 @@ class GeocoderTest extends AbstractLayerTest {
   }
 
   @Test
+  void exploreKeepsSecondaryTagsOnSearchOnlyFeatures() {
+    var attrs = one(polygonFeature(tags("landuse", "recreation_ground", "cardinal:poi_id", "17",
+      "sport", "tennis;basketball", "lit", "no", "indoor", "no", "phone", "123", "note", "ignore")))
+        .getAttrsAtZoom(14);
+    assertEquals(Map.of("name", "Named", "landuse", "recreation_ground", "sport", "tennis;basketball",
+      "lit", "no", "cardinal:indoor", "no", "cardinal:explore", 1), attrs);
+  }
+
+  @Test
   void attributes() {
     var source = SimpleFeature.createFakeOsmFeature(newPoint(0, 0), new HashMap<>(Map.ofEntries(
       Map.entry("man_made", "lighthouse"),
@@ -185,6 +194,7 @@ class GeocoderTest extends AbstractLayerTest {
       "official_name:en", "West Point Light Station",
       "addr:city", "Seattle",
       "addr:postcode", "98199",
+      "cardinal:explore", 1,
       "cardinal:importance", 0.75f
     ), feature.getAttrsAtZoom(14));
     // no poi_id, no ID

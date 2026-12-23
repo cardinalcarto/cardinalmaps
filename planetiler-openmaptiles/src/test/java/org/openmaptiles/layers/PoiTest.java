@@ -70,6 +70,28 @@ class PoiTest extends AbstractLayerTest {
   }
 
   @Test
+  void exploreKeepsOriginalAnswersAtSearchZoom() {
+    var source = cafeWithOsmId(Map.of(
+      "cardinal:poi_id", "42", "takeaway", "no", "outdoor_seating", "yes", "indoor", "no",
+      "service:bicycle:repair", "yes", "healthcare:speciality", "general;paediatrics",
+      "opening_hours", "Mo-Fr 10:00-16:00", "note", "ignore", "cardinal:explore", "spoof"));
+    assertFeatures(14, List.of(Map.of(
+      "cardinal:explore", 1, "takeaway", "no", "outdoor_seating", "yes", "cardinal:indoor", "no",
+      "service:bicycle:repair", "yes", "healthcare:speciality", "general;paediatrics",
+      "opening_hours", "Mo-Fr 10:00-16:00", "note", "<null>")), process(source));
+  }
+
+  @Test
+  void explorePreservesTheStyleAndLowerZoomAttributes() {
+    var features = process(pointFeature(Map.of("railway", "station", "name", "Central", "cardinal:poi_id", "9",
+      "indoor", "yes", "lit", "yes", "opening_hours", "24/7")));
+    assertFeatures(12, List.of(Map.of("indoor", 1, "opening_hours", "24/7",
+      "cardinal:explore", "<null>", "cardinal:indoor", "<null>", "lit", "<null>")), features);
+    assertFeatures(14, List.of(Map.of("indoor", 1, "cardinal:indoor", "yes", "lit", "yes",
+      "cardinal:explore", 1)), features);
+  }
+
+  @Test
   void testKeepsPlaceCardTags() {
     var tags = Map.<String, Object>of(
       "contact:phone", "+1-206-524-0204",

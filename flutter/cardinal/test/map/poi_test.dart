@@ -30,6 +30,20 @@ const _areas = {1: _seattle, 2: _washington, 3: _us, 4: _puertoRico};
 WofArea? _area(String placetype, int id) => _areas[id];
 
 void main() {
+  test('only the original indoor answer is a place tag', () {
+    final raw = placeFromPoi(
+      _feature({
+        'indoor': '1',
+        'cardinal:indoor': 'no',
+        'cardinal:explore': '1',
+      }),
+      lang: 'en',
+    );
+    expect(raw.tags, {'indoor': 'no'});
+    final legacy = placeFromPoi(_feature({'indoor': '1'}), lang: 'en');
+    expect(legacy.tags, isEmpty);
+  });
+
   test('a POI is the place the geocoder calls by its ID', () {
     final place = placeFromPoi(
       _feature({

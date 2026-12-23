@@ -189,6 +189,13 @@ fn takeout_counts_require_the_original_takeaway_column() {
     };
     assert_eq!(count(Inventory::Osm(&rows)), Some(1));
     assert_eq!(count(Inventory::Basemap(&rows)), None);
+    let downloaded = rows.clone().map(|mut row| {
+        row.insert("cardinal:explore".into(), "1".into());
+        row
+    });
+    let mixed = [downloaded[0].clone(), rows[1].clone()];
+    assert_eq!(count(Inventory::Basemap(&mixed)), None);
+    assert_eq!(count(Inventory::Basemap(&downloaded)), Some(1));
     assert!(
         suggest(
             &[parse("takeout").unwrap()],

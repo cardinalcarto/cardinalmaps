@@ -42,6 +42,27 @@ available options.
 - MVT IDs encoded as `{ID} * 10 + {1 for OSM nodes, 2 for OSM ways, 3 for OSM relations, 0 for any other source}` by
   default
 
+## Offline Explore
+
+At z14 the `poi` and `geocoder` layers retain the original OSM values for
+[Explore’s keys](src/main/resources/explore-v1.txt). Keep explicit negatives,
+semicolon lists and opening hours intact. `indoor` is a numeric style field,
+so `cardinal:indoor` carries the original OSM answer.
+
+Features with stable POI IDs carry `cardinal:explore=1`. The offline reader
+uses this marker to distinguish an absent tag from an unavailable column.
+For example, `amenity=fast_food` implies takeout only when `takeaway` is
+absent or explicitly allows it. Older maps and mixed downloads use the
+older set of supported keys for counts. Rebuild and download tiles to get
+the new coverage.
+
+The Rust inventory tests in `crates/geocoder_flutter` compare this list with
+the keys in Airmail's compiled Explore vocabulary. When adding a required
+key, version the list and marker together and keep older maps readable.
+The `explore-v1.mlt.gz` fixture is the z14/2624/5721 tile generated from
+`explore-v1.opl` with osmium and Planetiler's `--tile-format=mlt`
+and `--only-layers=poi,geocoder`.
+
 ## Customizing
 
 If you want to exclude layers or only include certain layers, then run the project
