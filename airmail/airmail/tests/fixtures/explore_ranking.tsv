@@ -1,0 +1,105 @@
+*	8	coffee food breakfast	indoor wheelchair_ramp vegetarian_only	Starting a day in a new city should offer a breakfast destination.
+*	17	grocery_store fuel drugstore clothing_store	open_24_hours lit organic	Offer everyday errands before individual amenity attributes.
+*	21	food restaurant hotel bar	accessible_restroom covered	A late arrival might need dinner or a room.
+food	7	coffee breakfast bakery	indoor	Finding something to eat early should bring morning options into reach.
+food	13	restaurant fast_food sandwiches	indoor food	At lunchtime choose a place type or a quick meal.
+food	23	open_now open_24_hours	indoor	Availability matters late in the evening.
+restaurant	12	outdoor_seating takeout vegan_options	indoor food restaurant	Help distinguish where to eat without assuming a building type.
+restaurant	19	asian mexican italian japanese indian pizza	indoor food	Dinner plans often start by deciding on a cuisine or dish.
+restaurant & open_now	22	takeout delivery outdoor_seating pizza	drugstore fuel indoor open_now	Open restaurants should still refine as restaurants.
+restaurant & outdoor_seating	15	dogs_allowed open_now vegan_options	indoor coffee pub outdoor_seating	After choosing a patio avoid switching the type of establishment.
+restaurant & wheelchair_accessible	19	accessible_restroom outdoor_seating takeout open_now	limited_wheelchair_access museum wheelchair_accessible	An accessible dinner search should keep the restaurant context.
+restaurant & vegan_options	12	vegan_only takeout asian indian	steakhouse butcher_shop vegetarian_options dairy_free_options	Allow narrowing to fully vegan and avoid weaker implied diets.
+restaurant & vegan_only	20	open_now delivery takeout outdoor_seating	vegan_options vegetarian_only vegetarian_options dairy_free_only dairy_free_options steakhouse	Vegan-only already implies several options filters.
+vegan_options	14	vegan_only restaurant coffee bakery	steakhouse pork dairy_free_options vegetarian_options	Give a diet-first search an exclusive option or a type of place.
+vegetarian_options	11	vegetarian_only vegan_options restaurant indian	steakhouse pork	Offer a stricter diet or an appropriate type of meal.
+gluten_free_options	9	bakery breakfast gluten_free_only restaurant	indoor gluten_free_options	Gluten-free breakfast shoppers may need a bakery.
+halal_options	13	halal_only restaurant takeout butcher_shop	pork halal_options	Show places or a stricter interpretation of the request.
+kosher_options	14	kosher_only deli grocery_store restaurant	pork kosher_options	A dietary request can lead to grocery shopping as well as dining.
+coffee	10	wifi outdoor_seating drive_thru	indoor coffee	Some people want to work and others want a fast pickup.
+coffee & wifi	11	outdoor_seating open_now breakfast dogs_allowed	library hotel indoor wifi	The user has already chosen coffee as the place to work.
+coffee & drive_thru	6	open_now breakfast open_24_hours	bank pharmacy drive_thru	Keep early drive-through coffee separate from banking.
+bakery	7	open_now breakfast gluten_free_options vegan_options	indoor food	A morning bakery run can involve dietary constraints.
+ice_cream	15	dairy_free_options vegan_options	outdoor_gear_store steakhouse	Make dietary alternatives easy to find for frozen desserts.
+bar	20	outdoor_seating brewery open_now billiards	indoor breakfast	Offer ways to spend the evening.
+asian	18	chinese indian japanese korean thai vietnamese	asian european	Drill down from a broad cuisine to a specific region.
+japanese	19	sushi ramen teriyaki	asian japanese	Suggest dishes before an already implied cuisine ancestor.
+chinese & takeout	17	dumplings noodles cantonese open_now	asian pizza burgers takeout	Narrow the cuisine even after the service mode is chosen.
+italian	20	pizza pasta	european italian	Offer a dish within Italian cuisine.
+pizza	21	delivery takeout gluten_free_options vegan_options	indoor breakfast	A pizza order often depends on how to get it or dietary options.
+pizza & delivery	21	open_now vegan_options gluten_free_options	coffee burgers delivery	Do not let delivery suggestions change a pizza order into another meal.
+takeout	18	pizza chinese sandwiches sushi restaurant	takeout indoor	Pick food after choosing the service mode.
+outdoor_seating	16	coffee restaurant pub brewery dogs_allowed	indoor outdoor_seating	Choose a venue or a pet-friendly patio.
+vegan_only & (pizza | pasta)	19	pizza pasta delivery takeout	vegan_options vegetarian_options dairy_free_options steakhouse	Choosing a dish must preserve the stricter diet across the union.
+coffee | bakery	8	coffee bakery breakfast open_now	indoor	Help decide which morning stop to make.
+(bar | pub) & open_now	20	bar pub outdoor_seating brewery	pharmacy grocery_store fuel	A union of drinking venues should stay in that domain after an hours filter.
+museum | movie_theater | bowling | (climbing & sports_center)	14	museum movie_theater bowling climbing free	indoor outdoor	Offer concrete rainy-day activities without requiring explicit indoor tagging.
+grocery_store	17	organic open_now vegan_options open_24_hours	cheese_shop produce_market butcher_shop	A shopping list is still a supermarket trip.
+grocery_store & organic	12	open_now wheelchair_accessible vegan_options	produce_market farm_store organic	Organic groceries should not turn into a different kind of shop.
+convenience_store	0	open_24_hours open_now atm	grocery_store	Look for a late-night stop or cash.
+clothing_store	11	thrift_store open_now	shoe_store clothing_store	Secondhand is a meaningful way to narrow a clothing search.
+thrift_store	14	clothing_store furniture_store bookstore	car_dealer motorcycle_shop	People browsing thrift stores should not see used vehicle dealers as a next choice.
+thrift_store & clothing_store	15	open_now wheelchair_accessible	bookstore furniture_store electronics_store	Keep the secondhand search focused on clothes.
+bike_shop	10	bike_repair bike_rental	motorcycle_repair car_repair	A cyclist might need repairs or a rental.
+hardware_store	18	open_now wheelchair_accessible	paint_store furniture_store	Help someone make one hardware stop before closing time.
+museum	11	free open_now wheelchair_accessible	indoor outdoor	Price and admission access matter at a museum.
+library	13	wifi open_now wheelchair_accessible	indoor coffee	Find an available study space.
+place_of_worship	10	christian muslim buddhist jewish hindu	restaurant pork	Offer a choice of faiths when no affiliation is specified.
+christian	10	catholic protestant orthodox_christian place_of_worship	jewish muslim	Look for a denomination or an institution.
+place_of_worship & catholic	8	open_now wheelchair_accessible	school hospital christian protestant	After choosing a Catholic church avoid unrelated institutions and parent affiliations.
+school	10	catholic christian jewish muslim wheelchair_accessible	place_of_worship college	Schools can be refined by affiliation or access.
+school & catholic	9	wheelchair_accessible accessible_restroom open_now	christian jewish muslim place_of_worship school	Keep both the school and Catholic affiliation fixed.
+park	15	dogs_allowed drinking_water wheelchair_accessible free	indoor outdoor playground	Offer explicitly mapped park properties rather than assumed nearby objects.
+playground	13	indoor covered free lit	park nightclub	Indoor versus outdoor is meaningful for play spaces.
+dog_park	18	lit drinking_water open_now	park dogs_allowed	At dusk lighting and water matter to dog owners.
+trailhead	8	dogs_allowed drinking_water free	indoor outdoor	Finding a trailhead can depend on access rules and water.
+picnic_area	12	covered drinking_water dogs_allowed	restaurant indoor	Find a sheltered or pet-friendly picnic spot.
+tennis	20	lit	baseball basketball	Lighting should be easy to find for evening tennis.
+tennis & lit	20	free sports_field indoor covered	lit baseball soccer	After selecting lighting choose a court type or cost.
+tennis & sports_field	21	lit free covered	basketball baseball soccer sports_field	Refining to courts should not introduce other sports.
+tennis | pickleball	20	lit tennis pickleball indoor	baseball soccer	Keep a shared racket-sport option or pick one sport.
+pickleball	19	lit sports_field indoor free	golf bowling	Find a court that works in the evening.
+basketball	21	lit indoor sports_field	soccer baseball	Surface places to play after dark.
+soccer	18	sports_field lit indoor	tennis pickleball	Choose a soccer field or indoor facility.
+sports_field	15	tennis soccer baseball basketball pickleball	restaurant wheelchair_ramp	Start with the sport for a field or court.
+sports_center	16	swimming climbing tennis basketball squash	food school	Sports facilities should offer activities.
+climbing	17	sports_center indoor outdoor	golf swimming	Climbers often need to choose between a facility and an outdoor site.
+climbing & sports_center	17	open_now free wheelchair_accessible indoor	tennis swimming basketball gym	Keep the climbing activity when narrowing the venue.
+swimming	14	pool swimming_area indoor outdoor	soccer basketball	Distinguish pools and swimming areas.
+pool	10	indoor outdoor free open_now	swimming swimming_area	Swimming is already implied by a pool.
+pool & indoor	10	open_now free wheelchair_accessible	outdoor playground climbing swimming	An indoor pool is already a specific activity.
+gym	5	open_now open_24_hours yoga	playground swimming_area	Early workouts may need extended hours.
+running	21	track lit indoor	golf soccer	Help find a running venue after dark.
+hotel	20	motel dogs_allowed wifi wheelchair_accessible	hostel indoor	Offer motel narrowing and practical lodging features.
+motel	22	wifi dogs_allowed wheelchair_accessible	hotel hostel	A motel request should never be broadened to hotels.
+hotel & dogs_allowed	20	wifi wheelchair_accessible motel	park restaurant coffee dogs_allowed	Travel with a pet still needs lodging.
+campground	17	drinking_water dogs_allowed free	cabin hotel individual_campsite	Help assess campground amenities on the campground itself.
+vacation_rental	13	cabin wifi dogs_allowed	hotel hostel	Allow narrowing rentals to cabins.
+bike_parking	17	covered free lit	car_repair parking	Offer shelter and lighting for the bicycle.
+bike_repair	9	bike_shop open_now free	car_repair motorcycle_repair	Find a repair service or free station for a bicycle.
+train_station	7	subway_station wheelchair_accessible wifi	bus_stop taxi	Choose rail station type or accessibility.
+fuel	16	diesel open_now open_24_hours	ev_charging car_dealer	Fuel type should be a direct choice at a fuel stop.
+fuel & diesel	23	open_24_hours open_now	diesel fuel ev_charging	Late-night diesel still needs an open station.
+parking	19	free covered open_now lit	parking_entrance motorcycle_parking	Drivers care about fees and shelter.
+parking & free	20	covered lit open_now	free museum campground	A free parking search should not spill into other free activities.
+ev_charging	22	free open_now open_24_hours	diesel fuel	Separate charging availability from fuel grades.
+healthcare	11	doctor clinic hospital urgent_care	drugstore veterinarian	Choose a medical facility within the broad healthcare filter.
+doctor	10	family_medicine pediatrics dermatology internal_medicine	pharmacy veterinarian	Narrow providers by specialty.
+doctor & pediatrics	10	open_now wheelchair_accessible accessible_restroom	hospital family_medicine geriatrics	Pediatric provider search should favor practical access over unrelated specialties.
+dentist	9	orthodontist open_now wheelchair_accessible	veterinarian hospital	Find a dental specialty or availability.
+hospital	1	emergency_room open_now open_24_hours	drugstore veterinarian	After hours emergency capability is relevant.
+drugstore	18	pharmacy prescription_filling open_now open_24_hours	urgent_care hospital	A pharmacy is a useful narrowing of a broader drugstore search.
+pharmacy	23	prescription_filling open_now open_24_hours	drugstore doctor	Clarify dispensing and late availability.
+pharmacy & open_now	23	prescription_filling drive_thru open_24_hours	drugstore fuel coffee open_now	A late pharmacy search should stay on prescription services.
+veterinarian	21	open_now open_24_hours	doctor hospital emergency_room	Do not recommend human emergency facilities for pets.
+restroom	13	free changing_table accessible_restroom open_now	indoor restaurant	Look for changing space and usable restrooms.
+restroom & wheelchair_accessible	13	free changing_table open_now	accessible_restroom limited_wheelchair_access restaurant	An accessible public restroom already satisfies the accessible-restroom predicate.
+changing_table	12	restroom accessible_restroom restaurant coffee	indoor	Parents need a type of place with the requested facility.
+atm	23	open_24_hours open_now bank	fuel grocery_store	Find accessible cash late at night.
+bank	14	atm drive_thru open_now	pharmacy fuel	Help decide on a service at the bank.
+wifi	10	coffee library hotel	indoor covered	Choose a useful venue for getting online.
+open_now	18	food restaurant grocery_store drugstore	indoor open_now	An hours-first query still needs a destination.
+open_24_hours	2	fuel pharmacy convenience_store grocery_store	open_now	Continuous opening already guarantees current availability.
+wheelchair_accessible	12	accessible_restroom restaurant coffee museum restroom	limited_wheelchair_access	Offer an accessible destination without weakening the required access level.
+dogs_allowed	15	park coffee hotel outdoor_seating beach	indoor dog_park	Look for places to bring a pet rather than assuming a dog run.
+lit	20	tennis basketball sports_field parking soccer	restaurant indoor	Lighting is useful for evening activities and parking.

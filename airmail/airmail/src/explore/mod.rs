@@ -17,6 +17,7 @@ use serde::Serialize;
 use std::fmt;
 
 mod parser;
+pub mod rank;
 mod vocabulary;
 
 pub use parser::{ParseError, parse};
