@@ -105,21 +105,36 @@ impl Request {
         db: &rusqlite::Connection,
         query: OsmQuery,
     ) -> Result<Vec<SearchHit>> {
+        self.nearest(db, &query, &catalog.counts)?
+            .into_iter()
+            .map(|id| catalog.by_row(db, id))
+            .collect()
+    }
+
+    fn nearest(
+        &self,
+        db: &rusqlite::Connection,
+        query: &OsmQuery,
+        counts: &HashMap<String, i64>,
+    ) -> Result<Vec<i64>> {
         let focus = Point::from(self.focus.unwrap_or_else(|| midpoint(self.bbox)));
         let now = Utc::now();
         let mut nearby = vec![];
-        let terms = anchors(&query, &catalog.counts)
-            .ok_or_else(|| anyhow::anyhow!("chip has no positive anchor"))?;
-        let mut scan = db.prepare(
-            "SELECT id,x,y FROM pins WHERE term=? AND y BETWEEN ? AND ? AND x BETWEEN ? AND ?",
-        )?;
+        let terms =
+            anchors(query, counts).ok_or_else(|| anyhow::anyhow!("chip has no positive anchor"))?;
+        // The primary key starts with (term, y). Read both halves of
+        // that range in order of increasing latitude difference.
+        let range =
+            "SELECT id,x,y FROM pins WHERE term=? AND y BETWEEN ? AND ? AND x BETWEEN ? AND ?";
+        let mut north = db.prepare(&format!("{range} ORDER BY y ASC"))?;
+        let mut south = db.prepare(&format!("{range} ORDER BY y DESC"))?;
         let limit = self.limit.unwrap_or(DEFAULT_LIMIT);
         let mut tags = db.prepare("SELECT tags FROM objects WHERE rowid=?")?;
         // A common chip in a large viewport can have millions of pins.
         // Only keep the nearest verified matches between batches. Any pin
         // discarded here already has at least limit better matches.
         let mut matches: Vec<(f64, i64)> = vec![];
-        let mut flush = |nearby: &mut Vec<(f64, i64, Point)>| -> Result<()> {
+        let mut flush = |nearby: &mut Vec<(f64, i64, Point)>| -> Result<Option<f64>> {
             nearby.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             nearby.dedup_by_key(|p| p.1);
             for (distance, id, point) in nearby.drain(..) {
@@ -139,32 +154,45 @@ impl Request {
                     matches.truncate(limit);
                 }
             }
-            Ok(())
+            Ok(matches.get(limit - 1).map(|m| m.0))
         };
+        let mut radius = None;
         for b in bbox_rects(self.bbox) {
             for term in &terms {
-                let mut rows = scan.query(rusqlite::params![
-                    term,
-                    b.min().y,
-                    b.max().y,
-                    b.min().x,
-                    b.max().x
-                ])?;
-                while let Some(row) = rows.next()? {
-                    let id = row.get::<_, i64>(0)?;
-                    let point = Point::new(row.get(1)?, row.get(2)?);
-                    nearby.push((Haversine.distance(focus, point), id, point));
-                    if nearby.len() == 4096 {
-                        flush(&mut nearby)?;
+                for (scan, lo, hi) in [
+                    (&mut north, b.min().y.max(focus.y()), b.max().y),
+                    (&mut south, b.min().y, b.max().y.min(focus.y().next_down())),
+                ] {
+                    if lo > hi {
+                        continue;
+                    }
+                    let mut rows =
+                        scan.query(rusqlite::params![term, lo, hi, b.min().x, b.max().x])?;
+                    while let Some(row) = rows.next()? {
+                        let point = Point::new(row.get(1)?, row.get(2)?);
+                        let distance = Haversine.distance(focus, point);
+                        if let Some(worst) = radius
+                            && distance > worst
+                        {
+                            // At a given latitude, the closest possible
+                            // point shares the focus longitude. Keep ties
+                            // for the row ID tiebreaker. The bound holds
+                            // across the dateline and outside the viewport.
+                            if Haversine.distance(focus, Point::new(focus.x(), point.y())) > worst {
+                                break;
+                            }
+                            continue;
+                        }
+                        nearby.push((distance, row.get(0)?, point));
+                        if nearby.len() == 4096 {
+                            radius = flush(&mut nearby)?;
+                        }
                     }
                 }
             }
         }
         flush(&mut nearby)?;
-        matches
-            .into_iter()
-            .map(|(_, id)| catalog.by_row(db, id))
-            .collect()
+        Ok(matches.into_iter().map(|(_, id)| id).collect())
     }
 }
 
@@ -202,6 +230,56 @@ mod tests {
     use super::*;
     use airmail::explore::filters;
     use serde_json::json;
+
+    #[test]
+    fn outward_scan_matches_exhaustive_order() -> Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE pins(term TEXT, y REAL, x REAL, id INTEGER,
+                               PRIMARY KEY(term,y,x,id)) WITHOUT ROWID;
+             CREATE TABLE objects(id INTEGER PRIMARY KEY, tags BLOB);",
+        )?;
+        // More than a batch per hemisphere. Repeated points exercise
+        // equal-distance ties. Some candidates fail the other chip.
+        let mut points = vec![];
+        let mut pin = db.prepare("INSERT INTO pins VALUES('amenity=restaurant',?,?,?)")?;
+        let mut object = db.prepare("INSERT INTO objects VALUES(?,?)")?;
+        for id in 1..=24000_i64 {
+            let i = id / 2;
+            let x = if i % 2 == 0 { 179.75 } else { -179.5 };
+            let y = ((i * 73) % 181 - 90) as f64;
+            let valid = i % 3 != 0;
+            let cuisine = if valid { "thai" } else { "italian" };
+            let tags = [("amenity", "restaurant"), ("cuisine", cuisine)];
+            pin.execute(rusqlite::params![y, x, id])?;
+            object.execute(rusqlite::params![id, serde_json::to_vec(&tags)?])?;
+            if valid {
+                points.push((id, Point::new(x, y)));
+            }
+        }
+        let counts = HashMap::from([("cuisine=thai".to_string(), 50000)]);
+        for (bbox, focus) in [
+            ([-180., -90., 180., 90.], [179., 0.]),
+            ([170., -85., -170., 85.], [-179., -20.]),
+            ([170., -50., 180., 50.], [179., 90.]),
+            ([-180., 0., -170., 90.], [0., -80.]),
+        ] {
+            let request: Request = serde_json::from_value(json!({
+                "bbox": bbox, "focus": focus, "chips":["restaurant","thai"],"limit":13
+            }))?;
+            let query = request.query().unwrap();
+            let rects = bbox_rects(bbox);
+            let mut expected: Vec<_> = points
+                .iter()
+                .filter(|(_, p)| rects.iter().any(|b| geo::Intersects::intersects(b, p)))
+                .map(|&(id, p)| (Haversine.distance(Point::from(focus), p), id))
+                .collect();
+            expected.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let expected: Vec<_> = expected.iter().take(13).map(|m| m.1).collect();
+            assert_eq!(request.nearest(&db, &query, &counts)?, expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn every_chip_can_enumerate_candidates() {
