@@ -1397,7 +1397,6 @@ impl BidirectionalAStar {
             let target_pct = find_percent_along(destination, last)?;
 
             let mut path = Vec::with_capacity(self.path_edges.len());
-            let recovered_inner = &self.recovered_inner;
             let recosted = recost_forward(
                 ctx.provider,
                 ctx.costing,
@@ -1417,7 +1416,7 @@ impl BidirectionalAStar {
                         transition_cost: e.transition_cost,
                         path_distance,
                         restriction_index: e.restriction_idx,
-                        start_node_is_recovered: recovered_inner.contains(&e.edge_id),
+                        start_node_is_recovered: false,
                         is_disconnected: false,
                     });
                 },
@@ -1436,11 +1435,27 @@ impl BidirectionalAStar {
                 }
             };
             if viable {
+                mark_recovered_nodes(&mut path, &mut self.recovered_inner);
                 paths.push(path);
             }
         }
         self.best_connections = connections;
         Ok(paths)
+    }
+}
+
+/// Only trip building reads these flags, so mark just the paths that survived selection.
+/// Membership is by edge ID, even on a path that visits an edge twice.
+/// Sort the scratch buffer in place to avoid a linear scan per edge on long routes.
+fn mark_recovered_nodes(path: &mut [PathEdge], inner: &mut [GraphId]) {
+    if inner.is_empty() {
+        return;
+    }
+    inner.sort_unstable_by_key(GraphId::value);
+    for edge in path {
+        edge.start_node_is_recovered = inner
+            .binary_search_by_key(&edge.edge_id.value(), GraphId::value)
+            .is_ok();
     }
 }
 
@@ -1521,4 +1536,31 @@ fn is_bridging_edge_restricted<P: GraphTileProvider, C: Costing>(
         tile = Some(t);
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovered_nodes_follow_edge_ids_including_repeat_visits() {
+        let id = |tile| GraphId::try_from_components(0, tile, 1).unwrap();
+        let mut path = [1, 2, 3, 4, 2, 5].map(|tile| PathEdge {
+            edge_id: id(tile),
+            mode: TravelMode::Drive,
+            elapsed_cost: Cost::ZERO,
+            transition_cost: Cost::ZERO,
+            path_distance: 0.0,
+            restriction_index: INVALID_RESTRICTION,
+            start_node_is_recovered: false,
+            is_disconnected: false,
+        });
+        mark_recovered_nodes(&mut path, &mut []);
+        assert!(path.iter().all(|edge| !edge.start_node_is_recovered));
+        mark_recovered_nodes(&mut path, &mut [id(4), id(2), id(2)]);
+        assert_eq!(
+            path.map(|edge| edge.start_node_is_recovered),
+            [false, true, false, true, true, false]
+        );
+    }
 }
