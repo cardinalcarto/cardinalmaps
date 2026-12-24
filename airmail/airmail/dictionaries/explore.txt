@@ -1,0 +1,609 @@
+# One canonical US English name, then optional parser-only aliases.
+# Everything after " = " is a list of alternatives. Join tags that
+# must be on the same POI with & (no spaces). A trailing
+# comment on a rule is a short description shown in the vocabulary list.
+# An alternative @name includes an earlier canonical filter's full mapping.
+# Within an alternative, &!key requires the key to be absent on the POI.
+# A $name is a computed predicate, evaluated against the place's hours.
+# Cuisine parents also match all descendants in cuisine_parents.txt.
+
+[Dining]
+food dining places_to_eat = amenity=restaurant amenity=fast_food amenity=cafe amenity=food_court amenity=ice_cream amenity=biergarten amenity=pub shop=bakery shop=deli shop=pastry
+diner = cuisine=diner
+restaurant restaurants = amenity=restaurant
+fast_food = amenity=fast_food
+food_court = amenity=food_court
+coffee cafe cafes coffee_shop coffeehouse = amenity=cafe cuisine=coffee_shop cuisine=coffee
+bakery bakeries = shop=bakery shop=pastry cuisine=bakery
+deli delicatessen = shop=deli cuisine=deli
+ice_cream gelato = amenity=ice_cream shop=ice_cream cuisine=ice_cream cuisine=frozen_yogurt
+breakfast = cuisine=breakfast
+brunch = cuisine=brunch
+buffet = cuisine=buffet
+fine_dining = cuisine=fine_dining
+
+[Drinks]
+bar bars = amenity=bar
+pub pubs = amenity=pub
+biergarten = amenity=biergarten
+brewery breweries brewpub = craft=brewery microbrewery=yes
+winery wineries = craft=winery tourism=winery
+distillery = craft=distillery
+bubble_tea boba = cuisine=bubble_tea cuisine=boba
+tea = cuisine=tea
+juice = cuisine=juice
+smoothie smoothies = cuisine=smoothie
+
+[Cuisines]
+asian = cuisine=asian
+chinese = cuisine=chinese
+cantonese = cuisine=cantonese
+japanese = cuisine=japanese
+korean = cuisine=korean
+taiwanese = cuisine=taiwanese
+vietnamese = cuisine=vietnamese
+thai = cuisine=thai
+filipino = cuisine=filipino
+indonesian = cuisine=indonesian
+malaysian = cuisine=malaysian
+indian = cuisine=indian
+pakistani = cuisine=pakistani
+nepalese nepali = cuisine=nepalese
+middle_eastern = cuisine=middle_eastern
+lebanese = cuisine=lebanese
+turkish = cuisine=turkish
+persian iranian = cuisine=persian
+mediterranean = cuisine=mediterranean
+greek = cuisine=greek
+european = cuisine=european
+italian = cuisine=italian
+french = cuisine=french
+spanish = cuisine=spanish
+portuguese = cuisine=portuguese
+german = cuisine=german
+austrian = cuisine=austrian
+polish = cuisine=polish
+georgian = cuisine=georgian
+british = cuisine=british
+irish = cuisine=irish
+russian = cuisine=russian
+balkan = cuisine=balkan
+african = cuisine=african
+ethiopian = cuisine=ethiopian
+moroccan = cuisine=moroccan
+american = cuisine=american
+hawaiian = cuisine=hawaiian
+cajun = cuisine=cajun
+latin_american = cuisine=latin_american
+mexican = cuisine=mexican
+tex_mex texmex = cuisine=tex-mex
+brazilian = cuisine=brazilian
+peruvian = cuisine=peruvian
+argentinian argentine = cuisine=argentinian
+caribbean = cuisine=caribbean
+cuban = cuisine=cuban
+jamaican = cuisine=jamaican
+regional local_cuisine = cuisine=regional cuisine=local
+international = cuisine=international
+
+[Dishes]
+pizza pizzeria = cuisine=pizza cuisine=italian_pizza
+pasta = cuisine=pasta
+burgers burger hamburgers = cuisine=burger
+sandwiches sandwich subs = cuisine=sandwich
+seafood = cuisine=seafood cuisine=fish cuisine=fish_and_chips
+fish_and_chips = cuisine=fish_and_chips
+fish = cuisine=fish
+barbecue bbq barbeque = cuisine=barbecue cuisine=bbq
+grill = cuisine=grill
+steakhouse steak steak_house = cuisine=steak_house cuisine=steak
+chicken = cuisine=chicken cuisine=fried_chicken
+beef = cuisine=beef
+pork = cuisine=pork
+wings = cuisine=wings
+fries = cuisine=fries cuisine=friture
+hot_dogs hot_dog = cuisine=hot_dog
+tacos taco = cuisine=tacos cuisine=taco
+kebab kebabs = cuisine=kebab
+shawarma = cuisine=shawarma
+falafel = cuisine=falafel
+sushi = cuisine=sushi
+poke = cuisine=poke
+noodles noodle = cuisine=noodle cuisine=noodles cuisine=ramen cuisine=udon cuisine=soba
+rice = cuisine=rice
+teriyaki = cuisine=teriyaki
+ramen = cuisine=ramen
+pho = cuisine=pho
+dumplings dumpling = cuisine=dumpling cuisine=dumplings
+curry = cuisine=curry
+tapas = cuisine=tapas
+soup = cuisine=soup
+salad salads = cuisine=salad
+bagels bagel = cuisine=bagel
+donuts doughnuts donut doughnut = cuisine=donut
+pancakes pancake = cuisine=pancake
+crepes crepe = cuisine=crepe
+dessert desserts = cuisine=dessert cuisine=cake cuisine=pastry cuisine=ice_cream cuisine=frozen_yogurt amenity=ice_cream shop=ice_cream shop=pastry
+
+[Diet]
+vegan_options vegan_friendly = diet:vegan=yes diet:vegan=only
+vegan_only exclusively_vegan all_vegan = diet:vegan=only
+vegetarian_options vegetarian_friendly = diet:vegetarian=yes diet:vegetarian=only diet:vegan=yes diet:vegan=only
+vegetarian_only exclusively_vegetarian = diet:vegetarian=only diet:vegan=only
+halal_options halal = diet:halal=yes diet:halal=only
+halal_only exclusively_halal = diet:halal=only
+kosher_options kosher = diet:kosher=yes diet:kosher=only
+kosher_only exclusively_kosher = diet:kosher=only
+gluten_free_options gluten_free = diet:gluten_free=yes diet:gluten_free=only
+gluten_free_only = diet:gluten_free=only
+dairy_free_options dairy_free = diet:dairy_free=yes diet:dairy_free=only diet:vegan=yes diet:vegan=only
+dairy_free_only = diet:dairy_free=only diet:vegan=only
+
+[Hours]
+open_now currently_open = $open_now
+open_24_hours open_24_7 always_open = $open_24_hours
+
+[Service]
+takeout take_out takeaway = takeaway=yes takeaway=only amenity=fast_food&!takeaway
+delivery = delivery=yes delivery=only
+drive_thru drive_through = drive_through=yes drive_through=only
+outdoor_seating patio = outdoor_seating=yes outdoor_seating=only outdoor_seating=patio outdoor_seating=terrace outdoor_seating=sidewalk outdoor_seating=parklet outdoor_seating=pedestrian_zone outdoor_seating=garden outdoor_seating=veranda outdoor_seating=street outdoor_seating=balcony outdoor_seating=roof
+
+[Food shopping]
+grocery_store groceries grocery supermarket = shop=supermarket shop=grocery # for shopping-list items like cheese
+convenience_store convenience = shop=convenience
+marketplace market = amenity=marketplace
+farm_store farm_stand = shop=farm
+produce_market produce_store greengrocer = shop=greengrocer
+butcher_shop butcher meat_market = shop=butcher
+fish_market fishmonger = shop=seafood
+dairy_store = shop=dairy
+cheese_shop cheese_store = shop=cheese
+health_food_store health_food_shop = shop=health_food
+candy_store candy_shop = shop=confectionery
+chocolate_shop chocolate_store = shop=chocolate
+coffee_bean_store coffee_bean_shop = shop=coffee
+tea_store = shop=tea
+beverage_store = shop=beverages
+liquor_store = shop=alcohol
+wine_shop wine_store = shop=wine
+
+[Shopping]
+general_store = shop=general
+mall shopping_mall = shop=mall
+department_store = shop=department_store
+pawn_shop pawnbroker = shop=pawnbroker
+tobacco_shop = shop=tobacco
+vape_shop = shop=e-cigarette
+cannabis_store dispensary = shop=cannabis
+rental_shop = shop=rental
+variety_store dollar_store = shop=variety_store
+thrift_store thrift_shop thrift secondhand_store second_hand_store secondhand second_hand resale_shop charity_shop = shop=second_hand shop=charity second_hand=yes second_hand=only
+antique_store antique_shop antiques_store = shop=antiques
+clothing_store clothes_store apparel_store clothing_shop = shop=clothes shop=boutique
+shoe_store shoe_shop = shop=shoes
+jewelry_store jewellery_store jeweler = shop=jewelry
+fashion_accessory_store accessories_store = shop=fashion_accessories
+bag_store luggage_store bag_shop = shop=bag
+baby_store baby_goods_store = shop=baby_goods
+bookstore book_store bookshop = shop=books
+stationery_store stationery_shop = shop=stationery
+toy_store toy_shop = shop=toys
+board_game_store tabletop_game_store = shop=games
+video_game_store = shop=video_games
+record_store record_shop = shop=music
+musical_instrument_store instrument_store = shop=musical_instrument
+gift_shop gift_store souvenir_shop = shop=gift
+fine_art_store art_store = shop=art
+craft_store art_supply_store craft_supply_store = shop=craft
+fabric_store fabric_shop = shop=fabric
+florist flower_shop flower_store = shop=florist
+photo_shop = shop=photo
+electronics_store electronics_shop = shop=electronics
+computer_store computer_shop = shop=computer
+phone_store cell_phone_store mobile_phone_store = shop=mobile_phone
+mattress_store bedding_store = shop=bed
+flooring_store carpet_store = shop=flooring shop=carpet
+kitchen_showroom kitchen_furniture_store = shop=kitchen
+furniture_store = shop=furniture
+home_goods_store housewares_store home_decor_store = shop=houseware shop=interior_decoration
+appliance_store = shop=appliance
+trade_supply_store = shop=trade
+electrical_supply_store = shop=electrical
+hardware_store home_improvement_store hardware_shop = shop=hardware shop=doityourself
+paint_store paint_shop = shop=paint
+farm_supply_store = shop=agrarian shop=country_store
+garden_center garden_centre = shop=garden_centre
+outdoor_gear_store camping_store camping_gear_store = shop=outdoor
+fishing_store tackle_shop = shop=fishing
+sporting_goods_store sports_store = shop=sports
+bike_shop bicycle_shop = shop=bicycle
+pet_store pet_shop = shop=pet
+perfume_shop perfumery perfume_store = shop=perfumery
+supplement_store vitamin_store = shop=nutrition_supplements
+hair_supply_store beauty_supply_store = shop=hairdresser_supply
+cosmetics_store makeup_store = shop=cosmetics
+newsstand = shop=newsagent shop=kiosk
+wholesale_store wholesaler = shop=wholesale
+
+[Culture]
+museum museums = tourism=museum
+art_gallery gallery = tourism=gallery
+public_art artwork = tourism=artwork
+arts_center arts_centre = amenity=arts_centre
+movie_theater cinema movies movie_theatre = amenity=cinema
+theater theatre performing_arts = amenity=theatre
+music_venue = amenity=music_venue
+event_venue = amenity=events_venue
+social_center social_centre = amenity=social_centre
+community_center community_centre = amenity=community_centre
+internet_cafe = amenity=internet_cafe
+library libraries = amenity=library
+little_free_library book_exchange = amenity=public_bookcase
+monastery = amenity=monastery
+cemetery graveyard = amenity=grave_yard landuse=cemetery
+fountain = amenity=fountain # decorative
+place_of_worship = amenity=place_of_worship
+monument = historic=monument
+memorial = historic=memorial
+castle = historic=castle
+fort = historic=fort
+ruins = historic=ruins
+archaeological_site = historic=archaeological_site
+lighthouse = man_made=lighthouse
+
+[Entertainment]
+attraction tourist_attraction = tourism=attraction
+zoo = tourism=zoo
+aquarium = tourism=aquarium
+theme_park amusement_park = tourism=theme_park
+water_park waterpark = leisure=water_park
+arcade amusement_arcade = leisure=amusement_arcade
+escape_room escape_game = leisure=escape_game
+trampoline_park = leisure=trampoline_park
+nightclub night_club = amenity=nightclub
+karaoke = amenity=karaoke_box
+dance_hall = leisure=dance
+casino = amenity=casino
+
+[Outdoors]
+ranger_station = amenity=ranger_station
+park parks = leisure=park
+playground playgrounds = leisure=playground leisure=indoor_play
+dog_park = leisure=dog_park
+garden gardens = leisure=garden
+nature_reserve preserve = leisure=nature_reserve
+nature_center nature_centre = tourism=nature_centre tourism=nature_center
+beach = natural=beach leisure=beach_resort
+lake = water=lake
+waterfall = waterway=waterfall
+hot_spring hot_springs = natural=hot_spring
+cave cave_entrance = natural=cave_entrance
+peak summit = natural=peak
+viewpoint scenic_overlook overlook = tourism=viewpoint
+trailhead hiking = highway=trailhead # hiking access
+picnic_area picnic_site = tourism=picnic_site
+picnic_table = leisure=picnic_table tourism=picnic_table
+barbecue_grill bbq_grill = amenity=bbq
+fire_pit firepit = leisure=firepit
+bird_blind bird_hide = leisure=bird_hide
+boat_launch boat_ramp = leisure=slipway
+marina = leisure=marina
+shelter = amenity=shelter
+bench = amenity=bench
+
+[Facilities]
+sports_center sports_centre sports_hall = leisure=sports_centre leisure=sports_hall # includes sports halls
+multi_sport = sport=multi
+four_square = sport=four_square
+tetherball = sport=tetherball
+sports_field pitch playing_field sports_court court = leisure=pitch # field or court
+gym fitness_center fitness_centre = leisure=fitness_centre
+outdoor_gym fitness_station = leisure=fitness_station
+fitness = sport=fitness leisure=fitness_centre leisure=fitness_station
+stadium = leisure=stadium
+track = leisure=track # racing track
+pool swimming_pool = leisure=swimming_pool
+swimming_area swimming_spot = leisure=swimming_area leisure=bathing_place
+ice_rink skating_rink = leisure=ice_rink
+dojo = amenity=dojo
+golf_course = leisure=golf_course
+
+[Sports]
+climbing rock_climbing = sport=climbing
+ropes_course = sport=climbing_adventure
+swimming swim = sport=swimming leisure=swimming_pool leisure=swimming_area
+
+tennis = sport=tennis
+pickleball = sport=pickleball
+padel = sport=padel
+badminton = sport=badminton
+squash = sport=squash
+table_tennis ping_pong = sport=table_tennis
+soccer = sport=soccer
+futsal = sport=futsal
+american_football = sport=american_football
+baseball = sport=baseball
+softball = sport=softball
+batting_cage = leisure=batting_cage sport=batting_cage
+basketball = sport=basketball
+volleyball = sport=volleyball sport=beachvolleyball
+handball = sport=handball sport=american_handball
+netball = sport=netball
+boules bocce petanque = sport=boules
+field_hockey = sport=field_hockey
+lacrosse = sport=lacrosse
+cricket = sport=cricket
+rugby = sport=rugby_union sport=rugby_league sport=rugby
+running jogging = sport=running
+track_and_field athletics = sport=athletics
+cycling biking = sport=cycling
+bmx = sport=bmx
+skateboarding skateboard skatepark skate_park = sport=skateboard
+ice_hockey = sport=ice_hockey
+ice_skating = sport=ice_skating leisure=ice_rink
+roller_skating = sport=roller_skating
+skiing ski = sport=skiing
+golf = sport=golf leisure=golf_course
+mini_golf miniature_golf = leisure=miniature_golf sport=miniature_golf
+disc_golf = leisure=disc_golf_course sport=disc_golf
+bowling bowling_alley = leisure=bowling_alley sport=10pin sport=9pin
+billiards pool_hall = sport=billiards sport=snooker
+horseshoes = sport=horseshoes
+lawn_bowls = sport=bowls
+chess = sport=chess
+archery = sport=archery
+horseback_riding horse_riding equestrian = leisure=horse_riding sport=equestrian
+yoga = sport=yoga
+pilates = sport=pilates
+gymnastics = sport=gymnastics
+dance dancing = sport=dance amenity=dancing_school
+boxing = sport=boxing
+martial_arts = sport=martial_arts sport=karate sport=judo sport=taekwondo sport=jiu-jitsu sport=kickboxing amenity=dojo
+motocross = sport=motocross
+horse_racing = sport=horse_racing
+karting go_karts = sport=karting
+paintball = sport=paintball
+fishing = leisure=fishing sport=fishing
+surfing = sport=surfing
+scuba_diving scuba = sport=scuba_diving
+sailing = sport=sailing
+rowing = sport=rowing
+canoeing = sport=canoe
+
+[Lodging]
+motel motels = tourism=motel
+hotel hotels = tourism=hotel @motel # includes motels
+hostel = tourism=hostel
+guest_house bed_and_breakfast = tourism=guest_house
+vacation_rental = tourism=apartment tourism=chalet tourism=cabin
+cabin chalet cottage = tourism=chalet tourism=cabin
+resort = leisure=resort leisure=beach_resort tourism=resort tourism=spa_resort
+campground campsite camping camp_site = tourism=camp_site
+individual_campsite camp_pitch camping_pitch = tourism=camp_pitch
+rv_park rv_campground = tourism=caravan_site
+mountain_hut alpine_hut = tourism=alpine_hut # staffed
+backcountry_hut wilderness_hut bothy = tourism=wilderness_hut # unstaffed
+horse_camp trail_riding_station = tourism=trail_riding_station
+
+[Travel]
+travel_agency = shop=travel_agency
+ticket_office = shop=ticket
+visitor_info_board = information=board
+visitor_map = information=map information=map_board information=hikingmap information=citymap tourism=map
+trail_sign guidepost = information=guidepost tourism=guidepost
+visitor_center visitor_centre tourist_information = information=office information=visitor_centre information=visitor_center
+airport = aeroway=aerodrome
+train_station railway_station = railway=station railway=halt
+subway_station metro_station = station=subway
+subway_entrance = railway=subway_entrance
+tram_stop streetcar_stop = railway=tram_stop
+bus_station bus_terminal = amenity=bus_station
+bus_stop = highway=bus_stop
+ferry_terminal ferry = amenity=ferry_terminal
+taxi taxi_stand = amenity=taxi
+bike_rental bicycle_rental bike_share = amenity=bicycle_rental service:bicycle:rental=yes
+
+bike_parking bicycle_parking = amenity=bicycle_parking
+bike_repair bicycle_repair = amenity=bicycle_repair_station service:bicycle:repair=yes
+boat_rental = amenity=boat_rental
+
+[Driving]
+fuel gas_station gas_stations petrol_station = amenity=fuel
+bottled_gas = shop=gas
+diesel = fuel:diesel=yes
+ev_charging charging_station ev_charger = amenity=charging_station
+parking_entrance = amenity=parking_entrance
+parking = amenity=parking
+motorcycle_parking = amenity=motorcycle_parking
+rest_area rest_stop = highway=rest_area highway=services
+car_rental rental_car = amenity=car_rental
+car_sharing car_share = amenity=car_sharing
+car_wash = amenity=car_wash
+car_repair auto_repair mechanic = shop=car_repair
+auto_parts car_parts = shop=car_parts
+tires tire_shop tyres = shop=tyres
+car_dealer dealership = shop=car
+motorcycle_repair = shop=motorcycle_repair
+vehicle_inspection = amenity=vehicle_inspection
+motorcycle_shop = shop=motorcycle
+air_pump tire_inflator = amenity=compressed_air
+rv_water_fill = amenity=water_point
+rv_dump_station = amenity=sanitary_dump_station
+
+[Health care]
+healthcare health_care medical_care = amenity=hospital healthcare=hospital amenity=clinic healthcare=clinic healthcare=centre amenity=health_post healthcare=health_post amenity=doctors healthcare=doctor # general medical facilities
+urgent_care = healthcare:speciality=urgent healthcare:speciality=urgent_care healthcare=urgent_care
+hospital hospitals = amenity=hospital healthcare=hospital
+clinic clinics = amenity=clinic healthcare=clinic
+health_center health_centre = healthcare=centre amenity=health_post healthcare=health_post
+community_health_worker = healthcare=community_health_worker
+mental_health = healthcare=mental_health_clinic healthcare:speciality=mental_health healthcare:speciality=psychiatry healthcare:speciality=psychology healthcare=psychotherapist
+doctor doctors physician = amenity=doctors healthcare=doctor
+dentist dentists dental = amenity=dentist healthcare=dentist healthcare:speciality=dentistry healthcare:speciality=dentist
+drugstore drug_store chemist = shop=chemist amenity=pharmacy healthcare=pharmacy # includes toiletries stores
+pharmacy pharmacies = amenity=pharmacy healthcare=pharmacy
+prescription_filling dispensing = amenity=pharmacy&dispensing=yes healthcare=pharmacy&dispensing=yes
+medical_supplies medical_supply = shop=medical_supply
+optician eyeglasses = shop=optician
+optometrist optometry = healthcare=optometrist
+hearing_aids = shop=hearing_aids
+audiologist = healthcare=audiologist
+physical_therapy physiotherapy physical_therapist physiotherapist = healthcare=physiotherapist healthcare:speciality=physiotherapy
+occupational_therapy = healthcare=occupational_therapist healthcare:speciality=occupational_therapy
+speech_therapy = healthcare=speech_therapist healthcare:speciality=speech_therapy
+rehabilitation rehab_center = healthcare=rehabilitation
+counseling counselling = healthcare=counselling
+psychotherapy psychotherapist = healthcare=psychotherapist healthcare:speciality=psychotherapy healthcare:speciality=psychotherapist
+medical_lab laboratory = healthcare=laboratory
+sample_collection = healthcare=sample_collection
+blood_donation donate_blood = healthcare=blood_donation
+dialysis = healthcare=dialysis
+vaccination vaccination_center vaccination_centre = healthcare=vaccination_centre healthcare:speciality=vaccination
+midwife = healthcare=midwife
+birth_center birthing_center = healthcare=birthing_centre
+assisted_living = social_facility=assisted_living
+nursing_home = social_facility=nursing_home amenity=nursing_home
+hospice = healthcare=hospice
+podiatrist = healthcare=podiatrist
+nurse = healthcare=nurse
+alternative_medicine = healthcare=alternative
+veterinarian vet veterinary = amenity=veterinary
+
+[Medical specialties]
+family_medicine primary_care general_practice = healthcare:speciality=general healthcare:speciality=family_medicine healthcare:speciality=general_practice
+pediatrics paediatrics pediatrician = healthcare:speciality=paediatrics healthcare:speciality=pediatrics healthcare:speciality=pediatric
+cardiology cardiologist = healthcare:speciality=cardiology
+dermatology dermatologist = healthcare:speciality=dermatology
+ophthalmology ophthalmologist = healthcare:speciality=ophthalmology
+psychiatry psychiatrist = healthcare:speciality=psychiatry
+gynecology gynecologist gynaecology = healthcare:speciality=gynaecology healthcare:speciality=gynecology
+orthopedics orthopaedics = healthcare:speciality=orthopaedics healthcare:speciality=orthopedics
+radiology = healthcare:speciality=radiology healthcare:speciality=diagnostic_radiology
+internal_medicine = healthcare:speciality=internal healthcare:speciality=internal_medicine
+orthodontist orthodontics = healthcare:speciality=orthodontics
+osteopathy = healthcare:speciality=osteopathy
+acupuncture = healthcare:speciality=acupuncture healthcare:alternative=acupuncture
+chiropractor chiropractic = healthcare:speciality=chiropractic
+neurology neurologist = healthcare:speciality=neurology
+surgery = healthcare:speciality=surgery
+ear_nose_throat ent = healthcare:speciality=otolaryngology
+urology urologist = healthcare:speciality=urology
+gastroenterology = healthcare:speciality=gastroenterology
+oncology = healthcare:speciality=oncology
+nephrology = healthcare:speciality=nephrology
+endocrinology = healthcare:speciality=endocrinology
+fertility = healthcare:speciality=fertility
+plastic_surgery = healthcare:speciality=plastic_surgery
+geriatrics = healthcare:speciality=geriatrics
+allergist = healthcare:speciality=allergology
+obstetrics = healthcare:speciality=obstetrics
+family_planning = healthcare:speciality=family_planning
+
+[Emergency]
+emergency_room er emergency_department = amenity=hospital&emergency=yes healthcare=hospital&emergency=yes amenity=hospital&healthcare:speciality=emergency healthcare=hospital&healthcare:speciality=emergency healthcare=emergency_ward emergency=emergency_ward_entrance
+defibrillator aed = emergency=defibrillator
+first_aid = emergency=first_aid
+police police_station = amenity=police
+fire_station = amenity=fire_station
+
+[Everyday]
+restroom restrooms toilet toilets bathroom bathrooms = amenity=toilets
+drinking_water water_fountain = amenity=drinking_water drinking_water=yes
+shower showers = amenity=shower
+vending_machine = amenity=vending_machine
+atm cash_machine = amenity=atm atm=yes
+bank = amenity=bank
+currency_exchange = amenity=bureau_de_change
+package_pickup pickup_point = shop=outpost
+self_storage storage_rental = shop=storage_rental
+funeral_home = shop=funeral_directors
+post_office = amenity=post_office
+mailbox post_box = amenity=post_box
+parcel_locker package_locker = amenity=parcel_locker
+copy_shop printing = shop=copyshop
+laundry laundromat = shop=laundry
+dry_cleaning dry_cleaner = shop=dry_cleaning
+tailor = shop=tailor craft=tailor
+shoe_repair = shop=shoe_repair craft=shoemaker
+locksmith = shop=locksmith craft=locksmith
+electronics_repair = craft=electronics_repair
+recycling = amenity=recycling
+garbage_disposal = amenity=waste_disposal
+trash_can waste_basket = amenity=waste_basket
+hair_salon hairdresser barber barbershop = shop=hairdresser
+beauty_salon = shop=beauty
+massage = shop=massage
+sauna = leisure=sauna
+public_bath bathhouse = amenity=public_bath
+tattoo = shop=tattoo
+pet_grooming = shop=pet_grooming
+pet_boarding = amenity=animal_boarding
+animal_shelter = amenity=animal_shelter
+preschool kindergarten = amenity=kindergarten
+driving_school = amenity=driving_school
+music_school = amenity=music_school
+language_school = amenity=language_school
+childcare daycare = amenity=childcare
+school = amenity=school
+college = amenity=college
+
+[Community]
+city_hall town_hall = amenity=townhall
+courthouse = amenity=courthouse
+social_services = amenity=social_facility
+food_bank = social_facility=food_bank
+soup_kitchen = social_facility=soup_kitchen
+university = amenity=university
+
+[Religious affiliation]
+catholic roman_catholic catholicism = denomination=catholic denomination=roman_catholic denomination=greek_catholic denomination=ukrainian_greek_catholic denomination=maronite denomination=armenian_catholic denomination=chaldean_catholic denomination=coptic_catholic denomination=ethiopian_catholic denomination=eritrean_catholic denomination=melkite_greek_catholic denomination=syriac_catholic denomination=syro-malabar_catholic denomination=syro-malankara_catholic denomination=albanian_greek_catholic denomination=belarusian_greek_catholic denomination=bulgarian_greek_catholic denomination=greek_catholic_of_croatia_and_serbia denomination=hungarian_greek_catholic denomination=italo_albanian_catholic denomination=macedonian_greek_catholic denomination=romanian_greek_catholic denomination=russian_greek_catholic denomination=ruthenian_greek_catholic denomination=slovak_greek_catholic religion=christian&denomination=latin religion=roman_catholic religion=catholic
+orthodox_christian christian_orthodox = religion=christian&denomination=orthodox denomination=eastern_orthodox denomination=greek_orthodox denomination=russian_orthodox denomination=serbian_orthodox denomination=ethiopian_orthodox denomination=romanian_orthodox denomination=ukrainian_orthodox denomination=georgian_orthodox denomination=bulgarian_orthodox denomination=coptic_orthodox denomination=macedonian_orthodox denomination=syriac_orthodox denomination=eritrean_orthodox
+baptist = denomination=baptist denomination=southern_baptist denomination=reformed_baptist
+lutheran = denomination=lutheran denomination=evangelical_lutheran
+methodist = denomination=methodist denomination=united_methodist denomination=free_methodist denomination=african_methodist_episcopal
+presbyterian = denomination=presbyterian
+pentecostal = denomination=pentecostal denomination=neo-pentecostal denomination=assemblies_of_god
+evangelical = denomination=evangelical denomination=free_evangelical
+seventh_day_adventist adventist = denomination=seventh_day_adventist denomination=adventist
+protestant = denomination=protestant denomination=reformed @baptist @lutheran @methodist @presbyterian @pentecostal @evangelical @seventh_day_adventist
+episcopal episcopalian = denomination=episcopal
+anglican = denomination=anglican @episcopal
+latter_day_saints mormon lds = denomination=mormon denomination=latter_day_saints denomination=latter-day_saints
+jehovahs_witnesses jehovahs_witness = denomination=jehovahs_witness denomination=jehovahs_witnesses
+christian christianity = religion=christian @catholic @orthodox_christian @protestant @anglican @latter_day_saints @jehovahs_witnesses
+sunni = denomination=sunni
+shia shiite = denomination=shia denomination=shiite
+muslim islam islamic = religion=muslim religion=islamic religion=islam @sunni @shia
+jewish judaism = religion=jewish
+orthodox_jewish jewish_orthodox = religion=jewish&denomination=orthodox religion=jewish&denomination=ashkenazi_orthodox religion=jewish&denomination=ultra_orthodox
+theravada = denomination=theravada
+buddhist buddhism = religion=buddhist @theravada denomination=mahayana denomination=vajrayana denomination=tibetan denomination=zen
+hindu hinduism = religion=hindu
+sikh sikhism = religion=sikh
+jain jainism = religion=jain
+shinto = religion=shinto
+taoist daoist taoism = religion=taoist
+chinese_folk = religion=chinese_folk
+confucian confucianism = religion=confucian
+unitarian_universalist = religion=unitarian_universalist
+bahai = religion=bahai
+multifaith interfaith = religion=multifaith
+
+[Accessibility]
+wheelchair_accessible wheelchair wheelchair_access = wheelchair=yes wheelchair=designated
+limited_wheelchair_access wheelchair_limited = wheelchair=limited
+accessible_restroom wheelchair_restroom accessible_toilet wheelchair_accessible_restroom = toilets:wheelchair=yes toilets:wheelchair=designated amenity=toilets&wheelchair=yes amenity=toilets&wheelchair=designated
+wheelchair_ramp = ramp:wheelchair=yes ramp:wheelchair=designated ramp:wheelchair=separate
+accessible_parking_space disabled_parking_space = parking_space=disabled
+
+[Features]
+organic = organic=yes organic=only
+changing_table baby_changing = changing_table=yes
+wifi wi_fi = internet_access=wlan
+dogs_allowed dog_friendly = dog=yes dog=leashed dog=unleashed dog=designated
+free no_fee = fee=no # no admission or usage fee
+indoor indoors = indoor=yes indoor=1 location=indoor leisure=sports_hall leisure=indoor_play
+outdoor outdoors = indoor=no location=outdoor
+covered = covered=yes
+lit lighted floodlit = lit=yes lit=24/7 lit=automatic lit=limited lit=dusk-dawn # has lighting, possibly part-time
