@@ -49,6 +49,14 @@ def exercise(http, repeats):
     assert needle["feature"]["geometry"]["type"] in ("Polygon", "MultiPolygon")
     assert needle == place("osm:way/12903132")
     assert place(BICYCLE)["osm"]["tags"]["amenity"] == "bicycle_parking"
+    # The Edmonds group has two relations as members and no geometry of
+    # its own. It should keep its identity and use a member location.
+    group = place("poi:66937078")
+    assert group == place("osm:relation/10344166")
+    assert group["osm"]["tags"]["public_transport"] == "stop_area_group"
+    children = [place(f"osm:relation/{key}") for key in (10340060, 4717511)]
+    assert group["center"] in [child["center"] for child in children]
+    assert all(group["id"] != child["id"] for child in children)
     assert search("space needle", prefix="false")[0]["id"] == NEEDLE
     named = search("space nee", within=SEATTLE)[0]
     assert named["id"] == NEEDLE and "matched_address" not in named

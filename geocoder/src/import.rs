@@ -136,12 +136,7 @@ impl Writer<'_> {
         } else {
             return Ok(());
         };
-        let Some(shape) = shape().and_then(geometry::normalize) else {
-            self.incomplete += 1;
-            return Ok(());
-        };
-        let shape = geometry::simplify(shape, geometry::MAX_VERTICES);
-        let Some(center) = geometry::representative_point(&shape) else {
+        let Some((shape, center)) = shape().and_then(stored_shape) else {
             self.incomplete += 1;
             return Ok(());
         };
@@ -179,7 +174,24 @@ impl Writer<'_> {
 const BLOCKS: usize = 96;
 const RELATION_BLOCKS: usize = 32;
 type Lines = HashMap<i64, Vec<(f64, f64)>>;
-type Nodes = HashMap<i64, Point>;
+type Points = HashMap<i64, Point>;
+
+fn stored_shape(shape: Geometry) -> Option<(Geometry, Point)> {
+    let shape = geometry::simplify(geometry::normalize(shape)?, geometry::MAX_VERTICES);
+    let center = geometry::representative_point(&shape)?;
+    Some((shape, center))
+}
+
+fn is_polygon(r: &Relation<'_>) -> bool {
+    r.tags()
+        .any(|(k, v)| k == "type" && matches!(v, "multipolygon" | "boundary"))
+}
+
+fn is_group(r: &Relation<'_>) -> bool {
+    r.members()
+        .all(|m| m.member_type == RelMemberType::Relation)
+        && !is_polygon(r)
+}
 
 fn needed_relation(r: &Relation<'_>) -> bool {
     r.tags().any(|(key, value)| {
@@ -187,9 +199,15 @@ fn needed_relation(r: &Relation<'_>) -> bool {
     })
 }
 
-fn member_ids(path: &Path) -> Result<(HashSet<i64>, HashSet<i64>)> {
-    let mut nodes = HashSet::new();
-    let mut ways = HashSet::new();
+#[derive(Default)]
+struct MemberIds {
+    nodes: HashSet<i64>,
+    ways: HashSet<i64>,
+    relations: HashSet<i64>,
+}
+
+fn member_ids(path: &Path) -> Result<MemberIds> {
+    let mut needed = MemberIds::default();
     let mut reader = BlobReader::from_path(path)?;
     loop {
         let batch = reader
@@ -208,7 +226,12 @@ fn member_ids(path: &Path) -> Result<(HashSet<i64>, HashSet<i64>)> {
                         if let Element::Relation(r) = element
                             && needed_relation(&r)
                         {
-                            ids.extend(r.members().map(|m| (m.member_type, m.member_id)));
+                            let nested = is_group(&r);
+                            ids.extend(
+                                r.members()
+                                    .filter(|m| nested || m.member_type != RelMemberType::Relation)
+                                    .map(|m| (m.member_type, m.member_id)),
+                            );
                         }
                     }
                 }
@@ -217,17 +240,13 @@ fn member_ids(path: &Path) -> Result<(HashSet<i64>, HashSet<i64>)> {
             .collect::<Result<Vec<_>>>()?;
         for (kind, id) in groups.into_iter().flatten() {
             match kind {
-                RelMemberType::Node => {
-                    nodes.insert(id);
-                }
-                RelMemberType::Way => {
-                    ways.insert(id);
-                }
-                _ => {}
-            }
+                RelMemberType::Node => needed.nodes.insert(id),
+                RelMemberType::Way => needed.ways.insert(id),
+                RelMemberType::Relation => needed.relations.insert(id),
+            };
         }
     }
-    Ok((nodes, ways))
+    Ok(needed)
 }
 
 struct Block {
@@ -338,15 +357,10 @@ fn decode(
     })
 }
 
-fn relation_shape(
-    r: &Relation<'_>,
-    nodes: &Nodes,
-    members: &Lines,
-    polygon: bool,
-) -> Option<Geometry<f64>> {
+fn relation_shape(r: &Relation<'_>, nodes: &Points, members: &Lines) -> Option<Geometry<f64>> {
     // For routes, waterways and sites retain actual member lines.
     // A node-only group can still be pinned to a member.
-    if !polygon {
+    if !is_polygon(r) {
         let lines: Vec<_> = r
             .members()
             .filter(|m| m.member_type == RelMemberType::Way)
@@ -388,11 +402,48 @@ fn relation_shape(
         })
 }
 
+// Parents and children can occur in either order. Read the buffered
+// relation blocks for direct child shapes before writing any groups.
+// Restrict this to one hop: a reference cycle cannot invent a location.
+fn child_points(
+    blobs: &[Blob],
+    wanted: &HashSet<i64>,
+    nodes: &Points,
+    members: &Lines,
+) -> Result<Points> {
+    if wanted.is_empty() {
+        return Ok(Points::new());
+    }
+    blobs
+        .par_iter()
+        .map(|blob| -> Result<Points> {
+            let mut points = Points::new();
+            if let BlobDecode::OsmData(block) = blob.decode()? {
+                for element in block.elements() {
+                    if let Element::Relation(r) = element
+                        && wanted.contains(&r.id())
+                        && needed_relation(&r)
+                        && let Some((_, center)) =
+                            relation_shape(&r, nodes, members).and_then(stored_shape)
+                    {
+                        points.insert(r.id(), center);
+                    }
+                }
+            }
+            Ok(points)
+        })
+        .try_reduce(Points::new, |mut a, b| {
+            a.extend(b);
+            Ok(a)
+        })
+}
+
 fn relations(
     blob: &Blob,
     terms: &Terms,
-    nodes: &Nodes,
+    nodes: &Points,
     members: &Lines,
+    children: &Points,
 ) -> Result<(Vec<Row>, u64)> {
     let mut writer = Writer {
         terms,
@@ -405,11 +456,17 @@ fn relations(
                 && needed_relation(&r)
             {
                 let tags: Tags = r.tags().collect();
-                let polygon = tags
-                    .iter()
-                    .any(|&(k, v)| k == "type" && matches!(v, "multipolygon" | "boundary"));
                 writer.write(OsmType::Relation, r.id(), r.info().version(), tags, || {
-                    relation_shape(&r, nodes, members, polygon)
+                    if is_group(&r) {
+                        // Normalize a group (e.g. a station complex) to a real
+                        // member point. Only the parent's own tags and ID apply.
+                        let points = r
+                            .members()
+                            .filter_map(|m| children.get(&m.member_id).copied())
+                            .collect();
+                        return Some(Geometry::MultiPoint(geo::MultiPoint(points)));
+                    }
+                    relation_shape(&r, nodes, members)
                 })?;
             }
         }
@@ -427,8 +484,12 @@ struct Batch {
 // bounded batches in that order while workers prepare the next batch.
 fn produce(path: &Path, skip: usize, tx: std::sync::mpsc::SyncSender<Batch>) -> Result<()> {
     let terms = explore_terms();
-    let (needed_nodes, needed) = member_ids(path)?;
-    let mut nodes = Nodes::new();
+    let MemberIds {
+        nodes: needed_nodes,
+        ways: needed,
+        relations: wanted,
+    } = member_ids(path)?;
+    let mut nodes = Points::new();
     let mut members = Lines::new();
     let mut pending = vec![];
     let mut blobs = BlobReader::from_path(path)?;
@@ -473,6 +534,7 @@ fn produce(path: &Path, skip: usize, tx: std::sync::mpsc::SyncSender<Batch>) -> 
         "no way coordinates found, supply LocationsOnWays"
     );
     drop((needed, needed_nodes));
+    let children = child_points(&pending, &wanted, &nodes, &members)?;
     for batch in pending.chunks(RELATION_BLOCKS) {
         number += 1;
         if number <= skip {
@@ -480,7 +542,7 @@ fn produce(path: &Path, skip: usize, tx: std::sync::mpsc::SyncSender<Batch>) -> 
         }
         let parts = batch
             .par_iter()
-            .map(|blob| relations(blob, &terms, &nodes, &members))
+            .map(|blob| relations(blob, &terms, &nodes, &members, &children))
             .collect::<Result<Vec<_>>>()?;
         let incomplete = parts.iter().map(|r| r.1).sum();
         let rows = parts.into_iter().map(|r| r.0).collect();
