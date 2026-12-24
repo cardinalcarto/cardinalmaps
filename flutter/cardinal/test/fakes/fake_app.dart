@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cardinal/directions/transit_plan.dart'
     show Journey, TransitAccess, TransitRoute;
+import 'package:cardinal/explore/explore.dart';
 import 'package:cardinal/go/go_bubble.dart';
 import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_directions.dart';
@@ -121,6 +122,7 @@ Store fakeStore() {
 Future<GoRouter> pumpFakeApp(
   WidgetTester tester, {
   Store? store,
+  ExploreSource? exploreSource,
   String location = '/',
   RouteSource? routes,
   TransitSource? transit,
@@ -222,7 +224,7 @@ Future<GoRouter> pumpFakeApp(
           // The app's startup offers, each waiting for the ones before it.
           return StartupOffersHost(child: welcome);
         },
-        routes: sheetRoutes(),
+        routes: sheetRoutes(exploreSource: exploreSource),
       ),
       settingsRoute(),
     ],

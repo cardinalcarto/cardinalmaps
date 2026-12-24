@@ -35,6 +35,28 @@ void main() {
   tearDown(() => db.close());
 
   test(
+    'Explore gets one tag set per saved place and no deleted entries',
+    () async {
+      const tags = {'amenity': 'cafe'};
+      final place = Place(
+        id: 'poi:3',
+        kind: 'poi',
+        name: 'Coffee',
+        center: const LngLat(0, 0),
+        tags: tags,
+      );
+      await places.put(place);
+      await saved.savePlace(place.id);
+      final list = await saved.createList('More');
+      await saved.setLocations(place.id, {null, list});
+      expect((await tree()).allPlaces, hasLength(2));
+      expect(await saved.recentTags(), {place.id: tags});
+      await saved.setLocations(place.id, {});
+      expect(await saved.recentTags(), isEmpty);
+    },
+  );
+
+  test(
     'saved pins survive pruning and keep annotations local to the saved copy',
     () async {
       var now = DateTime(2026);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
@@ -18,6 +19,10 @@ abstract class RecentSearchStore {
   static const limit = 50;
 
   Stream<List<Place>> watch();
+
+  /// Only the tags and IDs for local ranking, newest first. Avoid decoding
+  /// the shapes of opened search results on each Explore interaction.
+  Future<Map<String, Map<String, String>>> recentTags();
 
   /// Records a place already stored in the place store.
   Future<void> record(Place place);
@@ -39,6 +44,28 @@ class _DatabaseRecentSearches implements RecentSearchStore {
     ])..orderBy([OrderingTerm.desc(recent.id)])).watch().map(
       (rows) => [for (final row in rows) placeFromRow(row.readTable(places))],
     );
+  }
+
+  @override
+  Future<Map<String, Map<String, String>>> recentTags() async {
+    final recent = _db.recentSearches;
+    final places = _db.places;
+    final query =
+        _db.selectOnly(recent).join([
+            innerJoin(
+              places,
+              places.id.equalsExp(recent.placeId),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([places.id, places.tags])
+          ..orderBy([OrderingTerm.desc(recent.id)])
+          ..limit(RecentSearchStore.limit);
+    return {
+      for (final row in await query.get())
+        row.read(places.id)!: (jsonDecode(row.read(places.tags)!) as Map)
+            .cast<String, String>(),
+    };
   }
 
   @override
@@ -97,12 +124,18 @@ class _MemoryRecentSearches implements RecentSearchStore {
   });
 
   @override
+  Future<Map<String, Map<String, String>>> recentTags() async => {
+    for (final place in _recent) place.id: place.tags,
+  };
+
+  @override
   Future<void> record(Place place) async {
     if (!await _settings.get(saveSearchHistory)) return;
     _places.remove(place.id);
     _places[place.id] = place;
-    if (_places.length > RecentSearchStore.limit)
+    if (_places.length > RecentSearchStore.limit) {
       _places.remove(_places.keys.first);
+    }
     _changes.add(_recent);
   }
 
