@@ -25,6 +25,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 
+# Explore prototype. Desktop tests run the same CPU encoder as the mobile apps.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+safetensors = "0.7"
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+xn = "0.2.15"
+
 # Android's allocator (bionic's jemalloc, without thread caches) takes most of an index
 # build's time, and more with the document threads contending for it.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -34,6 +40,9 @@ libmimalloc-sys = { version = "=0.1.49", default-features = false }
 
 # Tests and the desktop examples read MBTiles files directly: one SQLite in those processes.
 [dev-dependencies]
+safetensors = "0.7"
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+xn = "0.2.15"
 offline_map = { version = "0.1.0", path = "../offline_map", default-features = false, features = ["mbtiles"] }
 tempfile = "3.27.0"
 

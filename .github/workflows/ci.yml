@@ -25,6 +25,8 @@ jobs:
         workspace: [airmail, crates, poi_service, topo_pipeline, trace_ingest, wof_service, valinor]
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: ${{ matrix.workspace == 'crates' }}
       - run: rustup toolchain install 1.98 --profile minimal --component rustfmt
       - run: rustup default 1.98
       - run: sudo apt-get update && sudo apt-get install -y clang libclang-dev cmake pkg-config libzstd-dev libsqlite3-mod-spatialite protobuf-compiler libzmq3-dev libssl-dev libxkbcommon-dev libudev-dev

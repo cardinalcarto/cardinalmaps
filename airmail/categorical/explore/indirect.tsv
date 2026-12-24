@@ -1,0 +1,1336 @@
+my stomach's growling	food
+grabbing lunch with friends	food
+who's serving dinner	food
+anything to eat around this block	food
+could use a snack	food
+old school greasy spoon	diner
+retro diner with booths	diner
+roadside greasy spoon	diner
+reserve a table for four	restaurant
+somewhere with table service	restaurant
+where can we sit down to eat	restaurant
+book a table tonight	restaurant
+quick serve chains	fast_food
+fast food combo deals	fast_food
+quick counter service fast food	fast_food
+a bunch of different vendors to eat from	food_court
+mall dining area	food_court
+food stands with shared seating	food_court
+flat white	coffee
+looking for an americano	coffee
+where serves cold brew	coffee
+caffeine before work	coffee
+need my morning mocha	coffee
+fresh baguettes	bakery
+sourdough loaves for sale	bakery
+pain au chocolat	bakery
+shop for pastries	bakery
+sliced meats at the counter	deli
+cold cuts by the pound	deli
+a good delicatessen for lunch	deli
+where can i get a sundae	ice_cream
+scoop of vanilla	ice_cream
+waffle cones	ice_cream
+gelato shops	ice_cream
+bacon eggs and toast	breakfast
+morning place for omelettes	breakfast
+early bird meal	breakfast
+eggs and hash browns	breakfast
+eggs benedict and mimosas	brunch
+weekend late breakfast and lunch	brunch
+self serve all you can eat	buffet
+unlimited helpings dining	buffet
+white tablecloth dinner	fine_dining
+chef's tasting menu	fine_dining
+splurge on a fancy dinner	fine_dining
+order a martini	bar
+where to sip cocktails	bar
+go for a happy hour cocktail	bar
+gin and tonic after work	bar
+british style public house	pub
+a pint and some pub grub	pub
+biergarten hangout	biergarten
+out for beers at a biergarten	biergarten
+where to sample locally brewed ales	brewery
+beer tasting at a microbrewery	brewery
+taproom at a craft brewer	brewery
+wine tasting at a vineyard	winery
+sample wines where they make them	winery
+local winemakers	winery
+see how they make spirits	distillery
+taste local whiskey where it's made	distillery
+tour a gin maker	distillery
+drink with boba pearls	bubble_tea
+tapioca milk tea	bubble_tea
+taro boba	bubble_tea
+sit down for a pot of earl grey	tea
+afternoon tea service	tea
+a cup of chamomile	tea
+freshly pressed fruit drinks	juice
+fresh orange juice to drink	juice
+fresh squeezed oj	juice
+get a blended strawberry banana drink	smoothie
+fruit blend smoothie bowls	smoothie
+pan asian dinner	asian
+asian fusion dishes	asian
+kung pao chicken	chinese
+mapo tofu	chinese
+hot pot szechuan style	chinese
+hong kong dim sum	cantonese
+canton style roast duck	cantonese
+cha chaan teng	cantonese
+okonomiyaki	japanese
+izakaya for dinner	japanese
+tonkatsu	japanese
+kimchi jjigae	korean
+bibimbap bowls	korean
+seoul style food	korean
+taipei street snacks	taiwanese
+lu rou fan	taiwanese
+banh mi and spring rolls	vietnamese
+bun cha	vietnamese
+food from saigon	vietnamese
+drunken noodles	thai
+green papaya salad thai style	thai
+where to get pad see ew	thai
+chicken adobo and lumpia	filipino
+pancit	filipino
+manila style cooking	filipino
+nasi goreng and satay	indonesian
+javanese cooking	indonesian
+nasi padang	indonesian
+kuala lumpur street food	malaysian
+penang laksa	malaysian
+butter chicken and naan	indian
+masala dosa	indian
+tikka masala and roti	indian
+lahore style food	pakistani
+pakistani nihari	pakistani
+kathmandu style dishes	nepalese
+momos and dal bhat	nepalese
+middle east mezze	middle_eastern
+mezze and pita	middle_eastern
+beirut style food	lebanese
+lebanese tabbouleh	lebanese
+istanbul street food	turkish
+pide and lahmacun	turkish
+iranian cooking	persian
+tahdig and koobideh	persian
+mediterranean fare for dinner	mediterranean
+med style cuisine	mediterranean
+souvlaki and gyros	greek
+places serving spanakopita	greek
+athens style taverna	greek
+continental european dishes	european
+european cooking	european
+tuscan food	italian
+sicilian dinner places	italian
+trattoria for lunch	italian
+bistro serving coq au vin	french
+parisian bistro	french
+beef bourguignon	french
+valencian paella	spanish
+madrid style dining	spanish
+lisbon style food	portuguese
+bacalhau for dinner	portuguese
+bratwurst and sauerkraut	german
+bavarian food	german
+go for sauerbraten	german
+wiener schnitzel	austrian
+vienna style cooking	austrian
+where to get pierogies	polish
+warsaw style food	polish
+khinkali and khachapuri	georgian
+tbilisi cuisine	georgian
+english sunday roast	british
+traditional english food	british
+dublin style fare	irish
+irish stew for supper	irish
+pelmeni and blini	russian
+moscow style dining	russian
+serbian cooking	balkan
+bosnian cevapi	balkan
+nigerian cooking	african
+places with west african jollof	african
+doro wat	ethiopian
+injera platters	ethiopian
+tagine and couscous	moroccan
+marrakesh style dining	moroccan
+traditional usa comfort fare	american
+all american eats	american
+get a loco moco	hawaiian
+island plate lunch hawaii style	hawaiian
+crawfish etouffee	cajun
+jambalaya and gumbo	cajun
+central american cuisine	latin_american
+south american cooking	latin_american
+chilaquiles	mexican
+enchiladas and tamales	mexican
+where do they serve mole poblano	mexican
+fajitas and queso tex mex style	tex_mex
+texmex dishes	tex_mex
+churrasco rodizio	brazilian
+feijoada	brazilian
+lomo saltado	peruvian
+lima style ceviche	peruvian
+buenos aires style grill	argentinian
+argentine empanadas	argentinian
+west indian cooking	caribbean
+island dishes from the caribbean	caribbean
+ropa vieja	cuban
+cuba style food	cuban
+jerk chicken and rice and peas	jamaican
+ackee and saltfish	jamaican
+traditional dishes from this area	regional
+taste the local specialties	regional
+menu with cuisines from many countries	international
+global food offerings	international
+a slice of pepperoni	pizza
+where can i get a margherita pie	pizza
+deep dish pizza	pizza
+pizzeria by the slice	pizza
+fettuccine alfredo	pasta
+penne arrabbiata	pasta
+spaghetti and meatballs	pasta
+looking for carbonara	pasta
+double cheeseburger	burgers
+a smashburger place	burgers
+patty on a bun	burgers
+pastrami on rye	sandwiches
+a turkey sub	sandwiches
+hoagie shop	sandwiches
+grilled cheese for lunch	sandwiches
+raw oyster bar	seafood
+lobster dinner	seafood
+steamed mussels	seafood
+clam shack	seafood
+battered cod with chips	fish_and_chips
+fish and chip takeaway	fish_and_chips
+british chippy	fish_and_chips
+grilled salmon dinner	fish
+pan fried trout	fish
+place serving cod fillets	fish
+slow smoked ribs	barbecue
+pit smoked brisket	barbecue
+pulled pork bbq	barbecue
+charcoal grilled meats	grill
+grilled meat platters	grill
+filet mignon	steakhouse
+sirloin dinner	steakhouse
+where can i get a ribeye	steakhouse
+fried drumsticks	chicken
+rotisserie chicken place	chicken
+some crispy tenders	chicken
+roast beef dinner	beef
+braised beef dishes	beef
+where to get pork belly	pork
+roast pork dinner	pork
+order buffalo wings	wings
+hot wings by the dozen	wings
+french fry place	fries
+fries with ketchup	fries
+where to get a chili dog	hot_dogs
+frankfurters on a bun	hot_dogs
+hotdog cart	hot_dogs
+al pastor tacos	tacos
+taqueria for lunch	tacos
+birria taco truck	tacos
+doner shop	kebab
+shish kabob wrap	kebab
+kebab stand nearby	kebab
+shawarma stand	shawarma
+lamb shawarma wrap	shawarma
+chickpea falafel pita	falafel
+falafel wraps	falafel
+california rolls	sushi
+nigiri and maki	sushi
+someplace for sashimi	sushi
+place for ahi poke	poke
+salmon poke bowls	poke
+udon soup	noodles
+soba bowls	noodles
+stir fried noodles	noodles
+egg fried rice	rice
+fried rice bowls	rice
+teriyaki lunch special	teriyaki
+beef teriyaki bowls	teriyaki
+miso ramen	ramen
+tonkotsu bowls	ramen
+shoyu ramen	ramen
+pho bo	pho
+pho ga	pho
+a steaming bowl of pho	pho
+gyoza places	dumplings
+xiao long bao	dumplings
+steamed potstickers	dumplings
+chicken curry for dinner	curry
+where to eat green curry	curry
+spanish small plate bar	tapas
+a few tapas to share	tapas
+chowder for lunch	soup
+tomato bisque	soup
+chicken noodle soup	soup
+caesar salads	salad
+where to eat a cobb salad	salad
+salad bowls for lunch	salad
+lox and a bagel	bagels
+everything bagel with a schmear	bagels
+maple bars and doughnut holes	donuts
+glazed doughnut place	donuts
+dozen donuts	donuts
+a short stack for breakfast	pancakes
+buttermilk flapjacks	pancakes
+hotcakes with syrup	pancakes
+creperie for lunch	crepes
+buckwheat crepes	crepes
+sweets after supper	dessert
+somewhere serving cake	dessert
+grab a sweet treat after dinner	dessert
+need ingredients for dinner	grocery_store
+a dozen eggs and a stick of butter	grocery_store
+milk cereal and fruit	grocery_store
+fill the fridge	grocery_store
+where to get milk and bread	grocery_store
+mini mart for a quick snack	convenience_store
+corner shop to grab a drink	convenience_store
+neighborhood bodega	convenience_store
+saturday farmers market	marketplace
+market with local vendors	marketplace
+open air market stalls	marketplace
+buy produce on the farm	farm_store
+buy at the farm gate	farm_store
+farm produce sold on site	farm_store
+fruit stalls	produce_market
+fresh vegetable stands	produce_market
+greengrocers in the neighborhood	produce_market
+get steaks cut to order	butcher_shop
+fresh meat counter	butcher_shop
+where to buy raw cuts of meat	butcher_shop
+pick up fresh seafood for dinner at home	fish_market
+live seafood for sale	fish_market
+shop for fresh fillets	fish_market
+specialist shop for milk products	dairy_store
+local dairy outlet	dairy_store
+find a cheesemonger	cheese_shop
+specialty shop for artisan cheeses	cheese_shop
+natural foods grocer	health_food_store
+health foods supplier	health_food_store
+pick and mix sweets	candy_store
+chocolate and candy shop	candy_store
+buy gummy bears by the pound	candy_store
+artisan chocolatier	chocolate_shop
+specialty truffle shop	chocolate_shop
+whole beans for my espresso machine	coffee_bean_store
+buy freshly roasted beans	coffee_bean_store
+buy loose leaf oolong	tea_store
+tea leaves sold by weight	tea_store
+drink distributor	beverage_store
+buy drinks by the case	beverage_store
+buy a bottle of vodka	liquor_store
+spirits for sale	liquor_store
+buy rum and gin	liquor_store
+buy a bottle of pinot noir	wine_shop
+where's the nearest vintner's shop	wine_shop
+grab a bottle of cabernet	wine_shop
+rural store with a bit of everything	general_store
+country general goods	general_store
+covered shopping complex	mall
+walk around a shopping centre	mall
+indoor shopping plaza	mall
+big store with different shopping departments	department_store
+multi department retailer	department_store
+borrow money against jewelry	pawn_shop
+pawn a guitar	pawn_shop
+where to pawn my stuff	pawn_shop
+cigars for sale	tobacco_shop
+pipe tobacco retailer	tobacco_shop
+cigarette shop	tobacco_shop
+e liquid for sale	vape_shop
+where to buy vape cartridges	vape_shop
+licensed marijuana dispensary	cannabis_store
+weed dispensaries	cannabis_store
+hire equipment for the day	rental_shop
+rent some gear	rental_shop
+everything for a dollar	variety_store
+discount variety retailer	variety_store
+dollar shops	variety_store
+browse secondhand stuff	thrift_store
+charity resale shop	thrift_store
+donated goods for sale	thrift_store
+where do i go thrifting	thrift_store
+second hand bargains	thrift_store
+vintage collectible dealers	antique_store
+browse old antiques	antique_store
+shops selling antique furniture	antique_store
+shopping for a dress	clothing_store
+need new pants	clothing_store
+menswear	clothing_store
+buy some t shirts	clothing_store
+where can i try on a suit	clothing_store
+shop for sandals	shoe_store
+where can i buy trainers	shoe_store
+need new sneakers	shoe_store
+shop for running shoes	shoe_store
+shopping for wedding bands	jewelry_store
+where can i buy a gold chain	jewelry_store
+shop for bracelets	jewelry_store
+shop for belts and accessories	fashion_accessory_store
+place to buy fashion accessories	fashion_accessory_store
+buy carry on luggage	bag_store
+pick up a new suitcase	bag_store
+luggage retailers	bag_store
+shopping for a crib	baby_store
+buy a pram	baby_store
+newborn supplies	baby_store
+pick up the latest bestseller	bookstore
+where to buy a cookbook	bookstore
+find a bookseller	bookstore
+browse paperbacks	bookstore
+pens and writing paper	stationery_store
+fountain pens and notebooks	stationery_store
+writing supplies	stationery_store
+where to buy action figures	toy_store
+building blocks for kids	toy_store
+teddy bears and dolls	toy_store
+buy tabletop games	board_game_store
+roleplaying and board games for sale	board_game_store
+shopping for console games	video_game_store
+buy xbox games	video_game_store
+shop for vinyl albums	record_store
+browse old lps	record_store
+buy a vinyl single	record_store
+buy a drum kit	musical_instrument_store
+shop for a piano	musical_instrument_store
+where can i buy saxophone reeds	musical_instrument_store
+tourist souvenirs	gift_shop
+souvenir magnets and postcards	gift_shop
+buy keepsakes	gift_shop
+original paintings for sale	fine_art_store
+shops selling art prints	fine_art_store
+paint brushes and canvases	craft_store
+beading supplies	craft_store
+where to buy acrylic paints and brushes	craft_store
+cloth by the yard	fabric_store
+quilting fabrics	fabric_store
+buy material for sewing	fabric_store
+bouquet delivery	florist
+fresh cut tulips	florist
+shop for a flower arrangement	florist
+where to purchase a lens	photo_shop
+camera equipment retailers	photo_shop
+film and camera supplies	photo_shop
+buy a bluetooth speaker	electronics_store
+televisions for sale	electronics_store
+shopping for audio equipment	electronics_store
+buy a laptop	computer_store
+pc hardware dealer	computer_store
+where to buy a monitor and keyboard	computer_store
+smartphone retailer	phone_store
+shop for a new iphone	phone_store
+buy a cell phone	phone_store
+new bed and mattress	mattress_store
+try out mattresses	mattress_store
+buy a queen size mattress	mattress_store
+hardwood floors showroom	flooring_store
+carpet retailers	flooring_store
+buy vinyl floor tiles	flooring_store
+places to look at fitted kitchens	kitchen_showroom
+cabinet showroom for a remodel	kitchen_showroom
+buy a bed frame	furniture_store
+look at couches	furniture_store
+where can i buy a dresser	furniture_store
+office chairs for sale	furniture_store
+buy dishes and cutlery	home_goods_store
+home furnishings and decor	home_goods_store
+get some cookware	home_goods_store
+shop for a new fridge	appliance_store
+buy an oven	appliance_store
+washer and dryer retailers	appliance_store
+builders supply yard	trade_supply_store
+contractors supply outlet	trade_supply_store
+commercial wiring supplies	electrical_supply_store
+electricians wholesalers	electrical_supply_store
+buy a wrench	hardware_store
+where to get a screwdriver	hardware_store
+bolts screws and drill bits	hardware_store
+door hinges for sale	hardware_store
+paint mixing shop	paint_store
+specialist paint dealers	paint_store
+supplies for the ranch	farm_supply_store
+agricultural supplies for farmers	farm_supply_store
+shrubs and flowers for planting	garden_center
+buy vegetable seedlings	garden_center
+nursery selling plants	garden_center
+buy a sleeping bag	outdoor_gear_store
+backpacking supplies	outdoor_gear_store
+shop for a camping stove	outdoor_gear_store
+bait shop	fishing_store
+lures and tackle	fishing_store
+angler supply shop	fishing_store
+buy a tennis racket	sporting_goods_store
+looking to buy a basketball	sporting_goods_store
+athletic equipment shop	sporting_goods_store
+shopping for a mountain bike	bike_shop
+buy cycling gear	bike_shop
+where can i buy a bicycle helmet	bike_shop
+buy treats for my dog	pet_store
+cat food supplies	pet_store
+buy a dog leash	pet_store
+fragrance boutique	perfume_shop
+shop for cologne	perfume_shop
+where to get a new scent	perfume_shop
+sports supplement shop	supplement_store
+vitamins and minerals for sale	supplement_store
+hair products supplier	hair_supply_store
+professional salon supplies	hair_supply_store
+makeup counter	cosmetics_store
+buy mascara and eyeliner	cosmetics_store
+beauty products shop	cosmetics_store
+papers and magazines kiosk	newsstand
+where to buy a newspaper	newsstand
+bulk wholesale goods	wholesale_store
+cash and carry warehouse	wholesale_store
+roadside motor inn	motel
+motor lodge by the highway	motel
+book a hotel suite	hotel
+overnight hotel accommodation	hotel
+places to check into a hotel	hotel
+backpacker dorm beds	hostel
+shared dorm for travelers	hostel
+hostels for backpacking	hostel
+bed and breakfast inns	guest_house
+find a b and b	guest_house
+overnight guesthouse	guest_house
+rent a holiday apartment	vacation_rental
+holiday lets	vacation_rental
+book a vacation home	vacation_rental
+cottage to stay in	cabin
+rent a chalet	cabin
+stay in a log cabin	cabin
+stay at a beach resort	resort
+all inclusive resorts	resort
+set up a tent for the night	campground
+tent camping spots	campground
+where can we camp	campground
+specific tent sites	individual_campsite
+camper pitches in a campground	individual_campsite
+stay in a caravan park	rv_park
+motorhome park	rv_park
+camping for recreational vehicles	rv_park
+staffed alpine lodge	mountain_hut
+hiking refuges with a warden	mountain_hut
+bothies	backcountry_hut
+overnight unstaffed hut	backcountry_hut
+camping with horses	horse_camp
+equestrian campground	horse_camp
+help booking a package holiday	travel_agency
+trip booking agents	travel_agency
+box office for tickets	ticket_office
+ticket sales window	ticket_office
+information panels for tourists	visitor_info_board
+read the tourist information board	visitor_info_board
+map of town on a sign	visitor_map
+public tourist maps	visitor_map
+hiking direction post	trail_sign
+markers showing which way to hike	trail_sign
+tourist welcome centre	visitor_center
+tourist information bureau	visitor_center
+tourist help desk	visitor_center
+get to my flight	airport
+where do planes depart from	airport
+pick someone up after a flight	airport
+where trains depart	train_station
+catch the next train	train_station
+railway platforms at a station	train_station
+take the underground	subway_station
+metro stops	subway_station
+where to board the subway	subway_station
+street entrances to the metro	subway_entrance
+way into the subway	subway_entrance
+where to board a streetcar	tram_stop
+light rail tram stops	tram_stop
+intercity coach terminal	bus_station
+long distance bus terminals	bus_station
+board the local bus	bus_stop
+which stop can i catch a city bus at	bus_stop
+passenger ferry pier	ferry_terminal
+where do the ferries depart	ferry_terminal
+take the boat across by ferry	ferry_terminal
+cab ranks	taxi
+where can i get a taxi ride	taxi
+need a cab	taxi
+rent two bikes	bike_rental
+bikeshare pickup points	bike_rental
+cycle hire	bike_rental
+need somewhere to lock my bicycle	bike_parking
+where to lock up a cycle	bike_parking
+leave my bicycle somewhere	bike_parking
+get a puncture fixed on my bicycle	bike_repair
+cycle mechanic	bike_repair
+my bike chain broke	bike_repair
+boats to hire for the day	boat_rental
+where can i rent a boat	boat_rental
+tank is nearly empty	fuel
+stop for petrol	fuel
+where can i get gas	fuel
+need to fill up before driving	fuel
+shop for propane tanks	bottled_gas
+buy gas bottles	bottled_gas
+where can i get diesel fuel	diesel
+diesel available	diesel
+my electric car needs a charge	ev_charging
+plug in the car	ev_charging
+where are the charging points	ev_charging
+recharge my ev battery	ev_charging
+way into the parking structure	parking_entrance
+entrance ramp to the garage for cars	parking_entrance
+place to leave the car	parking
+need a space for my car	parking
+where can i park nearby	parking
+car lot for parking	parking
+lock up my motorbike	motorcycle_parking
+place to leave a motorcycle	motorcycle_parking
+stop for a break on the interstate	rest_area
+motorway services	rest_area
+highway pull off for a rest	rest_area
+need a rental vehicle	car_rental
+car hire companies	car_rental
+where can i rent a sedan	car_rental
+pick up a carshare vehicle	car_sharing
+shared car stations	car_sharing
+get the dirt off my car	car_wash
+drive through carwash	car_wash
+take my car for a wash	car_wash
+get my brakes fixed	car_repair
+someone to fix my engine	car_repair
+auto mechanic nearby	car_repair
+car service garage	car_repair
+where to buy a replacement alternator	auto_parts
+spare parts for vehicles	auto_parts
+shop for car parts	auto_parts
+tyre fitting	tires
+fix a punctured car tire	tires
+replacement tires	tires
+showroom for new vehicles	car_dealer
+where to buy a car	car_dealer
+car sales lot	car_dealer
+fix my motorbike	motorcycle_repair
+shop that services motorcycles	motorcycle_repair
+get an emissions inspection	vehicle_inspection
+inspection sticker for my car	vehicle_inspection
+vehicle safety test	vehicle_inspection
+buy a motorbike	motorcycle_shop
+shop selling motorcycles	motorcycle_shop
+tires are low on air	air_pump
+inflate car tyres	air_pump
+put air in my wheels	air_pump
+fill up on fresh water for my motorhome	rv_water_fill
+camper water tank refill	rv_water_fill
+empty my camper toilet	rv_dump_station
+drain the rv holding tank	rv_dump_station
+Tour an exhibit on the history of aviation	museum
+Take the twins to see fossils in the natural history collection	museum
+institutions that display ancient artifacts	museum
+Somewhere to look at prints by emerging artists	art_gallery
+Who's exhibiting contemporary oil paintings?	art_gallery
+I'd like to wander around a photography show	art_gallery
+Hunt for street murals downtown	public_art
+Where are the painted utility boxes and outdoor mosaics?	public_art
+sculptures in the town square	public_art
+cultural hub for exhibitions and creative workshops	arts_center
+Buildings offering studio space for the visual and performing arts	arts_center
+Which cinemas are showing new releases?	movie_theater
+Watch a feature on the big screen with popcorn	movie_theater
+cinemas with IMAX screens	movie_theater
+an opera house for a live performance	theater
+Venues hosting touring Broadway shows	theater
+I want tickets to a live Shakespeare production	theater
+a room where I could hear a string quartet	music_venue
+Any concert spaces hosting touring bands?	music_venue
+where to see live acts on tour	music_venue
+rent a hall for my daughter's quinceañera	event_venue
+function rooms for hire	event_venue
+Banquet facilities for a reunion	event_venue
+A community-run solidarity space	social_center
+neighborhood organizing hub for local activists	social_center
+public gathering hall for the whole neighborhood	community_center
+Where could our residents' association rent a room?	community_center
+the local civic recreation building	community_center
+Need a desktop with web access while I'm traveling	internet_cafe
+hire a PC by the hour to check email	internet_cafe
+somewhere that rents computer time	internet_cafe
+Public book lending branches in the county	library
+Look up old newspapers on microfilm	library
+Somewhere to borrow an audiobook	library
+Those little curbside cabinets full of novels	little_free_library
+a front lawn book swap	little_free_library
+give away paperbacks in one of those sidewalk boxes	little_free_library
+Historic abbey with a cloister	monastery
+Are there any convents I could tour?	monastery
+Find a priory	monastery
+visit my grandparents' graves	cemetery
+a churchyard with burials	cemetery
+where's the local necropolis	cemetery
+decorative pool with a water spray	fountain
+show me the plaza's dancing water jets	fountain
+wishing fountains downtown	fountain
+Where can people gather to pray?	place_of_worship
+local congregations with regular services	place_of_worship
+religious buildings used for prayer	place_of_worship
+Historic triumphal arches	monument
+a grand column built to mark a historic victory	monument
+plaques commemorating the victims	memorial
+A site set aside to remember fallen service members	memorial
+War remembrance sites	memorial
+Visit a royal chateau	castle
+A medieval stronghold with a moat and drawbridge	castle
+where's the old stone keep	castle
+Tour a historic army garrison	fort
+coastal defense bastions	fort
+old military stockades	fort
+crumbling remnants of a historic building	ruins
+abandoned stone walls of a former settlement	ruins
+derelict structures with just foundations left	ruins
+excavated prehistoric settlement	archaeological_site
+Where are the ancient burial mounds?	archaeological_site
+historic digs open for visitors	archaeological_site
+See a coastal light tower by the sea	lighthouse
+a tall navigational light on a headland	lighthouse
+Where's the beacon tower that warns ships off the rocks?	lighthouse
+Must sees for first time visitors	attraction
+places the tourists go for sightseeing	attraction
+What is there to visit on a day trip here?	attraction
+day out seeing giraffes and elephants	zoo
+a wildlife park with animal enclosures	zoo
+Where can we see captive big cats?	zoo
+walk through a tunnel with sharks overhead	aquarium
+sea life center for visitors	aquarium
+a chance to watch rays and jellyfish in tanks	aquarium
+Where are the thrill coasters?	theme_park
+all day amusement rides and carnival games	theme_park
+I'd like to ride a big Ferris wheel at an amusement park	theme_park
+splash slides and tube rides	water_park
+a lazy river with inflatable tubes	water_park
+where can we go down flumes and play in the wave machine?	water_park
+a room full of vintage game machines	arcade
+a place to play classic games on coin operated cabinets	arcade
+feed some quarters into a pinball table	arcade
+Get a group together to solve clues against the clock	escape_room
+interactive puzzle adventure where you have to find the key	escape_room
+those lock in games where teams have an hour to get out	escape_room
+Big indoor bounce center	trampoline_park
+a jump arena with springy floors	trampoline_park
+Where can the kids bounce into foam pits?	trampoline_park
+go dancing after midnight with a DJ	nightclub
+a disco playing house beats	nightclub
+Ready to hit the dance floor after dark	nightclub
+I want to belt out pop songs with lyrics on a screen	karaoke
+Private sing along booths	karaoke
+rent a singing room with microphones	karaoke
+a ballroom open to couples	dance_hall
+local venues for a social tango evening	dance_hall
+a hall for a barn dance	dance_hall
+sit down at a blackjack table	casino
+where could I try baccarat?	casino
+find a gambling house with poker and slots	casino
+Where's the forest service field office?	ranger_station
+staffed park outpost to ask about camping permits	ranger_station
+I need the national park ranger district office	ranger_station
+a patch of public greenery in the city	park
+take a break on a big municipal lawn	park
+neighborhood green spaces with trees and walking paths	park
+my kid wants to go down a slide	playground
+Where are there climbing frames and seesaws?	playground
+Swing sets for toddlers	playground
+an enclosed area where my puppy can meet other pups	dog_park
+canine exercise runs	dog_park
+let the pooch run around in an off leash area	dog_park
+a landscaped display of rare plants	garden
+an arboretum with curated plant collections	garden
+where can we go see beds of tulips	garden
+a protected wetland for migratory birds	nature_reserve
+wildlife refuges out of town	nature_reserve
+protected habitats for rare species	nature_reserve
+a place with hands on exhibits about local ecosystems	nature_center
+regional wildlife interpretation building	nature_center
+Where do they offer environmental education for visitors?	nature_center
+go lie on a towel by the ocean	beach
+a stretch of sand where the kids can play by the water	beach
+spots to sunbathe on the coast	beach
+mountain lakes to visit	lake
+where are the biggest natural freshwater lakes?	lake
+an inland lake to paddle around on	lake
+A cascade at the end of the trail	waterfall
+take a photo of the falls	waterfall
+where does the river drop over the rocks?	waterfall
+volcanic thermal baths in the wild	hot_spring
+naturally warm pools I can soak in	hot_spring
+geothermal seeps	hot_spring
+where can we get into a natural cavern?	cave
+underground chambers to explore	cave
+sites for caving trips	cave
+what's the highest summit nearby?	peak
+mountaintops to aim for	peak
+hilltops with a named summit	peak
+A lookout over the valley	viewpoint
+pull over and admire the panorama	viewpoint
+a vantage point for a skyline photo	viewpoint
+Where do I access this hiking route?	trailhead
+the starting point of a day hike	trailhead
+places to get onto the trails	trailhead
+a designated lunch spot for bringing our own food outdoors	picnic_area
+grounds where we can put out a blanket and unpack our lunch	picnic_area
+where can we have a picnic as a group?	picnic_area
+wooden outdoor eating benches with a shared tabletop	picnic_table
+Where can we sit down at a table to eat our packed lunches?	picnic_table
+park tables with attached seating	picnic_table
+where do they have public grills to cook on?	barbecue_grill
+I brought charcoal and need a place to cook steaks	barbecue_grill
+communal cookout equipment	barbecue_grill
+built in ring for roasting marshmallows	fire_pit
+a safe designated campfire spot	fire_pit
+where can we make s'mores over a campfire?	fire_pit
+wildlife observation hide	bird_blind
+a screened hut to watch waterfowl from	bird_blind
+concealed spot for birders with binoculars	bird_blind
+a slipway down to the river	boat_launch
+Where can I back a trailer into the lake?	boat_launch
+ramp to put my dinghy in	boat_launch
+slips for docking a yacht	marina
+protected harbor for recreational vessels	marina
+moor my boat for the night	marina
+a covered refuge from a sudden downpour	shelter
+roofed rest huts on the trail	shelter
+duck out of the rain along the path	shelter
+street seating to rest my legs	bench
+find a place to sit down along the path	bench
+Take a break on a public seat	bench
+a municipal athletics facility	sports_center
+recreation complex with gymnasiums and team facilities	sports_center
+Where's the local fieldhouse?	sports_center
+places built for several different games	multi_sport
+a shared space for playing all kinds of ball games	multi_sport
+where can we play on a square divided into four courts?	four_square
+Painted quadrants for a schoolyard ball game	four_square
+a pole with a volleyball hanging on a string	tetherball
+where can I wrap a ball around a pole?	tetherball
+an open pitch for team practice	sports_field
+a marked playing surface with goals	sports_field
+any courts to practice ball games on?	sports_field
+I'm looking for a weight room with squat racks	gym
+someplace with ellipticals and treadmills	gym
+join a local health club	gym
+body weight equipment at the park	outdoor_gym
+where can I practice pull ups on public bars?	outdoor_gym
+open air workout stations	outdoor_gym
+places to get in shape	fitness
+workout spots around the neighborhood	fitness
+where can I do some cardio?	fitness
+a large arena for spectator events	stadium
+where do the home fans fill the stadium stands?	stadium
+sports venues with stands around the pitch	stadium
+race circuits for timed laps	track
+oval race courses	track
+lap lanes with starting blocks	pool
+someplace with a diving board and a deep end	pool
+where can I swim lengths in chlorinated water?	pool
+designated bathing beaches roped off from boats	swimming_area
+a marked place to bathe in the river	swimming_area
+a protected spot to take a dip in the lake	swimming_area
+a frozen sheet with boards for skating	ice_rink
+skating arena with a Zamboni	ice_rink
+where can we rent a rink for practice?	ice_rink
+a traditional Japanese martial arts practice space	dojo
+training hall laid out with tatami mats	dojo
+somewhere to tee off on a par four	golf_course
+eighteen holes with fairways and greens	golf_course
+book a round on the links	golf_course
+a crag for lead routes	climbing
+places for top rope practice	climbing
+where can I practice belaying a partner on a wall?	climbing
+an indoor wall with auto belays	climbing & sports_center
+where can I train on artificial climbing holds inside?	climbing & sports_center
+places to practice top roping inside a gym	climbing & sports_center
+treetop adventure park with suspended bridges	ropes_course
+a high wire obstacle circuit in the woods	ropes_course
+challenge course up in the trees	ropes_course
+Where can I practice my butterfly stroke?	swimming
+go for a dip and cool down	swimming
+somewhere to practice freestyle in the water	swimming
+practice groundstrokes and volleys	tennis
+game of lawn tennis with friends	tennis
+I want to work on my backhand with a tennis racket	tennis
+a spot for dinking across the kitchen line	pickleball
+where can we use our pickleball paddles?	pickleball
+doubles with paddles and a perforated plastic ball	pickleball
+a doubles racket game inside glass walls	padel
+somewhere for a game of pádel	padel
+where can we play padel off the glass?	padel
+I brought two rackets and a shuttlecock	badminton
+places to hit a birdie over a badminton net	badminton
+badminton courts for doubles	badminton
+where can I play squash off the front wall?	squash
+indoor courts with squash rackets and little rubber balls	squash
+take my ping pong paddles out for a match	table_tennis
+somewhere to practice pingpong serves	table_tennis
+little white balls and paddles across a low tabletop net	table_tennis
+a pickup game with goals and a round football	soccer
+practice shooting penalty kicks	soccer
+places to play association football	soccer
+places to play five a side indoor soccer	futsal
+a hard surface to play futsal on	futsal
+practice passes with my quarterback	american_football
+a place to throw a pigskin and run routes	american_football
+an area for a game of touch football	american_football
+where could we practice pitching from the mound?	baseball
+a diamond for nine innings with the team	baseball
+little league ballparks	baseball
+a place to practice fastpitch windups	softball
+slowpitch diamonds in town	softball
+our softball team needs a practice spot	softball
+practice hitting pitches from a machine	batting_cage
+a netted lane to work on my baseball swing	batting_cage
+where can I rent a baseball hitting tunnel?	batting_cage
+Places with hoops for a pickup game	basketball
+practice three point shots	basketball
+I want to play five on five hoops	basketball
+a place to practice bumps sets and spikes	volleyball
+somewhere to put a ball over a high net with my hands	volleyball
+where can our volleyball team scrimmage?	volleyball
+wallball courts for one wall handball	handball
+practice seven a side team handball	handball
+courts with rings but no backboards for netball	netball
+our netball squad needs a practice space	netball
+play a round of pétanque with steel balls	boules
+Bocce spaces with a level strip of gravel	boules
+where can I play Italian bowls?	boules
+practice hitting a hockey ball on artificial turf	field_hockey
+play hockey on grass	field_hockey
+practice shooting with a lacrosse stick	lacrosse
+ground for a lacrosse match	lacrosse
+where can we set up the stumps and bails?	cricket
+practice bowling to a batsman	cricket
+a place for a twenty over match	cricket
+somewhere to practice scrums and lineouts	rugby
+a field for rugby sevens	rugby
+run a few drills with my rugby team	rugby
+training spots for my next 5K	running
+somewhere to do sprint intervals on foot	running
+where do joggers train?	running
+a 400 meter oval for jogging	running & track
+a marked oval for my interval runs	running & track
+somewhere to do laps on foot around a running oval	running & track
+facilities for the high jump and pole vault	track_and_field
+where can I practice throwing a javelin?	track_and_field
+an athletics venue for the decathlon	track_and_field
+a velodrome for bikes	cycling
+somewhere to train for a bicycle race	cycling
+road bike training facilities	cycling
+where can I ride my stunt bike over jumps?	bmx
+a dirt course built for BMX racing	bmx
+a place to practice kickflips	skateboarding
+concrete bowls where I can drop in on my board	skateboarding
+skater plaza with rails to grind	skateboarding
+someplace to play a pickup game with skates and sticks	ice_hockey
+a rink for slapshot practice	ice_hockey
+practice handling a puck on skates	ice_hockey
+practice spins on figure skates	ice_skating
+take my skates out on a frozen surface	ice_skating
+where can we go for a public skate on ice?	ice_skating
+places for inline skates	roller_skating
+where can I skate on quads?	roller_skating
+a facility for practicing roller derby	roller_skating
+a resort with ski lifts and slopes	skiing
+where could we practice slalom on snow?	skiing
+someplace to carve turns on skis	skiing
+where can I practice my driver swing?	golf
+some place to work on my short game	golf
+I want to hit golf balls this weekend	golf
+someplace to play crazy golf	mini_golf
+a putt putt course with little windmills	mini_golf
+play a round of putt putt with the kids	mini_golf
+a frisbee course with chained targets	disc_golf
+some place to play frolf	disc_golf
+where can I try to sink a disc in a basket?	disc_golf
+where can I try for a strike or spare?	bowling
+some lanes for our tenpin league	bowling
+a place with pins and heavy balls with finger holes	bowling
+somewhere I can shoot eight ball with a cue	billiards
+rack up a game of nine ball	billiards
+snooker tables close by	billiards
+a pair of stakes for a game of horseshoe pitching	horseshoes
+where can I toss iron shoes at pegs?	horseshoes
+rolling biased balls towards the jack	lawn_bowls
+where can I bowl on a flat green?	lawn_bowls
+a public board where I can practice checkmates	chess
+a spot to set up my kings and pawns	chess
+places for playing speed chess	chess
+range where I can practice hitting a bullseye with arrows	archery
+somewhere to shoot a longbow	archery
+bowhunting practice targets	archery
+a stable offering guided rides	horseback_riding
+pony trekking for beginners	horseback_riding
+where can I saddle up and ride a horse?	horseback_riding
+looking for an ashtanga practice space	yoga
+take a class in downward dog and sun salutations	yoga
+a studio offering yin classes	yoga
+a place to try a reformer workout	pilates
+where can I do a Pilates mat class?	pilates
+facilities with uneven bars and a vault	gymnastics
+a place to practice floor routines and tumbling	gymnastics
+where can kids train on the pommel horse?	gymnastics
+learn ballroom steps	dance
+tap lessons for adults	dance
+a studio teaching contemporary choreography	dance
+someplace to work on my jab in a ring	boxing
+train with boxing gloves and a heavy bag	boxing
+where could I learn to box?	boxing
+a kung fu academy	martial_arts
+I want to take up jujitsu	martial_arts
+classes in judo throws and grappling	martial_arts
+offroad dirt bike jumping course	motocross
+where can I train for an MX race?	motocross
+racecourse with a paddock for thoroughbreds	horse_racing
+where do the jockeys compete?	horse_racing
+venues for steeplechase races with horses	horse_racing
+a circuit for driving little racing karts	karting
+go-cart racing near here	karting
+where can I take the kids go karting?	karting
+battle games using paint pellets	paintball
+a place for a game with paintball markers	paintball
+find a place to use my rod and tackle	fishing
+good places for fly fishing	fishing
+where could we fish from the riverbank?	fishing
+places to paddle out and ride breakers	surfing
+where can I take my longboard to catch a wave?	surfing
+popular breaks for surfers	surfing
+a place to explore underwater in scuba gear	scuba_diving
+where can I do an open water tank dive?	scuba_diving
+a dive center for scuba divers	scuba_diving
+where can I learn to handle a sailboat?	sailing
+a club to race dinghies under sail	sailing
+practice tacking on a sailboat	sailing
+training facilities for a crew team	rowing
+places to take a scull out	rowing
+a club for racing shells with oars	rowing
+places to take my canoe out	canoeing
+a club with open canoes and paddles	canoeing
+where are medical providers around town?	healthcare
+I need help finding somewhere for a medical visit	healthcare
+facilities that offer medical treatment	healthcare
+where's the nearest walk-in center for minor injuries?	urgent_care
+find an immediate treatment clinic	urgent_care
+after hours urgent medical clinics	urgent_care
+a place with inpatient beds and wards	hospital
+nearest inpatient medical center	hospital
+where's the main hospital campus around here?	hospital
+walk-in outpatient services	clinic
+somewhere to see a provider as an outpatient	clinic
+medical clinics accepting visits	clinic
+public health posts in this region	health_center
+a neighborhood community health hub	health_center
+local lay health advisers	community_health_worker
+where's the village health outreach worker based?	community_health_worker
+a behavioral wellness facility	mental_health
+where can I look for support with my mental well-being?	mental_health
+psychological services in the area	mental_health
+I need a physician's practice	doctor
+nearby medical practitioners taking patients	doctor
+a doctor's office for a routine exam	doctor
+Where could I have a filling replaced?	dentist
+a dental office for a checkup and cleaning	dentist
+I need a dental crown	dentist
+a place that sells bandages and toothpaste	drugstore
+where do they stock toiletries and nonprescription remedies?	drugstore
+a chemist for everyday hygiene products	drugstore
+Where's a pharmacist on duty?	pharmacy
+local shops staffed by pharmacists	pharmacy
+the pharmacy at the hospital	pharmacy
+a place that dispenses prescribed medication	prescription_filling
+my doctor's written me a script to fill	prescription_filling
+where do I pick up my prescribed meds?	prescription_filling
+places selling walkers and mobility scooters	medical_supplies
+I need to buy a pair of crutches	medical_supplies
+retailers for home care equipment	medical_supplies
+replace a broken pair of spectacles	optician
+prescription sunglasses for sale	optician
+I need to choose some frames for my new lenses	optician
+where can I get my contact lens prescription checked?	optometrist
+schedule a vision exam for new glasses	optometrist
+places that test eyesight for corrective lenses	optometrist
+where do they sell devices to amplify sound for hearing loss?	hearing_aids
+shop for in-ear hearing devices	hearing_aids
+where can I get a hearing assessment?	audiologist
+book an audiogram	audiologist
+places offering diagnostic hearing tests	audiologist
+I need to book an appointment with a physio	physical_therapy
+providers of physiotherapy services	physical_therapy
+centers for rehab exercises after an injury	physical_therapy
+where can I see an OT for help with daily living skills?	occupational_therapy
+occupational rehabilitation therapists	occupational_therapy
+a language pathologist for kids	speech_therapy
+where do they have services for stuttering?	speech_therapy
+communication and articulation therapists	speech_therapy
+a facility offering inpatient rehab	rehabilitation
+where can I find a medical rehab program?	rehabilitation
+a family counselor for parents and teens	counseling
+places that offer marriage counselling	counseling
+I want to book grief counseling	counseling
+find a provider for cognitive behavioral therapy	psychotherapy
+where can I meet with a talk therapist?	psychotherapy
+practices offering psychoanalysis	psychotherapy
+get a blood panel analyzed	medical_lab
+diagnostic test laboratories in this area	medical_lab
+where can I get lab work done?	medical_lab
+a place for a phlebotomy appointment	sample_collection
+I need a specimen drop off location	sample_collection
+where can I get my blood drawn?	sample_collection
+a location hosting a blood drive	blood_donation
+where do they accept whole blood donors?	blood_donation
+I want to give plasma	blood_donation
+centers for hemodialysis treatments	dialysis
+renal dialysis units in this city	dialysis
+get a flu shot	vaccination
+local immunisation centres	vaccination
+where are booster shots available?	vaccination
+where's a certified nurse midwife practice?	midwife
+a provider offering midwifery support at home births	midwife
+where can I tour a freestanding maternity center?	birth_center
+a midwife led birthing facility	birth_center
+senior residences with staff to help with daily activities	assisted_living
+supportive housing for older adults needing day to day help	assisted_living
+long term residential care staffed by nurses	nursing_home
+a skilled care residence for an older relative	nursing_home
+an end of life care house	hospice
+providers offering home hospice services	hospice
+a foot and ankle doctor	podiatrist
+where can I see a chiropodist?	podiatrist
+centers offering podiatric care	podiatrist
+an office run by a registered nurse	nurse
+nearby nursing practices	nurse
+places offering naturopathy	alternative_medicine
+practices for complementary and holistic therapies	alternative_medicine
+my puppy needs its shots	veterinarian
+an animal doctor for my rabbit	veterinarian
+local veterinary practices treating cats	veterinarian
+I'm trying to find a general practitioner	family_medicine
+practices offering primary care for all ages	family_medicine
+a GP for ongoing checkups	family_medicine
+a doctor's office for babies and children	pediatrics
+find me a children's health specialist	pediatrics
+who sees patients for well baby exams?	pediatrics
+I need to see a heart doctor	cardiology
+find cardiovascular specialists	cardiology
+places offering cardiac consultations	cardiology
+specialists dealing with skin conditions	dermatology
+a skin doctor to check a mole	dermatology
+where do I find a dermatologist?	dermatology
+medical eye specialists	ophthalmology
+eye surgeons doing cataract operations	ophthalmology
+consultants in diseases of the eye	ophthalmology
+I'd like a psychiatric evaluation	psychiatry
+a psychiatrist who manages medications	psychiatry
+find a physician specializing in mental disorders	psychiatry
+a place for a gynecological checkup	gynecology
+where can I book a gyn exam?	gynecology
+a bone specialist	orthopedics
+doctors offering joint replacement consultations	orthopedics
+where can I consult an orthopedist?	orthopedics
+diagnostic scans and imaging	radiology
+where do they perform MRI scans?	radiology
+an imaging center for CT scans	radiology
+a specialist in adult general medicine	internal_medicine
+internists accepting patients	internal_medicine
+look into clear teeth aligners	orthodontist
+where can my teenager get their braces adjusted?	orthodontist
+a specialist who corrects crooked teeth	orthodontist
+where do they offer osteopathic manipulation?	osteopathy
+a practitioner of osteopathic medicine	osteopathy
+traditional Chinese needle therapy	acupuncture
+a practice using acupuncture needles	acupuncture
+a place for chiropractic adjustments to my back	chiropractor
+chiropractic offices in this town	chiropractor
+doctors who specialize in the nervous system	neurology
+a specialist in brain and nerve disorders	neurology
+where can I book a neurological evaluation?	neurology
+somewhere for an outpatient operation	surgery
+a consultation with a general surgeon	surgery
+I'm looking for an otolaryngologist	ear_nose_throat
+an ENT specialist for a consultation	ear_nose_throat
+otolaryngology practices	ear_nose_throat
+urinary system specialists	urology
+a doctor for bladder and prostate care	urology
+I need a GI doctor	gastroenterology
+digestive system specialists	gastroenterology
+medical practices focused on stomach and bowel disorders	gastroenterology
+a center for cancer treatment	oncology
+I need to find an oncologist	oncology
+specialists who treat cancer	oncology
+doctors specializing in kidney disease	nephrology
+renal specialists in town	nephrology
+hormone specialists near here	endocrinology
+a doctor for endocrine disorders	endocrinology
+a thyroid and hormone specialist	endocrinology
+assisted reproduction specialists	fertility
+I want to schedule an IVF consultation	fertility
+places offering infertility treatment	fertility
+a reconstructive surgeon	plastic_surgery
+where could I meet a cosmetic surgeon?	plastic_surgery
+medical specialists for elderly patients	geriatrics
+where can I see a geriatric medicine provider?	geriatrics
+doctors who specialize in allergies	allergist
+where can I get allergy tests?	allergist
+allergy specialists for a consultation	allergist
+a doctor specializing in pregnancy and childbirth	obstetrics
+find an OB for prenatal appointments	obstetrics
+obstetric practitioners	obstetrics
+where do they offer contraception counseling?	family_planning
+a provider for contraceptive services	family_planning
+take me to accident and emergency	emergency_room
+the nearest hospital with an ER	emergency_room
+where's the A&E entrance?	emergency_room
+nearest lifesaving AED device	defibrillator
+any AED cabinets around here?	defibrillator
+where are the emergency heart shock devices?	defibrillator
+medical aid post at the event	first_aid
+where are the onsite first aiders stationed?	first_aid
+the nearest law enforcement station	police
+directions to the local precinct	police
+sheriff's station accepting reports	police
+a local fire and rescue house	fire_station
+where are the town's fire engines based?	fire_station
+nearest firemen's station	fire_station
+anywhere with public toilets?	restroom
+the kids need a bathroom break	restroom
+where's the closest WC?	restroom
+a tap to fill up my canteen	drinking_water
+potable refill stations for hikers	drinking_water
+I need to fill my bottle before a run	drinking_water
+wash off after a long ride	shower
+a place to take a hot shower in town	shower
+public places to rinse off	shower
+automated dispensers for snacks	vending_machine
+where can I buy a soda out of a machine?	vending_machine
+coin-op snacks and drinks	vending_machine
+pull some money out with my debit card	atm
+I need cash without going to a teller	atm
+the closest hole in the wall cash dispenser	atm
+a branch where I can talk to a loan officer	bank
+cash a check at the teller window	bank
+where do I go to open a checking account?	bank
+turn my dollars into yen	currency_exchange
+places that buy foreign banknotes	currency_exchange
+find a bureau de change	currency_exchange
+a staffed collection point for deliveries	package_pickup
+shop where I can collect a parcel	package_pickup
+parcel service point with a counter	package_pickup
+rent a unit for my extra furniture	self_storage
+secure space to stash my belongings between apartments	self_storage
+monthly storage lockers to rent	self_storage
+a local undertaker	funeral_home
+places offering memorial and burial arrangements	funeral_home
+find a mortuary for a viewing	funeral_home
+send a letter by certified mail	post_office
+where could I buy postage and ship a parcel?	post_office
+a USPS branch	post_office
+a collection box where I can drop a postcard	mailbox
+where can I post my stamped letter on the street?	mailbox
+blue boxes for outgoing letters	mailbox
+automated delivery lockers for online orders	parcel_locker
+pick up a package with a locker code	parcel_locker
+self serve collection boxes for deliveries	parcel_locker
+where can I print a PDF from my phone?	copy_shop
+make a dozen photocopies of a flyer	copy_shop
+a print center for documents	copy_shop
+somewhere with coin operated washers	laundry
+I have two bags of clothes to wash and dry	laundry
+any wash and fold services?	laundry
+drop off my suit for professional cleaning	dry_cleaning
+places that dry clean formal wear	dry_cleaning
+find a cleaners for my wool coat	dry_cleaning
+a seamstress for dress alterations	tailor
+I need these jeans shortened	tailor
+where can I get a jacket taken in?	tailor
+a cobbler who can replace a sole	shoe_repair
+fix the heels on my boots	shoe_repair
+get my leather loafers patched	shoe_repair
+duplicate my apartment key	locksmith
+I need someone to open a jammed lock	locksmith
+nearby key cutting service	locksmith
+somewhere to get a damaged circuit board fixed	electronics_repair
+someone who can fix my stereo receiver	electronics_repair
+a place to have a game console repaired	electronics_repair
+drop off empty glass jars for recycling	recycling
+paper and cardboard collection containers	recycling
+where can I bring old plastic bottles to recycle?	recycling
+where can I dump bags of household trash?	garbage_disposal
+communal dumpsters for household refuse	garbage_disposal
+a dropoff point for general waste	garbage_disposal
+a bin to put this candy wrapper in	trash_can
+looking for a public wastebasket	trash_can
+where's a litter receptacle?	trash_can
+get my roots touched up	hair_salon
+somewhere for a cut and blow dry	hair_salon
+a barber who can give me a fade	hair_salon
+get my eyebrows waxed	beauty_salon
+I want to get my nails done	beauty_salon
+places that do facials	beauty_salon
+where can I book a full body rub?	massage
+sports massage therapy appointments	massage
+a masseuse for a relaxation session	massage
+a Nordic sweat room	sauna
+places that have dry heat sauna rooms	sauna
+where's the local Turkish bath?	public_bath
+visit a traditional Japanese sento	public_bath
+a communal bathhouse for soaking	public_bath
+book a sleeve with an ink artist	tattoo
+I want to get a design inked on my arm	tattoo
+where's the nearest tattoo studio?	tattoo
+a place to wash and trim my poodle	pet_grooming
+somebody to clip my dog's nails	pet_grooming
+find a groomer for my cat	pet_grooming
+can I leave my dog overnight at a kennel?	pet_boarding
+somewhere to board a cat for a week	pet_boarding
+holiday care for dogs while their owners travel	pet_boarding
+where can I adopt a kitten?	animal_shelter
+a rescue center that takes in lost pets	animal_shelter
+places to adopt a dog	animal_shelter
+pre-K programs for four year olds	preschool
+a kindergarten for my child	preschool
+early childhood schools for kids under five	preschool
+I need lessons before my road test	driving_school
+places to learn to drive	driving_school
+driver training courses for teens	driving_school
+where can I take violin lessons?	music_school
+a conservatory teaching piano	music_school
+someplace offering lessons in singing and guitar	music_school
+classes for learning how to speak Japanese	language_school
+an institute teaching foreign languages	language_school
+I'd like to enroll in an ESL course	language_school
+somewhere to look after my toddler while I work	childcare
+day nurseries for infants	childcare
+a daycare facility for young kids	childcare
+K through 12 education in this area	school
+nearby secondary schools	school
+where's the local elementary campus?	school
+a two year community campus	college
+local junior colleges	college
+where can I study for an associate's degree?	college
+municipal offices downtown	city_hall
+headquarters of the town council	city_hall
+where does the mayor work?	city_hall
+the building where civil cases are heard	courthouse
+report to the county court clerk	courthouse
+where are local trials held?	courthouse
+where is the public assistance office?	social_services
+agencies offering welfare support	social_services
+local human services agencies	social_services
+emergency groceries for families	food_bank
+where can we collect a box of donated staples?	food_bank
+a pantry accepting canned food donations	food_bank
+volunteer to serve hot meals to people in need	soup_kitchen
+a charity serving cooked lunches to the homeless	soup_kitchen
+community meal programs for hungry people	soup_kitchen
+campuses with doctoral programs	university
+places offering postgraduate degrees	university
+I want to visit the local research campus	university

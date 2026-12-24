@@ -26,6 +26,8 @@ jobs:
         working-directory: flutter/cardinal
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -103,6 +105,8 @@ jobs:
         working-directory: flutter/cardinal
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
       # Cargokit's stable toolchain and targets, installed up front as for Android.
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios && rustup default stable
       - run: command -v protoc || brew install protobuf
