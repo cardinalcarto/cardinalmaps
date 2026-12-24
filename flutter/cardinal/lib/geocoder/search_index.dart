@@ -152,6 +152,9 @@ class SearchIndex implements RegionIndexer {
       }
     }
     final wanted = <String, Object?>{
+      // Rebuild pre-Explore indexes once. Keep the previous text index
+      // readable until its replacement has committed.
+      'explore': 1,
       'map': sources.mapRelease,
       'basemap': sources.basemap,
       'regions': [

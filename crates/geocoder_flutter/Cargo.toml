@@ -12,7 +12,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 # writes it (see offline_map::mbtiles), and its tiles come in from Dart.
 [dependencies]
 # The phone's part of airmail: documents, the index and search, without tokio or zstd.
-airmail = { path = "../../airmail/airmail", default-features = false }
+airmail = { path = "../../airmail/airmail", default-features = false, features = ["explore-search"] }
 airmail_importance = { path = "../../airmail/airmail_importance" }
 airmail_tagger = { path = "../../airmail/airmail_tagger" }
 anyhow = "1.0.104"

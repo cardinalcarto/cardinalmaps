@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1996607634;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1053318670;
 
 // Section: executor
 
@@ -282,6 +282,67 @@ fn wire__crate__api__index__OfflineIndex_documents_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::index::OfflineIndex::documents(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__index__OfflineIndex_explore_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "OfflineIndex_explore",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<OfflineIndex>,
+            >>::sse_decode(&mut deserializer);
+            let api_chips = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_search = <Option<String>>::sse_decode(&mut deserializer);
+            let api_context = <crate::api::explore::ExploreContext>::sse_decode(&mut deserializer);
+            let api_bbox = <Vec<f64>>::sse_decode(&mut deserializer);
+            let api_lang = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::index::IndexError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::index::OfflineIndex::explore(
+                        &*api_that_guard,
+                        api_chips,
+                        api_search,
+                        api_context,
+                        api_bbox,
+                        api_lang,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -591,45 +652,6 @@ fn wire__crate__api__explore__explore_history_keys_impl(
         },
     )
 }
-fn wire__crate__api__inventory__explore_inventory_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "explore_inventory",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_tiles = <Vec<crate::api::extract::GeocoderTile>>::sse_decode(&mut deserializer);
-            let api_west = <f64>::sse_decode(&mut deserializer);
-            let api_south = <f64>::sse_decode(&mut deserializer);
-            let api_east = <f64>::sse_decode(&mut deserializer);
-            let api_north = <f64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok = Ok::<_, ()>(crate::api::inventory::explore_inventory(
-                        api_tiles, api_west, api_south, api_east, api_north,
-                    ))?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__explore__explore_plan_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -765,6 +787,40 @@ fn wire__crate__api__index__poi_feature_impl(
         },
     )
 }
+fn wire__crate__api__index__poi_features_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "poi_features",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_tile = <crate::api::extract::GeocoderTile>::sse_decode(&mut deserializer);
+            let api_poi_ids = <Vec<u64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::extract::ExtractError>((move || {
+                    let output_ok = crate::api::index::poi_features(api_tile, api_poi_ids)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__index__wof_boxes_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -854,6 +910,14 @@ impl SseDecode for std::collections::HashMap<String, String> {
     }
 }
 
+impl SseDecode for std::collections::HashMap<u64, crate::api::index::PoiFeature> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <Vec<(u64, crate::api::index::PoiFeature)>>::sse_decode(deserializer);
+        return inner.into_iter().collect();
+    }
+}
+
 impl SseDecode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<IndexBuilder>>
 {
@@ -915,8 +979,6 @@ impl SseDecode for crate::api::explore::ExploreContext {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_hour = <u8>::sse_decode(deserializer);
-        let mut var_viewport =
-            <Option<Vec<std::collections::HashMap<String, String>>>>::sse_decode(deserializer);
         let mut var_saved =
             <Vec<std::collections::HashMap<String, String>>>::sse_decode(deserializer);
         let mut var_recent =
@@ -924,7 +986,6 @@ impl SseDecode for crate::api::explore::ExploreContext {
         let mut var_selections = <Vec<Vec<String>>>::sse_decode(deserializer);
         return crate::api::explore::ExploreContext {
             hour: var_hour,
-            viewport: var_viewport,
             saved: var_saved,
             recent: var_recent,
             selections: var_selections,
@@ -953,6 +1014,20 @@ impl SseDecode for crate::api::explore::ExploreQuery {
         return crate::api::explore::ExploreQuery {
             canonical: var_canonical,
             raw: var_raw,
+        };
+    }
+}
+
+impl SseDecode for crate::api::index::ExploreStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::index::ExploreStatus::Ready,
+            1 => crate::api::index::ExploreStatus::Missing,
+            2 => crate::api::index::ExploreStatus::Legacy,
+            3 => crate::api::index::ExploreStatus::TooMany,
+            _ => unreachable!("Invalid variant for ExploreStatus: {}", inner),
         };
     }
 }
@@ -1218,6 +1293,18 @@ impl SseDecode for Vec<f64> {
     }
 }
 
+impl SseDecode for Vec<u64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<u64>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1242,6 +1329,20 @@ impl SseDecode for Vec<(String, String)> {
     }
 }
 
+impl SseDecode for Vec<(u64, crate::api::index::PoiFeature)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(u64, crate::api::index::PoiFeature)>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::index::WofBox> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1251,6 +1352,20 @@ impl SseDecode for Vec<crate::api::index::WofBox> {
             ans_.push(<crate::api::index::WofBox>::sse_decode(deserializer));
         }
         return ans_;
+    }
+}
+
+impl SseDecode for crate::api::index::OfflineExplore {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_plan = <Option<crate::api::explore::ExplorePlan>>::sse_decode(deserializer);
+        let mut var_status = <crate::api::index::ExploreStatus>::sse_decode(deserializer);
+        let mut var_results = <String>::sse_decode(deserializer);
+        return crate::api::index::OfflineExplore {
+            plan: var_plan,
+            status: var_status,
+            results: var_results,
+        };
     }
 }
 
@@ -1337,19 +1452,6 @@ impl SseDecode for Option<crate::api::index::PoiFeature> {
     }
 }
 
-impl SseDecode for Option<Vec<std::collections::HashMap<String, String>>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(
-                <Vec<std::collections::HashMap<String, String>>>::sse_decode(deserializer),
-            );
-        } else {
-            return None;
-        }
-    }
-}
-
 impl SseDecode for Option<Vec<f64>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1379,6 +1481,15 @@ impl SseDecode for (String, String) {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_field0 = <String>::sse_decode(deserializer);
         let mut var_field1 = <String>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
+impl SseDecode for (u64, crate::api::index::PoiFeature) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <u64>::sse_decode(deserializer);
+        let mut var_field1 = <crate::api::index::PoiFeature>::sse_decode(deserializer);
         return (var_field0, var_field1);
     }
 }
@@ -1449,30 +1560,29 @@ fn pde_ffi_dispatcher_primary_impl(
         5 => {
             wire__crate__api__index__OfflineIndex_documents_impl(port, ptr, rust_vec_len, data_len)
         }
-        6 => wire__crate__api__index__OfflineIndex_open_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__index__OfflineIndex_place_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__index__OfflineIndex_search_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__extract__RegionExtraction_add_tiles_impl(
+        6 => wire__crate__api__index__OfflineIndex_explore_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__index__OfflineIndex_open_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__index__OfflineIndex_place_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__index__OfflineIndex_search_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__extract__RegionExtraction_add_tiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => wire__crate__api__extract__RegionExtraction_finish_impl(
+        11 => wire__crate__api__extract__RegionExtraction_finish_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => {
-            wire__crate__api__explore__explore_history_keys_impl(port, ptr, rust_vec_len, data_len)
-        }
         13 => {
-            wire__crate__api__inventory__explore_inventory_impl(port, ptr, rust_vec_len, data_len)
+            wire__crate__api__explore__explore_history_keys_impl(port, ptr, rust_vec_len, data_len)
         }
         14 => wire__crate__api__explore__explore_plan_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__explore__explore_vocabulary_impl(port, ptr, rust_vec_len, data_len),
         17 => wire__crate__api__index__poi_feature_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__index__poi_features_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1486,9 +1596,9 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         4 => wire__crate__api__index__OfflineIndex_dir_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__extract__RegionExtraction_new_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__extract__RegionExtraction_new_impl(ptr, rust_vec_len, data_len),
         15 => wire__crate__api__explore__explore_query_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__index__wof_boxes_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__index__wof_boxes_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1566,7 +1676,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::explore::ExploreContext {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.hour.into_into_dart().into_dart(),
-            self.viewport.into_into_dart().into_dart(),
             self.saved.into_into_dart().into_dart(),
             self.recent.into_into_dart().into_dart(),
             self.selections.into_into_dart().into_dart(),
@@ -1624,6 +1733,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::explore::ExploreQuery>
     for crate::api::explore::ExploreQuery
 {
     fn into_into_dart(self) -> crate::api::explore::ExploreQuery {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::index::ExploreStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Ready => 0.into_dart(),
+            Self::Missing => 1.into_dart(),
+            Self::Legacy => 2.into_dart(),
+            Self::TooMany => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::index::ExploreStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::index::ExploreStatus>
+    for crate::api::index::ExploreStatus
+{
+    fn into_into_dart(self) -> crate::api::index::ExploreStatus {
         self
     }
 }
@@ -1821,6 +1953,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::extract::LayerStats>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::index::OfflineExplore {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.plan.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.results.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::index::OfflineExplore
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::index::OfflineExplore>
+    for crate::api::index::OfflineExplore
+{
+    fn into_into_dart(self) -> crate::api::index::OfflineExplore {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::index::OfflineQuery {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -1912,6 +2066,16 @@ impl SseEncode for std::collections::HashMap<String, String> {
     }
 }
 
+impl SseEncode for std::collections::HashMap<u64, crate::api::index::PoiFeature> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(u64, crate::api::index::PoiFeature)>>::sse_encode(
+            self.into_iter().collect(),
+            serializer,
+        );
+    }
+}
+
 impl SseEncode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<IndexBuilder>>
 {
@@ -1971,10 +2135,6 @@ impl SseEncode for crate::api::explore::ExploreContext {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u8>::sse_encode(self.hour, serializer);
-        <Option<Vec<std::collections::HashMap<String, String>>>>::sse_encode(
-            self.viewport,
-            serializer,
-        );
         <Vec<std::collections::HashMap<String, String>>>::sse_encode(self.saved, serializer);
         <Vec<std::collections::HashMap<String, String>>>::sse_encode(self.recent, serializer);
         <Vec<Vec<String>>>::sse_encode(self.selections, serializer);
@@ -1994,6 +2154,24 @@ impl SseEncode for crate::api::explore::ExploreQuery {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.canonical, serializer);
         <String>::sse_encode(self.raw, serializer);
+    }
+}
+
+impl SseEncode for crate::api::index::ExploreStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::index::ExploreStatus::Ready => 0,
+                crate::api::index::ExploreStatus::Missing => 1,
+                crate::api::index::ExploreStatus::Legacy => 2,
+                crate::api::index::ExploreStatus::TooMany => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -2196,6 +2374,16 @@ impl SseEncode for Vec<f64> {
     }
 }
 
+impl SseEncode for Vec<u64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <u64>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2216,6 +2404,16 @@ impl SseEncode for Vec<(String, String)> {
     }
 }
 
+impl SseEncode for Vec<(u64, crate::api::index::PoiFeature)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(u64, crate::api::index::PoiFeature)>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::index::WofBox> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2223,6 +2421,15 @@ impl SseEncode for Vec<crate::api::index::WofBox> {
         for item in self {
             <crate::api::index::WofBox>::sse_encode(item, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::index::OfflineExplore {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::explore::ExplorePlan>>::sse_encode(self.plan, serializer);
+        <crate::api::index::ExploreStatus>::sse_encode(self.status, serializer);
+        <String>::sse_encode(self.results, serializer);
     }
 }
 
@@ -2290,16 +2497,6 @@ impl SseEncode for Option<crate::api::index::PoiFeature> {
     }
 }
 
-impl SseEncode for Option<Vec<std::collections::HashMap<String, String>>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<std::collections::HashMap<String, String>>>::sse_encode(value, serializer);
-        }
-    }
-}
-
 impl SseEncode for Option<Vec<f64>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2323,6 +2520,14 @@ impl SseEncode for (String, String) {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.0, serializer);
         <String>::sse_encode(self.1, serializer);
+    }
+}
+
+impl SseEncode for (u64, crate::api::index::PoiFeature) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.0, serializer);
+        <crate::api::index::PoiFeature>::sse_encode(self.1, serializer);
     }
 }
 

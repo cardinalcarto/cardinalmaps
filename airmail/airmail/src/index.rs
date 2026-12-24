@@ -334,7 +334,7 @@ pub struct AirmailIndex {
 }
 
 impl AirmailIndex {
-    fn schema() -> tantivy::schema::Schema {
+    fn schema(device: bool) -> tantivy::schema::Schema {
         let mut schema_builder = Schema::builder();
         let text = |positions: bool| {
             TextOptions::default().set_indexing_options(
@@ -376,7 +376,14 @@ impl AirmailIndex {
         schema_builder.add_text_field(FIELD_SOURCE, STRING | STORED);
         schema_builder.add_u64_field(FIELD_ADMIN_IDS, indexed_u64.clone().set_stored());
         schema_builder.add_u64_field(FIELD_WOF_ID, indexed_u64.clone());
-        schema_builder.add_u64_field(FIELD_POI_ID, indexed_u64.clone());
+        schema_builder.add_u64_field(
+            FIELD_POI_ID,
+            if device {
+                indexed_u64.clone().set_fast()
+            } else {
+                indexed_u64.clone()
+            },
+        );
         schema_builder.add_text_field(FIELD_OSM_ID, STRING);
         schema_builder.add_text_field(FIELD_POSTCODE_ID, STRING);
         schema_builder.add_u64_field(FIELD_S2_COVER, indexed_u64.clone());
@@ -391,6 +398,10 @@ impl AirmailIndex {
         schema_builder.add_f64_field(FIELD_IMPORTANCE, FAST | STORED);
         schema_builder.add_u64_field(FIELD_POINTER_POI_ID, STORED);
         schema_builder.add_u64_field(FIELD_POINTER_TILE, STORED);
+        #[cfg(feature = "explore-search")]
+        if device {
+            crate::explore::search::add_fields(&mut schema_builder);
+        }
         schema_builder.build()
     }
 
@@ -407,6 +418,16 @@ impl AirmailIndex {
     /// # Errors
     /// If there's an index of another schema version there.
     pub fn create(index_dir: &Path) -> Result<Self> {
+        Self::create_with_schema(index_dir, false)
+    }
+
+    /// Build the device variant. Existing text indexes remain readable during a rebuild.
+    #[cfg(feature = "explore-search")]
+    pub fn create_offline(index_dir: &Path) -> Result<Self> {
+        Self::create_with_schema(index_dir, true)
+    }
+
+    fn create_with_schema(index_dir: &Path, device: bool) -> Result<Self> {
         if !index_dir.exists() {
             trace!("Creating index at {:?}", index_dir);
             std::fs::create_dir_all(index_dir)?;
@@ -423,7 +444,7 @@ impl AirmailIndex {
             )?;
         }
         let tantivy_index =
-            tantivy::Index::open_or_create(MmapDirectory::open(index_dir)?, Self::schema())?;
+            tantivy::Index::open_or_create(MmapDirectory::open(index_dir)?, Self::schema(device))?;
         register_tokenizers(&tantivy_index);
         Ok(Self {
             tantivy_index: Arc::new(tantivy_index),
@@ -1381,8 +1402,21 @@ impl DocumentBuilder {
                 doc.add_text(self.field(FIELD_AREA_NAME), area_key(band, &key));
             }
         }
-        for term in indexed_tags(&poi.tags) {
-            doc.add_text(self.field(FIELD_INDEXED_TAG), &term);
+        #[cfg(feature = "explore-search")]
+        if pointer.is_some()
+            && let Ok(field) = self.schema.get_field(crate::explore::search::CONCEPT)
+        {
+            crate::explore::search::index_concepts(
+                &mut doc,
+                field,
+                self.field(crate::explore::search::SCHEDULE),
+                poi,
+            );
+        }
+        if !poi.explore_only() {
+            for term in indexed_tags(&poi.tags) {
+                doc.add_text(self.field(FIELD_INDEXED_TAG), &term);
+            }
         }
         doc.add_text(self.field(FIELD_KIND), poi.kind.as_str());
         doc.add_u64(
@@ -1640,7 +1674,7 @@ mod test {
     fn cached_documents_are_the_same() {
         use crate::language::Language;
         let builder = DocumentBuilder {
-            schema: AirmailIndex::schema(),
+            schema: AirmailIndex::schema(false),
             storage: Storage::Full,
         };
         let at = Geometry::Point(Point::new(-122.3405, 47.6097));

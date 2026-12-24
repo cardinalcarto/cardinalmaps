@@ -393,6 +393,17 @@ pub fn poi_properties(
     data: &[u8],
     id: u64,
 ) -> Result<Option<PoiProperties>, TileError> {
+    Ok(pointer_properties(tile, data, &[id])?.remove(&id))
+}
+
+/// Inflate each tile and decode each relevant layer at most once per result page.
+pub(crate) fn pointer_properties(
+    tile: TileKey,
+    data: &[u8],
+    ids: &[u64],
+) -> Result<std::collections::HashMap<u64, PoiProperties>, TileError> {
+    let mut wanted: std::collections::HashSet<_> = ids.iter().copied().collect();
+    let mut found = std::collections::HashMap::new();
     let data = inflate(tile, data)?;
     let mlt = |source| TileError::Mlt { tile, source };
     let mut decoder = Decoder::default();
@@ -406,17 +417,21 @@ pub fn poi_properties(
         let mut features = layer.iter_features();
         while let Some(feature) = features.next() {
             let feature = feature.map_err(mlt)?;
-            if feature.id() != Some(id) {
+            let Some(id) = feature.id() else { continue };
+            if !wanted.remove(&id) {
                 continue;
             }
             let properties = feature
                 .iter_properties()
                 .filter_map(|c| Some((c.name().to_string(), text(c.value())?)))
                 .collect();
-            return Ok(Some((source, properties)));
+            found.insert(id, (source, properties));
+            if wanted.is_empty() {
+                return Ok(found);
+            }
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 fn text(value: PropValueRef<'_>) -> Option<String> {

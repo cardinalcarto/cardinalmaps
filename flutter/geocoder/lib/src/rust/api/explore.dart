@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `parse_chips`
+// These functions are ignored because they are not marked as `pub`: `choices`, `parse_chips`, `preferences`, `prepare`
 
 Future<String> exploreVocabulary() =>
     RustLib.instance.api.crateApiExploreExploreVocabulary();
@@ -55,14 +55,12 @@ class ExploreChoice {
 /// selection consists of complete, canonical Explore expressions.
 class ExploreContext {
   final int hour;
-  final List<Map<String, String>>? viewport;
   final List<Map<String, String>> saved;
   final List<Map<String, String>> recent;
   final List<List<String>> selections;
 
   const ExploreContext({
     required this.hour,
-    this.viewport,
     required this.saved,
     required this.recent,
     required this.selections,
@@ -70,11 +68,7 @@ class ExploreContext {
 
   @override
   int get hashCode =>
-      hour.hashCode ^
-      viewport.hashCode ^
-      saved.hashCode ^
-      recent.hashCode ^
-      selections.hashCode;
+      hour.hashCode ^ saved.hashCode ^ recent.hashCode ^ selections.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -82,7 +76,6 @@ class ExploreContext {
       other is ExploreContext &&
           runtimeType == other.runtimeType &&
           hour == other.hour &&
-          viewport == other.viewport &&
           saved == other.saved &&
           recent == other.recent &&
           selections == other.selections;

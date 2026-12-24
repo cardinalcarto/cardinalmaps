@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 
 use flutter_rust_bridge::frb;
 
+use super::explore::{self, ExploreContext, ExplorePlan};
 use crate::api::extract::{ExtractError, ExtractErrorKind, GeocoderTile};
 use crate::build::{BuildCounts, BuildError, BuildOptions, IndexBuild};
-use crate::extract::{TileKey, poi_properties};
+use crate::extract::{TileKey, pointer_properties};
 use crate::search::{DeviceIndex, Query};
 use crate::wof::WofPlaces;
 
@@ -194,7 +195,80 @@ pub struct OfflineIndex {
     dir: PathBuf,
 }
 
+/// A plan and its selected pointers come from a single immutable snapshot.
+pub struct OfflineExplore {
+    pub plan: Option<ExplorePlan>,
+    pub status: ExploreStatus,
+    pub results: String,
+}
+
+pub enum ExploreStatus {
+    Ready,
+    Missing,
+    Legacy,
+    TooMany,
+}
+
 impl OfflineIndex {
+    /// Suggestions and nearest matches for a downloaded viewport.
+    pub fn explore(
+        &self,
+        chips: Vec<String>,
+        search: Option<String>,
+        context: ExploreContext,
+        bbox: Vec<f64>,
+        lang: Option<String>,
+    ) -> Result<OfflineExplore, IndexError> {
+        use airmail::explore::rank::{Inventory, suggest};
+        let mut response = OfflineExplore {
+            plan: None,
+            status: ExploreStatus::Ready,
+            results: "[]".into(),
+        };
+        let Some((mut plan, active)) = explore::prepare(&chips, search) else {
+            return Ok(response);
+        };
+        if let Some(active) = active {
+            let bbox: [f64; 4] = bbox
+                .try_into()
+                .map_err(|_| error(IndexErrorKind::Storage, "invalid bbox"))?;
+            let prefs = explore::preferences(&context);
+            let page = if active.len() <= 16 {
+                self.index
+                    .explore(&active, bbox, &prefs, context.hour)
+                    .map_err(|e| error(IndexErrorKind::Storage, e))?
+            } else {
+                None
+            };
+            if let Some((legacy, page)) = page {
+                plan.choices = explore::choices(page.suggestions);
+                if legacy {
+                    response.status = ExploreStatus::Legacy;
+                } else {
+                    let hits = page
+                        .results
+                        .hits
+                        .iter()
+                        .map(|hit| {
+                            crate::search::result_json(hit, &page.results.admins, lang.as_deref())
+                        })
+                        .collect::<Vec<_>>();
+                    response.results = serde_json::Value::Array(hits).to_string();
+                }
+            } else {
+                response.status = if active.len() > 16 {
+                    ExploreStatus::TooMany
+                } else {
+                    ExploreStatus::Missing
+                };
+                plan.choices =
+                    explore::choices(suggest(&active, Inventory::Unknown, &prefs, context.hour));
+            }
+        }
+        response.plan = Some(plan);
+        Ok(response)
+    }
+
     /// Opens the index in `dir`, with the query tagger at `tagger` and the categorical
     /// model at `categories` if they're given.
     pub fn open(
@@ -261,19 +335,35 @@ impl OfflineIndex {
 /// The feature of a pointer result: its properties as text, from the `poi` or `geocoder`
 /// layer of its tile, or `None` if the tile has no feature with that ID.
 pub fn poi_feature(tile: GeocoderTile, poi_id: u64) -> Result<Option<PoiFeature>, ExtractError> {
+    Ok(poi_features(tile, vec![poi_id])?.remove(&poi_id))
+}
+
+/// Hydrate the selected stable IDs in a single tile. Missing features are omitted.
+pub fn poi_features(
+    tile: GeocoderTile,
+    poi_ids: Vec<u64>,
+) -> Result<HashMap<u64, PoiFeature>, ExtractError> {
     let key = TileKey {
         z: tile.z,
         x: tile.x,
         y: tile.y,
     };
-    let found = poi_properties(key, &tile.data, poi_id).map_err(|e| ExtractError {
+    let found = pointer_properties(key, &tile.data, &poi_ids).map_err(|e| ExtractError {
         kind: ExtractErrorKind::BadTile,
         message: e.to_string(),
     })?;
-    Ok(found.map(|(layer, properties)| PoiFeature {
-        layer: layer.name().to_owned(),
-        properties: properties.into_iter().collect(),
-    }))
+    Ok(found
+        .into_iter()
+        .map(|(id, (layer, properties))| {
+            (
+                id,
+                PoiFeature {
+                    layer: layer.name().to_owned(),
+                    properties: properties.into_iter().collect(),
+                },
+            )
+        })
+        .collect())
 }
 
 /// A box of degrees.

@@ -162,11 +162,12 @@ class GeocoderTest extends AbstractLayerTest {
 
   @Test
   void exploreKeepsSecondaryTagsOnSearchOnlyFeatures() {
-    var attrs = one(polygonFeature(tags("landuse", "recreation_ground", "cardinal:poi_id", "17",
-      "sport", "tennis;basketball", "lit", "no", "indoor", "no", "phone", "123", "note", "ignore")))
-        .getAttrsAtZoom(14);
+    var attrs =
+      one(polygonFeature(tags("landuse", "recreation_ground", "cardinal:poi_id", "17", "cardinal:version", "3",
+        "sport", "tennis;basketball", "lit", "no", "indoor", "no", "phone", "123", "note", "ignore")))
+          .getAttrsAtZoom(14);
     assertEquals(Map.of("name", "Named", "landuse", "recreation_ground", "sport", "tennis;basketball",
-      "lit", "no", "cardinal:indoor", "no", "cardinal:explore", 1), attrs);
+      "lit", "no", "cardinal:indoor", "no", "cardinal:explore", 1, "cardinal:version", 3), attrs);
   }
 
   @Test

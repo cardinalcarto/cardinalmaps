@@ -289,3 +289,133 @@ fn the_bridge_builds_opens_and_searches() {
         "{missing:?}"
     );
 }
+
+#[test]
+fn explore_uses_indexed_predicates_and_returns_only_pointers() {
+    use geocoder_flutter::api::{
+        explore::ExploreContext,
+        extract::GeocoderTile,
+        index::{ExploreStatus, IndexBuilder, OfflineIndex},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index").to_string_lossy().to_string();
+    let mut builder = IndexBuilder::create(path.clone(), vec![], 30, 1).unwrap();
+    let tile = || GeocoderTile {
+        z: 14,
+        x: 2624,
+        y: 5721,
+        data: include_bytes!("../fixtures/explore-v1.mlt.gz").to_vec(),
+    };
+    builder
+        .add_tiles(vec![
+            tile(),
+            tile(),
+            GeocoderTile {
+                z: 14,
+                x: NORTH.x,
+                y: NORTH.y,
+                data: fixture(NORTH),
+            },
+        ])
+        .unwrap();
+    assert_eq!(builder.finish().unwrap().repeated_tiles, 1);
+    let index = OfflineIndex::open(path.clone(), None, None).unwrap();
+    let query = |chips: &[&str], bounds: Vec<f64>| {
+        index
+            .explore(
+                chips.iter().map(|x| x.to_string()).collect(),
+                None,
+                ExploreContext {
+                    hour: 12,
+                    saved: vec![],
+                    recent: vec![],
+                    selections: vec![],
+                },
+                bounds,
+                None,
+            )
+            .unwrap()
+    };
+    let bounds = vec![-122.33, 47.61, -122.322, 47.619];
+    let search = |chips: &[&str]| {
+        let page = query(chips, bounds.clone());
+        assert!(matches!(page.status, ExploreStatus::Ready));
+        let rows: Vec<Value> = serde_json::from_str(&page.results).unwrap();
+        for row in &rows {
+            assert_eq!(row["pointer"]["tile"], serde_json::json!([14, 2624, 5721]));
+        }
+        rows.into_iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(search(&[]).is_empty());
+    assert!(!query(&[], bounds.clone()).plan.unwrap().choices.is_empty());
+    assert_eq!(search(&["fast_food"]), ["poi:102", "poi:101"]);
+    assert_eq!(search(&["coffee | fast_food", "takeout"]), ["poi:102"]);
+    assert_eq!(search(&["thai", "open_24_hours"]), ["poi:101"]);
+    assert_eq!(search(&["lit | (thai & open_now)"]), ["poi:103", "poi:101"]);
+    assert_eq!(search(&["accessible_restroom"]), ["poi:105"]);
+    assert!(search(&["museum"]).is_empty());
+    assert!(index.place("poi:105".into(), None).unwrap().is_some());
+    let small = query(&["fast_food"], vec![-122.33, 47.61, -122.322, 47.6135]);
+    assert_eq!(
+        serde_json::from_str::<Vec<Value>>(&small.results)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(matches!(
+        query(&["coffee"], vec![-123., 47., -122., 48.]).status,
+        ExploreStatus::Missing
+    ));
+    assert!(matches!(
+        query(&["coffee"], vec![-122.233, 47.962, -122.213, 47.974]).status,
+        ExploreStatus::Legacy
+    ));
+    let text = airmail::index::AirmailIndex::open_read_only(&path).unwrap();
+    // The result page has one place, but both contribute to refinements.
+    use airmail::explore::{
+        parse,
+        rank::{Inventory, Preferences, suggest},
+    };
+    let chips = [parse("fast_food").unwrap()];
+    let prefs = Preferences::new(&[], &[], &[]);
+    let indexed = text
+        .explore(&chips, bounds.try_into().unwrap(), &prefs, 12, 1, false)
+        .unwrap();
+    assert_eq!(indexed.results.hits.len(), 1);
+    let features = geocoder_flutter::extract::extract_tile(
+        TileKey {
+            z: 14,
+            x: 2624,
+            y: 5721,
+        },
+        &tile().data,
+    )
+    .unwrap();
+    let rows = features
+        .points
+        .into_iter()
+        .map(|p| p.tags.into_iter().collect())
+        .collect::<Vec<_>>();
+    let expected = suggest(&chips, Inventory::Osm(&rows), &prefs, 12);
+    let summary = |suggestions: Vec<airmail::explore::rank::Suggestion>| {
+        suggestions
+            .into_iter()
+            .map(|s| (s.query.to_string(), s.count))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        expected
+            .iter()
+            .any(|s| s.query.to_string() == "open_24_hours" && s.count == Some(1))
+    );
+    assert_eq!(summary(indexed.suggestions), summary(expected));
+    let request = airmail::index::SearchRequest {
+        tags: vec!["amenity=toilets".into()],
+        bbox: Some([-122.33, 47.61, -122.322, 47.619]),
+        limit: 50,
+        ..Default::default()
+    };
+    assert!(text.search(&request).unwrap().hits.is_empty());
+}

@@ -25,6 +25,28 @@ different coverage by design.
   Airmail's point representation, ordered by distance from focus or the
   viewport center. The default limit is 10 and the maximum is 50.
 
+### Offline Explore
+
+Building the phone's Airmail index also indexes Explore from the downloaded
+[z14 basemap](../planetiler-openmaptiles/README.md#offline-explore). Both
+`poi` and `geocoder` need stable IDs and `cardinal:explore=1`. For each
+pointer, the builder evaluates the vocabulary against the source tags
+and indexes the matching concepts. It stores opening hours separately so
+the reader can check the local time at the place. Unnamed facilities are
+available for Explore and ID lookup without appearing in autocomplete.
+
+Airmail intersects the chip postings with the existing S2 covering and
+checks exact viewport bounds. It computes refinement counts on all matches
+before limiting results to the ten nearest the viewport center. Only these
+pointers need tile reads, grouped by tile. The index also contains a packed
+coverage file (`explore-tiles-v1`, four bytes per z14 tile). Missing coverage
+and older maps are reported separately from a valid search with no results.
+
+The device rebuilds older indexes from local downloads while text search
+continues to use the previous index. When changing predicate definitions,
+bump the Explore revision in `flutter/cardinal/lib/geocoder/search_index.dart`
+to trigger a rebuild. New source keys also require a versioned tile update.
+
 ## Planet release
 
 From the repository root, use `geocoder/planet.py` for the OG server

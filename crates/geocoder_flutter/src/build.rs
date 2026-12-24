@@ -47,6 +47,7 @@ pub struct BuildCounts {
 /// Turns features into documents and adds them to the writer.
 pub struct IndexSink {
     writer: AirmailIndexWriter,
+    coverage: crate::coverage::Coverage,
     /// Builds the documents, on threads of its own.
     pool: DocumentPool,
     wof: WofPlaces,
@@ -81,6 +82,11 @@ impl IndexSink {
     fn add(&mut self, mut doc: ToIndexPoi) {
         if self.error.is_some() {
             return;
+        }
+        if doc.explore_only() {
+            // Retain IDs for the place card without indexing area names as search text.
+            doc.admin_names.clear();
+            doc.country_code = None;
         }
         let local = give_local_id(&mut doc);
         self.postcodes.add(&doc);
@@ -125,7 +131,8 @@ impl FeatureSink for IndexSink {
         }
     }
 
-    fn tile_points(&mut self, _tile: TileKey, points: Vec<ExtractedFeature>) {
+    fn tile_points(&mut self, tile: TileKey, points: Vec<ExtractedFeature>) {
+        self.coverage.add(tile, &points);
         let mut docs: Vec<ToIndexPoi> =
             points.into_iter().filter_map(|f| self.prepare(f)).collect();
         self.counts.duplicate_addresses += drop_duplicate_addresses(&mut docs) as u64;
@@ -179,6 +186,7 @@ pub enum BuildError {
 /// A build of the index, tile page by tile page.
 pub struct IndexBuild {
     index: AirmailIndex,
+    dir: std::path::PathBuf,
     extractor: RegionExtractor,
     sink: IndexSink,
     seen: SeenTiles,
@@ -193,7 +201,7 @@ impl IndexBuild {
     /// If the index can't be created there.
     pub fn new(dir: &Path, wof: WofPlaces, options: BuildOptions) -> Result<Self, BuildError> {
         crate::allocator::tune();
-        let mut index = AirmailIndex::create(dir).map_err(BuildError::Index)?;
+        let mut index = AirmailIndex::create_offline(dir).map_err(BuildError::Index)?;
         let writer = index
             .writer_with(WriterOptions {
                 heap_bytes: options.heap_bytes,
@@ -204,9 +212,11 @@ impl IndexBuild {
         let pool = DocumentPool::new(&writer.document_builder(), SOURCE, options.builders);
         Ok(Self {
             index,
+            dir: dir.to_owned(),
             extractor: RegionExtractor::new(),
             sink: IndexSink {
                 writer,
+                coverage: Default::default(),
                 pool,
                 wof,
                 postcodes: Postcodes::default(),
@@ -270,6 +280,7 @@ impl IndexBuild {
         // and the merge, which take the most memory.
         let Self {
             mut index,
+            dir,
             sink,
             options,
             seen,
@@ -279,6 +290,7 @@ impl IndexBuild {
         let IndexSink {
             writer,
             pool,
+            coverage,
             counts,
             wof,
             ..
@@ -295,6 +307,9 @@ impl IndexBuild {
                 })
                 .map_err(BuildError::Index)?;
         }
+        coverage
+            .save(&dir)
+            .map_err(|e| BuildError::Index(e.into()))?;
         Ok(counts)
     }
 }

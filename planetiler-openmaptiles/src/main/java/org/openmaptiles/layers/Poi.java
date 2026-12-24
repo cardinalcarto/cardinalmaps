@@ -342,7 +342,6 @@ public class Poi implements
     long poiId = poiId(source);
     feature.setId(poiId);
     if (poiId != VectorTile.NO_FEATURE_ID) {
-      feature.setAttr(CARDINAL_VERSION, Parse.parseIntOrNull(source.getTag(CARDINAL_VERSION)));
       addAdmins(feature, source);
     }
     addIncludedTags(feature, source);
@@ -429,9 +428,6 @@ public class Poi implements
     long poiId = poiId(element.source());
     feature.setId(poiId);
     if (poiId != VectorTile.NO_FEATURE_ID) {
-      // The OSM version, which poi_service's patch command adds alongside the poi_id. It tells clients whether a POI's
-      // data is fresher than what they cached, since each poi_id belongs to a single element.
-      feature.setAttr(CARDINAL_VERSION, Parse.parseIntOrNull(element.source().getTag(CARDINAL_VERSION)));
       addAdmins(feature, element.source());
     }
 
@@ -453,6 +449,8 @@ public class Poi implements
   static void addIncludedTags(FeatureCollector.Feature feature, SourceFeature source) {
     boolean placeCard = LAYER_NAME.equals(feature.getLayer());
     if (feature.getId() != VectorTile.NO_FEATURE_ID) {
+      // Both layers can open a place card. Use the patched OSM version to merge it with cached data.
+      feature.setAttr(CARDINAL_VERSION, Parse.parseIntOrNull(source.getTag(CARDINAL_VERSION)));
       // Only a versioned inventory can distinguish an absent key from one an older map omitted.
       feature.setAttrWithMinzoom("cardinal:explore", 1, OmtLanguageUtils.SEARCH_NAMES_MINZOOM);
     }

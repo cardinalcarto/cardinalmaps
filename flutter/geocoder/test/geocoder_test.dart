@@ -41,6 +41,64 @@ void main() {
   });
 
   test(
+    'Explore searches the same offline index as text and returns tile pointers',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('explore');
+      addTearDown(() => dir.delete(recursive: true));
+      final builder = await IndexBuilder.create(
+        dir: dir.path,
+        wofFiles: [],
+        heapMb: 30,
+        threads: 1,
+      );
+      final source = GeocoderTile(
+        z: 14,
+        x: 2624,
+        y: 5721,
+        data: File('$fixtures/explore-v1.mlt.gz').readAsBytesSync(),
+      );
+      await builder.addTiles(tiles: [source]);
+      await builder.finish();
+      final index = await OfflineIndex.open(dir: dir.path);
+      addTearDown(index.dispose);
+      Future<OfflineExplore> page(List<String> chips) => index.explore(
+        chips: chips,
+        context: const ExploreContext(
+          hour: 12,
+          saved: [],
+          recent: [],
+          selections: [],
+        ),
+        bbox: [-122.33, 47.61, -122.322, 47.619],
+      );
+      final start = await page([]);
+      expect(start.plan!.choices, isNotEmpty);
+      expect(jsonDecode(start.results), isEmpty);
+      final matches = await page(['thai | coffee', 'open_now']);
+      expect(matches.status, ExploreStatus.ready);
+      final pointer = (jsonDecode(matches.results) as List).single['pointer'];
+      expect(pointer['poi_id'], 101);
+      final hit = await poiFeature(
+        tile: source,
+        poiId: BigInt.from(pointer['poi_id'] as int),
+      );
+      expect(hit!.properties['name'], 'One');
+      expect(hit.properties['cardinal:indoor'], 'no');
+      final batch = await poiFeatures(
+        tile: source,
+        poiIds: Uint64List.fromList([103, 105, 101, 999]),
+      );
+      expect(batch.keys, unorderedEquals([103, 105, 101].map(BigInt.from)));
+      expect(batch[BigInt.from(103)]!.layer, 'geocoder');
+      expect(batch[BigInt.from(103)]!.properties['cardinal:version'], '3');
+      expect(batch[BigInt.from(105)]!.properties['amenity'], 'toilets');
+      expect(batch[BigInt.from(101)]!.properties['contact:phone'], '123');
+      final tower = await page(['lit']);
+      expect((jsonDecode(tower.results) as List).single['id'], 'poi:103');
+    },
+  );
+
+  test(
     'Explore translates independent chips without opening an index',
     () async {
       final vocabulary = await exploreVocabulary();
@@ -77,77 +135,55 @@ void main() {
     },
   );
 
-  test(
-    'Explore ranks real tile inventory and preserves active expressions',
-    () async {
-      final places = await exploreInventory(
-        tiles: [tile(5697), tile(5698)],
-        west: -123,
-        south: 47,
-        east: -122,
-        north: 48,
-      );
-      expect(places, isNotNull);
-      expect(places!.length, greaterThan(10));
-      Future<ExplorePlan?> plan({
-        List<String> chips = const [],
-        String? search,
-        List<Map<String, String>>? viewport,
-        List<List<String>> prior = const [],
-      }) => explorePlan(
-        chips: chips,
-        search: search,
-        context: ExploreContext(
-          hour: 12,
-          viewport: viewport,
-          saved: const [],
-          recent: const [],
-          selections: prior,
-        ),
-      );
-      final start = await plan(viewport: places);
-      expect(start!.choices, isNotEmpty);
-      expect((await plan(viewport: const []))!.choices, isEmpty);
-      // The host library ranks canonical chips. Typed search is compiled into
-      // mobile builds and exercised by the native classifier and bridge tests.
-      const chips = [
-        'wheelchair_accessible',
-        'vegan_options & (pizza | pasta)',
-      ];
-      final refined = await plan(chips: chips);
-      expect(refined!.selection, isNull);
-      expect(
-        refined.choices.map((item) => item.expression),
-        containsAll(['pizza', 'pasta']),
-      );
-      expect(
-        exploreQuery(chips: chips)!.canonical,
-        'wheelchair_accessible & (vegan_options & (pizza | pasta))',
-      );
-      expect(await plan(search: 'pizza'), isNull);
-      final dinner = await plan(chips: ['restaurant']);
-      expect(
-        dinner!.choices.map((c) => c.expression),
-        isNot(contains('indoor')),
-      );
-      final favorites = await plan(
-        prior: [
-          ['coffee', 'vegan_options'],
-          ['vegan_options & coffee'],
-        ],
-      );
-      expect(
-        favorites!.choices.map((c) => c.expression),
-        contains('coffee & vegan_options'),
-      );
-      for (final result in [start, dinner, refined, favorites]) {
-        for (final item in result.choices) {
-          expect(exploreQuery(chips: [item.expression]), isNotNull);
-          expect(item.label, isNotEmpty);
-        }
+  test('Explore preserves active expressions without a local index', () async {
+    Future<ExplorePlan?> plan({
+      List<String> chips = const [],
+      String? search,
+      List<List<String>> prior = const [],
+    }) => explorePlan(
+      chips: chips,
+      search: search,
+      context: ExploreContext(
+        hour: 12,
+        saved: const [],
+        recent: const [],
+        selections: prior,
+      ),
+    );
+    final start = (await plan())!;
+    // The host library ranks canonical chips. Typed search is compiled into
+    // mobile builds and exercised by the native classifier and bridge tests.
+    const chips = ['wheelchair_accessible', 'vegan_options & (pizza | pasta)'];
+    final refined = await plan(chips: chips);
+    expect(refined!.selection, isNull);
+    expect(
+      refined.choices.map((item) => item.expression),
+      containsAll(['pizza', 'pasta']),
+    );
+    expect(
+      exploreQuery(chips: chips)!.canonical,
+      'wheelchair_accessible & (vegan_options & (pizza | pasta))',
+    );
+    expect(await plan(search: 'pizza'), isNull);
+    final dinner = await plan(chips: ['restaurant']);
+    expect(dinner!.choices.map((c) => c.expression), isNot(contains('indoor')));
+    final favorites = await plan(
+      prior: [
+        ['coffee', 'vegan_options'],
+        ['vegan_options & coffee'],
+      ],
+    );
+    expect(
+      favorites!.choices.map((c) => c.expression),
+      contains('coffee & vegan_options'),
+    );
+    for (final result in [start, dinner, refined, favorites]) {
+      for (final item in result.choices) {
+        expect(exploreQuery(chips: [item.expression]), isNotNull);
+        expect(item.label, isNotEmpty);
       }
-    },
-  );
+    }
+  });
 
   test('extracts a page of tiles, then joins streets', () async {
     final extraction = RegionExtraction();

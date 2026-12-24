@@ -39,7 +39,6 @@ pub fn explore_query(chips: Vec<String>) -> Option<ExploreQuery> {
 /// selection consists of complete, canonical Explore expressions.
 pub struct ExploreContext {
     pub hour: u8,
-    pub viewport: Option<Vec<HashMap<String, String>>>,
     pub saved: Vec<HashMap<String, String>>,
     pub recent: Vec<HashMap<String, String>>,
     pub selections: Vec<Vec<String>>,
@@ -55,7 +54,7 @@ pub struct ExplorePlan {
     pub choices: Vec<ExploreChoice>,
 }
 
-fn parse_chips(inputs: &[String]) -> Option<Vec<explore::Query>> {
+pub(super) fn parse_chips(inputs: &[String]) -> Option<Vec<explore::Query>> {
     inputs
         .iter()
         .map(|chip| explore::parse(chip).ok())
@@ -70,8 +69,23 @@ pub fn explore_plan(
     search: Option<String>,
     context: ExploreContext,
 ) -> Option<ExplorePlan> {
-    use explore::rank::{Inventory, Preferences, suggest};
-    let active = parse_chips(&chips)?;
+    let (mut plan, active) = prepare(&chips, search)?;
+    if let Some(active) = active {
+        plan.choices = choices(explore::rank::suggest(
+            &active,
+            explore::rank::Inventory::Unknown,
+            &preferences(&context),
+            context.hour,
+        ));
+    }
+    Some(plan)
+}
+
+pub(super) fn prepare(
+    chips: &[String],
+    search: Option<String>,
+) -> Option<(ExplorePlan, Option<Vec<explore::Query>>)> {
+    let active = parse_chips(chips)?;
     let (active, selection) = match search {
         None => (active, None),
         #[cfg(not(any(target_os = "ios", target_os = "android", test)))]
@@ -91,36 +105,47 @@ pub fn explore_plan(
                     (active, Some(selected))
                 }
                 Prediction::Choices(options) => {
-                    return Some(ExplorePlan {
-                        selection: None,
-                        choices: options
-                            .iter()
-                            .filter(|q| !active.contains(q))
-                            .map(destination)
-                            .collect(),
-                    });
+                    return Some((
+                        ExplorePlan {
+                            selection: None,
+                            choices: options
+                                .iter()
+                                .filter(|q| !active.contains(q))
+                                .map(destination)
+                                .collect(),
+                        },
+                        None,
+                    ));
                 }
             }
         }
     };
+    Some((
+        ExplorePlan {
+            selection,
+            choices: vec![],
+        },
+        Some(active),
+    ))
+}
+
+pub(super) fn preferences(context: &ExploreContext) -> explore::rank::Preferences {
     let sessions = context
         .selections
         .iter()
         .filter_map(|session| parse_chips(session))
         .collect::<Vec<_>>();
-    let prefs = Preferences::new(&context.saved, &context.recent, &sessions);
-    let inventory = context
-        .viewport
-        .as_deref()
-        .map_or(Inventory::Unknown, Inventory::Basemap);
-    let choices = suggest(&active, inventory, &prefs, context.hour)
+    explore::rank::Preferences::new(&context.saved, &context.recent, &sessions)
+}
+
+pub(super) fn choices(suggestions: Vec<explore::rank::Suggestion>) -> Vec<ExploreChoice> {
+    suggestions
         .into_iter()
         .map(|s| ExploreChoice {
             expression: s.query.to_string(),
             label: s.label,
         })
-        .collect();
-    Some(ExplorePlan { selection, choices })
+        .collect()
 }
 
 #[cfg(test)]
@@ -133,7 +158,6 @@ mod tests {
             Some(text.to_owned()),
             ExploreContext {
                 hour: 12,
-                viewport: None,
                 saved: vec![],
                 recent: vec![],
                 selections: vec![],

@@ -6,7 +6,6 @@
 import 'api/explore.dart';
 import 'api/extract.dart';
 import 'api/index.dart';
-import 'api/inventory.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -70,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1996607634;
+  int get rustContentHash => 1053318670;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -104,6 +103,15 @@ abstract class RustLibApi extends BaseApi {
     required OfflineIndex that,
   });
 
+  Future<OfflineExplore> crateApiIndexOfflineIndexExplore({
+    required OfflineIndex that,
+    required List<String> chips,
+    String? search,
+    required ExploreContext context,
+    required List<double> bbox,
+    String? lang,
+  });
+
   Future<OfflineIndex> crateApiIndexOfflineIndexOpen({
     required String dir,
     String? tagger,
@@ -134,14 +142,6 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<String>> crateApiExploreExploreHistoryKeys();
 
-  Future<List<Map<String, String>>?> crateApiInventoryExploreInventory({
-    required List<GeocoderTile> tiles,
-    required double west,
-    required double south,
-    required double east,
-    required double north,
-  });
-
   Future<ExplorePlan?> crateApiExploreExplorePlan({
     required List<String> chips,
     String? search,
@@ -155,6 +155,11 @@ abstract class RustLibApi extends BaseApi {
   Future<PoiFeature?> crateApiIndexPoiFeature({
     required GeocoderTile tile,
     required BigInt poiId,
+  });
+
+  Future<Map<BigInt, PoiFeature>> crateApiIndexPoiFeatures({
+    required GeocoderTile tile,
+    required Uint64List poiIds,
   });
 
   List<WofBox> crateApiIndexWofBoxes({
@@ -373,6 +378,52 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<OfflineExplore> crateApiIndexOfflineIndexExplore({
+    required OfflineIndex that,
+    required List<String> chips,
+    String? search,
+    required ExploreContext context,
+    required List<double> bbox,
+    String? lang,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOfflineIndex(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(chips, serializer);
+          sse_encode_opt_String(search, serializer);
+          sse_encode_box_autoadd_explore_context(context, serializer);
+          sse_encode_list_prim_f_64_loose(bbox, serializer);
+          sse_encode_opt_String(lang, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_offline_explore,
+          decodeErrorData: sse_decode_index_error,
+        ),
+        constMeta: kCrateApiIndexOfflineIndexExploreConstMeta,
+        argValues: [that, chips, search, context, bbox, lang],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiIndexOfflineIndexExploreConstMeta =>
+      const TaskConstMeta(
+        debugName: "OfflineIndex_explore",
+        argNames: ["that", "chips", "search", "context", "bbox", "lang"],
+      );
+
+  @override
   Future<OfflineIndex> crateApiIndexOfflineIndexOpen({
     required String dir,
     String? tagger,
@@ -388,7 +439,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -429,7 +480,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -467,7 +518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -505,7 +556,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -541,7 +592,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -568,7 +619,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -594,7 +645,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -611,47 +662,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiExploreExploreHistoryKeysConstMeta =>
       const TaskConstMeta(debugName: "explore_history_keys", argNames: []);
-
-  @override
-  Future<List<Map<String, String>>?> crateApiInventoryExploreInventory({
-    required List<GeocoderTile> tiles,
-    required double west,
-    required double south,
-    required double east,
-    required double north,
-  }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_list_geocoder_tile(tiles, serializer);
-          sse_encode_f_64(west, serializer);
-          sse_encode_f_64(south, serializer);
-          sse_encode_f_64(east, serializer);
-          sse_encode_f_64(north, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 13,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_opt_list_Map_String_String_None,
-          decodeErrorData: null,
-        ),
-        constMeta: kCrateApiInventoryExploreInventoryConstMeta,
-        argValues: [tiles, west, south, east, north],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiInventoryExploreInventoryConstMeta =>
-      const TaskConstMeta(
-        debugName: "explore_inventory",
-        argNames: ["tiles", "west", "south", "east", "north"],
-      );
 
   @override
   Future<ExplorePlan?> crateApiExploreExplorePlan({
@@ -774,6 +784,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<Map<BigInt, PoiFeature>> crateApiIndexPoiFeatures({
+    required GeocoderTile tile,
+    required Uint64List poiIds,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_geocoder_tile(tile, serializer);
+          sse_encode_list_prim_u_64_strict(poiIds, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_Map_u_64_poi_feature_None,
+          decodeErrorData: sse_decode_extract_error,
+        ),
+        constMeta: kCrateApiIndexPoiFeaturesConstMeta,
+        argValues: [tile, poiIds],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiIndexPoiFeaturesConstMeta => const TaskConstMeta(
+    debugName: "poi_features",
+    argNames: ["tile", "poiIds"],
+  );
+
+  @override
   List<WofBox> crateApiIndexWofBoxes({
     required double west,
     required double south,
@@ -790,7 +834,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(east, serializer);
           sse_encode_f_64(north, serializer);
           sse_encode_f_64(side, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_wof_box,
@@ -896,6 +940,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Map<BigInt, PoiFeature> dco_decode_Map_u_64_poi_feature_None(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return Map.fromEntries(
+      dco_decode_list_record_u_64_poi_feature(raw)
+          .map((e) => MapEntry(e.$1, e.$2)),
+    );
+  }
+
+  @protected
   IndexBuilder
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(
     dynamic raw,
@@ -992,14 +1045,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExploreContext dco_decode_explore_context(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ExploreContext(
       hour: dco_decode_u_8(arr[0]),
-      viewport: dco_decode_opt_list_Map_String_String_None(arr[1]),
-      saved: dco_decode_list_Map_String_String_None(arr[2]),
-      recent: dco_decode_list_Map_String_String_None(arr[3]),
-      selections: dco_decode_list_list_String(arr[4]),
+      saved: dco_decode_list_Map_String_String_None(arr[1]),
+      recent: dco_decode_list_Map_String_String_None(arr[2]),
+      selections: dco_decode_list_list_String(arr[3]),
     );
   }
 
@@ -1025,6 +1077,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canonical: dco_decode_String(arr[0]),
       raw: dco_decode_String(arr[1]),
     );
+  }
+
+  @protected
+  ExploreStatus dco_decode_explore_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ExploreStatus.values[raw as int];
   }
 
   @protected
@@ -1196,9 +1254,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<double> dco_decode_list_prim_f_64_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<double>;
+  }
+
+  @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Float64List;
+  }
+
+  @protected
+  Uint64List dco_decode_list_prim_u_64_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeUint64List(raw);
   }
 
   @protected
@@ -1214,9 +1284,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<(BigInt, PoiFeature)> dco_decode_list_record_u_64_poi_feature(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_record_u_64_poi_feature)
+        .toList();
+  }
+
+  @protected
   List<WofBox> dco_decode_list_wof_box(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_wof_box).toList();
+  }
+
+  @protected
+  OfflineExplore dco_decode_offline_explore(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return OfflineExplore(
+      plan: dco_decode_opt_box_autoadd_explore_plan(arr[0]),
+      status: dco_decode_explore_status(arr[1]),
+      results: dco_decode_String(arr[2]),
+    );
   }
 
   @protected
@@ -1268,14 +1361,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<Map<String, String>>? dco_decode_opt_list_Map_String_String_None(
-    dynamic raw,
-  ) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_list_Map_String_String_None(raw);
-  }
-
-  @protected
   Float64List? dco_decode_opt_list_prim_f_64_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_prim_f_64_strict(raw);
@@ -1301,6 +1386,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('Expected 2 elements, got ${arr.length}');
     }
     return (dco_decode_String(arr[0]), dco_decode_String(arr[1]));
+  }
+
+  @protected
+  (BigInt, PoiFeature) dco_decode_record_u_64_poi_feature(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) {
+      throw Exception('Expected 2 elements, got ${arr.length}');
+    }
+    return (dco_decode_u_64(arr[0]), dco_decode_poi_feature(arr[1]));
   }
 
   @protected
@@ -1429,6 +1524,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Map<BigInt, PoiFeature> sse_decode_Map_u_64_poi_feature_None(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_list_record_u_64_poi_feature(deserializer);
+    return Map.fromEntries(inner.map((e) => MapEntry(e.$1, e.$2)));
+  }
+
+  @protected
   IndexBuilder
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(
     SseDeserializer deserializer,
@@ -1543,13 +1647,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExploreContext sse_decode_explore_context(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_hour = sse_decode_u_8(deserializer);
-    var var_viewport = sse_decode_opt_list_Map_String_String_None(deserializer);
     var var_saved = sse_decode_list_Map_String_String_None(deserializer);
     var var_recent = sse_decode_list_Map_String_String_None(deserializer);
     var var_selections = sse_decode_list_list_String(deserializer);
     return ExploreContext(
       hour: var_hour,
-      viewport: var_viewport,
       saved: var_saved,
       recent: var_recent,
       selections: var_selections,
@@ -1570,6 +1672,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_canonical = sse_decode_String(deserializer);
     var var_raw = sse_decode_String(deserializer);
     return ExploreQuery(canonical: var_canonical, raw: var_raw);
+  }
+
+  @protected
+  ExploreStatus sse_decode_explore_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ExploreStatus.values[inner];
   }
 
   @protected
@@ -1790,10 +1899,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<double> sse_decode_list_prim_f_64_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getFloat64List(len_);
+  }
+
+  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getFloat64List(len_);
+  }
+
+  @protected
+  Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint64List(len_);
   }
 
   @protected
@@ -1818,6 +1941,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<(BigInt, PoiFeature)> sse_decode_list_record_u_64_poi_feature(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <(BigInt, PoiFeature)>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_record_u_64_poi_feature(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<WofBox> sse_decode_list_wof_box(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1827,6 +1964,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_wof_box(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  OfflineExplore sse_decode_offline_explore(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_plan = sse_decode_opt_box_autoadd_explore_plan(deserializer);
+    var var_status = sse_decode_explore_status(deserializer);
+    var var_results = sse_decode_String(deserializer);
+    return OfflineExplore(
+      plan: var_plan,
+      status: var_status,
+      results: var_results,
+    );
   }
 
   @protected
@@ -1916,19 +2066,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<Map<String, String>>? sse_decode_opt_list_Map_String_String_None(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_list_Map_String_String_None(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
   Float64List? sse_decode_opt_list_prim_f_64_strict(
     SseDeserializer deserializer,
   ) {
@@ -1956,6 +2093,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_field0 = sse_decode_String(deserializer);
     var var_field1 = sse_decode_String(deserializer);
+    return (var_field0, var_field1);
+  }
+
+  @protected
+  (BigInt, PoiFeature) sse_decode_record_u_64_poi_feature(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_field0 = sse_decode_u_64(deserializer);
+    var var_field1 = sse_decode_poi_feature(deserializer);
     return (var_field0, var_field1);
   }
 
@@ -2094,6 +2241,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_Map_u_64_poi_feature_None(
+    Map<BigInt, PoiFeature> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_record_u_64_poi_feature(
+      self.entries.map((e) => (e.key, e.value)).toList(),
+      serializer,
+    );
+  }
+
+  @protected
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(
     IndexBuilder self,
@@ -2221,7 +2380,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_8(self.hour, serializer);
-    sse_encode_opt_list_Map_String_String_None(self.viewport, serializer);
     sse_encode_list_Map_String_String_None(self.saved, serializer);
     sse_encode_list_Map_String_String_None(self.recent, serializer);
     sse_encode_list_list_String(self.selections, serializer);
@@ -2239,6 +2397,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.canonical, serializer);
     sse_encode_String(self.raw, serializer);
+  }
+
+  @protected
+  void sse_encode_explore_status(ExploreStatus self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -2421,6 +2585,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_f_64_loose(
+    List<double> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putFloat64List(
+      self is Float64List ? self : Float64List.fromList(self),
+    );
+  }
+
+  @protected
   void sse_encode_list_prim_f_64_strict(
     Float64List self,
     SseSerializer serializer,
@@ -2428,6 +2604,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putFloat64List(self);
+  }
+
+  @protected
+  void sse_encode_list_prim_u_64_strict(
+    Uint64List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint64List(self);
   }
 
   @protected
@@ -2453,12 +2639,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_record_u_64_poi_feature(
+    List<(BigInt, PoiFeature)> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_record_u_64_poi_feature(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_wof_box(List<WofBox> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_wof_box(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_offline_explore(
+    OfflineExplore self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_explore_plan(self.plan, serializer);
+    sse_encode_explore_status(self.status, serializer);
+    sse_encode_String(self.results, serializer);
   }
 
   @protected
@@ -2537,19 +2746,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_opt_list_Map_String_String_None(
-    List<Map<String, String>>? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_list_Map_String_String_None(self, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_opt_list_prim_f_64_strict(
     Float64List? self,
     SseSerializer serializer,
@@ -2577,6 +2773,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.$1, serializer);
     sse_encode_String(self.$2, serializer);
+  }
+
+  @protected
+  void sse_encode_record_u_64_poi_feature(
+    (BigInt, PoiFeature) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.$1, serializer);
+    sse_encode_poi_feature(self.$2, serializer);
   }
 
   @protected
@@ -2675,6 +2881,22 @@ class OfflineIndexImpl extends RustOpaque implements OfflineIndex {
   /// How many documents it has.
   Future<PlatformInt64> documents() =>
       RustLib.instance.api.crateApiIndexOfflineIndexDocuments(that: this);
+
+  /// Suggestions and nearest matches for a downloaded viewport.
+  Future<OfflineExplore> explore({
+    required List<String> chips,
+    String? search,
+    required ExploreContext context,
+    required List<double> bbox,
+    String? lang,
+  }) => RustLib.instance.api.crateApiIndexOfflineIndexExplore(
+    that: this,
+    chips: chips,
+    search: search,
+    context: context,
+    bbox: bbox,
+    lang: lang,
+  );
 
   /// The place with the result ID `id`, as the server's `result` JSON, or `None`.
   Future<String?> place({required String id, String? lang}) => RustLib

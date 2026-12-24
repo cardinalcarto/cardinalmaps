@@ -111,9 +111,8 @@ fn label_category(layer: SourceLayer, class: Option<&str>) -> Option<(&'static s
     })
 }
 
-/// A feature as a document, without its areas, or `None` if the server's indexer wouldn't
-/// index it: an unnamed feature without a street address, a named point of
-/// `transportation_name` (a junction), or a line that isn't a street.
+/// An offline document, including unnamed Explore matches with stable IDs.
+/// Address-only features keep their text-search behavior.
 #[must_use]
 pub fn document(feature: ExtractedFeature) -> Option<ToIndexPoi> {
     let class = feature.tag("class").map(str::to_owned);
@@ -150,7 +149,18 @@ pub fn document(feature: ExtractedFeature) -> Option<ToIndexPoi> {
         {
             all.push((key.to_owned(), value.to_owned()));
         }
-        let mut doc = airmail::osm::document(all, geometry)?;
+        let mut doc = if id.is_some() && has_poi_ids(layer) {
+            let doc = airmail::osm::tile_document(all, geometry)?;
+            if doc.kind == Kind::Poi
+                && doc.names.is_empty()
+                && !airmail::explore::search::searchable(&doc.tags)
+            {
+                return None;
+            }
+            doc
+        } else {
+            airmail::osm::document(all, geometry)?
+        };
         doc.importance = match (doc.kind, importance) {
             (Kind::Address, _) => importance::ADDRESS_IMPORTANCE,
             (_, Some(importance)) => importance,
@@ -273,7 +283,22 @@ pub fn drop_duplicate_addresses(docs: &mut Vec<ToIndexPoi>) -> usize {
         return 0;
     }
     let before = docs.len();
-    docs.retain(|d| d.kind != Kind::Address || address_key(d).is_none_or(|k| !pois.contains(&k)));
+    docs.retain_mut(|d| {
+        if d.kind != Kind::Address || address_key(d).is_none_or(|k| !pois.contains(&k)) {
+            return true;
+        }
+        // A distinct unnamed POI may share the named POI's address. Keep
+        // its Explore pointer without reintroducing an autocomplete duplicate.
+        if d.tile.is_some() && airmail::explore::search::searchable(&d.tags) {
+            d.kind = Kind::Poi;
+            d.house_number = None;
+            d.road = None;
+            d.unit = None;
+            d.postcode = None;
+            return true;
+        }
+        false
+    });
     before - docs.len()
 }
 
@@ -444,6 +469,21 @@ mod tests {
         assert_ne!(local_id(&document(moved).unwrap()).to_string(), id);
         let renamed = document(feature(SourceLayer::Poi, None, &[("name", "Cafe Dos")])).unwrap();
         assert_ne!(local_id(&renamed).to_string(), id);
+    }
+
+    #[test]
+    fn unnamed_facility_at_a_shared_address_keeps_only_its_pointer() {
+        let mut cafe = feature(SourceLayer::Poi, Some(1), &[("name", "Cafe")]);
+        cafe.address = pairs(&[("addr:housenumber", "12"), ("addr:street", "Main St")]);
+        let mut wc = feature(SourceLayer::Poi, Some(2), &[]);
+        wc.address = cafe.address.clone();
+        wc.tags = pairs(&[("amenity", "toilets")]);
+        let mut docs = vec![document(cafe).unwrap(), document(wc).unwrap()];
+        drop_duplicate_addresses(&mut docs);
+        assert_eq!(docs.len(), 2);
+        assert!(docs[1].explore_only());
+        assert_eq!(docs[1].poi_id(), Some(2));
+        assert!(address_key(&docs[1]).is_none());
     }
 
     #[test]

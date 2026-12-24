@@ -20,6 +20,19 @@ fn name_values(tags: &[(String, String)]) -> impl Iterator<Item = &str> {
 /// for the caller.
 #[must_use]
 pub fn document(tags: Vec<(String, String)>, geometry: Geometry<f64>) -> Option<ToIndexPoi> {
+    make_document(tags, geometry, false)
+}
+
+/// Retain unnamed POIs with a tile pointer for Explore and stable ID lookup.
+pub fn tile_document(tags: Vec<(String, String)>, geometry: Geometry<f64>) -> Option<ToIndexPoi> {
+    make_document(tags, geometry, true)
+}
+
+fn make_document(
+    tags: Vec<(String, String)>,
+    geometry: Geometry<f64>,
+    retain_unnamed: bool,
+) -> Option<ToIndexPoi> {
     let tag = |key: &str| tags.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let house_number = tag("addr:housenumber");
     let road = tag("addr:street");
@@ -40,6 +53,8 @@ pub fn document(tags: Vec<(String, String)>, geometry: Geometry<f64>) -> Option<
         Kind::Poi
     } else if house_number.is_some() && road.is_some() {
         Kind::Address
+    } else if retain_unnamed {
+        return ToIndexPoi::new(Kind::Poi, names, geometry, tags);
     } else {
         return None;
     };

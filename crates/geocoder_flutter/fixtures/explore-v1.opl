@@ -2,3 +2,4 @@ n1 v1 dV Tname=One,amenity=fast_food,takeaway=no,indoor=no,diet:vegan=only,cuisi
 n2 v2 dV Tname=Two,amenity=fast_food,outdoor_seating=yes,indoor=yes,cardinal:poi_id=102,cardinal:version=2 x-122.325 y47.614
 n3 v3 dV Tname=Three,man_made=tower,lit=yes,location=outdoor,cardinal:poi_id=103,cardinal:version=3 x-122.324 y47.615
 n4 v1 dV Tname=Four,office=lawyer,cardinal:poi_id=104,cardinal:version=1 x-122.323 y47.616
+n5 v3 dV Tamenity=toilets,wheelchair=yes,cardinal:poi_id=105,cardinal:version=3 x-122.327 y47.612

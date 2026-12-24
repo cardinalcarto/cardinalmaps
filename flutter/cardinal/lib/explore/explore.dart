@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:geocoder/geocoder.dart' as rust;
 
+import '../geocoder/geocoder.dart';
+import '../geocoder/offline_geocoder.dart';
 import '../offline/offline_mode.dart';
 import '../place/opening_hours.dart';
 import '../store/store.dart';
-import 'inventory.dart';
 
 /// Computed leaves in an Explore query. The place's wall clock belongs to
 /// the schedule evaluator. Device time is only a ranking hint.
@@ -27,19 +28,23 @@ enum ExploreHours {
   }
 }
 
+typedef ExploreResults = ({List<Place> places, String? message});
+typedef ExploreResponse = ({rust.ExplorePlan? plan, ExploreResults? results});
 typedef ExploreChip = ({String label, String expression});
 
 /// One local request per change. No language model session or network lookup.
 class ExploreSource {
   ExploreSource({
     this.clock = DateTime.now,
-    this.inventory,
+    this.geocoder,
+    this.viewport,
     this.offlineMode,
     this.store,
   });
 
   final DateTime Function() clock;
-  final ExploreInventory? inventory;
+  final OfflineGeocoder? geocoder;
+  final Viewport? Function()? viewport;
   final OfflineMode? offlineMode;
   final Store? store;
   final List<List<String>> _sessions = [];
@@ -59,11 +64,6 @@ class ExploreSource {
         if (historyKeys.contains(entry.key)) entry.key: entry.value,
     };
     final local = store;
-    // Downloaded tiles describe offline coverage only. They cannot rule out
-    // places that the online geocoder can find.
-    final viewport = await offlineMode?.current() == true
-        ? inventory?.read()
-        : null;
     var history = true;
     var saved = <String, Map<String, String>>{};
     var recent = <String, Map<String, String>>{};
@@ -86,19 +86,47 @@ class ExploreSource {
         for (final p in recent.entries)
           if (!saved.containsKey(p.key)) project(p.value),
       ],
-      viewport: await viewport,
       selections: history ? List.of(_sessions) : const [],
     );
   }
 
-  Future<rust.ExplorePlan?> plan(List<String> selected, String? search) async {
+  Future<ExploreResponse> plan(List<String> selected, String? search) async {
     await rust.initGeocoder();
     final keys = _historyKeys ??= (await rust.exploreHistoryKeys()).toSet();
-    return rust.explorePlan(
-      chips: selected,
-      search: search,
-      context: await context(keys),
-    );
+    final prefs = await context(keys);
+    final offline = await offlineMode?.current() == true;
+    final bounds = offline ? viewport?.call() : null;
+    final response = bounds == null
+        ? null
+        : await geocoder?.explore((
+            chips: selected,
+            search: search,
+            context: prefs,
+            bounds: bounds,
+            lang: PlatformDispatcher.instance.locale.languageCode,
+          ));
+    final plan = response == null
+        ? await rust.explorePlan(
+            chips: selected,
+            search: search,
+            context: prefs,
+          )
+        : response.page.plan;
+    if (!offline ||
+        (selected.isEmpty && plan?.selection == null) ||
+        (search != null && plan?.selection == null)) {
+      return (plan: plan, results: null);
+    }
+    final places = response?.places ?? const <Place>[];
+    final message = switch (response?.page.status) {
+      rust.ExploreStatus.ready =>
+        places.isEmpty ? 'No matching places in this area.' : null,
+      rust.ExploreStatus.legacy =>
+        'Update your downloaded map to use Explore here.',
+      rust.ExploreStatus.tooMany => 'Choose up to 16 filters.',
+      rust.ExploreStatus.missing || null => 'To see places, move the map to a downloaded area or wait for indexing to finish.',
+    };
+    return (plan: plan, results: (places: places, message: message));
   }
 
   rust.ExploreQuery? translate(List<String> expressions) =>
@@ -124,6 +152,7 @@ class ExploreController extends ChangeNotifier {
   final active = <ExploreChip>[];
   final suggestions = <ExploreChip>[];
   rust.ExploreQuery? query;
+  ExploreResults? results;
   String? message;
   String? pending;
   bool loading = false;
@@ -170,6 +199,7 @@ class ExploreController extends ChangeNotifier {
 
   void refresh([String? search]) {
     canRetry = false;
+    results = null;
     final generation = ++_generation;
     pending = search;
     message = null;
@@ -188,7 +218,8 @@ class ExploreController extends ChangeNotifier {
 
   Future<void> _start(int generation, String? search) async {
     try {
-      final plan = await source.plan(_expressions, search);
+      final response = await source.plan(_expressions, search);
+      final plan = response.plan;
       if (generation != _generation) return;
       final selected = plan?.selection;
       if (search != null && selected != null) {
@@ -206,6 +237,7 @@ class ExploreController extends ChangeNotifier {
         query = next;
         pending = null;
       }
+      results = response.results;
       message = null;
       canRetry = false;
       suggestions.clear();
@@ -221,7 +253,7 @@ class ExploreController extends ChangeNotifier {
           suggestions.add(chip);
         }
       }
-      if (suggestions.isEmpty) {
+      if (suggestions.isEmpty && results == null) {
         message = pending != null
             ? 'Try describing the place another way.'
             : active.isEmpty
@@ -231,7 +263,10 @@ class ExploreController extends ChangeNotifier {
     } catch (error) {
       if (generation != _generation) return;
       canRetry = true;
-      message = 'Couldn’t load suggestions. Please try again.';
+      results = null;
+      message = source.offlineMode?.value == true
+          ? 'Couldn’t search downloaded places. Please try again.'
+          : 'Couldn’t load suggestions. Please try again.';
     } finally {
       if (generation == _generation) {
         loading = false;

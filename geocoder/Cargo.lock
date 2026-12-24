@@ -24,6 +24,7 @@ dependencies = [
  "airmail_importance",
  "airmail_tagger",
  "anyhow",
+ "chrono",
  "deunicode",
  "geo",
  "geozero",
@@ -32,6 +33,7 @@ dependencies = [
  "lazy_static",
  "levenshtein_automata",
  "log",
+ "opening-hours",
  "rand 0.9.5",
  "regex",
  "s2",
@@ -42,6 +44,7 @@ dependencies = [
  "tantivy-fst",
  "thiserror 2.0.21",
  "tokio",
+ "tzf-dist",
  "unicode-normalization",
  "unicode-script",
  "unicode-segmentation",
@@ -441,7 +444,6 @@ dependencies = [
  "geo",
  "geojson 0.24.2",
  "open-geocode",
- "opening-hours",
  "osmpbf",
  "rayon",
  "rusqlite",
@@ -449,7 +451,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tzf-dist",
 ]
 
 [[package]]
