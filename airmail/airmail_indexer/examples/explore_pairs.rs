@@ -3,8 +3,13 @@
 //! is the denominator. Open now counts nonempty schedules and Open 24 hours
 //! counts literal 24/7, since a dump has no query time or time zone.
 use airmail::explore::{Expr, HoursFilter, OsmQuery, Predicate, filters};
-use osmpbf::{BlobReader, Element};
-use std::{collections::HashMap, thread};
+use anyhow::Context;
+use osmpbf::{BlobReader, BlobType, ByteOffset, Element};
+use std::{
+    collections::HashMap,
+    io::{Read, Seek, SeekFrom},
+    thread,
+};
 
 type Index = HashMap<&'static str, HashMap<&'static str, Vec<usize>>>;
 
@@ -79,6 +84,24 @@ fn count<'a>(
     }
 }
 
+fn blob_offsets(
+    mut reader: BlobReader<impl Read + Seek + Send>,
+) -> anyhow::Result<Vec<ByteOffset>> {
+    let end = reader.seek_raw(SeekFrom::End(0))?;
+    reader.seek(ByteOffset(0))?;
+    let mut offsets = Vec::new();
+    // osmpbf treats a partial length prefix as EOF and can seek past a
+    // truncated payload. Only an exact boundary is a clean end of file.
+    while reader.seek_raw(SeekFrom::Current(0))? != end {
+        let (header, offset) = reader
+            .next_header_skip_blob()
+            .context("truncated PBF blob")??;
+        anyhow::ensure!(header.get_blob_size() >= 0, "negative PBF blob size");
+        offsets.push(offset.expect("seekable"));
+    }
+    Ok(offsets)
+}
+
 fn main() -> anyhow::Result<()> {
     let path = std::env::args_os()
         .nth(1)
@@ -88,11 +111,7 @@ fn main() -> anyhow::Result<()> {
     for (i, f) in fs.iter().enumerate() {
         index(&f.osm, i, &mut lookup);
     }
-    let mut reader = BlobReader::seekable_from_path(&path)?;
-    let mut offsets = Vec::new();
-    while let Some(h) = reader.next_header_skip_blob() {
-        offsets.push(h?.1.expect("seekable"));
-    }
+    let offsets = blob_offsets(BlobReader::seekable_from_path(&path)?)?;
     // Skip the compulsory OSMHeader. Split by blob, so each thread can
     // stream a contiguous range and keep one private matrix for the run.
     anyhow::ensure!(offsets.len() > 1, "expected OSM data after the header");
@@ -109,8 +128,12 @@ fn main() -> anyhow::Result<()> {
             let mut counts = vec![0u64; totals.len()];
             jobs.push(scope.spawn(move || -> anyhow::Result<_> {
                 let mut hits = Vec::new();
-                for b in reader.take(chunk.len()) {
-                    let block = b?.to_primitiveblock()?;
+                for blob in reader.take(chunk.len()) {
+                    let blob = blob?;
+                    if blob.get_type() != BlobType::OsmData {
+                        continue;
+                    }
+                    let block = blob.to_primitiveblock()?;
                     for e in block.elements() {
                         match e {
                             Element::DenseNode(n) => {
@@ -141,6 +164,19 @@ fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn scan_requires_a_complete_final_blob() {
+    let scan =
+        |bytes: &[u8]| blob_offsets(BlobReader::new_seekable(std::io::Cursor::new(bytes)).unwrap());
+    // BlobHeader with type OSMData, datasize 4, followed by a raw empty block.
+    let blob = b"\0\0\0\x0b\x0a\x07OSMData\x18\x04\x0a\x02\x0a\x00";
+    assert_eq!(scan(blob).unwrap(), [ByteOffset(0)]);
+    assert!(scan(&blob[..blob.len() - 1]).is_err());
+    for n in 1..=3 {
+        assert!(scan(&[blob.as_slice(), &blob[..n]].concat()).is_err());
+    }
 }
 
 #[test]

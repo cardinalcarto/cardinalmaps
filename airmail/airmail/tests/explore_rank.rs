@@ -53,7 +53,7 @@ fn every_prior_has_real_context_and_distinct_canonical_targets() {
 }
 
 #[test]
-fn every_suggestion_round_trips_and_narrows_without_repeating_the_active_chip() {
+fn every_suggestion_round_trips_without_repeating_the_active_chip() {
     for f in filters() {
         let active = parse(f.name).unwrap();
         let selection = [active];
@@ -70,6 +70,52 @@ fn every_suggestion_round_trips_and_narrows_without_repeating_the_active_chip() 
             assert!(choice.label.len() <= 48);
             assert!(!choice.label.contains('_'));
         }
+    }
+}
+
+#[test]
+fn suggestions_exclude_concepts_already_implied_by_the_selection() {
+    for (active, implied) in [
+        ("vegan_only", "vegan_options"),
+        ("vegan_only", "dairy_free_options"),
+        ("vegan_options", "vegetarian_options"),
+        ("motel", "hotel"),
+        ("open_24_hours", "open_now"),
+    ] {
+        // Offer both branches of a union so the check doesn't depend on
+        // whether the refinement dictionary happens to propose the parent.
+        let union = format!("{active} | {implied}");
+        let choices = names(&[&union], &Preferences::default(), 12);
+        assert!(choices.iter().any(|s| s == active), "{union}");
+        assert!(!choices.iter().any(|s| s == implied), "{union}");
+    }
+}
+
+#[test]
+fn literal_all_day_hours_filter_the_inventory_and_have_counts_without_a_clock() {
+    let rows = [
+        tags(&[("amenity", "fuel"), ("opening_hours", " 24/7 ")]),
+        tags(&[("amenity", "fuel"), ("opening_hours", "24/7; Su off")]),
+        tags(&[("amenity", "fuel")]),
+        tags(&[("shop", "convenience"), ("opening_hours", "24/7")]),
+    ];
+    for inventory in [Inventory::Osm(&rows), Inventory::Basemap(&rows)] {
+        let count = |selected, candidate: &str| {
+            suggest(
+                &[parse(selected).unwrap()],
+                inventory,
+                &Preferences::default(),
+                12,
+            )
+            .into_iter()
+            .find(|s| s.query.to_string() == candidate)
+            .unwrap()
+            .count
+        };
+        assert_eq!(count("open_24_hours", "fuel"), Some(1));
+        assert_eq!(count("fuel", "open_24_hours"), Some(1));
+        assert_eq!(count("open_now", "fuel"), None);
+        assert_eq!(count("fuel", "open_now"), None);
     }
 }
 

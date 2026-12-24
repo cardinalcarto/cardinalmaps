@@ -87,22 +87,21 @@ fn tile_key(key: &str) -> bool {
         || key.starts_with("toilets:")
 }
 
-fn supported(q: &OsmQuery, tiles: bool) -> bool {
-    match q {
-        Expr::Term(Predicate::Exact(t)) => !tiles || tile_key(t.key),
-        Expr::Term(Predicate::Missing { missing }) => !tiles || tile_key(missing),
-        // Never assume the user and place are in the same time zone.
-        Expr::Term(Predicate::Hours { .. }) => false,
-        Expr::Any(parts) | Expr::All(parts) => parts.iter().all(|p| supported(p, tiles)),
+fn supported(term: Predicate, tiles: bool) -> bool {
+    match term {
+        Predicate::Exact(t) => !tiles || tile_key(t.key),
+        Predicate::Missing { missing } => !tiles || tile_key(missing),
+        // Both inventories retain opening_hours. Only OpenNow needs a local clock.
+        Predicate::Hours { opening_hours } => opening_hours == HoursFilter::Open24Hours,
     }
 }
 
-fn matches(q: &OsmQuery, poi: &Tags) -> bool {
-    q.evaluate(&|term| match term {
+fn matches(term: Predicate, poi: &Tags) -> bool {
+    match term {
         Predicate::Exact(t) => poi.get(t.key).is_some_and(|v| t.matches_value(v)),
         Predicate::Missing { missing } => !poi.contains_key(missing),
         Predicate::Hours { .. } => poi.get("opening_hours").is_some_and(|v| v.trim() == "24/7"),
-    })
+    }
 }
 
 // Expand a sparse POI into candidate filters via its mapped pairs. Check
@@ -166,12 +165,13 @@ fn destinations(poi: &Tags) -> Vec<Concept> {
     }
     candidates.sort_unstable_by_key(|f| f.name);
     candidates.dedup_by_key(|f| f.name);
-    candidates.retain(|f| matches(&f.osm, poi));
+    candidates.retain(|f| f.osm.evaluate(&|term| matches(term, poi)));
     candidates
 }
 
 /// A sufficient (conservative) implication test for tag predicates.
-/// E.g. vegan_only already implies vegan_options and dairy_free_options.
+/// The dictionary includes diet:vegan=only in both vegan_options and
+/// dairy_free_options, so either follows from vegan_only.
 fn implies(a: &OsmQuery, b: &OsmQuery) -> bool {
     if a == b {
         return true;
@@ -509,24 +509,14 @@ pub fn suggest(
         Inventory::Osm(rows) => (Some(rows), false),
         Inventory::Basemap(rows) => (Some(rows), true),
     };
-    let complete = supported(&active, tiles);
+    let supports = |term| supported(term, tiles);
+    let complete = active.supported_by(&supports);
     // Keep a superset if a required column is missing. An uncheckable
     // alternative can still succeed, but e.g. open_now cannot make a cafe
     // into a museum. This relaxation only bounds the ranking candidates.
     let remaining = places.map(|rows| {
         rows.iter()
-            .filter(|poi| {
-                active.evaluate(&|term| match term {
-                    Predicate::Exact(t) => {
-                        (tiles && !tile_key(t.key))
-                            || poi.get(t.key).is_some_and(|raw| t.matches_value(raw))
-                    }
-                    Predicate::Missing { missing } => {
-                        (tiles && !tile_key(missing)) || !poi.contains_key(missing)
-                    }
-                    Predicate::Hours { .. } => true,
-                })
-            })
+            .filter(|poi| active.evaluate(&|term| !supports(term) || matches(term, poi)))
             .collect::<Vec<_>>()
     });
     if remaining.as_ref().is_some_and(Vec::is_empty) {
@@ -548,7 +538,7 @@ pub fn suggest(
         }
         let hits = remaining
             .as_ref()
-            .filter(|_| supported(&osm, tiles))
+            .filter(|_| osm.supported_by(&supports))
             .map(|rows| {
                 if let Expr::Term(f) = &q
                     && selected.is_empty()
@@ -558,7 +548,7 @@ pub fn suggest(
                 }
                 rows.iter()
                     .enumerate()
-                    .filter_map(|(i, p)| matches(&osm, p).then_some(i))
+                    .filter_map(|(i, p)| osm.evaluate(&|term| matches(term, p)).then_some(i))
                     .collect::<Vec<_>>()
             });
         if let (Some(rows), Some(ids)) = (&remaining, &hits) {
