@@ -47,7 +47,7 @@ check() (
                 cd deploy/gtfs-rt-cache
                 uv run --no-project --with-requirements requirements.txt python -B -m unittest discover
             )
-            for directory in deploy/geocoder deploy/wof_service valinor/pipeline/transit; do
+            for directory in geocoder deploy/geocoder deploy/wof_service valinor/pipeline/transit; do
                 (cd "$directory" && python3 -B -m unittest discover)
             done
             ;;

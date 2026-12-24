@@ -23,6 +23,11 @@ deployment on fly.io, whose image (`cardinal-wof-service-flyio`) adds an
 entrypoint that downloads a published release of the database onto the
 machine's volume first.
 
+For a [planet geocoder build](../geocoder/README.md#planet-release), use
+`--db "$WOF_DB" --export wof.json` to stream the full places array with
+default boundary simplification to a new file and exit. This avoids HTTP
+response limits. Keep the database immutable throughout the export.
+
 ## API
 
 ### `GET /health`

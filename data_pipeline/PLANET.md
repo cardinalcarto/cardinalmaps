@@ -7,6 +7,10 @@ clone of this repository and an empty disk. Follow it in order. Each section
 says what it produces, how long it took on the planet, and how to check the
 result before moving on.
 
+For the OpenGeocode server, follow the [planet release instructions](../geocoder/README.md#planet-release)
+with this guide's OSM, WOF, QRank and POI inputs. The Dagger geocoder steps
+below build the Airmail image.
+
 ## What you'll build
 
 | Artifact | Built by | Used by |
@@ -165,7 +169,7 @@ curl -fL https://data.geocode.earth/wof/dist/spatial/whosonfirst-data-admin-late
 Every administrative area in it is indexed for search. The tiles also use it,
 to say which areas POIs are in.
 
-### QRank (recommended)
+### QRank (required for the OpenGeocode planet build)
 
 QRank ranks POIs by the page views of their Wikipedia articles. Without it,
 every POI with a Wikidata entity counts the same.

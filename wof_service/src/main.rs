@@ -18,6 +18,10 @@ struct Args {
     #[arg(long, env = "WOF_DB")]
     db: PathBuf,
 
+    /// Stream all places to a new geocoder JSON file and exit.
+    #[arg(long)]
+    export: Option<PathBuf>,
+
     /// The address to bind to.
     #[arg(long, env = "WOF_BIND", default_value = "127.0.0.1:3000")]
     bind: String,
@@ -44,6 +48,10 @@ struct Args {
 async fn main() -> Result<()> {
     env_logger::Builder::from_env(Env::default().default_filter_or("info")).init();
     let args = Args::parse();
+    if let Some(output) = args.export {
+        let db = wof_service::places::Database::open(&args.db)?;
+        return db.export(&output);
+    }
     let config = Config {
         max_area: args.max_area,
         max_places: args.max_places,

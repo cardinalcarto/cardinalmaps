@@ -3,7 +3,7 @@
 `cardinal-publish` uploads a release of Cardinal's data to an S3-compatible
 bucket that clients read over plain HTTPS: the map as one PMTiles archive, the
 Valhalla routing tiles loose for phones and as a SquashFS image for servers, the
-geocoder index as a SquashFS image for servers with its models loose for phones,
+geocoder server archive or Airmail image and loose offline models for phones,
 the Who's On First database `wof_service` serves, the traffic priors image
 routing servers load, a transit build with the indexes a phone uses to pick feeds, and the
 files a phone's speech synthesis downloads. Each kind is released and versioned on its own, and
@@ -29,10 +29,11 @@ releases/
     routing.sqfs                    the same tiles.tar and valhalla.json in a SquashFS image, for servers (optional)
     release.json                    Valhalla build ID, source, commits, counts, index cells, image
   geocoder/DATE/
-    geocoder.sqfs                   the geocoder's index/, categories/, tagger.model in a SquashFS image, for servers
+    geocoder.tar                    OG pack and compressed catalogs for Cardinal geocoder servers
+    geocoder.sqfs                   alternative Airmail server image with index/, categories/, tagger.model
     tagger.model                    the query tagger, for phones
     categorical/LANG.amcats         each language's categorical model (LANG is ISO 639-3), for phones
-    release.json                    image and models' sizes and SHA-256s, index schema version, source, commits
+    release.json                    server artifact and model metadata, source, commits
   speech/DATE/
     LANG/model.gguf                 each language's text-to-speech model (LANG is ISO 639-3), for phones
     LANG/tokenizer.json             its tokenizer
@@ -264,6 +265,29 @@ a build without `prepare`'s output for its feeds and tiles. See "Serving the
 planet" in `valinor/docs/transit.md`.
 
 ### Geocoder
+
+#### Cardinal geocoder archive
+
+Use the uncompressed tar from [geocoder/package.py](../geocoder/README.md#single-release-archive).
+Run this command from `publish/` with a fresh date and the bucket credentials
+in the environment.
+
+```sh
+uv run cardinal-publish geocoder --target s3://BUCKET --archive /path/to/planet.tar \
+  --date "$RELEASE" --build-commit "$BUILD_COMMIT"
+```
+
+The publisher validates the member layout, uploads `geocoder.tar` as one
+resumable multipart object, then writes `release.json`. Its `archive` field
+records the generation, tar size and SHA-256, and the byte offset, length
+and SHA-256 of each member. The [server](../geocoder/README.md#production-rollout)
+uses those offsets to install files directly from the bucket.
+
+Choose one server format per release. Passing `--archive` excludes `--image`
+and `--metadata`. Either format can include the offline models below. A
+server-only tar release leaves the phone model selection unchanged.
+
+#### Airmail image and offline models
 
 ```sh
 uv run cardinal-publish geocoder --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
