@@ -6,8 +6,10 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/explore.dart';
 import 'api/extract.dart';
 import 'api/index.dart';
+import 'api/inventory.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -100,6 +102,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  ExploreChoice dco_decode_box_autoadd_explore_choice(dynamic raw);
+
+  @protected
+  ExploreContext dco_decode_box_autoadd_explore_context(dynamic raw);
+
+  @protected
+  ExplorePlan dco_decode_box_autoadd_explore_plan(dynamic raw);
+
+  @protected
+  ExploreQuery dco_decode_box_autoadd_explore_query(dynamic raw);
+
+  @protected
   GeocoderTile dco_decode_box_autoadd_geocoder_tile(dynamic raw);
 
   @protected
@@ -107,6 +121,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PoiFeature dco_decode_box_autoadd_poi_feature(dynamic raw);
+
+  @protected
+  ExploreChoice dco_decode_explore_choice(dynamic raw);
+
+  @protected
+  ExploreContext dco_decode_explore_context(dynamic raw);
+
+  @protected
+  ExplorePlan dco_decode_explore_plan(dynamic raw);
+
+  @protected
+  ExploreQuery dco_decode_explore_query(dynamic raw);
 
   @protected
   ExtractError dco_decode_extract_error(dynamic raw);
@@ -142,13 +168,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LayerStats dco_decode_layer_stats(dynamic raw);
 
   @protected
+  List<Map<String, String>> dco_decode_list_Map_String_String_None(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<ExploreChoice> dco_decode_list_explore_choice(dynamic raw);
 
   @protected
   List<GeocoderTile> dco_decode_list_geocoder_tile(dynamic raw);
 
   @protected
   List<LayerStats> dco_decode_list_layer_stats(dynamic raw);
+
+  @protected
+  List<List<String>> dco_decode_list_list_String(dynamic raw);
 
   @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
@@ -169,7 +204,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  ExploreChoice? dco_decode_opt_box_autoadd_explore_choice(dynamic raw);
+
+  @protected
+  ExplorePlan? dco_decode_opt_box_autoadd_explore_plan(dynamic raw);
+
+  @protected
+  ExploreQuery? dco_decode_opt_box_autoadd_explore_query(dynamic raw);
+
+  @protected
   PoiFeature? dco_decode_opt_box_autoadd_poi_feature(dynamic raw);
+
+  @protected
+  List<Map<String, String>>? dco_decode_opt_list_Map_String_String_None(
+    dynamic raw,
+  );
 
   @protected
   Float64List? dco_decode_opt_list_prim_f_64_strict(dynamic raw);
@@ -264,6 +313,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  ExploreChoice sse_decode_box_autoadd_explore_choice(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExploreContext sse_decode_box_autoadd_explore_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExplorePlan sse_decode_box_autoadd_explore_plan(SseDeserializer deserializer);
+
+  @protected
+  ExploreQuery sse_decode_box_autoadd_explore_query(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GeocoderTile sse_decode_box_autoadd_geocoder_tile(
     SseDeserializer deserializer,
   );
@@ -275,6 +342,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PoiFeature sse_decode_box_autoadd_poi_feature(SseDeserializer deserializer);
+
+  @protected
+  ExploreChoice sse_decode_explore_choice(SseDeserializer deserializer);
+
+  @protected
+  ExploreContext sse_decode_explore_context(SseDeserializer deserializer);
+
+  @protected
+  ExplorePlan sse_decode_explore_plan(SseDeserializer deserializer);
+
+  @protected
+  ExploreQuery sse_decode_explore_query(SseDeserializer deserializer);
 
   @protected
   ExtractError sse_decode_extract_error(SseDeserializer deserializer);
@@ -310,7 +389,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LayerStats sse_decode_layer_stats(SseDeserializer deserializer);
 
   @protected
+  List<Map<String, String>> sse_decode_list_Map_String_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<ExploreChoice> sse_decode_list_explore_choice(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<GeocoderTile> sse_decode_list_geocoder_tile(
@@ -319,6 +408,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LayerStats> sse_decode_list_layer_stats(SseDeserializer deserializer);
+
+  @protected
+  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
 
   @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
@@ -341,7 +433,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  ExploreChoice? sse_decode_opt_box_autoadd_explore_choice(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExplorePlan? sse_decode_opt_box_autoadd_explore_plan(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExploreQuery? sse_decode_opt_box_autoadd_explore_query(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PoiFeature? sse_decode_opt_box_autoadd_poi_feature(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Map<String, String>>? sse_decode_opt_list_Map_String_String_None(
     SseDeserializer deserializer,
   );
 
@@ -452,6 +564,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_explore_choice(
+    ExploreChoice self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_explore_context(
+    ExploreContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_explore_plan(
+    ExplorePlan self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_explore_query(
+    ExploreQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_geocoder_tile(
     GeocoderTile self,
     SseSerializer serializer,
@@ -468,6 +604,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PoiFeature self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_explore_choice(ExploreChoice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_explore_context(
+    ExploreContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_explore_plan(ExplorePlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_explore_query(ExploreQuery self, SseSerializer serializer);
 
   @protected
   void sse_encode_extract_error(ExtractError self, SseSerializer serializer);
@@ -515,7 +666,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_layer_stats(LayerStats self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_Map_String_String_None(
+    List<Map<String, String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_explore_choice(
+    List<ExploreChoice> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_geocoder_tile(
@@ -526,6 +689,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_layer_stats(
     List<LayerStats> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_list_String(
+    List<List<String>> self,
     SseSerializer serializer,
   );
 
@@ -557,8 +726,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_explore_choice(
+    ExploreChoice? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_explore_plan(
+    ExplorePlan? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_explore_query(
+    ExploreQuery? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_poi_feature(
     PoiFeature? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_Map_String_String_None(
+    List<Map<String, String>>? self,
     SseSerializer serializer,
   );
 

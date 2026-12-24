@@ -11,6 +11,17 @@ library;
 
 import 'src/rust/frb_generated.dart';
 
+export 'src/rust/api/explore.dart'
+    show
+        ExploreQuery,
+        ExploreChoice,
+        ExploreContext,
+        ExplorePlan,
+        exploreQuery,
+        exploreHistoryKeys,
+        exploreVocabulary,
+        explorePlan;
+export 'src/rust/api/inventory.dart' show exploreInventory;
 export 'src/rust/api/extract.dart'
     show
         ExtractError,

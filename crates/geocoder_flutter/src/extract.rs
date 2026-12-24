@@ -257,6 +257,15 @@ pub fn inflate(tile: TileKey, data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>,
 ///
 /// If the bytes don't inflate or don't decode as MLT. Nothing of the tile is returned then.
 pub fn extract_tile(tile: TileKey, data: &[u8]) -> Result<TileFeatures, TileError> {
+    extract_layers(tile, data, |_| true)
+}
+
+/// Skip unrelated layers before decoding their geometries and properties.
+pub(crate) fn extract_layers(
+    tile: TileKey,
+    data: &[u8],
+    keep: impl Fn(SourceLayer) -> bool,
+) -> Result<TileFeatures, TileError> {
     let data = inflate(tile, data)?;
     let mlt = |source| TileError::Mlt { tile, source };
     let mut out = TileFeatures::default();
@@ -266,6 +275,9 @@ pub fn extract_tile(tile: TileKey, data: &[u8]) -> Result<TileFeatures, TileErro
         let Some(source) = SourceLayer::from_name(layer.name()) else {
             continue;
         };
+        if !keep(source) {
+            continue;
+        }
         let slot = source as usize;
         let extent = layer.extent().get();
         let layer = layer.decode_all(&mut decoder).map_err(mlt)?;
