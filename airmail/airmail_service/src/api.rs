@@ -391,7 +391,7 @@ fn run_search(params: &SearchParams, state: &AppState) -> anyhow::Result<Value> 
     Ok(search_response(params, &results, model))
 }
 
-fn search_response(
+pub fn search_response(
     params: &SearchParams,
     results: &airmail::index::SearchResults,
     model: Option<&airmail::categories::CategoryModel>,
@@ -448,7 +448,7 @@ pub async fn place(RawQuery(raw): RawQuery, State(state): State<Arc<AppState>>) 
 /// `inactive`, `replaced`, or `unknown` if no identity had the number yet),
 /// the OSM element and the last version of it with this identity, and the
 /// replication checkpoint (`as_of`) that's as of.
-fn not_found_place(id: &PlaceId, status: Option<&PoiStatus>) -> Problem {
+pub fn not_found_place(id: &PlaceId, status: Option<&PoiStatus>) -> Problem {
     let mut problem = Problem::new(
         StatusCode::NOT_FOUND,
         "Not Found",
@@ -555,7 +555,7 @@ fn geometry_json(geometry: &Geometry<f64>) -> Value {
 /// Name keys to show when a POI has no `name`, most preferred first.
 const FALLBACK_NAME_KEYS: [&str; 4] = ["official_name", "alt_name", "short_name", "loc_name"];
 
-fn result_json(
+pub fn result_json(
     hit: &SearchHit,
     admins: &HashMap<u64, WofPlace>,
     lang: Option<&str>,
