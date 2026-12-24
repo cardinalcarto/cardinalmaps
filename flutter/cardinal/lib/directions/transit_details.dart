@@ -3247,7 +3247,7 @@ class VehicleStatus extends StatelessWidget {
       _ => listed,
     };
     final accessibility = d?.accessibility ?? ride.accessibility;
-    final bikes = d?.bikesAllowed ?? ride.bikesAllowed;
+    final bikes = ride.bikePolicyFor(d);
     final occupancy = own ? ride.vehicle?.occupancy : null;
     final alerts = (own ? ride.alerts : d.alerts)
         .where((a) => a.effect != 'stop_moved')
@@ -3290,6 +3290,13 @@ class VehicleStatus extends StatelessWidget {
               _Chip(
                 icon: Icons.pedal_bike,
                 text: bikes == 'yes' ? 'Bikes allowed' : 'No bikes',
+              )
+            else if (access == TransitAccess.cycling &&
+                ride.hasUnknownBusBikePolicy(d))
+              const _Chip(
+                icon: Icons.warning_amber,
+                text: 'The agency hasn’t said whether bikes are allowed on this bus. Check before you travel.',
+                tone: _Tone.warning,
               ),
             if (d?.lastOfDay ?? false)
               const _Chip(
@@ -3369,8 +3376,7 @@ class VehicleStatus extends StatelessWidget {
   }
 }
 
-/// How a [_Chip] is colored: plainly, in the live color, or as something wrong.
-enum _Tone { neutral, live, error }
+enum _Tone { neutral, live, warning, error }
 
 /// A fact about a departure as a pill: an icon and a few words, 26 high at the
 /// system's default text size and growing with its text, which wraps rather than run
@@ -3394,6 +3400,10 @@ class _Chip extends StatelessWidget {
     final (fill, ink) = switch (tone) {
       _Tone.neutral => (scheme.surfaceContainerHigh, scheme.onSurfaceVariant),
       _Tone.live => (live.withValues(alpha: 0.14), live),
+      _Tone.warning => (
+        warningColors(theme).container,
+        warningColors(theme).onContainer,
+      ),
       _Tone.error => (scheme.errorContainer, scheme.onErrorContainer),
     };
     final style = theme.textTheme.labelMedium?.copyWith(color: ink);

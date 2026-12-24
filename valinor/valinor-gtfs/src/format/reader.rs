@@ -13,7 +13,7 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use memmap2::Mmap;
 use self_cell::self_cell;
-use valinor_transit::{RouteId, ServiceDate, ServiceDay, StopId, Time, TripId};
+use valinor_transit::{RouteAttributes, RouteId, ServiceDate, ServiceDay, StopId, Time, TripId};
 use zerocopy::little_endian::{F32, U32};
 use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
@@ -322,9 +322,11 @@ impl<'a> Tables<'a> {
 }
 
 /// A compiled timetable file, loaded without copying.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct CompiledTimetable<'a> {
     pub(crate) tables: Tables<'a>,
+    /// One byte per pattern. Routing can assume permission without changing rider metadata.
+    pub(super) routing_attributes: Arc<[RouteAttributes]>,
 }
 
 impl<'a> CompiledTimetable<'a> {
@@ -340,7 +342,10 @@ impl<'a> CompiledTimetable<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, DecodeError> {
         let tables = Tables::read(bytes)?;
         validate(&tables)?;
-        Ok(Self { tables })
+        Ok(Self {
+            routing_attributes: super::timetable::routing_attributes(&tables).into(),
+            tables,
+        })
     }
 
     /// The feeds in this file.
@@ -792,26 +797,25 @@ impl<'a> CompiledTimetable<'a> {
         feed: &str,
         trip_id: &str,
         date: ServiceDate,
-    ) -> impl Iterator<Item = TripRun> + 'a {
+    ) -> impl Iterator<Item = TripRun> + '_ {
         let start = self.service_day_start_unix(date);
-        let copy = *self;
         let rows = lookup_range(&self.tables, self.tables.trip_index, feed, trip_id);
         let trip_id_owned = trip_id.to_owned();
         rows.into_iter().filter_map(move |row| {
-            let trip_row = copy.tables.trips.get(row.get() as usize)?;
-            copy.service_active(trip_row.service.get(), date)
+            let trip_row = self.tables.trips.get(row.get() as usize)?;
+            self.service_active(trip_row.service.get(), date)
                 .then_some(())?;
             // A combined trip is found under each of its original trips, as that trip's stretch.
-            let segment = copy
+            let segment = self
                 .segment_rows(row.get())
-                .find(|segment| copy.tables.string(segment.gtfs_id) == Some(trip_id_owned.as_str()))
+                .find(|segment| self.tables.string(segment.gtfs_id) == Some(trip_id_owned.as_str()))
                 .map(|segment| (segment.first_position.get(), segment.last_position.get()));
             let first_position = segment.map_or(0, |(first, _)| first as usize);
-            let times = copy
+            let times = self
                 .tables
                 .times
                 .get(trip_row.times_start.get() as usize + first_position)?;
-            let kind = copy
+            let kind = self
                 .tables
                 .trip_riders
                 .get(row.get() as usize)?
@@ -1306,7 +1310,7 @@ pub struct PatternInfo<'a> {
     /// The GTFS route.
     pub route: GtfsRoute,
     stops: &'a [U32],
-    /// Whether bicycles are allowed on this pattern's trips.
+    /// Whether the feed explicitly allows bicycles on this pattern's trips.
     pub bikes_allowed: bool,
     /// Whether a rider in a wheelchair may ride this pattern's trips.
     pub wheelchair_accessible: bool,

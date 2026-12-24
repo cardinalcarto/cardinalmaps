@@ -25,7 +25,7 @@ pub enum TravelMode {
     /// On foot; all routes may be ridden.
     #[default]
     Walking,
-    /// With a bicycle on board; only routes that allow bikes may be ridden.
+    /// With a bicycle on board. Buses are assumed eligible if the agency reports no bus bike rules.
     Cycling,
     /// In a wheelchair: only trips and stops not marked inaccessible may be used.
     Wheelchair,

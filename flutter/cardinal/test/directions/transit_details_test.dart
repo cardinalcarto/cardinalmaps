@@ -126,6 +126,9 @@ void main() {
   Finder tile(String time) =>
       find.ancestor(of: find.text(time), matching: find.byType(ConnectionTile));
 
+  const bikeWarning =
+      'The agency hasn’t said whether bikes are allowed on this bus. Check before you travel.';
+
   group('departure tiles', () {
     testWidgets('the suggested one says so, and is described', (tester) async {
       await range(tester, 0);
@@ -184,8 +187,10 @@ void main() {
       expect(tester.widget<ConnectionTile>(tile('5:40 PM')).selected, isTrue);
     });
 
-    testWidgets('a later one, chosen, is described instead', (tester) async {
-      await range(tester, 0);
+    testWidgets('alerts change beside the bike warning', (tester) async {
+      await range(tester, 0, access: TransitAccess.cycling);
+      expect(find.text('Route 40 detoured'), findsOneWidget);
+      expect(find.text(bikeWarning), findsOneWidget);
       expect(
         find.descendant(
           of: tile('5:52 PM'),
@@ -208,6 +213,7 @@ void main() {
       );
       await tester.tap(find.text('Trip 40c ends at Westlake'));
       await tester.pump();
+      expect(find.text(bikeWarning), findsOneWidget);
       expect(
         find.text('Riders continuing south should transfer.'),
         findsOneWidget,
@@ -1470,6 +1476,20 @@ void main() {
         expect(find.text('Departures'), findsNothing);
       });
 
+      testWidgets('only cycling on an unconfirmed bus shows a bike warning', (
+        tester,
+      ) async {
+        await range(tester, 0);
+        expect(find.text(bikeWarning), findsNothing);
+        await range(tester, 0, access: TransitAccess.cycling);
+        await tester.pumpAndSettle();
+        expect(find.text(bikeWarning), findsOneWidget);
+        expect(find.text('Bikes allowed'), findsNothing);
+        await range(tester, 1, access: TransitAccess.cycling);
+        await tester.pumpAndSettle();
+        expect(find.text(bikeWarning), findsNothing);
+      });
+
       testWidgets('chips say how it runs, never its vehicle\'s number', (
         tester,
       ) async {
@@ -1500,6 +1520,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Bikes allowed'), findsOneWidget);
+        expect(find.text(bikeWarning), findsNothing);
         // The alert is a row of its own, tall enough to tap.
         final alert = find.ancestor(
           of: find.text('Route 40 detoured'),
@@ -1514,6 +1535,8 @@ void main() {
         expect(find.text('Scheduled'), findsOneWidget);
         expect(find.text('Few seats'), findsNothing);
         expect(find.text('Not wheelchair accessible'), findsOneWidget);
+        expect(find.text('Bikes allowed'), findsNothing);
+        expect(find.text(bikeWarning), findsOneWidget);
       });
 
       testWidgets('a tile tapped changes the height of nothing above it', (

@@ -1788,6 +1788,44 @@ fn a_cancelled_second_part_ends_the_ride_at_the_join() {
 }
 
 #[test]
+fn cycling_can_take_an_unreported_bus_without_claiming_permission() {
+    // Both routes of this stay-seated ride belong to one agency.
+    // Its trips.txt has no bikes_allowed column.
+    let state = seated_state();
+    let alerts = encoded_feed(
+        FEED_TIME,
+        vec![alert_entity(
+            "detour",
+            Effect::Detour,
+            vec![route_selector("R1")],
+        )],
+    );
+    state
+        .ingest(FeedUpdate {
+            feed: "seated",
+            kind: FeedKind::Alerts,
+            bytes: Some(&alerts),
+            received_at: FEED_TIME,
+            stale_after: None,
+        })
+        .expect("known feed");
+    let response = run(
+        &state,
+        &TransitRequest {
+            now: FEED_TIME,
+            mode: TravelMode::Cycling,
+            ..morning_request()
+        },
+    );
+    let leg = seated_leg(&response);
+    assert_eq!(leg.segments.len(), 2);
+    assert_eq!(leg.trip.bikes_allowed, None);
+    assert_eq!(leg.alerts[0].alert.id, "detour");
+    assert!(!leg.departures.is_empty());
+    assert!(leg.departures.iter().all(|d| d.bikes_allowed.is_none()));
+}
+
+#[test]
 fn a_cycling_query_only_rides_routes_that_allow_bikes() {
     let state = synthetic_state();
     let request = TransitRequest {

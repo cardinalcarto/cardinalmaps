@@ -7,7 +7,9 @@ use std::io::{Cursor, Write};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use proptest::prelude::*;
-use valinor_transit::{PairRule, ServiceDate, StopId, Timetable, TripId};
+use valinor_transit::{
+    PairRule, RouteAttributes, RouteId, ServiceDate, StopId, Timetable, TimetableSource, TripId,
+};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -924,6 +926,28 @@ fn seated_feed(
 const BLOCK_TRIPS: &str = "route_id,service_id,trip_id,block_id,trip_headsign\n\
 R1,D,T1,X,To M\nR2,D,T2,X,To B\n";
 const DAY_ONE: &str = "service_id,date,exception_type\nD,20260602,1\n";
+
+#[test]
+fn bus_bike_fallback_checks_every_part_of_a_stay_seated_trip() {
+    for (kind, rule, eligible) in [(3, 0, true), (2, 0, false), (3, 2, false)] {
+        let trips = format!(
+            "route_id,service_id,trip_id,block_id,bikes_allowed\n\
+             R1,D,T1,X,0\nR2,D,T2,X,{rule}\n"
+        );
+        let feed = seated_feed("08:35:00", "09:00:00", "M", &trips, None, DAY_ONE).with(
+            "routes.txt",
+            &format!("route_id,route_type\nR1,3\nR2,{kind}\n"),
+        );
+        let output = compile_one(feed);
+        let view = CompiledTimetable::parse(&output.bytes).expect("parse");
+        assert_eq!(view.trip_count(), 1);
+        let attributes = view.route_attributes_of(RouteId::new(0)).expect("pattern");
+        assert_eq!(
+            attributes.contains(RouteAttributes::BIKES_ALLOWED),
+            eligible
+        );
+    }
+}
 
 #[test]
 fn a_block_merges_consecutive_trips_within_the_wait_limit() {

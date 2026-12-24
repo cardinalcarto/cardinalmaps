@@ -11,7 +11,61 @@ use crate::format::layout::{
     NONE, PATTERN_BIKES_ALLOWED, PATTERN_WHEELCHAIR_ACCESSIBLE, RULE_DROP_OFF_SHIFT,
     RULE_PICKUP_MASK, STOP_NO_CHANGE,
 };
-use crate::format::reader::CompiledTimetable;
+use crate::format::reader::{CompiledTimetable, Tables};
+
+/// The compiled bike bit only records explicit permission.
+/// Derive cycling eligibility once at load time, including for existing downloads.
+/// Agency row numbers are unique across feeds within this file.
+pub(super) fn routing_attributes(tables: &Tables<'_>) -> Vec<RouteAttributes> {
+    let bus_agency = |route: u32| {
+        let route = &tables.routes[route as usize];
+        let agency = route.agency.get();
+        // Buses, trolleybuses, and the extended coach, bus, and trolleybus types.
+        (agency != NONE && matches!(route.route_type.get(), 3 | 11 | 200..=299 | 700..=899))
+            .then_some(agency as usize)
+    };
+    let mut reports = vec![false; tables.agencies.len()];
+    for pattern in tables.patterns {
+        if let Some(agency) = bus_agency(pattern.route.get())
+            && !reports[agency]
+        {
+            let start = pattern.trips_start.get() as usize;
+            let end = start + pattern.trip_count.get() as usize;
+            reports[agency] = tables.trip_riders[start..end]
+                .iter()
+                .any(|trip| trip.bikes != 0);
+        }
+    }
+    // A stay-seated trip's pattern and rider row describe its first route only.
+    for segment in tables.trip_segments {
+        if segment.bikes != 0
+            && let Some(agency) = bus_agency(segment.route.get())
+        {
+            reports[agency] = true;
+        }
+    }
+    let assume_bikes = |route| bus_agency(route).is_some_and(|agency| !reports[agency]);
+    let mut attributes: Vec<_> = tables
+        .patterns
+        .iter()
+        .map(|pattern| {
+            let mut bits = pattern.attributes;
+            if assume_bikes(pattern.route.get()) {
+                bits |= PATTERN_BIKES_ALLOWED;
+            }
+            attributes_of(bits)
+        })
+        .collect();
+    // Routing admits a whole pattern. Never extend the assumption to another
+    // operator or vehicle type that does not qualify for it.
+    for segment in tables.trip_segments {
+        if !assume_bikes(segment.route.get()) {
+            let index = tables.trips[segment.trip.get() as usize].pattern.get() as usize;
+            attributes[index] = attributes_of(tables.patterns[index].attributes);
+        }
+    }
+    attributes
+}
 
 /// Does a GTFS pickup or drop-off type admit riders?
 ///
@@ -81,7 +135,7 @@ impl CompiledTimetable<'_> {
         }
 
         let mut scratch = Vec::new();
-        for pattern in tables.patterns {
+        for (pattern, &attributes) in tables.patterns.iter().zip(self.routing_attributes.iter()) {
             let start = pattern.stops_start.get() as usize;
             let count = pattern.stop_count.get() as usize;
             let stops = tables
@@ -101,7 +155,7 @@ impl CompiledTimetable<'_> {
                     })?;
                 scratch.push(*key);
             }
-            let key = builder.add_pattern(&scratch, attributes_of(pattern.attributes))?;
+            let key = builder.add_pattern(&scratch, attributes)?;
 
             let trips_start = pattern.trips_start.get() as usize;
             let trip_count = pattern.trip_count.get() as usize;
@@ -372,12 +426,10 @@ impl TimetableSource for CompiledTimetable<'_> {
     }
 
     fn route_attributes_of(&self, route: RouteId) -> Result<RouteAttributes, BuildError> {
-        let pattern = self
-            .tables
-            .patterns
+        self.routing_attributes
             .get(route.into_inner() as usize)
-            .ok_or(BuildError::UnknownRoute(route))?;
-        Ok(attributes_of(pattern.attributes))
+            .copied()
+            .ok_or(BuildError::UnknownRoute(route))
     }
 
     fn resolved_trips_on(

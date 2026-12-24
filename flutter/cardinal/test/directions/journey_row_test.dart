@@ -43,6 +43,7 @@ void main() {
     WidgetTester tester,
     Journey journey, {
     double width = 800,
+    TransitAccess access = TransitAccess.walking,
     TargetPlatform platform = TargetPlatform.android,
     bool selected = false,
     DateTime? now,
@@ -57,6 +58,7 @@ void main() {
             width: width,
             child: JourneyRow(
               journey: journey,
+              access: access,
               axis: TimelineAxis.of([journey]),
               now: now ?? at(-12 * 60),
               selected: selected,
@@ -71,6 +73,52 @@ void main() {
 
   OptionRowMetrics metricsOf(WidgetTester tester) =>
       OptionRowMetrics.of(tester.element(timeline));
+
+  testWidgets('only cycling with an unknown bus policy warns in the list', (
+    tester,
+  ) async {
+    final unknown = journeyWith((_) {});
+    final warning = find.text('Bike policy unknown');
+    await pumpRow(tester, unknown);
+    expect(warning, findsNothing);
+    await pumpRow(tester, unknown, width: 320, access: TransitAccess.cycling);
+    expect(warning, findsOneWidget);
+    expect(
+      tester.getTopLeft(warning).dy,
+      greaterThan(tester.getTopLeft(timeline).dy),
+    );
+    expect(find.byIcon(Icons.wrong_location), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('Bike policy unknown')),
+      findsOneWidget,
+    );
+
+    // The other ride is light rail and has no bike policy.
+    final allowed = journeyWith((legs) {
+      (legs[1]['trip']! as Map)['bikes_allowed'] = 'yes';
+    });
+    await pumpRow(tester, allowed, access: TransitAccess.cycling);
+    expect(warning, findsNothing);
+  });
+
+  testWidgets('the bike warning leaves room for alternative routes', (
+    tester,
+  ) async {
+    final alternate = journeyWith((legs) {
+      final departures = legs[1]['departures']! as List;
+      (departures[3] as Map)['route'] = {
+        'route_id': '44',
+        'short_name': '44',
+        'route_type': 3,
+      };
+    });
+    await pumpRow(tester, alternate, width: 320, access: TransitAccess.cycling);
+    final warning = find.text('Bike policy unknown');
+    expect(
+      tester.getBottomLeft(warning).dy,
+      lessThanOrEqualTo(tester.getTopLeft(timeline).dy),
+    );
+  });
 
   /// Where the row's lines are: within its fill and its padding.
   Rect contentOf(WidgetTester tester) {

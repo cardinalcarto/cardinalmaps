@@ -1,4 +1,4 @@
-//! End-to-end tests on real King County data, kept out of git and run explicitly.
+//! End-to-end tests on real King County and Raleigh data, kept out of git and run explicitly.
 //!
 //! These compile the static feed and replay captured GTFS-RT from
 //! `/mnt/maps/cardinal/transit/kcm`. Run with:
@@ -478,7 +478,7 @@ fn e2e_stop_moved_marks_the_boarding_leg() {
     let state = planner.state();
     let now = ingest_capture(state, &capture_at("20261109T073000Z"));
     let snapshot = state.refresh(now).unwrap();
-    let compiled = *snapshot.data.set.part_of_feed(FEED).unwrap().compiled();
+    let compiled = snapshot.data.set.part_of_feed(FEED).unwrap().compiled();
 
     let mut moved = Vec::new();
     for alert in snapshot.rider().alerts() {
@@ -666,4 +666,43 @@ fn e2e_bicycles_ride_link_to_the_airport_station() {
     let response = cycle(&planner, "from the park", cal_anderson, terminal);
     assert_eq!(response.direct.status, "found");
     assert!(!response.journeys.is_empty());
+}
+/// The December `GoRaleigh` timetable has no `bikes_allowed` column. Existing downloads
+/// should yield bus journeys with no claim that the agency confirmed permission.
+#[test]
+#[ignore = "needs the December 2026 planet timetable and street tiles under /mnt/maps/cardinal"]
+fn e2e_cycling_with_no_bus_bike_rules_in_raleigh() {
+    let timetable =
+        "/mnt/maps/cardinal/transit/planet-2026-12-05/timetables/us-nc-GoRaleigh.timetable";
+    let loaded = LoadedTimetable::from_bytes(fs::read(timetable).unwrap()).unwrap();
+    let planner = StreetPlanner::open_with_built_transfers(
+        TimetableSet::single(loaded).unwrap(),
+        &["/mnt/maps/cardinal/images-2026-12-04/routing/tiles.tar"],
+        StreetConfig::default(),
+    )
+    .unwrap();
+
+    let at = 1_796_821_200; // 8 a.m. in Raleigh on Wednesday, December 9, 2026.
+    let downtown = point(35.77965, -78.63830);
+    for (name, origin) in [
+        ("Triangle Town Center", point(35.86449, -78.57783)),
+        ("Lafayette Village", point(35.89588, -78.61905)),
+    ] {
+        let response = query_mode(
+            &planner,
+            name,
+            origin,
+            downtown,
+            at - 3600,
+            at,
+            TravelMode::Cycling,
+        );
+        let legs: Vec<_> = response.journeys.iter().flat_map(transit_legs).collect();
+        assert!(!legs.is_empty(), "no bus from {name}");
+        for leg in legs {
+            assert_eq!(leg.trip.bikes_allowed, None);
+            assert!(!leg.departures.is_empty());
+            assert!(leg.departures.iter().all(|d| d.bikes_allowed.is_none()));
+        }
+    }
 }
