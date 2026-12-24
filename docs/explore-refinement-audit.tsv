@@ -1,0 +1,1074 @@
+context	filter	action	total	matches	sources	utility	second_rank	review
+food	open_24_hours	add	3565908	28008	s	3	1	Both reviewers
+food	accessible_restroom	add	3565908	22676	f	2	2	Both reviewers
+diner	pancakes	add	4810	239	p	2	1	Both reviewers
+diner	coffee	add	4810	1713	se	2	2	Both reviewers
+restaurant	open_24_hours	add	1632070	8548	s	3	4	Both reviewers
+restaurant	ramen	add	1632070	10891	ps	2	9	Both reviewers
+fast_food	breakfast	add	671204	2318	f	2	5	Both reviewers
+fast_food	shawarma	add	671204	1881	p	2	1	Both reviewers
+food_court	open_24_hours	add	17702	168	sfe	2	2	Both reviewers
+bakery	open_24_hours	add	298021	1412	se	2	4	Both reviewers
+deli	open_24_hours	add	28778	158	se	2	8	Both reviewers
+deli	bagels	add	28778	127	s	2	5	Both reviewers
+ice_cream	bakery	add	96570	634	s	2	4	Both reviewers
+breakfast	open_24_hours	add	24815	878	se	3	1	Both reviewers
+brunch	changing_table	add	2578	49	s	2	9	Both reviewers
+brunch	bakery	add	2578	52	qs	2	3	Both reviewers
+buffet	breakfast	add	1560	21	pqse	2	3	Both reviewers
+buffet	seafood	add	1560	23	pse	2	2	Both reviewers
+buffet	sushi	add	1560	40	pe	2	1	Both reviewers
+buffet	barbecue	add	1560	26	pe	2	6	Both reviewers
+fine_dining	japanese	add	2416	76	ps	2	1	Both reviewers
+fine_dining	mediterranean	add	2416	134	pse	2	2	Both reviewers
+bar	open_24_hours	add	247242	1543	se	3	2	Both reviewers
+bar	tapas	add	247242	611	e	2	5	Both reviewers
+pub	billiards	add	200818	719	se	2	1	Both reviewers
+pub	vegetarian_options	add	200818	1524	pqse	2	4	Both reviewers
+biergarten	german	add	10356	140	pe	3	3	Both reviewers
+biergarten	covered	add	10356	21	se	2	2	Both reviewers
+biergarten	vegetarian_options	add	10356	67	se	2	4	Both reviewers
+biergarten	vegan_options	add	10356	26	sfe	2	5	Both reviewers
+brewery	food	add	18747	7646	qse	3	1	Both reviewers
+brewery	german	add	18747	235	e	2	3	Both reviewers
+brewery	attraction	add	18747	56	s	2	2	Both reviewers
+winery	restaurant	add	17857	333	qsfe	3	3	Both reviewers
+winery	guest_house	add	17857	253	se	2	7	Both reviewers
+winery	attraction	add	17857	299	se	2	1	Both reviewers
+winery	bar	add	17857	85	se	2	5	Both reviewers
+distillery	attraction	add	3106	98	se	3	1	Both reviewers
+distillery	liquor_store	add	3106	201	pse	3	2	Both reviewers
+distillery	bar	add	3106	50	pqsfe	3	3	Both reviewers
+bubble_tea	taiwanese	add	16827	47	ps	3	2	Both reviewers
+tea	dessert	add	11046	3909	se	3	4	Both reviewers
+tea	vegan_options	add	11046	647	qsfe	2	-	Multiple proposals and high overlap
+tea	gluten_free_options	add	11046	123	qs	2	-	Multiple proposals and high overlap
+tea	bakery	add	11046	158	qsf	2	3	Both reviewers
+juice	gluten_free_options	add	10081	152	qs	2	-	Multiple proposals and high overlap
+juice	coffee	add	10081	2079	qse	2	-	Multiple proposals and high overlap
+smoothie	breakfast	add	981	66	sfe	3	-	Strong rating with corroboration
+smoothie	drive_thru	add	981	21	psf	3	4	Both reviewers
+smoothie	vegan_only	add	981	24	pqse	2	2	Both reviewers
+asian	vegetarian_only	add	260559	1598	s	2	10	Both reviewers
+asian	ramen	add	260559	1670	qs	2	1	Both reviewers
+asian	bubble_tea	add	260559	568	s	2	5	Both reviewers
+cantonese	seafood	add	914	21	pse	3	1	Both reviewers
+korean	noodles	add	20068	194	pse	2	3	Both reviewers
+taiwanese	noodles	add	1799	74	pse	3	2	Both reviewers
+taiwanese	bubble_tea	add	1799	47	pqsfe	3	1	Both reviewers
+taiwanese	breakfast	add	1799	33	sfe	2	4	Both reviewers
+taiwanese	dessert	add	1799	59	se	2	5	Both reviewers
+vietnamese	vegetarian_only	add	16549	464	se	2	4	Both reviewers
+vietnamese	noodles	add	16549	420	se	2	1	Both reviewers
+thai	vegetarian_only	add	23876	109	qs	2	2	Both reviewers
+thai	vegan_only	add	23876	59	qs	2	1	Both reviewers
+thai	seafood	add	23876	670	pse	2	3	Both reviewers
+filipino	breakfast	add	4093	95	qsfe	3	1	Both reviewers
+filipino	barbecue	add	4093	236	pse	2	2	Both reviewers
+filipino	chicken	add	4093	228	pse	2	5	Both reviewers
+filipino	seafood	add	4093	132	pse	2	6	Both reviewers
+filipino	noodles	add	4093	56	pe	2	4	Both reviewers
+filipino	dessert	add	4093	92	se	2	7	Both reviewers
+filipino	soup	add	4093	20	p	2	3	Both reviewers
+filipino	bakery	add	4093	19	qsf	2	8	Both reviewers
+indonesian	seafood	add	4347	215	pse	2	2	Both reviewers
+indonesian	chicken	add	4347	255	e	2	4	Both reviewers
+indonesian	breakfast	add	4347	131	sfe	2	-	Multiple proposals and high overlap
+indonesian	halal_only	add	4347	106	se	2	1	Both reviewers
+malaysian	halal_only	add	3316	23	s	3	1	Both reviewers
+malaysian	noodles	add	3316	97	pse	2	2	Both reviewers
+malaysian	seafood	add	3316	120	pse	2	4	Both reviewers
+indian	vegetarian_only	add	35835	458	pse	3	1	Both reviewers
+indian	regional	skip	35835	1144	e	2	3	Ambiguous local cuisine label does not identify an Indian region.
+pakistani	kebab	add	671	30	pse	3	2	Both reviewers
+pakistani	halal_only	add	671	11	pqs	2	1	Both reviewers
+pakistani	barbecue	add	671	11	s	2	3	Both reviewers
+middle_eastern	bakery	add	21677	172	sf	2	6	Both reviewers
+lebanese	shawarma	add	3558	58	pse	3	2	Both reviewers
+lebanese	falafel	add	3558	26	ps	3	3	Both reviewers
+lebanese	kebab	add	3558	180	pse	2	4	Both reviewers
+turkish	kebab	add	13962	2174	pqsfe	3	-	Strong rating with corroboration
+turkish	breakfast	add	13962	311	sfe	2	-	Multiple proposals and high overlap
+persian	kebab	add	1623	206	psfe	3	1	Both reviewers
+mediterranean	seafood	add	10347	1050	qse	3	6	Both reviewers
+mediterranean	tapas	add	10347	245	q	2	7	Both reviewers
+mediterranean	shawarma	add	10347	236	q	2	4	Both reviewers
+mediterranean	kebab	add	10347	238	q	2	5	Both reviewers
+greek	seafood	add	17621	635	pse	2	1	Both reviewers
+french	brunch	add	22262	75	pqs	2	4	Both reviewers
+french	dessert	add	22262	680	pse	2	5	Both reviewers
+spanish	seafood	add	8890	519	se	3	1	Both reviewers
+portuguese	seafood	add	4329	219	pse	3	1	Both reviewers
+portuguese	chicken	add	4329	1024	e	3	7	Both reviewers
+portuguese	grill	add	4329	70	e	2	4	Both reviewers
+portuguese	bakery	add	4329	40	ps	2	5	Both reviewers
+german	biergarten	add	18075	140	pqs	3	2	Both reviewers
+german	brewery	add	18075	235	sfe	3	4	Both reviewers
+german	pub	add	18075	383	se	2	3	Both reviewers
+german	bakery	add	18075	188	sf	2	-	Multiple proposals and high overlap
+german	breakfast	add	18075	237	sfe	2	-	Multiple proposals and high overlap
+austrian	mountain_hut	add	937	11	sf	3	-	Strong rating with corroboration
+austrian	coffee	add	937	112	pqe	2	-	Multiple proposals and high overlap
+polish	dumplings	add	2898	24	ps	3	1	Both reviewers
+polish	soup	add	2898	35	s	2	2	Both reviewers
+georgian	wifi	skip	3065	541	qsfe	2	-	Generic connectivity unrelated to a cuisine selection.
+georgian	barbecue	add	3065	56	pe	2	3	Both reviewers
+british	pub	add	1371	228	pqsfe	3	1	Both reviewers
+british	fish_and_chips	add	1371	19	pqse	3	2	Both reviewers
+british	tea	add	1371	14	sf	2	3	Both reviewers
+british	seafood	add	1371	29	se	2	5	Both reviewers
+british	dogs_allowed	skip	1371	16	qse	2	6	No clear reason to prioritize pet policy for this cuisine.
+irish	fish_and_chips	add	746	36	pqse	3	2	Both reviewers
+irish	bar	add	746	44	se	2	3	Both reviewers
+irish	breakfast	add	746	33	qse	2	1	Both reviewers
+irish	seafood	add	746	59	qse	2	4	Both reviewers
+russian	breakfast	add	3241	306	sfe	2	-	Multiple proposals and high overlap
+russian	soup	add	3241	26	ps	2	2	Both reviewers
+russian	pancakes	add	3241	106	pe	2	1	Both reviewers
+russian	bakery	add	3241	35	qsf	2	4	Both reviewers
+balkan	grill	add	2861	193	psfe	3	1	Both reviewers
+balkan	barbecue	add	2861	172	pe	2	2	Both reviewers
+balkan	kebab	add	2861	69	pse	2	3	Both reviewers
+african	halal_only	skip	5888	12	s	2	2	Too narrow as the sole promoted distinction for a continent.
+ethiopian	coffee	add	927	93	sfe	2	1	Both reviewers
+moroccan	fine_dining	add	1382	10	qsf	2	4	Both reviewers
+american	diner	add	53259	594	qs	3	-	Strong rating with corroboration
+american	open_24_hours	add	53259	2493	se	3	-	Strong rating with corroboration
+american	drive_thru	add	53259	2993	sfe	2	-	Multiple proposals and high overlap
+hawaiian	poke	add	1284	93	pqsfe	3	1	Both reviewers
+hawaiian	barbecue	add	1284	107	se	3	2	Both reviewers
+hawaiian	seafood	add	1284	31	se	2	3	Both reviewers
+cajun	seafood	add	456	110	pqse	3	1	Both reviewers
+latin_american	tacos	add	69558	589	s	2	1	Both reviewers
+mexican	open_24_hours	add	58924	388	se	3	-	Strong rating with corroboration
+mexican	breakfast	add	58924	545	qse	2	4	Both reviewers
+mexican	accessible_restroom	add	58924	306	se	2	7	Both reviewers
+tex_mex	tacos	add	10447	67	pse	2	1	Both reviewers
+brazilian	steakhouse	add	2682	240	pse	3	3	Both reviewers
+brazilian	barbecue	add	2682	185	pse	2	1	Both reviewers
+brazilian	seafood	add	2682	170	se	2	5	Both reviewers
+brazilian	grill	add	2682	94	pe	2	4	Both reviewers
+peruvian	seafood	add	2666	189	pqse	3	-	Strong rating with corroboration
+peruvian	chicken	add	2666	146	pe	3	-	Strong rating with corroboration
+argentinian	steakhouse	add	1950	202	pqse	3	1	Both reviewers
+argentinian	grill	add	1950	106	pqse	3	2	Both reviewers
+argentinian	barbecue	add	1950	116	pse	2	3	Both reviewers
+caribbean	seafood	add	3815	262	pqse	2	1	Both reviewers
+cuban	sandwiches	add	554	15	pqse	3	1	Both reviewers
+cuban	coffee	add	554	44	qse	2	2	Both reviewers
+regional	breakfast	add	129480	2891	qsfe	2	-	Multiple proposals and high overlap
+international	fine_dining	add	15024	212	qs	2	-	Multiple proposals and high overlap
+pizza	drive_thru	add	194606	984	s	2	2	Both reviewers
+pizza	wings	add	194606	472	s	2	9	Both reviewers
+pasta	fine_dining	add	12420	205	qs	2	8	Both reviewers
+burgers	diner	add	159651	1205	pqs	2	3	Both reviewers
+burgers	grill	add	159651	1881	s	2	1	Both reviewers
+burgers	pub	add	159651	1393	s	2	5	Both reviewers
+sandwiches	bagels	add	85250	624	qs	2	2	Both reviewers
+sandwiches	italian	add	85250	1909	pse	2	4	Both reviewers
+sandwiches	vietnamese	add	85250	383	p	2	3	Both reviewers
+seafood	sushi	add	52733	648	pqs	2	-	Multiple proposals and high overlap
+seafood	mediterranean	add	52733	1050	s	2	3	Both reviewers
+seafood	cajun	add	52733	110	s	2	1	Both reviewers
+fish	fine_dining	add	13882	297	qsf	3	-	Strong rating with corroboration
+fish	sushi	add	13882	227	qs	2	1	Both reviewers
+fish	peruvian	add	13882	120	q	2	3	Both reviewers
+fish	japanese	add	13882	306	q	2	2	Both reviewers
+fish	mediterranean	add	13882	615	qe	2	4	Both reviewers
+fish	greek	add	13882	301	q	2	5	Both reviewers
+barbecue	drive_thru	add	21098	104	sf	2	7	Both reviewers
+barbecue	wings	add	21098	77	ps	2	5	Both reviewers
+grill	steakhouse	add	8201	1022	pse	3	2	Both reviewers
+grill	burgers	add	8201	1881	pe	3	3	Both reviewers
+grill	open_24_hours	add	8201	234	qsf	3	-	Strong rating with corroboration
+grill	barbecue	add	8201	1239	pse	2	1	Both reviewers
+grill	seafood	add	8201	1752	pe	2	8	Both reviewers
+grill	chicken	add	8201	1658	pe	2	4	Both reviewers
+grill	fine_dining	add	8201	220	qs	2	-	Multiple proposals and high overlap
+grill	open_now	promote	8201	4344	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+steakhouse	brazilian	add	20880	240	ps	3	2	Both reviewers
+steakhouse	argentinian	add	20880	202	ps	2	1	Both reviewers
+chicken	halal_only	add	69178	284	s	3	1	Both reviewers
+chicken	korean	add	69178	698	qs	2	3	Both reviewers
+chicken	barbecue	add	69178	1859	pse	2	2	Both reviewers
+chicken	grill	add	69178	1658	psfe	2	9	Both reviewers
+beef	steakhouse	add	343	12	pqsf	3	2	Both reviewers
+beef	burgers	add	343	43	pqse	3	1	Both reviewers
+beef	barbecue	add	343	25	pse	3	3	Both reviewers
+beef	sandwiches	add	343	23	se	2	4	Both reviewers
+pork	barbecue	add	221	16	pqse	3	1	Both reviewers
+pork	latin_american	add	221	47	se	3	3	Both reviewers
+pork	asian	add	221	29	se	2	2	Both reviewers
+pork	soup	add	221	14	s	2	4	Both reviewers
+wings	barbecue	add	4849	77	pse	2	2	Both reviewers
+wings	bar	add	4849	19	pqs	2	4	Both reviewers
+wings	pub	add	4849	39	pqs	2	3	Both reviewers
+fries	chicken	add	11352	1643	se	2	4	Both reviewers
+fries	fish_and_chips	add	11352	466	pse	2	1	Both reviewers
+fries	drive_thru	add	11352	101	qsf	2	3	Both reviewers
+fries	hot_dogs	add	11352	535	se	2	5	Both reviewers
+fries	pub	add	11352	161	s	2	6	Both reviewers
+fries	diner	add	11352	518	qse	2	2	Both reviewers
+hot_dogs	open_24_hours	add	6987	631	se	3	7	Both reviewers
+hot_dogs	drive_thru	add	6987	283	psfe	3	5	Both reviewers
+hot_dogs	diner	add	6987	171	pqs	2	2	Both reviewers
+tacos	open_24_hours	add	2979	12	s	2	7	Both reviewers
+tacos	drive_thru	add	2979	42	se	2	5	Both reviewers
+tacos	tex_mex	add	2979	67	pqse	2	1	Both reviewers
+tacos	seafood	add	2979	48	se	2	2	Both reviewers
+tacos	breakfast	add	2979	27	se	2	3	Both reviewers
+kebab	halal_only	add	47011	154	pqs	2	2	Both reviewers
+kebab	open_24_hours	add	47011	1015	se	3	-	Strong rating with corroboration
+kebab	shawarma	add	47011	413	s	2	1	Both reviewers
+kebab	middle_eastern	add	47011	2650	qse	2	3	Both reviewers
+kebab	lebanese	add	47011	180	pq	2	6	Both reviewers
+kebab	persian	add	47011	206	pq	2	5	Both reviewers
+shawarma	open_24_hours	add	2500	274	se	3	-	Strong rating with corroboration
+shawarma	middle_eastern	add	2500	156	qse	2	3	Both reviewers
+shawarma	lebanese	add	2500	58	pse	2	4	Both reviewers
+shawarma	falafel	add	2500	81	se	2	6	Both reviewers
+falafel	lebanese	add	909	26	pqse	2	1	Both reviewers
+poke	hawaiian	add	1450	93	pfe	2	1	Both reviewers
+poke	sushi	add	1450	133	se	2	3	Both reviewers
+noodles	vietnamese	add	32226	420	pqs	2	3	Both reviewers
+noodles	korean	add	32226	194	pqs	2	4	Both reviewers
+noodles	taiwanese	add	32226	74	pqs	2	5	Both reviewers
+noodles	malaysian	add	32226	97	ps	2	6	Both reviewers
+noodles	indonesian	add	32226	156	ps	2	7	Both reviewers
+noodles	soup	add	32226	166	s	2	8	Both reviewers
+rice	asian	add	193	53	qse	3	1	Both reviewers
+rice	chicken	add	193	34	se	2	5	Both reviewers
+rice	chinese	add	193	14	pqs	2	2	Both reviewers
+rice	curry	add	193	14	ps	2	4	Both reviewers
+rice	indian	add	193	11	pqs	2	3	Both reviewers
+rice	seafood	add	193	19	se	2	6	Both reviewers
+ramen	open_24_hours	add	13065	76	se	3	6	Both reviewers
+ramen	vegetarian_only	add	13065	29	ps	2	2	Both reviewers
+dumplings	chinese	add	1829	184	pqse	3	1	Both reviewers
+dumplings	japanese	add	1829	11	pqs	2	4	Both reviewers
+dumplings	korean	add	1829	11	pqs	2	5	Both reviewers
+dumplings	polish	add	1829	24	pse	2	3	Both reviewers
+curry	malaysian	add	3784	64	p	2	4	Both reviewers
+curry	indonesian	add	3784	66	p	2	5	Both reviewers
+curry	japanese	add	3784	749	pqe	2	7	Both reviewers
+curry	nepalese	add	3784	25	p	2	6	Both reviewers
+tapas	bar	add	4778	611	sfe	3	2	Both reviewers
+tapas	spanish	add	4778	864	pqse	2	1	Both reviewers
+tapas	seafood	add	4778	370	se	2	3	Both reviewers
+soup	ramen	add	2172	26	pqs	3	1	Both reviewers
+soup	vietnamese	add	2172	33	pqs	3	3	Both reviewers
+soup	thai	add	2172	31	ps	2	7	Both reviewers
+soup	japanese	add	2172	37	pqs	2	5	Both reviewers
+soup	korean	add	2172	22	pqs	2	6	Both reviewers
+soup	chinese	add	2172	97	pqs	2	4	Both reviewers
+soup	noodles	add	2172	166	se	2	2	Both reviewers
+soup	vegan_only	add	2172	15	s	2	10	Both reviewers
+soup	vegetarian_only	add	2172	34	s	2	9	Both reviewers
+salad	mediterranean	add	8834	128	ps	2	4	Both reviewers
+salad	organic	add	8834	94	sf	2	5	Both reviewers
+bagels	bakery	add	3791	134	pqse	3	1	Both reviewers
+bagels	sandwiches	add	3791	624	se	3	2	Both reviewers
+bagels	deli	add	3791	127	pqsfe	2	3	Both reviewers
+donuts	open_24_hours	add	16730	776	sfe	3	6	Both reviewers
+donuts	breakfast	add	16730	506	se	3	3	Both reviewers
+pancakes	open_24_hours	add	5313	388	se	3	-	Strong rating with corroboration
+crepes	french	add	6286	373	pse	3	2	Both reviewers
+crepes	ice_cream	add	6286	849	se	2	4	Both reviewers
+dessert	candy_store	add	150146	492	s	2	3	Both reviewers
+dessert	donuts	add	150146	1040	p	2	1	Both reviewers
+vegan_options	mediterranean	add	52592	691	q	2	6	Both reviewers
+vegan_options	middle_eastern	add	52592	1320	q	2	5	Both reviewers
+vegan_options	ethiopian	add	52592	142	s	2	3	Both reviewers
+vegan_options	vietnamese	add	52592	1569	e	2	7	Both reviewers
+vegan_options	sushi	add	52592	941	qs	2	-	Multiple proposals and high overlap
+vegan_only	wheelchair_accessible	add	3958	534	sfe	2	-	Multiple proposals and high overlap
+vegetarian_options	mediterranean	add	120624	1418	p	2	3	Both reviewers
+vegetarian_options	italian	add	120624	6924	e	2	8	Both reviewers
+vegetarian_options	thai	add	120624	2314	p	2	5	Both reviewers
+vegetarian_options	mexican	add	120624	2952	p	2	6	Both reviewers
+vegetarian_options	salad	add	120624	2114	ps	2	7	Both reviewers
+vegetarian_options	gluten_free_options	add	120624	8156	psfe	2	-	Multiple proposals and high overlap
+vegetarian_only	thai	add	8933	109	ps	2	-	Multiple proposals and high overlap
+vegetarian_only	falafel	add	8933	57	p	2	2	Both reviewers
+vegetarian_only	middle_eastern	add	8933	181	pqse	2	-	Multiple proposals and high overlap
+vegetarian_only	gluten_free_options	add	8933	804	sfe	2	-	Multiple proposals and high overlap
+halal_options	middle_eastern	add	19008	1261	pqe	3	2	Both reviewers
+halal_options	kebab	add	19008	1873	pe	3	4	Both reviewers
+halal_options	turkish	add	19008	660	pqse	2	3	Both reviewers
+halal_options	shawarma	add	19008	178	p	2	5	Both reviewers
+halal_options	lebanese	add	19008	165	pqs	2	7	Both reviewers
+halal_options	pakistani	add	19008	133	pqs	2	1	Both reviewers
+halal_options	indian	add	19008	959	pqe	2	6	Both reviewers
+halal_options	wheelchair_accessible	add	19008	3361	sfe	2	-	Multiple proposals and high overlap
+halal_only	kebab	add	2314	154	pe	3	5	Both reviewers
+halal_only	middle_eastern	add	2314	119	pqe	2	3	Both reviewers
+halal_only	turkish	add	2314	47	pqs	2	1	Both reviewers
+halal_only	indonesian	add	2314	106	se	2	7	Both reviewers
+halal_only	indian	add	2314	58	pqse	2	6	Both reviewers
+halal_only	wheelchair_accessible	add	2314	232	sfe	2	-	Multiple proposals and high overlap
+kosher_options	wheelchair_accessible	add	2410	884	sfe	2	-	Multiple proposals and high overlap
+kosher_only	dessert	add	415	15	se	2	5	Both reviewers
+kosher_only	sandwiches	add	415	13	s	2	4	Both reviewers
+kosher_only	wheelchair_accessible	add	415	82	sfe	2	7	Both reviewers
+gluten_free_options	health_food_store	add	13247	113	s	2	1	Both reviewers
+gluten_free_options	vegetarian_options	add	13247	8156	pse	2	-	Multiple proposals and high overlap
+gluten_free_options	dessert	add	13247	943	qse	2	-	Multiple proposals and high overlap
+gluten_free_only	vegan_only	add	515	116	se	3	-	Strong rating with corroboration
+dairy_free_options	health_food_store	add	52820	184	qs	2	2	Both reviewers
+dairy_free_only	health_food_store	add	3967	34	s	3	2	Both reviewers
+dairy_free_only	vegan_options	add	3967	3960	qse	2	1	Both reviewers
+dairy_free_only	gluten_free_options	add	3967	451	qsfe	2	-	Multiple proposals and high overlap
+dairy_free_only	juice	add	3967	32	s	2	3	Both reviewers
+dairy_free_only	smoothie	add	3967	24	s	2	4	Both reviewers
+open_now	pharmacy	add	4922248	124875	pqse	3	2	Both reviewers
+open_now	ev_charging	add	4922248	65618	psfe	3	-	Strong rating with corroboration
+open_now	drive_thru	add	4922248	61126	f	2	6	Both reviewers
+open_now	takeout	add	4922248	316320	qse	2	5	Both reviewers
+open_now	package_pickup	add	4922248	73215	e	2	8	Both reviewers
+open_now	diesel	add	4922248	63226	e	2	7	Both reviewers
+open_24_hours	emergency_room	add	768308	6245	ps	3	1	Both reviewers
+open_24_hours	ev_charging	add	768308	60330	sfe	3	-	Strong rating with corroboration
+open_24_hours	hospital	add	768308	8943	pe	2	2	Both reviewers
+open_24_hours	drive_thru	add	768308	5567	sf	2	7	Both reviewers
+open_24_hours	rest_area	add	768308	2394	p	2	5	Both reviewers
+open_24_hours	diesel	add	768308	44810	se	2	8	Both reviewers
+open_24_hours	parking	add	768308	44600	qse	2	-	Multiple proposals and high overlap
+takeout	open_24_hours	add	861492	14353	se	3	5	Both reviewers
+takeout	drive_thru	add	861492	70627	qsfe	3	2	Both reviewers
+takeout	vegetarian_options	add	861492	43527	pe	3	3	Both reviewers
+takeout	chicken	add	861492	53790	e	2	8	Both reviewers
+takeout	bakery	add	861492	12647	qse	2	-	Multiple proposals and high overlap
+delivery	italian	add	89627	3625	pqe	3	-	Strong rating with corroboration
+delivery	open_24_hours	add	89627	2432	se	3	3	Both reviewers
+delivery	pharmacy	add	89627	632	sf	3	1	Both reviewers
+delivery	vegetarian_options	add	89627	9373	pqe	2	-	Multiple proposals and high overlap
+drive_thru	prescription_filling	add	110034	6370	se	3	1	Both reviewers
+drive_thru	donuts	add	110034	4983	pqse	2	-	Multiple proposals and high overlap
+drive_thru	chicken	add	110034	9480	pse	2	-	Multiple proposals and high overlap
+drive_thru	ice_cream	add	110034	1737	pqse	2	-	Multiple proposals and high overlap
+drive_thru	package_pickup	add	110034	771	se	2	3	Both reviewers
+convenience_store	bottled_gas	add	852126	2892	se	2	3	Both reviewers
+marketplace	farm_store	add	99284	254	pqsfe	2	5	Both reviewers
+marketplace	open_24_hours	add	99284	502	se	2	9	Both reviewers
+farm_store	marketplace	add	34141	254	se	2	2	Both reviewers
+farm_store	delivery	add	34141	109	e	2	4	Both reviewers
+produce_market	delivery	add	67714	165	e	2	3	Both reviewers
+butcher_shop	halal_only	add	105967	260	pqse	3	1	Both reviewers
+butcher_shop	delivery	add	105967	253	sfe	2	4	Both reviewers
+fish_market	seafood	skip	24902	269	e	3	1	The product is implicit and the cuisine tag does not establish a restaurant.
+fish_market	takeout	add	24902	198	se	3	-	Strong rating with corroboration
+fish_market	delivery	add	24902	70	se	2	3	Both reviewers
+dairy_store	ice_cream	add	9876	358	sfe	3	-	Strong rating with corroboration
+dairy_store	delivery	add	9876	23	se	2	1	Both reviewers
+cheese_shop	delivery	add	8009	35	se	2	2	Both reviewers
+health_food_store	vegan_only	add	8890	34	qse	3	-	Strong rating with corroboration
+health_food_store	vegetarian_options	add	8890	203	qse	2	-	Multiple proposals and high overlap
+health_food_store	dairy_free_options	add	8890	184	qse	2	-	Multiple proposals and high overlap
+health_food_store	delivery	add	8890	44	se	2	1	Both reviewers
+candy_store	dessert	add	42787	492	se	2	1	Both reviewers
+candy_store	ice_cream	add	42787	346	qfe	2	2	Both reviewers
+chocolate_shop	coffee	add	8627	141	sfe	3	5	Both reviewers
+chocolate_shop	ice_cream	add	8627	51	se	2	4	Both reviewers
+tea_store	bubble_tea	add	11287	164	se	3	-	Strong rating with corroboration
+tea_store	delivery	add	11287	109	se	2	1	Both reviewers
+beverage_store	open_24_hours	add	31922	304	sfe	3	8	Both reviewers
+beverage_store	delivery	add	31922	110	sfe	2	6	Both reviewers
+beverage_store	bubble_tea	add	31922	856	se	2	4	Both reviewers
+beverage_store	coffee	add	31922	901	se	2	2	Both reviewers
+beverage_store	open_now	promote	31922	9311	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+liquor_store	open_24_hours	add	93638	855	se	3	3	Both reviewers
+liquor_store	drive_thru	add	93638	541	qsfe	3	4	Both reviewers
+liquor_store	delivery	add	93638	421	qfe	2	2	Both reviewers
+liquor_store	open_now	promote	93638	28775	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+wine_shop	bar	add	22462	224	se	3	-	Strong rating with corroboration
+wine_shop	outdoor_seating	add	22462	245	sfe	2	-	Multiple proposals and high overlap
+wine_shop	delivery	add	22462	66	sfe	2	1	Both reviewers
+general_store	open_24_hours	add	29224	137	sfe	3	3	Both reviewers
+general_store	open_now	promote	29224	3790	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+department_store	open_24_hours	add	52720	296	e	3	5	Both reviewers
+pawn_shop	open_24_hours	add	20364	328	fe	3	-	Strong rating with corroboration
+pawn_shop	currency_exchange	add	20364	68	se	2	1	Both reviewers
+pawn_shop	open_now	promote	20364	5517	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+tobacco_shop	open_24_hours	add	40752	445	sfe	3	4	Both reviewers
+tobacco_shop	newsstand	add	40752	86	sfe	2	3	Both reviewers
+tobacco_shop	open_now	promote	40752	9546	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+vape_shop	open_24_hours	add	14829	89	se	3	3	Both reviewers
+vape_shop	open_now	promote	14829	5380	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+cannabis_store	delivery	add	8814	40	se	3	1	Both reviewers
+cannabis_store	atm	add	8814	39	se	2	2	Both reviewers
+cannabis_store	drive_thru	add	8814	27	sfe	2	3	Both reviewers
+rental_shop	bike_rental	add	9222	1850	pqse	3	1	Both reviewers
+rental_shop	car_rental	add	9222	176	pqse	2	2	Both reviewers
+rental_shop	boat_rental	add	9222	41	pqse	2	3	Both reviewers
+rental_shop	bike_repair	add	9222	35	se	2	7	Both reviewers
+variety_store	open_24_hours	add	91688	349	sfe	3	4	Both reviewers
+variety_store	open_now	promote	91688	25734	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+shoe_store	shoe_repair	add	83758	271	pqse	3	2	Both reviewers
+shoe_store	delivery	add	83758	200	e	2	4	Both reviewers
+fashion_accessory_store	clothing_store	add	8997	22	qse	2	1	Both reviewers
+baby_store	changing_table	add	9575	43	se	3	3	Both reviewers
+baby_store	organic	skip	9575	52	sfe	2	4	Unclear which goods qualify.
+bookstore	coffee	add	59251	326	sfe	3	-	Strong rating with corroboration
+bookstore	christian	skip	59251	170	e	2	2	Avoid promoting one affiliation as the only subject.
+bookstore	accessible_restroom	add	59251	124	se	2	7	Both reviewers
+board_game_store	coffee	add	3952	54	se	3	-	Strong rating with corroboration
+board_game_store	food	skip	3952	62	se	3	-	Nearly duplicates the more specific cafe choice.
+video_game_store	arcade	add	6505	20	sfe	3	-	Strong rating with corroboration
+musical_instrument_store	music_school	add	9527	53	se	3	-	Strong rating with corroboration
+fine_art_store	art_gallery	add	17467	531	psfe	2	1	Both reviewers
+fabric_store	tailor	add	14733	41	se	2	1	Both reviewers
+florist	delivery	add	88723	453	sfe	3	1	Both reviewers
+electronics_store	open_24_hours	add	84639	393	se	3	-	Strong rating with corroboration
+electronics_store	delivery	add	84639	455	e	2	4	Both reviewers
+computer_store	delivery	add	36682	83	se	2	1	Both reviewers
+phone_store	open_24_hours	add	104056	418	se	3	-	Strong rating with corroboration
+kitchen_showroom	delivery	add	17616	714	se	3	1	Both reviewers
+kitchen_showroom	accessible_restroom	skip	17616	232	se	2	2	Weak reason to choose a showroom.
+furniture_store	delivery	add	102584	212	se	3	1	Both reviewers
+appliance_store	electronics_repair	add	12423	39	se	3	-	Strong rating with corroboration
+appliance_store	thrift_store	skip	12423	85	se	2	2	Secondhand appliances do not establish a thrift shop.
+hardware_store	open_24_hours	add	177753	371	fe	3	-	Strong rating with corroboration
+hardware_store	delivery	add	177753	366	fe	2	6	Both reviewers
+hardware_store	open_now	promote	177753	44990	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+garden_center	delivery	add	32600	68	fe	2	1	Both reviewers
+garden_center	accessible_restroom	add	32600	118	se	2	3	Both reviewers
+outdoor_gear_store	bike_rental	add	15311	44	se	2	5	Both reviewers
+sporting_goods_store	running	add	46746	706	e	3	7	Both reviewers
+sporting_goods_store	skiing	add	46746	925	sfe	3	4	Both reviewers
+sporting_goods_store	golf	add	46746	949	se	3	6	Both reviewers
+sporting_goods_store	fishing	add	46746	133	se	3	3	Both reviewers
+sporting_goods_store	climbing	add	46746	190	se	3	5	Both reviewers
+sporting_goods_store	bike_repair	add	46746	514	se	2	9	Both reviewers
+pet_store	veterinarian	add	51031	280	pqsfe	3	-	Strong rating with corroboration
+pet_store	dogs_allowed	add	51031	115	qse	3	2	Both reviewers
+pet_store	delivery	add	51031	158	sfe	2	1	Both reviewers
+perfume_shop	delivery	add	13827	48	se	2	2	Both reviewers
+supplement_store	organic	add	7330	18	pqsfe	2	2	Both reviewers
+cosmetics_store	organic	add	40203	98	qsfe	2	3	Both reviewers
+newsstand	open_24_hours	add	135421	1973	fe	3	-	Strong rating with corroboration
+newsstand	open_now	promote	135421	20739	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+wholesale_store	open_24_hours	add	21043	55	se	2	3	Both reviewers
+wholesale_store	accessible_restroom	add	21043	68	sfe	2	2	Both reviewers
+wholesale_store	open_now	promote	21043	4972	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+museum	castle	add	111927	430	e	2	3	Both reviewers
+art_gallery	accessible_restroom	add	22775	129	se	2	3	Both reviewers
+art_gallery	fine_art_store	add	22775	531	qse	2	2	Both reviewers
+public_art	memorial	add	373928	7546	pqse	3	3	Both reviewers
+public_art	monument	add	373928	853	pqse	3	2	Both reviewers
+public_art	fountain	add	373928	1454	pqse	3	4	Both reviewers
+arts_center	art_gallery	add	28794	191	pqsfe	3	1	Both reviewers
+arts_center	museum	add	28794	221	qse	2	2	Both reviewers
+movie_theater	dogs_allowed	skip	31703	109	se	2	3	Pet access can depend on the screening.
+music_venue	dance_hall	add	892	30	se	3	1	Both reviewers
+event_venue	accessible_restroom	add	37247	100	se	2	7	Both reviewers
+event_venue	outdoor_seating	add	37247	110	se	2	9	Both reviewers
+event_venue	wifi	add	37247	628	sfe	2	8	Both reviewers
+community_center	sports_center	add	223995	782	pqe	2	3	Both reviewers
+internet_cafe	open_24_hours	add	15655	736	se	3	3	Both reviewers
+internet_cafe	wifi	add	15655	422	qe	2	1	Both reviewers
+internet_cafe	copy_shop	add	15655	91	sfe	2	2	Both reviewers
+internet_cafe	open_now	promote	15655	1933	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+library	open_24_hours	add	113736	321	se	3	3	Both reviewers
+little_free_library	covered	add	48757	1754	qsfe	3	2	Both reviewers
+little_free_library	lit	add	48757	648	qsfe	2	-	Multiple proposals and high overlap
+monastery	theravada	add	16334	3556	pse	3	2	Both reviewers
+monastery	christian	add	16334	5709	se	2	1	Both reviewers
+fountain	drinking_water	add	203989	6788	sfe	3	6	Both reviewers
+fountain	attraction	add	203989	1109	se	2	1	Both reviewers
+place_of_worship	catholic	add	1632602	316640	pqse	3	1	Both reviewers
+place_of_worship	orthodox_christian	add	1632602	69290	pqe	2	5	Both reviewers
+monument	public_art	add	72209	853	pqse	2	2	Both reviewers
+castle	museum	add	54804	430	pqsfe	3	1	Both reviewers
+fort	attraction	add	9434	750	e	3	2	Both reviewers
+fort	museum	add	9434	75	qsfe	2	1	Both reviewers
+ruins	place_of_worship	add	189966	1543	se	3	-	Strong rating with corroboration
+archaeological_site	cave	add	231027	494	se	3	4	Both reviewers
+lighthouse	viewpoint	add	15114	78	qsfe	3	3	Both reviewers
+attraction	cave	add	256288	1750	se	3	-	Strong rating with corroboration
+theme_park	water_park	add	11174	164	pqsfe	3	1	Both reviewers
+theme_park	ropes_course	add	11174	57	se	2	5	Both reviewers
+theme_park	playground	add	11174	64	sfe	2	7	Both reviewers
+theme_park	indoor	add	11174	30	qsfe	2	6	Both reviewers
+water_park	covered	add	13365	51	qse	2	1	Both reviewers
+arcade	pizza	add	9251	425	qse	3	-	Strong rating with corroboration
+arcade	billiards	add	9251	34	se	2	2	Both reviewers
+arcade	bar	add	9251	83	qse	2	3	Both reviewers
+nightclub	open_24_hours	add	24426	192	se	3	3	Both reviewers
+nightclub	outdoor_seating	add	24426	103	se	2	4	Both reviewers
+nightclub	open_now	promote	24426	3975	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+karaoke	open_24_hours	add	2943	42	sfe	3	2	Both reviewers
+karaoke	open_now	promote	2943	261	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+dance_hall	music_venue	add	11861	30	sfe	3	4	Both reviewers
+dance_hall	bar	add	11861	40	qse	3	-	Strong rating with corroboration
+casino	hotel	add	7619	131	pqsfe	3	1	Both reviewers
+casino	open_24_hours	add	7619	657	se	3	2	Both reviewers
+casino	open_now	promote	7619	1564	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+dog_park	open_24_hours	add	31238	604	se	2	2	Both reviewers
+nature_center	accessible_restroom	remove	151	0	-	-	-	No same-object matches on planet snapshot.
+beach	swimming_area	add	265173	701	pse	3	1	Both reviewers
+hot_spring	pool	add	7444	58	se	2	1	Both reviewers
+hot_spring	swimming	add	7444	66	se	2	2	Both reviewers
+cave	archaeological_site	add	73449	494	sfe	3	3	Both reviewers
+cave	attraction	add	73449	1750	e	2	5	Both reviewers
+viewpoint	peak	add	266352	2377	pqe	3	1	Both reviewers
+trailhead	visitor_map	add	18901	389	sfe	2	2	Both reviewers
+barbecue_grill	picnic_table	add	47813	242	pqsfe	3	1	Both reviewers
+fire_pit	campground	add	51823	1299	pqse	3	2	Both reviewers
+fire_pit	individual_campsite	add	51823	628	pqse	2	1	Both reviewers
+fire_pit	restroom	skip	51823	545	sfe	2	6	A separate restroom nearby would be missed.
+fire_pit	barbecue_grill	add	51823	322	pqse	2	4	Both reviewers
+fire_pit	shelter	add	51823	265	pqse	2	5	Both reviewers
+bird_blind	viewpoint	add	8344	656	sfe	3	1	Both reviewers
+bird_blind	visitor_info_board	add	8344	17	se	2	4	Both reviewers
+boat_launch	canoeing	add	69164	200	psfe	3	2	Both reviewers
+marina	sailing	add	31959	79	pqse	3	-	Strong rating with corroboration
+sports_center	padel	add	319721	2076	se	2	3	Both reviewers
+multi_sport	gym	add	175318	1245	qe	2	3	Both reviewers
+multi_sport	accessible_restroom	add	175318	354	se	2	8	Both reviewers
+four_square	sports_field	remove	13915	13915	-	-	-	No narrowing on planet snapshot.
+gym	swimming	add	110171	988	se	2	1	Both reviewers
+gym	gymnastics	add	110171	1656	pse	2	5	Both reviewers
+outdoor_gym	open_24_hours	add	104734	3250	se	3	2	Both reviewers
+outdoor_gym	open_now	promote	104734	3597	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+fitness	swimming	add	222120	2237	qe	2	2	Both reviewers
+fitness	climbing	add	222120	481	se	2	3	Both reviewers
+stadium	ice_hockey	add	52178	387	e	2	6	Both reviewers
+stadium	multi_sport	add	52178	2594	sfe	2	7	Both reviewers
+stadium	accessible_restroom	add	52178	170	se	2	10	Both reviewers
+stadium	lit	add	52178	327	qse	2	9	Both reviewers
+stadium	running	add	52178	600	se	2	2	Both reviewers
+track	horse_racing	add	167467	6720	se	3	2	Both reviewers
+track	motocross	add	167467	847	se	2	3	Both reviewers
+track	karting	add	167467	461	se	2	1	Both reviewers
+swimming_area	beach	add	12876	701	qsfe	3	1	Both reviewers
+swimming_area	lake	add	12876	79	qse	2	2	Both reviewers
+swimming_area	drinking_water	add	12876	57	se	2	5	Both reviewers
+ice_rink	multi_sport	add	10121	255	qse	2	-	Multiple proposals and high overlap
+dojo	boxing	add	9840	154	qe	3	1	Both reviewers
+climbing	peak	skip	91618	2127	se	2	2	A summit does not indicate a venue for climbing.
+ropes_course	climbing	add	2588	29	pe	3	1	Both reviewers
+ropes_course	attraction	add	2588	143	e	2	3	Both reviewers
+ropes_course	theme_park	add	2588	57	se	2	2	Both reviewers
+pickleball	tennis	skip	34892	832	se	2	1	Fixture review. Same multi-use court ambiguity as padel.
+padel	tennis	skip	19501	1173	se	2	1	Two distinct sports on a multi-use site.
+badminton	multi_sport	add	15258	322	pqsfe	3	1	Both reviewers
+squash	badminton	skip	1715	277	se	3	-	Another sport at the venue is a weak refinement.
+squash	gym	add	1715	107	pqsfe	2	4	Both reviewers
+squash	multi_sport	add	1715	45	pqse	2	3	Both reviewers
+squash	lit	add	1715	57	se	2	2	Both reviewers
+table_tennis	sports_center	add	57755	1864	pqse	3	1	Both reviewers
+table_tennis	gym	add	57755	146	pqse	2	4	Both reviewers
+soccer	multi_sport	add	700289	3468	qse	2	4	Both reviewers
+futsal	covered	add	24440	318	sfe	2	2	Both reviewers
+futsal	soccer	add	24440	983	se	2	1	Both reviewers
+american_football	sports_center	add	26539	374	qse	2	5	Both reviewers
+american_football	multi_sport	add	26539	196	e	2	2	Both reviewers
+baseball	sports_center	add	183612	3218	pse	2	4	Both reviewers
+baseball	softball	add	183612	1542	se	2	1	Both reviewers
+softball	sports_center	add	11921	375	qse	2	4	Both reviewers
+softball	baseball	add	11921	1542	se	2	1	Both reviewers
+batting_cage	baseball	add	1253	51	sfe	3	1	Both reviewers
+basketball	multi_sport	add	388889	2921	pqse	2	1	Both reviewers
+volleyball	multi_sport	add	89041	1262	pqse	2	3	Both reviewers
+volleyball	gym	add	89041	249	pqse	2	5	Both reviewers
+volleyball	covered	add	89041	249	se	2	2	Both reviewers
+handball	multi_sport	add	14984	559	pqsfe	2	2	Both reviewers
+handball	volleyball	skip	14984	1590	se	2	6	Another sport at the venue is a weak refinement.
+netball	sports_center	add	17254	339	pqse	3	2	Both reviewers
+netball	basketball	skip	17254	1425	se	2	5	Another sport at the venue is a weak refinement.
+netball	multi_sport	add	17254	117	pqse	2	1	Both reviewers
+boules	covered	add	38346	127	se	2	3	Both reviewers
+boules	sports_center	add	38346	847	pqse	2	5	Both reviewers
+field_hockey	sporting_goods_store	skip	7492	35	se	3	-	Shopping does not imply a place to play.
+field_hockey	sports_center	add	7492	387	pqse	2	4	Both reviewers
+field_hockey	indoor	add	7492	24	sfe	2	2	Both reviewers
+field_hockey	multi_sport	add	7492	53	psfe	2	3	Both reviewers
+lacrosse	sports_center	add	1834	136	qse	3	2	Both reviewers
+lacrosse	stadium	add	1834	97	pqsfe	2	3	Both reviewers
+lacrosse	multi_sport	add	1834	61	qsfe	2	1	Both reviewers
+cricket	sports_center	add	20579	690	qse	2	5	Both reviewers
+cricket	multi_sport	add	20579	254	qse	2	4	Both reviewers
+cricket	park	add	20579	51	se	2	6	Both reviewers
+rugby	sports_center	add	15473	841	qse	2	4	Both reviewers
+rugby	soccer	skip	15473	1454	se	2	1	Another sport at the venue is a weak refinement.
+rugby	multi_sport	add	15473	219	se	2	3	Both reviewers
+running	track_and_field	add	76326	1618	qse	3	1	Both reviewers
+running	sports_center	add	76326	1005	qse	2	7	Both reviewers
+running	fitness	add	76326	864	qe	2	5	Both reviewers
+running	stadium	add	76326	600	psfe	2	4	Both reviewers
+track_and_field	indoor	add	81744	166	qse	2	3	Both reviewers
+track_and_field	running	add	81744	1618	se	2	1	Both reviewers
+cycling	bike_repair	skip	16591	83	qsfe	3	2	The sport does not establish a bike service destination.
+cycling	bike_rental	skip	16591	38	qsf	3	3	The sport does not establish a bike service destination.
+cycling	bmx	add	16591	2249	pqse	3	4	Both reviewers
+cycling	bike_shop	skip	16591	38	qs	2	1	Shopping does not imply a place to play.
+cycling	sporting_goods_store	skip	16591	381	qse	2	-	Shopping does not imply a place to play.
+bmx	cycling	add	8340	2249	se	2	2	Both reviewers
+bmx	skateboarding	add	8340	1419	se	2	1	Both reviewers
+skateboarding	bmx	add	32851	1419	se	3	1	Both reviewers
+skateboarding	sporting_goods_store	skip	32851	629	se	2	5	Shopping does not imply a place to play.
+skateboarding	park	add	32851	82	se	2	3	Both reviewers
+skateboarding	sports_center	add	32851	598	se	2	4	Both reviewers
+skateboarding	roller_skating	add	32851	1117	se	2	2	Both reviewers
+ice_hockey	sporting_goods_store	skip	8910	188	se	3	-	Shopping does not imply a place to play.
+ice_hockey	sports_center	add	8910	1255	qse	2	2	Both reviewers
+ice_hockey	ice_skating	skip	8910	3890	sfe	2	1	Ice skating overlaps the rink venue and a distinct activity.
+ice_skating	sports_center	add	12422	808	se	2	2	Both reviewers
+roller_skating	skateboarding	add	4047	1117	se	2	1	Both reviewers
+roller_skating	ice_skating	skip	4047	104	sfe	2	-	Different surface and equipment needs.
+roller_skating	sports_center	add	4047	454	pqse	2	3	Both reviewers
+roller_skating	covered	add	4047	37	pse	2	2	Both reviewers
+skiing	rental_shop	skip	6886	17	sf	3	2	Shopping does not imply a place to play.
+skiing	sporting_goods_store	skip	6886	925	e	3	4	Shopping does not imply a place to play.
+skiing	ticket_office	skip	6886	17	s	2	3	A ticket office need not be a skiing venue.
+mini_golf	food	add	12635	26	se	2	3	Both reviewers
+mini_golf	attraction	add	12635	67	se	2	1	Both reviewers
+disc_golf	park	add	4542	32	pqse	2	1	Both reviewers
+bowling	restaurant	add	9329	414	qsfe	3	7	Both reviewers
+bowling	billiards	add	9329	156	sfe	3	5	Both reviewers
+bowling	sports_center	add	9329	1107	pse	2	-	Multiple proposals and high overlap
+bowling	bar	add	9329	72	qsfe	2	2	Both reviewers
+billiards	sports_center	add	4245	752	pqse	2	1	Both reviewers
+billiards	bowling	add	4245	156	se	2	3	Both reviewers
+billiards	arcade	add	4245	34	qse	2	2	Both reviewers
+horseshoes	lit	add	3084	147	qse	2	1	Both reviewers
+lawn_bowls	lit	add	17330	831	pse	3	4	Both reviewers
+lawn_bowls	sports_center	add	17330	1142	pqse	2	-	Multiple proposals and high overlap
+chess	covered	add	10738	67	se	2	3	Both reviewers
+archery	sporting_goods_store	skip	6493	114	se	3	2	Shopping does not imply a place to play.
+horseback_riding	horse_camp	add	132360	357	pqse	3	1	Both reviewers
+yoga	pilates	add	9713	510	qse	3	1	Both reviewers
+yoga	fitness	add	9713	8303	pqe	3	-	Strong rating with corroboration
+pilates	yoga	add	2624	510	qsfe	3	2	Both reviewers
+gymnastics	dance	skip	9701	116	qse	2	-	Separate activities at a shared venue.
+gymnastics	community_center	add	9701	32	s	2	2	Both reviewers
+dance	gymnastics	skip	5052	116	qse	2	-	Separate activities at a shared venue.
+dance	fitness	add	5052	255	se	2	1	Both reviewers
+boxing	fitness	add	2400	876	qse	2	3	Both reviewers
+boxing	dojo	add	2400	154	pse	2	2	Both reviewers
+boxing	sporting_goods_store	skip	2400	48	se	2	4	Shopping does not imply a place to play.
+martial_arts	boxing	add	14285	535	qsfe	3	1	Both reviewers
+martial_arts	fitness	add	14285	1486	qse	2	2	Both reviewers
+horse_racing	horseback_riding	skip	8769	141	sfe	2	-	A racetrack does not imply recreational riding.
+karting	lit	add	11561	482	se	2	2	Both reviewers
+paintball	lit	add	1984	48	se	2	1	Both reviewers
+fishing	lake	add	20839	438	pse	3	1	Both reviewers
+surfing	beach	add	1569	221	pqsfe	3	1	Both reviewers
+surfing	rental_shop	skip	1569	10	s	3	2	Shopping does not imply a place to play.
+scuba_diving	cave	add	4918	37	sfe	3	2	Both reviewers
+scuba_diving	marina	add	4918	10	pqs	2	4	Both reviewers
+scuba_diving	beach	add	4918	25	pqse	2	3	Both reviewers
+scuba_diving	lake	add	4918	35	pse	2	1	Both reviewers
+sailing	marina	add	2074	79	pqsfe	3	1	Both reviewers
+sailing	boat_rental	add	2074	27	pqse	2	2	Both reviewers
+sailing	beach	add	2074	11	sf	2	3	Both reviewers
+rowing	canoeing	add	1915	108	se	3	3	Both reviewers
+rowing	lake	add	1915	10	ps	2	1	Both reviewers
+rowing	sailing	skip	1915	59	se	2	4	Shared waterfront, distinct equipment.
+canoeing	boat_launch	add	3603	200	pqse	3	1	Both reviewers
+canoeing	marina	add	3603	76	pqse	2	3	Both reviewers
+canoeing	campground	add	3603	19	sfe	2	4	Both reviewers
+hotel	restaurant	skip	505877	10951	sfe	2	5	Fixture review. Separate business type, with ambiguous scope for pet policies and hours.
+hostel	accessible_restroom	add	62933	223	se	2	1	Both reviewers
+guest_house	open_24_hours	skip	201556	4238	sfe	3	-	Unclear whether check-in is available at all hours.
+guest_house	outdoor_seating	add	201556	1134	e	2	7	Both reviewers
+cabin	resort	add	114295	365	se	2	1	Both reviewers
+resort	swimming	add	41745	155	qse	3	1	Both reviewers
+resort	beach	add	41745	15362	pqsfe	3	2	Both reviewers
+resort	restaurant	skip	41745	103	se	2	3	Same venue and dining business distinction as hotels.
+campground	fire_pit	skip	163588	1299	pqsfe	3	3	Fixture review. Individual equipment or facility POIs do not describe campground policy.
+campground	restroom	skip	163588	550	pqse	2	2	Fixture review. Individual equipment or facility POIs do not describe campground policy.
+individual_campsite	fire_pit	skip	145248	628	pqsfe	3	1	Same equipment distinction as the campground review.
+mountain_hut	restaurant	add	14100	878	e	3	1	Both reviewers
+mountain_hut	food	skip	14100	914	se	2	2	Overlaps the restaurant choice.
+mountain_hut	vegetarian_options	add	14100	140	se	2	7	Both reviewers
+mountain_hut	free	add	14100	167	pqse	2	-	Multiple proposals and high overlap
+mountain_hut	outdoor_seating	add	14100	327	se	2	4	Both reviewers
+horse_camp	drinking_water	remove	1612	0	-	-	-	No same-object matches on planet snapshot.
+horse_camp	free	remove	1612	0	-	-	-	No same-object matches on planet snapshot.
+horse_camp	horseback_riding	add	1612	357	pse	3	1	Both reviewers
+travel_agency	open_24_hours	add	50210	670	sfe	2	-	Multiple proposals and high overlap
+ticket_office	visitor_center	add	29829	345	se	2	4	Both reviewers
+ticket_office	open_24_hours	add	29829	233	sfe	2	5	Both reviewers
+visitor_map	viewpoint	add	148399	536	qsfe	3	2	Both reviewers
+visitor_map	trailhead	add	148399	389	se	3	4	Both reviewers
+visitor_center	ranger_station	add	34584	121	sfe	3	5	Both reviewers
+visitor_center	ticket_office	add	34584	345	se	2	4	Both reviewers
+visitor_center	museum	add	34584	71	sfe	2	6	Both reviewers
+visitor_center	gift_shop	add	34584	129	sfe	2	3	Both reviewers
+airport	wifi	add	46257	244	qsfe	2	2	Both reviewers
+train_station	wheelchair_ramp	remove	138811	0	-	-	-	No same-object matches on planet snapshot.
+train_station	open_24_hours	add	138811	575	se	3	7	Both reviewers
+train_station	covered	add	138811	355	se	2	5	Both reviewers
+subway_station	wheelchair_ramp	remove	20743	0	-	-	-	No same-object matches on planet snapshot.
+subway_station	open_24_hours	add	20743	495	sfe	3	5	Both reviewers
+subway_station	accessible_restroom	add	20743	305	qse	2	4	Both reviewers
+subway_station	wifi	add	20743	749	qsfe	2	-	Multiple proposals and high overlap
+subway_station	lit	add	20743	164	se	2	7	Both reviewers
+tram_stop	bus_stop	skip	54974	915	qsfe	2	1	Dual tagging gives little information about transfers.
+bus_station	open_24_hours	add	67773	376	sfe	3	4	Both reviewers
+bus_station	lit	add	67773	460	se	2	5	Both reviewers
+taxi	open_24_hours	add	52425	1257	sfe	3	2	Both reviewers
+boat_rental	marina	add	6891	55	pqse	2	1	Both reviewers
+fuel	bottled_gas	skip	570756	6997	pqsfe	2	-	Fixture review. A cylinder shop does not describe pump compatibility.
+bottled_gas	convenience_store	add	16651	2892	se	3	4	Both reviewers
+bottled_gas	wheelchair_accessible	add	16651	667	sfe	2	-	Multiple proposals and high overlap
+diesel	rest_area	add	126313	269	qsfe	2	1	Both reviewers
+diesel	atm	add	126313	2079	sfe	2	-	Multiple proposals and high overlap
+diesel	wheelchair_accessible	add	126313	11506	sfe	2	-	Multiple proposals and high overlap
+ev_charging	wheelchair_accessible	add	210157	2467	se	3	1	Both reviewers
+parking_entrance	wheelchair_accessible	add	287204	974	se	3	2	Both reviewers
+parking_entrance	free	skip	287204	2499	pqse	2	1	An entrance fee does not describe the parking rate.
+rest_area	diesel	add	76100	269	e	2	7	Both reviewers
+rest_area	fuel	add	76100	488	pqsfe	2	3	Both reviewers
+rest_area	wifi	add	76100	1429	se	2	10	Both reviewers
+car_rental	wheelchair_accessible	add	33195	1190	sfe	3	1	Both reviewers
+car_sharing	wheelchair_accessible	add	12630	567	se	3	3	Both reviewers
+car_sharing	lit	add	12630	70	se	2	2	Both reviewers
+car_wash	wheelchair_accessible	skip	126652	2255	se	2	3	Unclear which part of the facility is covered.
+car_repair	wheelchair_accessible	add	298323	5907	sfe	2	-	Multiple proposals and high overlap
+auto_parts	wheelchair_accessible	add	97937	1193	sfe	2	-	Multiple proposals and high overlap
+tires	wheelchair_accessible	add	41859	641	sfe	2	-	Multiple proposals and high overlap
+car_dealer	car_repair	add	167303	422	pqse	3	1	Both reviewers
+car_dealer	wheelchair_accessible	add	167303	5437	se	3	6	Both reviewers
+car_dealer	accessible_restroom	add	167303	375	se	2	8	Both reviewers
+vehicle_inspection	car_repair	add	13836	282	pqsfe	3	1	Both reviewers
+vehicle_inspection	wheelchair_accessible	add	13836	354	sfe	2	-	Multiple proposals and high overlap
+rv_water_fill	lit	add	42923	149	se	2	2	Both reviewers
+rv_dump_station	drinking_water	add	11607	54	sfe	3	1	Both reviewers
+healthcare	open_24_hours	add	713186	13890	se	3	5	Both reviewers
+healthcare	dentist	add	713186	3118	pqsfe	2	2	Both reviewers
+healthcare	physical_therapy	add	713186	2439	pqsfe	2	7	Both reviewers
+healthcare	dialysis	add	713186	1626	s	2	9	Both reviewers
+urgent_care	hospital	add	491	10	s	2	1	Both reviewers
+hospital	psychiatry	add	221904	2586	qfe	2	5	Both reviewers
+hospital	gynecology	add	221904	1895	pe	2	4	Both reviewers
+clinic	open_24_hours	add	227807	3394	sfe	3	2	Both reviewers
+health_center	family_planning	add	55598	1047	se	3	5	Both reviewers
+health_center	mental_health	add	55598	237	pqsfe	3	4	Both reviewers
+health_center	gynecology	add	55598	140	pqe	2	7	Both reviewers
+health_center	dentist	add	55598	142	psfe	2	6	Both reviewers
+community_health_worker	family_planning	add	1118	177	qse	3	-	Strong rating with corroboration
+community_health_worker	midwife	add	1118	16	se	3	-	Strong rating with corroboration
+community_health_worker	health_center	add	1118	914	qse	2	1	Both reviewers
+community_health_worker	clinic	add	1118	12	qs	2	2	Both reviewers
+mental_health	open_24_hours	skip	19371	295	se	3	4	A facility’s hours or ER cannot establish specialist availability.
+mental_health	emergency_room	skip	19371	593	sfe	3	3	A facility’s hours or ER cannot establish specialist availability.
+mental_health	counseling	add	19371	162	pqs	2	1	Both reviewers
+mental_health	social_services	add	19371	136	s	2	2	Both reviewers
+mental_health	rehabilitation	add	19371	189	se	2	6	Both reviewers
+doctor	open_24_hours	add	214835	1660	sfe	3	-	Strong rating with corroboration
+doctor	physical_therapy	add	214835	1047	se	2	5	Both reviewers
+dentist	pediatrics	add	166774	847	sfe	3	1	Both reviewers
+dentist	surgery	add	166774	442	se	2	2	Both reviewers
+prescription_filling	delivery	add	142028	431	sfe	2	1	Both reviewers
+medical_supplies	open_24_hours	add	18694	61	sfe	3	6	Both reviewers
+medical_supplies	prescription_filling	skip	18694	50	psfe	2	5	Dispensing at a pharmacy is already a separate intent.
+medical_supplies	pharmacy	add	18694	188	pqe	2	2	Both reviewers
+medical_supplies	open_now	promote	18694	6604	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+optometrist	ophthalmology	add	6981	232	psfe	2	1	Both reviewers
+hearing_aids	audiologist	add	12542	104	pqsfe	3	1	Both reviewers
+audiologist	hearing_aids	add	1408	104	pqsfe	3	1	Both reviewers
+audiologist	ear_nose_throat	add	1408	22	pse	2	2	Both reviewers
+physical_therapy	orthopedics	add	31011	418	pse	3	1	Both reviewers
+physical_therapy	occupational_therapy	add	31011	339	pqse	2	2	Both reviewers
+physical_therapy	chiropractor	add	31011	399	qe	2	3	Both reviewers
+occupational_therapy	physical_therapy	add	2702	339	qse	3	4	Both reviewers
+occupational_therapy	pediatrics	add	2702	52	pqsfe	3	2	Both reviewers
+occupational_therapy	rehabilitation	add	2702	32	pqsfe	3	1	Both reviewers
+occupational_therapy	speech_therapy	add	2702	306	se	2	6	Both reviewers
+occupational_therapy	mental_health	add	2702	51	psfe	2	7	Both reviewers
+occupational_therapy	neurology	add	2702	25	se	2	3	Both reviewers
+occupational_therapy	orthopedics	add	2702	27	se	2	5	Both reviewers
+speech_therapy	pediatrics	add	3908	42	pqsfe	3	2	Both reviewers
+speech_therapy	occupational_therapy	add	3908	306	se	3	1	Both reviewers
+speech_therapy	rehabilitation	add	3908	20	pqsfe	2	3	Both reviewers
+speech_therapy	neurology	add	3908	16	sfe	2	5	Both reviewers
+speech_therapy	ear_nose_throat	add	3908	10	s	2	4	Both reviewers
+rehabilitation	hospital	add	6221	231	fe	2	3	Both reviewers
+rehabilitation	orthopedics	add	6221	119	qsfe	2	1	Both reviewers
+rehabilitation	neurology	add	6221	73	qsfe	2	2	Both reviewers
+rehabilitation	cardiology	add	6221	46	fe	2	6	Both reviewers
+counseling	mental_health	add	4834	162	pqse	3	2	Both reviewers
+counseling	psychotherapy	add	4834	39	pqse	2	1	Both reviewers
+counseling	psychiatry	add	4834	115	pqse	2	3	Both reviewers
+counseling	social_services	add	4834	427	se	2	4	Both reviewers
+psychotherapy	psychiatry	add	11752	738	pqse	3	2	Both reviewers
+psychotherapy	counseling	add	11752	39	qfe	2	1	Both reviewers
+medical_lab	open_24_hours	add	24137	151	sfe	3	-	Strong rating with corroboration
+medical_lab	hospital	add	24137	77	pe	3	2	Both reviewers
+medical_lab	clinic	add	24137	572	pe	3	1	Both reviewers
+medical_lab	radiology	add	24137	468	sfe	2	-	Multiple proposals and high overlap
+medical_lab	open_now	promote	24137	10386	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+sample_collection	clinic	add	1760	94	qse	2	1	Both reviewers
+blood_donation	open_24_hours	skip	2670	89	se	3	-	Facility hours cannot establish donation hours.
+blood_donation	clinic	add	2670	124	pqse	2	2	Both reviewers
+blood_donation	hospital	add	2670	37	pqsfe	2	1	Both reviewers
+dialysis	nephrology	add	1782	1281	pqsfe	3	1	Both reviewers
+dialysis	clinic	add	1782	1577	pqse	2	2	Both reviewers
+vaccination	pediatrics	add	2896	581	pqsfe	3	5	Both reviewers
+vaccination	pharmacy	add	2896	58	pqsfe	3	1	Both reviewers
+vaccination	family_medicine	add	2896	1145	pqse	3	4	Both reviewers
+vaccination	health_center	add	2896	108	qse	2	3	Both reviewers
+vaccination	open_24_hours	skip	2896	142	sfe	2	-	Facility hours cannot establish vaccine availability.
+midwife	hospital	add	1919	25	qsfe	3	3	Both reviewers
+midwife	gynecology	add	1919	73	se	3	4	Both reviewers
+midwife	clinic	add	1919	297	qse	2	1	Both reviewers
+midwife	health_center	add	1919	65	qse	2	2	Both reviewers
+birth_center	open_24_hours	add	1131	97	se	3	-	Strong rating with corroboration
+birth_center	hospital	add	1131	85	qe	3	-	Strong rating with corroboration
+birth_center	emergency_room	skip	1131	23	fe	3	-	Hospital emergency status cannot establish obstetric emergency coverage.
+birth_center	open_now	promote	1131	140	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+assisted_living	wheelchair_ramp	remove	25866	0	-	-	-	No same-object matches on planet snapshot.
+assisted_living	open_24_hours	skip	25866	134	se	3	-	Residential care does not imply all-day visiting.
+nursing_home	wheelchair_ramp	remove	48075	0	-	-	-	No same-object matches on planet snapshot.
+hospice	social_services	add	2182	97	se	3	-	Strong rating with corroboration
+hospice	hospital	add	2182	38	pse	2	1	Both reviewers
+podiatrist	shoe_store	skip	5343	15	sfe	3	-	Retail location does not imply a clinical service.
+podiatrist	physical_therapy	add	5343	20	qse	2	3	Both reviewers
+podiatrist	orthopedics	skip	5343	28	qsfe	2	2	Ambiguous provider versus facility specialty.
+nurse	hospital	add	3605	36	se	3	1	Both reviewers
+nurse	open_24_hours	skip	3605	11	sf	3	4	Facility hours cannot establish staffing.
+nurse	family_medicine	add	3605	264	qse	2	5	Both reviewers
+nurse	clinic	add	3605	77	sfe	2	2	Both reviewers
+nurse	health_center	add	3605	1140	se	2	3	Both reviewers
+nurse	pediatrics	add	3605	19	pqsfe	2	6	Both reviewers
+nurse	mental_health	add	3605	10	s	2	7	Both reviewers
+nurse	gynecology	skip	3605	18	pqse	2	8	Ambiguous provider versus facility specialty.
+alternative_medicine	osteopathy	add	25517	2491	pqse	3	1	Both reviewers
+alternative_medicine	massage	add	25517	124	qse	2	2	Both reviewers
+family_medicine	pediatrics	add	48138	2822	qsfe	3	2	Both reviewers
+family_medicine	vaccination	add	48138	1145	qsfe	2	5	Both reviewers
+family_medicine	mental_health	add	48138	1015	sfe	2	-	Multiple proposals and high overlap
+family_medicine	geriatrics	add	48138	217	qsf	2	3	Both reviewers
+pediatrics	emergency_room	skip	11194	1238	sfe	3	2	A facility’s hours or ER cannot establish specialist availability.
+pediatrics	open_24_hours	skip	11194	483	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+pediatrics	vaccination	add	11194	581	qsfe	3	1	Both reviewers
+pediatrics	mental_health	add	11194	674	qse	2	-	Multiple proposals and high overlap
+pediatrics	dentist	add	11194	847	qe	2	7	Both reviewers
+pediatrics	orthodontist	add	11194	239	qse	2	-	Multiple proposals and high overlap
+pediatrics	ear_nose_throat	add	11194	463	e	2	6	Both reviewers
+pediatrics	allergist	add	11194	219	se	2	5	Both reviewers
+pediatrics	speech_therapy	add	11194	42	qsf	2	3	Both reviewers
+pediatrics	occupational_therapy	add	11194	52	qs	2	4	Both reviewers
+pediatrics	physical_therapy	add	11194	241	qse	2	10	Both reviewers
+cardiology	emergency_room	skip	4897	757	se	3	1	A facility’s hours or ER cannot establish specialist availability.
+cardiology	open_24_hours	skip	4897	297	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+cardiology	internal_medicine	add	4897	1129	se	2	2	Both reviewers
+cardiology	radiology	add	4897	749	sfe	2	-	Multiple proposals and high overlap
+dermatology	plastic_surgery	add	7007	342	se	2	1	Both reviewers
+dermatology	oncology	add	7007	254	se	2	3	Both reviewers
+dermatology	allergist	add	7007	353	se	2	2	Both reviewers
+dermatology	pediatrics	add	7007	847	sfe	2	-	Multiple proposals and high overlap
+ophthalmology	emergency_room	skip	8446	526	sfe	3	-	A facility’s hours or ER cannot establish specialist availability.
+ophthalmology	optician	add	8446	67	pqs	3	2	Both reviewers
+ophthalmology	pediatrics	add	8446	780	sfe	2	-	Multiple proposals and high overlap
+psychiatry	emergency_room	skip	8186	555	se	3	2	A facility’s hours or ER cannot establish specialist availability.
+psychiatry	open_24_hours	skip	8186	261	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+psychiatry	counseling	add	8186	115	pqs	2	1	Both reviewers
+psychiatry	geriatrics	add	8186	97	qf	2	5	Both reviewers
+psychiatry	rehabilitation	add	8186	173	sfe	2	3	Both reviewers
+psychiatry	social_services	add	8186	104	s	2	4	Both reviewers
+gynecology	obstetrics	add	10244	273	sfe	3	1	Both reviewers
+gynecology	fertility	add	10244	154	sf	3	2	Both reviewers
+gynecology	midwife	add	10244	73	pqs	2	4	Both reviewers
+gynecology	birth_center	add	10244	69	pqs	2	3	Both reviewers
+orthopedics	physical_therapy	add	7184	418	pqsfe	3	1	Both reviewers
+orthopedics	open_24_hours	skip	7184	231	sfe	3	-	A facility’s hours or ER cannot establish specialist availability.
+orthopedics	emergency_room	skip	7184	745	se	3	7	A facility’s hours or ER cannot establish specialist availability.
+orthopedics	radiology	add	7184	666	sfe	2	4	Both reviewers
+orthopedics	rehabilitation	add	7184	119	pqs	2	2	Both reviewers
+orthopedics	surgery	add	7184	1141	sfe	2	3	Both reviewers
+orthopedics	occupational_therapy	add	7184	27	s	2	5	Both reviewers
+radiology	open_24_hours	skip	5559	300	se	3	2	A facility’s hours or ER cannot establish specialist availability.
+radiology	emergency_room	skip	5559	776	sfe	3	1	A facility’s hours or ER cannot establish specialist availability.
+radiology	medical_lab	add	5559	468	qse	2	4	Both reviewers
+radiology	oncology	add	5559	299	se	2	3	Both reviewers
+internal_medicine	endocrinology	add	8436	254	qse	3	2	Both reviewers
+internal_medicine	cardiology	add	8436	1129	qse	3	1	Both reviewers
+internal_medicine	geriatrics	add	8436	145	qse	3	5	Both reviewers
+internal_medicine	open_24_hours	skip	8436	215	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+internal_medicine	nephrology	add	8436	208	qse	2	4	Both reviewers
+internal_medicine	gastroenterology	add	8436	648	qse	2	3	Both reviewers
+internal_medicine	oncology	add	8436	271	qse	2	6	Both reviewers
+internal_medicine	vaccination	add	8436	175	qsfe	2	-	Multiple proposals and high overlap
+orthodontist	pediatrics	add	6705	239	sfe	3	1	Both reviewers
+osteopathy	physical_therapy	add	4697	1145	qse	3	2	Both reviewers
+osteopathy	family_medicine	add	4697	382	se	3	-	Strong rating with corroboration
+osteopathy	orthopedics	add	4697	201	se	3	-	Strong rating with corroboration
+osteopathy	chiropractor	add	4697	208	se	2	1	Both reviewers
+osteopathy	rehabilitation	add	4697	24	qs	2	3	Both reviewers
+acupuncture	physical_therapy	add	3322	258	qse	3	-	Strong rating with corroboration
+acupuncture	chiropractor	add	3322	390	pse	2	3	Both reviewers
+acupuncture	massage	add	3322	31	qse	2	2	Both reviewers
+chiropractor	physical_therapy	add	9583	399	qse	3	2	Both reviewers
+chiropractor	acupuncture	add	9583	390	sfe	2	1	Both reviewers
+chiropractor	osteopathy	add	9583	208	se	2	4	Both reviewers
+chiropractor	massage	add	9583	34	qsfe	2	3	Both reviewers
+neurology	rehabilitation	add	3305	73	qs	3	1	Both reviewers
+neurology	physical_therapy	add	3305	187	qse	2	6	Both reviewers
+neurology	occupational_therapy	add	3305	25	qs	2	8	Both reviewers
+neurology	emergency_room	skip	3305	358	sfe	2	3	A facility’s hours or ER cannot establish specialist availability.
+neurology	geriatrics	add	3305	107	se	2	5	Both reviewers
+surgery	emergency_room	skip	4657	1021	sfe	3	-	A facility’s hours or ER cannot establish specialist availability.
+surgery	open_24_hours	skip	4657	374	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+surgery	orthopedics	add	4657	1141	qsfe	3	2	Both reviewers
+surgery	plastic_surgery	add	4657	264	pqse	2	1	Both reviewers
+surgery	oncology	add	4657	362	qse	2	-	Multiple proposals and high overlap
+surgery	gynecology	add	4657	1109	se	2	4	Both reviewers
+surgery	urology	add	4657	627	qse	2	3	Both reviewers
+surgery	ophthalmology	add	4657	615	qsfe	2	6	Both reviewers
+surgery	ear_nose_throat	add	4657	440	se	2	5	Both reviewers
+surgery	radiology	add	4657	745	sfe	2	-	Multiple proposals and high overlap
+ear_nose_throat	audiologist	add	3928	22	psf	3	1	Both reviewers
+ear_nose_throat	open_24_hours	skip	3928	98	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+ear_nose_throat	emergency_room	skip	3928	238	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+ear_nose_throat	allergist	add	3928	212	fe	2	2	Both reviewers
+ear_nose_throat	pediatrics	add	3928	463	qse	2	4	Both reviewers
+urology	nephrology	add	3098	155	qsfe	3	1	Both reviewers
+urology	oncology	add	3098	186	qse	3	3	Both reviewers
+urology	emergency_room	skip	3098	364	sfe	3	-	A facility’s hours or ER cannot establish specialist availability.
+urology	surgery	add	3098	627	qsfe	2	2	Both reviewers
+urology	radiology	add	3098	426	sfe	2	6	Both reviewers
+urology	fertility	add	3098	33	qsf	2	4	Both reviewers
+gastroenterology	open_24_hours	skip	1954	73	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+gastroenterology	emergency_room	skip	1954	193	sfe	2	-	A facility’s hours or ER cannot establish specialist availability.
+gastroenterology	internal_medicine	add	1954	648	e	2	1	Both reviewers
+gastroenterology	surgery	add	1954	363	sfe	2	2	Both reviewers
+gastroenterology	radiology	add	1954	227	sfe	2	-	Multiple proposals and high overlap
+oncology	radiology	add	1897	299	sfe	3	1	Both reviewers
+oncology	surgery	add	1897	362	se	3	2	Both reviewers
+oncology	medical_lab	add	1897	20	qsf	2	3	Both reviewers
+oncology	rehabilitation	add	1897	32	s	2	4	Both reviewers
+oncology	physical_therapy	add	1897	31	s	2	5	Both reviewers
+nephrology	dialysis	add	2142	1281	pqsfe	3	1	Both reviewers
+nephrology	open_24_hours	skip	2142	73	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+endocrinology	pediatrics	add	1193	266	sfe	2	1	Both reviewers
+endocrinology	fertility	add	1193	26	s	2	2	Both reviewers
+fertility	gynecology	add	847	154	qsfe	3	1	Both reviewers
+fertility	medical_lab	add	847	13	sf	3	4	Both reviewers
+fertility	endocrinology	add	847	26	se	2	3	Both reviewers
+fertility	urology	add	847	33	se	2	2	Both reviewers
+plastic_surgery	dermatology	add	2777	342	se	3	2	Both reviewers
+plastic_surgery	ear_nose_throat	add	2777	157	e	2	3	Both reviewers
+plastic_surgery	ophthalmology	add	2777	132	e	2	4	Both reviewers
+geriatrics	physical_therapy	add	687	19	pqse	3	5	Both reviewers
+geriatrics	social_services	add	687	21	se	2	6	Both reviewers
+geriatrics	nursing_home	add	687	16	pqs	2	3	Both reviewers
+geriatrics	family_medicine	add	687	217	qfe	2	2	Both reviewers
+geriatrics	accessible_restroom	add	687	18	sf	2	7	Both reviewers
+geriatrics	rehabilitation	add	687	38	pqse	2	4	Both reviewers
+allergist	pediatrics	add	1131	219	qse	3	1	Both reviewers
+allergist	ear_nose_throat	add	1131	212	e	3	2	Both reviewers
+obstetrics	gynecology	add	355	273	qse	3	1	Both reviewers
+obstetrics	emergency_room	skip	355	54	sfe	3	-	A facility’s hours or ER cannot establish specialist availability.
+obstetrics	open_24_hours	skip	355	24	se	3	-	A facility’s hours or ER cannot establish specialist availability.
+family_planning	counseling	add	1226	46	qse	3	3	Both reviewers
+family_planning	family_medicine	add	1226	17	sfe	3	2	Both reviewers
+family_planning	health_center	add	1226	1047	qsfe	2	1	Both reviewers
+emergency_room	pediatrics	skip	30220	1238	qsfe	3	1	A facility’s hours or ER cannot establish specialist availability.
+emergency_room	cardiology	skip	30220	757	qsfe	2	-	A facility’s hours or ER cannot establish specialist availability.
+restroom	drinking_water	add	528144	8376	se	2	2	Both reviewers
+drinking_water	rv_water_fill	add	461805	10414	se	3	2	Both reviewers
+drinking_water	restroom	add	461805	8376	pfe	2	-	Multiple proposals and high overlap
+drinking_water	rest_area	add	461805	1109	pse	2	3	Both reviewers
+shower	indoor	add	38058	1039	se	2	1	Both reviewers
+shower	outdoor	add	38058	724	se	2	2	Both reviewers
+atm	lit	add	431761	2765	e	2	2	Both reviewers
+bank	open_24_hours	add	413450	1530	se	2	1	Both reviewers
+currency_exchange	open_24_hours	add	21231	263	se	3	3	Both reviewers
+currency_exchange	atm	add	21231	126	se	3	2	Both reviewers
+currency_exchange	open_now	promote	21231	3986	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+package_pickup	drive_thru	add	83917	771	se	3	-	Strong rating with corroboration
+self_storage	open_24_hours	add	41448	706	se	3	1	Both reviewers
+self_storage	open_now	promote	41448	3542	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+funeral_home	catholic	skip	35678	199	se	3	2	Avoid privileging two denominations for this service.
+funeral_home	orthodox_christian	skip	35678	77	se	2	7	Avoid privileging two denominations for this service.
+parcel_locker	covered	add	104034	1648	qsfe	2	1	Both reviewers
+copy_shop	wifi	add	35654	562	sfe	3	-	Strong rating with corroboration
+copy_shop	open_24_hours	add	35654	183	se	3	-	Strong rating with corroboration
+copy_shop	internet_cafe	add	35654	91	se	2	3	Both reviewers
+dry_cleaning	delivery	add	34643	79	sfe	3	3	Both reviewers
+dry_cleaning	tailor	add	34643	240	qsfe	2	2	Both reviewers
+tailor	dry_cleaning	add	47343	240	qsfe	3	1	Both reviewers
+shoe_repair	locksmith	add	15377	216	fe	3	-	Strong rating with corroboration
+shoe_repair	tailor	add	15377	128	qse	3	-	Strong rating with corroboration
+shoe_repair	shoe_store	add	15377	271	psfe	2	1	Both reviewers
+locksmith	open_24_hours	add	9444	279	sfe	3	1	Both reviewers
+locksmith	hardware_store	add	9444	43	qse	2	2	Both reviewers
+locksmith	open_now	promote	9444	3008	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+electronics_repair	computer_store	add	19087	167	qsfe	3	2	Both reviewers
+electronics_repair	phone_store	add	19087	397	qsfe	3	1	Both reviewers
+electronics_repair	appliance_store	add	19087	39	sfe	2	3	Both reviewers
+massage	physical_therapy	add	38013	126	pqse	3	1	Both reviewers
+sauna	public_bath	add	18293	123	pqse	3	1	Both reviewers
+sauna	open_24_hours	add	18293	825	se	3	-	Strong rating with corroboration
+sauna	massage	add	18293	41	pqse	2	3	Both reviewers
+sauna	open_now	promote	18293	2914	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+public_bath	sauna	add	13211	123	pqsfe	3	2	Both reviewers
+public_bath	hot_spring	add	13211	111	psfe	3	1	Both reviewers
+public_bath	outdoor	add	13211	138	qe	2	5	Both reviewers
+public_bath	pool	add	13211	343	se	2	3	Both reviewers
+pet_grooming	pet_boarding	add	11335	78	qse	3	1	Both reviewers
+pet_grooming	veterinarian	add	11335	40	pqsfe	3	2	Both reviewers
+pet_boarding	pet_grooming	add	6013	78	pqsfe	3	1	Both reviewers
+pet_boarding	open_24_hours	skip	6013	47	se	3	2	Boarding hours need not be pickup hours.
+animal_shelter	open_24_hours	skip	8490	64	se	3	-	All-day care does not establish public visiting hours.
+language_school	wifi	add	10865	93	se	2	1	Both reviewers
+school	drinking_water	skip	1453595	4310	e	2	8	Drinking water at a school need not be publicly available.
+college	wifi	add	72235	844	sfe	2	1	Both reviewers
+college	accessible_restroom	add	72235	304	se	2	3	Both reviewers
+courthouse	wheelchair_ramp	remove	31798	0	-	-	-	No same-object matches on planet snapshot.
+social_services	counseling	add	182431	427	fe	2	2	Both reviewers
+university	accessible_restroom	add	58375	387	se	2	5	Both reviewers
+baptist	open_now	skip	52764	357	se	2	1	Facility hours do not indicate worship times.
+lutheran	preschool	add	40501	183	qse	2	1	Both reviewers
+protestant	preschool	add	204779	656	se	2	6	Both reviewers
+protestant	community_center	add	204779	1031	sfe	2	9	Both reviewers
+christian	baptist	add	1415996	52764	pqse	2	1	Both reviewers
+christian	lutheran	add	1415996	40501	pqse	2	2	Both reviewers
+christian	methodist	add	1415996	23891	pqse	2	3	Both reviewers
+christian	pentecostal	add	1415996	17491	pqse	2	6	Both reviewers
+christian	evangelical	add	1415996	14482	pqse	2	8	Both reviewers
+jewish	community_center	add	15470	57	sfe	2	1	Both reviewers
+jewish	museum	add	15470	39	se	2	2	Both reviewers
+jewish	memorial	add	15470	82	sfe	2	6	Both reviewers
+buddhist	ruins	add	139477	563	se	2	4	Both reviewers
+taoist	attraction	add	9722	60	se	3	-	Strong rating with corroboration
+chinese_folk	attraction	add	2208	41	se	2	1	Both reviewers
+wheelchair_accessible	accessible_parking_space	skip	2514583	50308	pqsfe	3	1	Individual parking spaces are separate from the venue.
+wheelchair_accessible	pharmacy	add	2514583	31367	se	3	-	Strong rating with corroboration
+wheelchair_accessible	bus_stop	add	2514583	179883	e	2	3	Both reviewers
+limited_wheelchair_access	accessible_restroom	skip	496514	8180	pqsfe	3	1	A restroom rating cannot establish a route through the venue.
+accessible_restroom	open_24_hours	add	156668	6686	se	3	2	Both reviewers
+accessible_restroom	rest_area	add	156668	698	s	2	1	Both reviewers
+accessible_restroom	train_station	add	156668	1001	qs	2	3	Both reviewers
+wheelchair_ramp	train_station	remove	34540	0	-	-	-	No same-object matches on planet snapshot.
+wheelchair_ramp	subway_station	remove	34540	0	-	-	-	No same-object matches on planet snapshot.
+accessible_parking_space	wheelchair_accessible	skip	387162	50308	sfe	3	-	Redundant accessibility check on a designated space.
+accessible_parking_space	lit	add	387162	5141	se	2	1	Both reviewers
+accessible_parking_space	open_24_hours	add	387162	1297	se	2	2	Both reviewers
+accessible_parking_space	open_now	promote	387162	1373	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+organic	vegan_options	add	29217	1565	sfe	2	1	Both reviewers
+organic	vegetarian_options	add	29217	2027	se	2	2	Both reviewers
+organic	dairy_free_options	add	29217	1572	se	2	4	Both reviewers
+organic	gluten_free_options	add	29217	911	sfe	2	3	Both reviewers
+changing_table	mall	add	30220	678	qsfe	3	1	Both reviewers
+changing_table	department_store	add	30220	247	q	2	3	Both reviewers
+changing_table	rest_area	add	30220	143	s	2	2	Both reviewers
+changing_table	train_station	add	30220	124	s	2	6	Both reviewers
+changing_table	grocery_store	add	30220	476	se	2	4	Both reviewers
+wifi	open_24_hours	add	378926	32002	fe	3	-	Strong rating with corroboration
+wifi	university	add	378926	1721	s	2	8	Both reviewers
+wifi	college	add	378926	844	s	2	7	Both reviewers
+wifi	guest_house	add	378926	22775	se	2	9	Both reviewers
+wifi	bookstore	add	378926	844	s	2	4	Both reviewers
+wifi	rest_area	add	378926	1429	s	2	5	Both reviewers
+wifi	open_now	promote	378926	171633	-	-	-	Keep inherited Open now ahead of new 24-hour choice.
+dogs_allowed	dog_park	skip	124951	1425	pqsfe	3	1	A dog park is a different search from a pet-friendly venue.
+free	drinking_water	skip	2006053	60001	qsfe	2	-	No venue fee does not establish the price of water.
+outdoor	sports_field	add	813815	14661	e	3	4	Both reviewers
+outdoor	playground	add	813815	2748	pfe	3	1	Both reviewers
+outdoor	drinking_water	add	813815	12410	sfe	2	8	Both reviewers
+covered	ev_charging	add	1039967	2932	fe	3	-	Strong rating with corroboration
+covered	barbecue_grill	add	1039967	6314	pqe	2	5	Both reviewers

@@ -1,0 +1,52 @@
+restaurant	12	outdoor_seating vegan_options takeout open_now	indoor food	At noon the choice is often where to sit or how to get lunch.
+restaurant & outdoor_seating	12	dogs_allowed open_now wheelchair_accessible	indoor food	People choosing a patio may need to bring a dog or get there in a chair.
+fast_food & burgers	12	drive_thru delivery open_now	takeout food indoor	Drive through service is useful beyond the usual ability to carry food away.
+coffee & wifi	12	outdoor_seating open_now wheelchair_accessible	indoor food	Look for places to sit and work rather than generic food categories.
+bakery	12	gluten_free_options vegan_options open_now	indoor food	Specific baking needs can be decisive.
+ice_cream	12	dairy_free_options vegan_options open_now	steakhouse indoor	Frozen treats without dairy are worth surfacing.
+restaurant & asian	12	japanese vietnamese thai chinese indian	indoor food	Choose a narrower culinary tradition within Asia.
+pizza & vegan_options	12	vegan_only delivery takeout gluten_free_options	vegetarian_options dairy_free_options	Keep the option to require an entirely vegan menu without redundant implications.
+pub	12	brewery outdoor_seating dogs_allowed	indoor food	On site brewing and patio rules vary between pubs.
+grocery_store	12	organic open_now open_24_hours delivery	indoor cheese_shop	Fulfillment and organic selection distinguish shops serving the same list.
+fish_market	12	open_now wheelchair_accessible	seafood fishing	Seafood cuisine and angling spots do not identify fish counters.
+thrift_store	12	clothing_store furniture_store bookstore	indoor	Shoppers often know which sort of used goods they want.
+bookstore	12	thrift_store open_now wheelchair_accessible	library little_free_library	Buying used books is different from borrowing them.
+bike_shop	12	bike_repair bike_rental	bike_parking cycling	Ask which services the store offers.
+bike_shop & bike_repair	12	open_now wheelchair_accessible	bike_parking cycling	Opening times matter when trying to get a bike fixed.
+hardware_store	12	open_now wheelchair_accessible	indoor paint_store	An open hardware shop is useful without requiring another shop type.
+museum	12	free open_now wheelchair_accessible	indoor	Admission and accessibility often drive the choice of museum.
+museum & wheelchair_accessible	12	accessible_restroom free open_now	limited_wheelchair_access indoor	Step free entry does not guarantee suitable restrooms.
+library	12	wifi open_now wheelchair_accessible	little_free_library indoor	Study visitors need connectivity and staffed opening hours.
+movie_theater	12	wheelchair_accessible accessible_restroom open_now	indoor theater	Cinema access matters while stage venues are a separate category.
+place_of_worship	12	christian muslim jewish hindu buddhist	indoor school	Affiliation is more useful than physical enclosure.
+place_of_worship & christian	12	catholic baptist lutheran methodist orthodox_christian	muslim jewish	Within a faith people may prefer a specific denomination.
+school	12	catholic christian jewish muslim wheelchair_accessible	indoor place_of_worship	Affiliation can describe a school itself.
+playground	12	indoor wheelchair_accessible free	toy_store	An indoor play area is a meaningful weather alternative.
+picnic_table	12	covered wheelchair_accessible	picnic_area barbecue_grill	A covered table is directly identifiable even if other park equipment is nearby.
+dog_park	12	lit open_now free	dogs_allowed pet_store	Lighting and hours matter more than asking whether the dog may come.
+beach	12	dogs_allowed free wheelchair_accessible	outdoor indoor	Dog restrictions and entry fees differ along the coast.
+sports_field	12	soccer tennis basketball lit	coffee	First identify the sport or after dark usability.
+sports_field & basketball	12	lit indoor outdoor free	soccer tennis	Once the sport is chosen the playing conditions matter.
+pickleball	12	sports_field lit indoor sports_center	tennis sporting_goods_store	Separate the court environment from competing sports and retail gear.
+climbing	12	sports_center indoor outdoor	ropes_course outdoor_gear_store	Separate built facilities and natural climbing from other adventures.
+climbing & sports_center	12	indoor open_now wheelchair_accessible	ropes_course gym	An ordinary fitness center is a different facility.
+swimming	12	pool swimming_area indoor outdoor	sports_field	Swimming covers pools and open water.
+pool & outdoor	12	free lit open_now	indoor swimming	Use access conditions once the water environment is known.
+gym	12	open_24_hours open_now wheelchair_accessible	fitness outdoor_gym	Continuous operation can be a decisive gym amenity.
+bike_parking	12	covered free lit	bike_rental bike_shop	Shelter and lighting distinguish parking facilities.
+subway_entrance	12	wheelchair_accessible wheelchair_ramp	subway_station	Access through this entrance matters even at a station with many entrances.
+hotel	12	motel wifi dogs_allowed wheelchair_accessible	hostel indoor	Allow narrowing the broad hotel family and selecting stay amenities.
+motel & dogs_allowed	12	wifi wheelchair_accessible open_24_hours	hotel hostel	The broader hotel category would add no value to this stay.
+campground	12	dogs_allowed free wifi wheelchair_accessible	individual_campsite fire_pit	Separate campground policies from individual equipment and tent pitches.
+fuel	12	diesel open_24_hours open_now	bottled_gas	Drivers want a compatible pump rather than a cylinder retailer.
+parking	12	free covered lit open_24_hours	parking_entrance accessible_parking_space	An entrance or individual stall is not the parking facility.
+pharmacy	12	prescription_filling open_now open_24_hours	drugstore indoor	Dispensing and hours distinguish pharmacies.
+drugstore	12	pharmacy prescription_filling open_now	indoor	A shopper may want to exclude retailers without pharmacy service.
+hospital	12	emergency_room wheelchair_accessible	prescription_filling indoor	An emergency department can be flagged on the hospital itself.
+clinic	12	pediatrics urgent_care family_medicine open_now	indoor healthcare	Look at the kind of care provided.
+dentist	12	orthodontist open_now wheelchair_accessible	indoor pharmacy	Orthodontics is a useful dental specialty.
+restroom	12	accessible_restroom changing_table free open_now	food indoor	Access cost and infant care are practical first questions.
+restroom & wheelchair_accessible	12	changing_table free open_now	accessible_restroom limited_wheelchair_access	This restroom is already known to be accessible.
+atm	12	open_24_hours free wheelchair_accessible	currency_exchange	Round the clock withdrawals and fees matter.
+laundry	12	open_24_hours open_now wifi	dry_cleaning indoor	Hours and connectivity matter while waiting.
+post_office	12	open_now wheelchair_accessible	mailbox parcel_locker	A staffed counter is distinct from nearby mail infrastructure.
