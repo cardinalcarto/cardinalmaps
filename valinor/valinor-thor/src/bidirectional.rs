@@ -995,8 +995,14 @@ impl BidirectionalAStar {
         }
 
         let edge_cost = match opp_edge {
-            None => ctx.edge_cost(meta.edge, meta.edge_id, tile, time_info)?,
-            Some((t2, opp_id, opp_edge)) => ctx.edge_cost(opp_edge, opp_id, t2, time_info)?,
+            None => ctx.edge_cost(meta.edge, meta.edge_id, tile, nodeinfo, time_info)?,
+            Some((t2, opp_id, opp_edge)) => ctx.edge_cost(
+                opp_edge,
+                opp_id,
+                t2,
+                graph::node(t2, meta.edge.end_node_id())?,
+                time_info,
+            )?,
         };
         let has_measured_speed = !edge_cost.flow_sources.is_empty();
         let mut newcost = pred.cost + edge_cost.cost;

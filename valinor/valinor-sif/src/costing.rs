@@ -148,6 +148,28 @@ pub trait Costing {
         time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError>;
 
+    /// As [`edge_cost`](Self::edge_cost), when the caller has the node the edge leaves in `tile`.
+    /// In a reverse search this is the far node, where the opposing edge starts.
+    ///
+    /// # Errors
+    ///
+    /// As for [`edge_cost`](Self::edge_cost).
+    ///
+    /// # Performance
+    ///
+    /// A regional speed profile can use the node directly, saving a binary search per edge.
+    #[inline]
+    fn edge_cost_from<T: GraphTile>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        _start: &NodeInfo,
+        time: &TimeInfo,
+    ) -> Result<EdgeCostResult, CostingError> {
+        self.edge_cost(edge, edge_id, tile, time)
+    }
+
     /// The cost of turning from `pred` onto `edge` at `node` (mainline's `TransitionCost`).
     ///
     /// `tile` holds `edge`; `provider` gives the predecessor's tile when a costing needs it
@@ -433,7 +455,7 @@ pub(crate) fn edge_speed<T: GraphTile>(
     flow_mask: u8,
     seconds_of_week: Option<u32>,
     seconds_from_now: u64,
-    is_truck: bool,
+    start: Option<&NodeInfo>,
     profile: Option<&SpeedProfile>,
 ) -> Result<(u32, EnumSet<FlowSource>), CostingError> {
     let mask = EnumSet::<FlowSource>::from_repr_truncated(flow_mask);
@@ -451,20 +473,21 @@ pub(crate) fn edge_speed<T: GraphTile>(
         None
     };
     let selected = match profile {
-        Some(profile) if !is_truck => profile.select_speed(
+        Some(profile) => profile.select_speed(
             tile,
             edge,
             edge_id,
+            start,
             mask,
             seconds_of_week,
             LiveBlend::of(live, mask, seconds_of_week.is_some(), seconds_from_now),
             predicted,
         )?,
-        _ => select_speed_live(
+        None => select_speed_live(
             edge,
             mask,
             seconds_of_week.map(u64::from),
-            is_truck,
+            false,
             live,
             seconds_from_now,
             predicted,
@@ -486,6 +509,7 @@ pub(crate) fn edge_speed_without_live<T: GraphTile>(
     edge_id: GraphId,
     flow_mask: u8,
     seconds_of_week: Option<u32>,
+    start: Option<&NodeInfo>,
     profile: Option<&SpeedProfile>,
 ) -> Result<u32, CostingError> {
     let (kph, _) = edge_speed(
@@ -495,7 +519,7 @@ pub(crate) fn edge_speed_without_live<T: GraphTile>(
         flow_mask & !CURRENT_FLOW_MASK,
         seconds_of_week,
         0,
-        false,
+        start,
         profile,
     )?;
     Ok(kph)
@@ -635,6 +659,18 @@ impl Costing for AnyCosting {
         time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
         dispatch!(self, c => c.edge_cost(edge, edge_id, tile, time))
+    }
+
+    #[inline]
+    fn edge_cost_from<T: GraphTile>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        start: &NodeInfo,
+        time: &TimeInfo,
+    ) -> Result<EdgeCostResult, CostingError> {
+        dispatch!(self, c => c.edge_cost_from(edge, edge_id, tile, start, time))
     }
 
     #[inline]

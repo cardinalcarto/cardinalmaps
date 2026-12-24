@@ -310,7 +310,7 @@ use thiserror::Error;
 use valhalla_graphtile::graph_tile::predicted_speeds::{
     EdgeSpeeds, FlowSource, LiveBlend, SECONDS_PER_WEEK, SelectedSpeed, select_speed_from_live,
 };
-use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile};
+use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, NodeInfo};
 use valhalla_graphtile::tile_hierarchy::STANDARD_LEVELS;
 use valhalla_graphtile::{GraphId, RoadClass, RoadUse};
 use valinor_trace_report::CalendarDate;
@@ -1853,6 +1853,7 @@ impl SpeedProfile {
         tile: &T,
         edge: &DirectedEdge,
         edge_id: GraphId,
+        start: Option<&NodeInfo>,
     ) -> Option<Fill<'_>> {
         let row = Row::of_edge(edge)?;
         if edge.speed() == 0 {
@@ -1877,7 +1878,13 @@ impl SpeedProfile {
         if grid.is_none() && !regions {
             return None;
         }
-        let (lon, lat) = Self::start_node_position(tile, edge_id)?;
+        let (lon, lat) = match start {
+            Some(node) => {
+                let at = node.coordinate_f64(tile.header().sw_corner());
+                (at.x, at.y)
+            }
+            None => Self::start_node_position(tile, edge_id)?,
+        };
         let grid = grid.and_then(|(grid, class)| grid.fill_with(class, lon, lat, stand_ins));
         self.fill_with(grid, row, regions, lon, lat)
     }
@@ -1905,13 +1912,14 @@ impl SpeedProfile {
         tile: &T,
         edge: &DirectedEdge,
         edge_id: GraphId,
+        start: Option<&NodeInfo>,
         flow_mask: EnumSet<FlowSource>,
         seconds_of_week: Option<u32>,
         live: Option<LiveBlend>,
         predicted_speed: impl FnOnce(u32) -> Result<f32, E>,
     ) -> Result<SelectedSpeed, E> {
         let own_predicted = edge.has_predicted_speed();
-        let fill = self.fill(tile, edge, edge_id);
+        let fill = self.fill(tile, edge, edge_id, start);
         let base = f32::from(edge.speed());
         let filled = |own: u8, ratio: fn(&Fill<'p>) -> f32| match &fill {
             Some(f) if own == 0 => round_kph(base * ratio(f)),

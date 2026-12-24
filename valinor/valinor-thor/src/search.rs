@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 use valhalla_graphtile::GraphId;
-use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile};
+use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, NodeInfo};
 use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_proto::lat_lng::{HasLat, HasLng};
 use valhalla_proto::{LatLng, Location, PathEdge as CandidateEdge};
@@ -75,9 +75,12 @@ impl<P: GraphTileProvider, C: Costing> SearchContext<'_, P, C> {
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
+        start: &NodeInfo,
         time: &TimeInfo,
     ) -> Result<EdgeCostResult, ThorError> {
-        Ok(self.costing.edge_cost(edge, edge_id, tile, time)?)
+        Ok(self
+            .costing
+            .edge_cost_from(edge, edge_id, tile, start, time)?)
     }
 
     /// The cost of part of an edge at a time, with the user's cost factors

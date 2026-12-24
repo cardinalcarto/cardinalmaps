@@ -360,7 +360,7 @@ impl PedestrianCost {
                 time.seconds_of_week(),
                 // Mainline doesn't pass the time from now here, so live traffic never fades.
                 0,
-                false,
+                None,
                 None,
             )?;
             #[expect(clippy::cast_precision_loss, reason = "speeds are small")]

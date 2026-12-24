@@ -265,6 +265,7 @@ impl AutoCost {
     #[inline]
     fn speed_at<T: GraphTile>(
         &self,
+        start: Option<&NodeInfo>,
         edge: &DirectedEdge,
         edge_id: GraphId,
         tile: &T,
@@ -279,7 +280,7 @@ impl AutoCost {
                 b.flow_mask,
                 time.seconds_of_week(),
                 time.live_fade_seconds(),
-                false,
+                start,
                 self.speed_profile.as_deref(),
             )
         } else {
@@ -290,6 +291,7 @@ impl AutoCost {
     /// Mainline's `EdgeCost`, applying the user's cost factor for `factor_edge` if given.
     fn edge_cost_inner<T: GraphTile>(
         &self,
+        start: Option<&NodeInfo>,
         edge: &DirectedEdge,
         edge_id: GraphId,
         factor_edge: Option<GraphId>,
@@ -298,7 +300,7 @@ impl AutoCost {
     ) -> Result<EdgeCostResult, CostingError> {
         let b = &self.base;
         let seconds_of_week = time.seconds_of_week();
-        let (edge_speed, flow_sources) = self.speed_at(edge, edge_id, tile, time)?;
+        let (edge_speed, flow_sources) = self.speed_at(start, edge, edge_id, tile, time)?;
         let final_speed = edge_speed.min(b.top_speed);
         #[expect(clippy::cast_precision_loss, reason = "edge lengths fit in 24 bits")]
         let length = edge.length() as f32;
@@ -320,6 +322,7 @@ impl AutoCost {
                 edge_id,
                 b.flow_mask,
                 seconds_of_week,
+                start,
                 self.speed_profile.as_deref(),
             )?
         } else {
@@ -569,7 +572,19 @@ impl Costing for AutoCost {
         tile: &T,
         time: &TimeInfo,
     ) -> Result<EdgeCostResult, CostingError> {
-        self.edge_cost_inner(edge, edge_id, Some(edge_id), tile, time)
+        self.edge_cost_inner(None, edge, edge_id, Some(edge_id), tile, time)
+    }
+
+    #[inline]
+    fn edge_cost_from<T: GraphTile>(
+        &self,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+        tile: &T,
+        start: &NodeInfo,
+        time: &TimeInfo,
+    ) -> Result<EdgeCostResult, CostingError> {
+        self.edge_cost_inner(Some(start), edge, edge_id, Some(edge_id), tile, time)
     }
 
     #[inline]
@@ -583,7 +598,7 @@ impl Costing for AutoCost {
         start: f32,
         end: f32,
     ) -> Result<EdgeCostResult, CostingError> {
-        let full = self.edge_cost_inner(edge, edge_id, None, tile, time)?;
+        let full = self.edge_cost_inner(None, edge, edge_id, None, tile, time)?;
         Ok(partial_from_full(&self.base, full, factor_edge, start, end))
     }
 
@@ -804,7 +819,7 @@ impl Costing for AutoCost {
         time: &TimeInfo,
     ) -> Result<Option<CongestionSpeeds>, CostingError> {
         let b = &self.base;
-        let (kph, _) = self.speed_at(edge, edge_id, tile, time)?;
+        let (kph, _) = self.speed_at(None, edge, edge_id, tile, time)?;
         let basis_kph = if b.fixed_speed == DISABLE_FIXED_SPEED {
             u32::from(edge.speed())
         } else {

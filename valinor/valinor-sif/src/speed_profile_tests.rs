@@ -138,7 +138,7 @@ fn speed(
     TILES
         .with_tile_containing(id, |tile| {
             let edge = tile.get_directed_edge(id).expect("edge");
-            edge_speed(tile, edge, id, mask.as_repr(), seconds, 0, false, profile)
+            edge_speed(tile, edge, id, mask.as_repr(), seconds, 0, None, profile)
         })
         .expect("tile")
         .expect("speed")
@@ -299,6 +299,47 @@ fn costing(costing_type: CostingType, profile: Option<&Arc<SpeedProfile>>) -> An
     let mut proto = CostingProto::default();
     parse_costing(&doc, "", &mut proto, &mut Vec::new(), Some(costing_type)).expect("options");
     AnyCosting::with_speed_profile(&proto, profile).expect("costing")
+}
+
+#[test]
+fn costing_from_the_known_start_node_matches_looking_it_up() {
+    let region = profile(1.55, 41.0, 3.0, 44.0);
+    let grid = grid_and_region(&[
+        ClassGroup::Motorway,
+        ClassGroup::Arterial,
+        ClassGroup::Local,
+    ]);
+    for profile in [&region, &grid] {
+        let auto = costing(CostingType::Auto, Some(profile));
+        let mut checked = 0;
+        for tile_id in TILES.tile_ids().unwrap() {
+            TILES
+                .with_tile_containing(tile_id, |tile| {
+                    for node in tile.nodes() {
+                        for (offset, edge) in
+                            tile.get_outbound_edges_from_node(node).iter().enumerate()
+                        {
+                            if !fillable(edge) {
+                                continue;
+                            }
+                            let index = u64::from(node.edge_index()) + offset as u64;
+                            let id = tile_id.with_feature_index(index).unwrap();
+                            for seconds in [Some(PEAK), None] {
+                                let time = TimeInfo::of_week(seconds);
+                                assert_eq!(
+                                    auto.edge_cost_from(edge, id, tile, node, &time).unwrap(),
+                                    auto.edge_cost(edge, id, tile, &time).unwrap(),
+                                    "{id} at {seconds:?}"
+                                );
+                            }
+                            checked += 1;
+                        }
+                    }
+                })
+                .unwrap();
+        }
+        assert!(checked > 500);
+    }
 }
 
 #[test]
@@ -563,7 +604,7 @@ fn version_2_gives_motorway_ramps_their_own_row() {
                         DEFAULT_FLOW_MASK.as_repr(),
                         Some(PEAK),
                         0,
-                        false,
+                        None,
                         profile,
                     )
                 })
@@ -804,7 +845,7 @@ fn a_grid_fills_what_edges_lack_and_tiles_still_win() {
                         DEFAULT_FLOW_MASK.as_repr(),
                         Some(PEAK),
                         0,
-                        false,
+                        None,
                         p,
                     )
                 })
@@ -868,7 +909,7 @@ fn motorways_without_values_take_the_worst_arterial_class() {
                             DEFAULT_FLOW_MASK.as_repr(),
                             seconds,
                             0,
-                            false,
+                            None,
                             profile,
                         )
                     })
@@ -1028,7 +1069,7 @@ fn a_motorway_shortcut_takes_stand_ins_by_its_mean_density() {
                         DEFAULT_FLOW_MASK.as_repr(),
                         seconds,
                         0,
-                        false,
+                        None,
                         profile,
                     )
                 })
