@@ -118,9 +118,12 @@ ln -s data/catalog.sqlite data/areas.sqlite release/
 * Explore enumerates indexed tag values in the viewport. It chooses the
   least frequent required set for AND and unions alternatives for OR,
   then checks the complete expression on original tags before limiting.
-  Opening hours use the feature's local time. Holiday calendars are not
-  configured. Candidate memory is bounded, but very wide views and
-  common filters can still require a long scan. There is no pagination.
+  The service scans north and south from the focus latitude. Once the
+  requested number of places pass every filter, the distance to the
+  farthest one bounds the remaining scan in each direction. Ties are
+  retained for the ID tiebreaker. Sparse results can still require the
+  full range. Opening hours use the feature's local time. Holiday
+  calendars and pagination are unavailable.
 * The server looks up WOF shapes and postcodes on disk. The pack and
   its place table are memory mapped. Warm serial loopback timings do
   not predict cold starts or concurrent performance.
