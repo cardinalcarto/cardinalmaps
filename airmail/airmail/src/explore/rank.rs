@@ -43,9 +43,12 @@ static PRIORS: LazyLock<Priors> = LazyLock::new(|| {
     rows
 });
 
-/// Empty and unavailable have different meanings. Raw OSM inventories can
-/// check every key. Basemap inventories only retain some keys and have no
-/// place time zone, so can't rule out e.g. a lit tennis court or an open cafe.
+/// Only maps built with the full Explore vocabulary can distinguish a
+/// missing tag (e.g. takeaway on fast food) from an omitted column.
+pub const TILE_VERSION_KEY: &str = "cardinal:explore";
+
+/// Empty and unavailable have different meanings. Older downloads only
+/// have some keys. Even a full inventory lacks the place's time zone.
 #[derive(Clone, Copy)]
 pub enum Inventory<'a> {
     Unknown,
@@ -53,8 +56,8 @@ pub enum Inventory<'a> {
     Osm(&'a [Tags]),
 }
 
-fn tile_key(key: &str) -> bool {
-    // Poi.addIncludedTags in planetiler-openmaptiles. Only original tags.
+fn legacy_tile_key(key: &str) -> bool {
+    // Original OSM tags retained before the first versioned Explore tiles.
     matches!(
         key,
         "amenity"
@@ -87,10 +90,10 @@ fn tile_key(key: &str) -> bool {
         || key.starts_with("toilets:")
 }
 
-fn supported(term: Predicate, tiles: bool) -> bool {
+fn supported(term: Predicate, legacy: bool) -> bool {
     match term {
-        Predicate::Exact(t) => !tiles || tile_key(t.key),
-        Predicate::Missing { missing } => !tiles || tile_key(missing),
+        Predicate::Exact(t) => !legacy || legacy_tile_key(t.key),
+        Predicate::Missing { missing } => !legacy || legacy_tile_key(missing),
         // Both inventories retain opening_hours. Only OpenNow needs a local clock.
         Predicate::Hours { opening_hours } => opening_hours == HoursFilter::Open24Hours,
     }
@@ -504,12 +507,18 @@ pub fn suggest(
     hour: u8,
 ) -> Vec<Suggestion> {
     let active = Expr::All(selected.iter().map(Query::to_osm).collect());
-    let (places, tiles) = match inventory {
+    let (places, legacy) = match inventory {
         Inventory::Unknown => (None, false),
         Inventory::Osm(rows) => (Some(rows), false),
-        Inventory::Basemap(rows) => (Some(rows), true),
+        // A viewport can straddle old and new downloads. Use the common
+        // subset until every row carries the full set of columns.
+        Inventory::Basemap(rows) => (
+            Some(rows),
+            rows.iter()
+                .any(|row| row.get(TILE_VERSION_KEY).map(String::as_str) != Some("1")),
+        ),
     };
-    let supports = |term| supported(term, tiles);
+    let supports = |term| supported(term, legacy);
     let complete = active.supported_by(&supports);
     // Keep a superset if a required column is missing. An uncheckable
     // alternative can still succeed, but e.g. open_now cannot make a cafe

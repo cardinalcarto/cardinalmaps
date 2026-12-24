@@ -122,6 +122,7 @@ Place placeFromPoi(
             !key.startsWith('name_') &&
             !key.startsWith('cardinal:'))
           key: value,
+      if (p['cardinal:indoor'] case final indoor?) 'indoor': indoor,
     }),
   );
 }

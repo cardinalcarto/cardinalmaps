@@ -56,6 +56,9 @@ import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.Parse;
 import com.onthegomap.planetiler.util.Translations;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -109,6 +112,21 @@ public class Poi implements
    */
   static final String ADMINS_LAYER = "admins";
   static final String ADMIN_NAMES = "names";
+  // Only add new columns at the offline search zoom. The Rust inventory test checks the complete
+  // key set against the bundled Explore vocabulary, including absence and opening-hours predicates.
+  private static final Set<String> EXPLORE_KEYS = exploreKeys();
+
+  private static Set<String> exploreKeys() {
+    try (var input = Poi.class.getResourceAsStream("/explore-v1.txt")) {
+      if (input == null) {
+        throw new IllegalStateException("Missing Explore tag list");
+      }
+      return Set.copyOf(new String(input.readAllBytes(), StandardCharsets.UTF_8).lines().toList());
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   private static final Map<String, Integer> CLASS_RANKS = Map.ofEntries(
     entry(FieldValues.CLASS_HOSPITAL, 20),
     entry(FieldValues.CLASS_RAILWAY, 40),
@@ -408,9 +426,6 @@ public class Poi implements
     if (backcountryMinZoom != null) {
       Backcountry.limitWhenThin(feature, minzoom);
     }
-    if (Backcountry.hasDetails(subclass == null ? rawSubclass : subclass)) {
-      Backcountry.addDetails(feature, element.source());
-    }
     long poiId = poiId(element.source());
     feature.setId(poiId);
     if (poiId != VectorTile.NO_FEATURE_ID) {
@@ -421,36 +436,36 @@ public class Poi implements
     }
 
     addIncludedTags(feature, element.source());
+    // Preserve lower-zoom details even when a key like drinking_water also appears in Explore.
+    if (Backcountry.hasDetails(subclass == null ? rawSubclass : subclass)) {
+      Backcountry.addDetails(feature, element.source());
+    }
   }
 
-  private static void addIncludedTags(FeatureCollector.Feature feature, SourceFeature source) {
-    final String streetTag = "addr:street";
-    final String addressPrefix = "addr:";
-    for (String key : source.tags().keySet()) {
-      if (key.startsWith(addressPrefix) && !key.equals(streetTag)) {
-        feature.setAttr(key, source.getTag(key));
-      }
-    }
+  // Existing place-card fields also appear below z14, including the original tags used to title unnamed POIs.
+  private static final Set<String> PLACE_CARD_KEYS = Set.of(
+    "amenity", "shop", "emergency", "craft", "healthcare", "office", "tourism", "natural", "cuisine", "phone",
+    "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "access", "fee",
+    "reservation", "payment:cash", "check_date", "railway", "highway", "public_transport", "aeroway", "aerialway",
+    "leisure", "historic", "man_made", "barrier");
 
-    // What the place card shows the moment it opens, and offline: its actions (phone, website and every contact:*),
-    // and what would catch a visitor out (fee, reservation, payment:cash) and how fresh it is (check_date).
-    final List<String> includedTags =
-      List.of("amenity", "shop", "emergency", "craft", "healthcare", "office", "tourism", "natural", "cuisine", "phone",
-        "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "access", "fee",
-        "reservation", "payment:cash", "check_date",
-        // The rest of the keys the place card names a kind by (kindKeys in lib/place/kinds.dart), so an unnamed POI
-        // is titled by its kind ("Playground") the moment it opens.
-        "railway", "highway", "public_transport", "aeroway", "aerialway", "leisure", "historic", "man_made", "barrier");
-    final List<String> includedTagPrefixes = List.of("diet:", "brand:", "toilets:", "contact:");
-    for (String key : includedTags) {
-      feature.setAttr(key, source.getTag(key));
+  /** Copy original values, including negative answers and semicolon lists. Both layers resolve associated streets. */
+  static void addIncludedTags(FeatureCollector.Feature feature, SourceFeature source) {
+    boolean placeCard = LAYER_NAME.equals(feature.getLayer());
+    if (feature.getId() != VectorTile.NO_FEATURE_ID) {
+      // Only a versioned inventory can distinguish an absent key from one an older map omitted.
+      feature.setAttrWithMinzoom("cardinal:explore", 1, OmtLanguageUtils.SEARCH_NAMES_MINZOOM);
     }
-    for (String key : source.tags().keySet()) {
-      for (String keyPrefix : includedTagPrefixes) {
-        if (key.startsWith(keyPrefix)) {
-          feature.setAttr(key, source.getTag(key));
-          break;
-        }
+    for (var tag : source.tags().entrySet()) {
+      String key = tag.getKey();
+      if ((key.startsWith("addr:") && !key.equals("addr:street")) ||
+        (placeCard && (PLACE_CARD_KEYS.contains(key) || key.startsWith("diet:") || key.startsWith("brand:") ||
+          key.startsWith("toilets:") || key.startsWith("contact:")))) {
+        feature.setAttr(key, tag.getValue());
+      } else if (EXPLORE_KEYS.contains(key)) {
+        // The style already owns "indoor" as a numeric flag.
+        feature.setAttrWithMinzoom(key.equals("indoor") ? "cardinal:indoor" : key, tag.getValue(),
+          OmtLanguageUtils.SEARCH_NAMES_MINZOOM);
       }
     }
   }

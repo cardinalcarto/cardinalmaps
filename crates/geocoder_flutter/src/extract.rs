@@ -113,7 +113,8 @@ pub struct ExtractedFeature {
     /// `cardinal:importance`, if the tile has it.
     pub importance: Option<f64>,
     /// Every other attribute (`class`, `subclass`, `amenity`, `cuisine`, `housenumber`, ...),
-    /// numbers and booleans written out as text. Sorted by key.
+    /// numbers and booleans written out as text. The original OSM indoor
+    /// value replaces the style flag when present. Sorted by key.
     pub tags: Vec<(String, String)>,
     /// In longitude and latitude.
     pub geometry: Geometry<f64>,
@@ -345,7 +346,16 @@ pub(crate) fn extract_layers(
                     }
                 } else if key == IMPORTANCE {
                     feature_out.importance = number(value);
-                } else if let Some(text) = text(value) {
+                } else if key != "indoor"
+                    && let Some(text) = text(value)
+                {
+                    // "indoor" belongs to the style. Only the namespaced
+                    // property preserves an explicit OSM yes, no or other value.
+                    let key = if key == "cardinal:indoor" {
+                        "indoor".to_owned()
+                    } else {
+                        key
+                    };
                     feature_out.tags.push((key, text));
                 }
             }

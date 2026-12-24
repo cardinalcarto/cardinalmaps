@@ -22,7 +22,7 @@ const NOT_TAGS: [&str; 13] = [
     "subclass",
     "rank",
     "agg_stop",
-    "indoor",
+    airmail::explore::rank::TILE_VERSION_KEY,
     "layer",
     "level",
     "ref_length",
@@ -309,7 +309,14 @@ mod tests {
     #[test]
     fn pois_with_ids_are_pointers() {
         let mut f = feature(SourceLayer::Poi, Some(42), &[("name", "Cafe Uno")]);
-        f.tags = pairs(&[("amenity", "cafe"), ("class", "cafe"), ("rank", "3")]);
+        f.tags = pairs(&[
+            ("amenity", "cafe"),
+            ("class", "cafe"),
+            ("rank", "3"),
+            ("cardinal:explore", "1"),
+            ("indoor", "no"),
+            ("takeaway", "only"),
+        ]);
         f.importance = Some(0.25);
         let doc = document(f).unwrap();
         assert_eq!(doc.kind, Kind::Poi);
@@ -317,6 +324,9 @@ mod tests {
         assert_eq!(doc.tile.map(|t| (t.x, t.y)), Some((2629, 5697)));
         assert_eq!(doc.tag("amenity"), Some("cafe"));
         assert_eq!(doc.tag("class"), None);
+        assert_eq!(doc.tag("cardinal:explore"), None);
+        assert_eq!(doc.tag("indoor"), Some("no"));
+        assert_eq!(doc.tag("takeaway"), Some("only"));
         assert!((doc.importance - 0.25).abs() < 1e-9);
         assert!(doc.osm.is_none());
     }
