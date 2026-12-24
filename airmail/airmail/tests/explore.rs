@@ -688,10 +688,19 @@ fn source_capability_cannot_silently_remove_a_requested_concept() {
             })
         )
     };
-    let supported = |f: &airmail::explore::Filter| f.osm.evaluate(&has_key);
-    assert!(!vocabulary_text(supported).contains("climbing"));
-    assert!(parse("hospital").unwrap().supported_by(&supported));
+    let supported = |f: &airmail::explore::Filter| f.osm.supported_by(&has_key);
+    let vocabulary = vocabulary_text(supported);
+    assert!(vocabulary.contains("sports_center"));
+    assert!(!vocabulary.contains("climbing"));
+    assert!(!vocabulary.contains("hospital"));
+    assert!(
+        parse("sports_center | fuel")
+            .unwrap()
+            .supported_by(&supported)
+    );
     for text in [
+        "hospital",
+        "fuel | hospital",
         "sports_center & climbing",
         "museum | climbing",
         "prescription_filling",
@@ -734,6 +743,20 @@ fn preserves_boolean_grouping_and_translates_to_exact_pairs() {
         "museum | movie_theater | (climbing & sports_center)",
         &[("tourism", "museum")]
     ));
+}
+
+#[test]
+fn canonical_expressions_roundtrip_without_adding_nesting() {
+    for text in [
+        "tennis | lit & (tennis | lit & (tennis | lit & (tennis | lit & (tennis | lit & tennis))))",
+        "tennis & (lit & fuel)",
+        "(tennis | lit) | fuel",
+    ] {
+        let chip = parse(text).unwrap();
+        let canonical = chip.to_string();
+        assert_eq!(parse(&canonical).unwrap(), chip);
+        assert_eq!(canonical, text);
+    }
 }
 
 #[test]

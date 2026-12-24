@@ -49,12 +49,15 @@ expands to the following expression.
   Semicolon lists work for sports, cuisines and specialties. Wheelchair and
   diet ratings require a single value. Missing data cannot establish a positive match.
   Do not combine a restaurant's tags with those of a nearby restroom.
-- Use the same data-source capability predicate for `vocabulary_text` and
-  `Query::supported_by`. Check every requested concept even inside a union.
-  If any is unsupported, reject the chip. Distinguish an unsupported query
-  from a supported one with zero local matches.
+- Use the same filter check for `vocabulary_text` and `Query::supported_by`.
+  Call `filter.osm.supported_by(&supports_predicate)` to check every mapping.
+  For example, `hospital` requires coverage of both `amenity=hospital` and
+  `healthcare=hospital`, even though a place can match either one. Reject
+  the chip if any alternative is unsupported. A supported query can still
+  have zero local matches.
 
-The mobile preview serializes this tree. Pin filtering is still pending.
+The example serializes the tree. App integration and pin filtering are
+separate from the query library.
 Airmail's
 [`indexed_tags`](../airmail/src/index.rs) includes category pairs, cuisine
 ancestors and diet tags. Arbitrary predicates such as `sport=climbing` and
@@ -85,14 +88,12 @@ are restricted to dictionary alternatives with a positive condition.
 The dictionary uses `$open_now` and `$open_24_hours` to emit computed
 predicates such as `{"term":{"opening_hours":"open_now"}}`. They stay in the
 boolean tree so that `(coffee & open_now) | museum` leaves museums unrestricted.
-`matches_with_hours` passes the entire `opening_hours` value to the evaluator.
-Without an evaluator, `matches` recognizes only a literal `24/7` for either filter.
-
-For pin filtering, supply the place's local time to the app's `ExploreHours`
-evaluator. `open_now` checks the schedule at that instant. `open_24_hours`
-requires continuous opening throughout the week. Missing or unparseable
-hours cannot establish either match. The app's weekly parser ignores public
-holiday exceptions. Place time zone resolution remains future work.
+`matches_with_hours` calls the supplied `hours` callback with the `HoursFilter`
+and the complete, trimmed `opening_hours` string. The caller supplies the
+place's local time for `open_now` and checks for continuous opening throughout
+the week for `open_24_hours`. Return false for unparseable schedules. A missing
+tag fails the predicate without calling the callback. Without a callback,
+`matches` recognizes only a literal `24/7` for either filter.
 
 ## Maintaining the vocabulary
 

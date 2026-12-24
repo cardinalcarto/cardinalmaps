@@ -98,13 +98,15 @@ impl Query {
             Self::Any(children) => Expr::Any(children.iter().map(Self::to_osm).collect()),
         }
     }
+}
 
-    /// Check every requested concept, including every branch of an OR.
-    /// Use the same predicate here and in [vocabulary_text]. Absence of matches
-    /// in the viewport is independent of data-source support.
-    pub fn supported_by(&self, supports: &impl Fn(&Filter) -> bool) -> bool {
+impl<T: Copy> Expr<T> {
+    /// Check every leaf, including every alternative of an OR. For a [Query],
+    /// use the same filter check as [vocabulary_text]. For an [OsmQuery],
+    /// check whether the source can evaluate each predicate.
+    pub fn supported_by(&self, supports: &impl Fn(T) -> bool) -> bool {
         match self {
-            Self::Term(filter) => supports(filter),
+            Self::Term(term) => supports(*term),
             Self::All(children) | Self::Any(children) => {
                 children.iter().all(|child| child.supported_by(supports))
             }
@@ -158,7 +160,11 @@ impl fmt::Display for Query {
             if i != 0 {
                 f.write_str(op)?;
             }
-            if matches!(child, Self::Term(_)) {
+            // AND binds tighter than OR. Keep explicit same-operator groups
+            // so reparsing preserves the original tree.
+            if matches!(child, Self::Term(_))
+                || matches!((self, child), (Self::Any(_), Self::All(_)))
+            {
                 write!(f, "{child}")?;
             } else {
                 write!(f, "({child})")?;
