@@ -730,16 +730,12 @@ class _ResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = placeSubtitle(place);
+    final (:title, :subtitle) = searchResultText(place);
     return Card.filled(
       margin: const EdgeInsets.symmetric(vertical: 4),
       clipBehavior: Clip.antiAlias,
       child: ListTile(
-        title: Text(
-          placeTitle(place),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: subtitle == null
             ? null
             : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -850,7 +846,7 @@ class _ResultRow extends StatelessWidget {
     // Places in the accent; addresses, streets and areas quieter.
     final poi = place.kind == 'poi';
     final glyph = poi ? colors.primary : colors.onSurfaceVariant;
-    final address = placeSubtitle(place);
+    final (title: title, subtitle: address) = searchResultText(place);
     final here = this.here;
     final distance = here == null
         ? null
@@ -878,11 +874,7 @@ class _ResultRow extends StatelessWidget {
       ),
       // Room to breathe: results are read at a glance, one after another.
       padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 14, 12),
-      title: Text(
-        placeTitle(place),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: subtitle.isEmpty
           ? null
           : Padding(

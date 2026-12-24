@@ -3,16 +3,43 @@ import 'package:cardinal_address/cardinal_address.dart';
 import '../place/kinds.dart';
 import '../store/store.dart';
 
-PostalAddress postalAddress(Place place) => PostalAddress(
+PostalAddress postalAddress(Place place) =>
+    _postalAddress(place, place.address);
+
+PostalAddress _postalAddress(Place place, Address? address) => PostalAddress(
   countryCode: place.countryCode,
   admins: (place.admins ?? const <AdminRef>[]).map(
     (a) => (a.placetype, a.name),
   ),
-  housenumber: place.address?.housenumber,
-  street: place.address?.street,
-  postcode: place.address?.postcode,
-  unit: place.address?.unit,
+  housenumber: address?.housenumber,
+  street: address?.street,
+  postcode: address?.postcode,
+  unit: address?.unit,
 );
+
+/// Show the address the geocoder matched, retaining the place's name to
+/// distinguish tenants at the same address. The place page, recents and
+/// saved places still use the canonical title and subtitle.
+({String title, String? subtitle}) searchResultText(Place place) {
+  if (place.matchedAddress case final matched?) {
+    final address = _postalAddress(place, matched);
+    if (address.hasStreet) {
+      final lines = address.lines(includeUnit: true);
+      if (lines.isNotEmpty) {
+        final name = place.name;
+        final subtitle = [
+          if (name != null && name.isNotEmpty && name != lines.first) name,
+          if (lines.length > 1) lines.skip(1).join(', '),
+        ].join(' · ');
+        return (
+          title: lines.first,
+          subtitle: subtitle.isEmpty ? null : subtitle,
+        );
+      }
+    }
+  }
+  return (title: placeTitle(place), subtitle: placeSubtitle(place));
+}
 
 /// The street address in local order, without the country.
 List<String> addressLines(Place place) {

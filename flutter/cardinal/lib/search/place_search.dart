@@ -1,11 +1,74 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:http/http.dart' as http;
 
 import '../geocoder/geocoder.dart';
 import '../offline/offline_mode.dart';
 import '../store/store.dart';
+
+const _visibleLimit = 10;
+
+bool _contains(Viewport view, LngLat point) {
+  if (point.lat < view.south || point.lat > view.north) return false;
+  return view.west <= view.east
+      ? point.lon >= view.west && point.lon <= view.east
+      : point.lon >= view.west || point.lon <= view.east;
+}
+
+// Move branches only between slots already won by the same POI name.
+// Never sort the whole list by distance. A city, address or better text
+// match should keep its rank. Leave a deliberately panned map alone.
+List<Place> _nearbyBranches(
+  List<Place> candidates,
+  String text,
+  LngLat? here,
+  Viewport? view,
+) {
+  if (here == null || (view != null && !_contains(view, here))) {
+    return candidates.take(_visibleLimit).toList();
+  }
+  String key(String name) => name.trim().toLowerCase().replaceAll('’', "'");
+  final query = key(text);
+  final slots = <String, List<int>>{};
+  for (final (i, place) in candidates.indexed) {
+    if (place.kind != 'poi' ||
+        place.name == null ||
+        place.matchedAddress != null) {
+      continue;
+    }
+    final name = key(place.name!);
+    // In particular, leave address and area-qualified searches in order.
+    if (!name.startsWith(query)) continue;
+    (slots[name] ??= []).add(i);
+  }
+
+  final ranked = candidates.toList();
+  for (final indices in slots.values) {
+    if (indices.length < 2 || indices.first >= _visibleLimit) continue;
+    final distances =
+        [
+          for (final i in indices)
+            (
+              index: i,
+              meters: Geolocator.distanceBetween(
+                here.lat,
+                here.lon,
+                candidates[i].center.lat,
+                candidates[i].center.lon,
+              ),
+            ),
+        ]..sort((a, b) {
+          final byDistance = a.meters.compareTo(b.meters);
+          return byDistance != 0 ? byDistance : a.index.compareTo(b.index);
+        });
+    for (final (i, slot) in indices.indexed) {
+      ranked[slot] = candidates[distances[i].index];
+    }
+  }
+  return ranked.take(_visibleLimit).toList();
+}
 
 /// Search as you type: results for the latest text, fetched once typing pauses.
 ///
@@ -82,7 +145,25 @@ class PlaceSearch extends ChangeNotifier {
   Viewport? viewport;
 
   /// A recent fix biases search alongside the visible map.
-  LngLat? userLocation;
+  LngLat? get userLocation => _userLocation;
+  LngLat? _userLocation;
+  set userLocation(LngLat? value) {
+    if (_userLocation == value) return;
+    _userLocation = value;
+    // A fix may arrive after the first response. Reuse that response
+    // without sending another query or changing its quantized focus.
+    if (_onlineCandidates case final candidates?) {
+      _results = _nearbyBranches(
+        candidates.places,
+        candidates.text,
+        value,
+        candidates.viewport,
+      );
+      notifyListeners();
+    }
+  }
+
+  ({List<Place> places, String text, Viewport? viewport})? _onlineCandidates;
 
   /// The text the results are for, or will be once they arrive.
   String get text => _text;
@@ -122,6 +203,7 @@ class PlaceSearch extends ChangeNotifier {
       // Answers still on their way are for text that's gone.
       _shown = _sent;
       _results = const [];
+      _onlineCandidates = null;
       _resultsOnline = false;
       _loading = false;
       _error = null;
@@ -150,10 +232,14 @@ class PlaceSearch extends ChangeNotifier {
     List<Place>? results;
     Object? error;
     final fromOnline = _online || forceOnline;
+    final view = viewport;
     Future<List<Place>> find(Geocoder geocoder) => geocoder.search(
       text,
       focus: userLocation ?? (viewport == null ? focus : null),
-      viewport: viewport,
+      viewport: view,
+      // Request extra candidates only when there is a fix to refine.
+      // The limit is independent of the fix's position within its cell.
+      limit: fromOnline && userLocation != null ? 2 * _visibleLimit : null,
       lang: lang,
       prefix: true,
       typos: true,
@@ -168,7 +254,14 @@ class PlaceSearch extends ChangeNotifier {
     }
     if (_closed.isCompleted || number <= _shown) return;
     _shown = number;
-    if (results != null) _results = results;
+    if (results != null) {
+      _onlineCandidates = fromOnline
+          ? (places: results, text: text, viewport: view)
+          : null;
+      _results = fromOnline
+          ? _nearbyBranches(results, text, userLocation, view)
+          : results;
+    }
     _resultsOnline = fromOnline;
     _error = error;
     _loading = _sent > _shown || (_timer?.isActive ?? false);

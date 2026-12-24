@@ -125,7 +125,29 @@ void main() {
       final place = placeFromResult(spaceNeedle());
       expect(placeTitle(place), 'Space Needle');
       expect(placeSubtitle(place), '400 Broad Street, Seattle, WA 98109');
+      expect(searchResultText(place), (
+        title: placeTitle(place),
+        subtitle: placeSubtitle(place),
+      ));
     });
+
+    test(
+      'a matched address uses local order without replacing the POI address',
+      () {
+        final place = placeFromResult({
+          ...spaceNeedle(),
+          'country_code': 'CH',
+          'admins': <Object?>[],
+          'matched_address': {'street': 'Bahnhofstrasse', 'housenumber': '4'},
+        });
+        expect(searchResultText(place), (
+          title: 'Bahnhofstrasse 4',
+          subtitle: 'Space Needle',
+        ));
+        expect(placeTitle(place), 'Space Needle');
+        expect(place.address?.street, 'Broad Street');
+      },
+    );
 
     test('a Swiss address: street, then postcode before the town', () {
       const place = Place(

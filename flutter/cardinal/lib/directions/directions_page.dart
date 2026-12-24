@@ -2108,6 +2108,7 @@ class _EndChoices extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final searching = text.trim().isNotEmpty;
+    final labels = results.map(searchResultText).toList();
     final message = switch (error) {
       final error? => 'Search failed: $error',
       null when searching && !loading && results.isEmpty => 'No results',
@@ -2135,10 +2136,10 @@ class _EndChoices extends StatelessWidget {
               child: AppListSection(
                 children: searching
                     ? [
-                        for (final place in results)
+                        for (final (i, place) in results.indexed)
                           row(
-                            placeTitle(place),
-                            placeSubtitle(place),
+                            labels[i].title,
+                            labels[i].subtitle,
                             () => onPlace(place),
                           ),
                       ]
@@ -2183,8 +2184,8 @@ class _EndChoices extends StatelessWidget {
               ? SliverList.builder(
                   itemCount: results.length,
                   itemBuilder: (context, i) => _ChoiceCard(
-                    title: placeTitle(results[i]),
-                    subtitle: placeSubtitle(results[i]),
+                    title: labels[i].title,
+                    subtitle: labels[i].subtitle,
                     onTap: () => onPlace(results[i]),
                   ),
                 )
