@@ -92,7 +92,11 @@ On the full Washington extract, 469 of the 941 new pairs narrowed a nonempty set
 
 ## Map-specific handling
 
-[Viewport reader](../flutter/cardinal/lib/explore/inventory.dart), [native inventory](../crates/geocoder_flutter/src/api/inventory.rs) and [tile extraction](../crates/geocoder_flutter/src/extract.rs)
+The following notes describe the original tile-scanning prototype. The
+[current offline implementation](../geocoder/README.md#offline-explore)
+uses [viewport bounds](../flutter/cardinal/lib/explore/viewport.dart) and
+[Airmail's index](../airmail/airmail/src/explore/search.rs). The prototype's
+per-query tile, byte and place caps no longer apply.
 
 - Online Explore uses the matrix, clock and preferences with unknown result coverage. The prototype previews the Airmail query without sending it. A local download previously vetoed every suggestion when no matching POIs were in the viewport, even for online searches. Changing modes refreshes the ranking and preserves selected chips. A pending text request or choice is left alone.
 - In offline mode, read only a downloaded basemap. Use the uncovered viewport's bounding rectangle, handle antimeridian wrap and reuse the previous bounds when the sheet covers everything. Rotated views can include offscreen corners. Skip cameras below zoom 9. Read z14 with caps of 25 tiles, 8 MiB compressed and 4,096 places. These are provisional latency and memory safeguards.

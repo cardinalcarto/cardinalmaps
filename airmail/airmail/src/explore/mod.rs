@@ -117,16 +117,18 @@ impl<T: Copy> Expr<T> {
     }
 }
 
-impl OsmQuery {
+impl<T: Copy> Expr<T> {
     /// Interpret the expression using a caller-supplied predicate lookup.
-    pub fn evaluate(&self, has: &impl Fn(Predicate) -> bool) -> bool {
+    pub fn evaluate(&self, has: &impl Fn(T) -> bool) -> bool {
         match self {
             Self::Term(tag) => has(*tag),
             Self::All(children) => children.iter().all(|c| c.evaluate(has)),
             Self::Any(children) => children.iter().any(|c| c.evaluate(has)),
         }
     }
+}
 
+impl OsmQuery {
     /// Without a clock or schedule parser only explicit 24/7 hours are
     /// conclusive. Use [Self::matches_with_hours] for weekly schedules.
     pub fn matches<K: AsRef<str>, V: AsRef<str>>(&self, tags: &[(K, V)]) -> bool {

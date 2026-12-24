@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:cardinal/explore/explore.dart';
 import 'package:cardinal/explore/explore_sheet.dart';
-import 'package:cardinal/explore/inventory.dart';
 import 'package:cardinal/home/navigation_bar.dart';
 import 'package:cardinal/place/place_page.dart';
 import 'package:cardinal/offline/offline_mode.dart';
@@ -31,10 +30,10 @@ class FakeSource extends ExploreSource {
   late Completer<ExplorePlan?> current;
 
   @override
-  Future<ExplorePlan?> plan(List<String> selected, String? search) {
+  Future<ExploreResponse> plan(List<String> selected, String? search) async {
     requests.add((selected, search));
     current = Completer<ExplorePlan?>();
-    return current.future;
+    return (plan: await current.future, results: null);
   }
 
   void finish(
@@ -76,10 +75,12 @@ class OfflineSource extends FakeSource {
   final searches = <Completer<ExploreResults>>[];
 
   @override
-  Future<ExploreResults?> results(List<String> chips) {
+  Future<ExploreResponse> plan(List<String> chips, String? search) async {
+    final response = await super.plan(chips, search);
+    if (chips.isEmpty) return response;
     final request = Completer<ExploreResults>();
     searches.add(request);
-    return request.future;
+    return (plan: response.plan, results: await request.future);
   }
 }
 
@@ -565,7 +566,6 @@ void main() {
       expect(context.selections, [
         ['coffee', 'vegan_options'],
       ]);
-      expect(context.viewport, isNull);
     },
   );
 

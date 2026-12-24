@@ -1007,6 +1007,25 @@ impl<'a> Run<'a> {
             .iter()
             .map(|tag| term(FIELD_INDEXED_TAG, tag))
             .collect();
+        // Explore-only pointers can be found by ID, never by a broad
+        // category or area-only autocomplete request.
+        #[cfg(feature = "explore-search")]
+        if let Ok(field) = self
+            .searcher
+            .schema()
+            .get_field(crate::explore::search::CONCEPT)
+        {
+            filters.push(Box::new(BooleanQuery::new(vec![
+                (Occur::Must, Box::new(tantivy::query::AllQuery)),
+                (
+                    Occur::MustNot,
+                    Box::new(TermQuery::new(
+                        Term::from_field_text(field, crate::explore::search::UNNAMED),
+                        IndexRecordOption::Basic,
+                    )),
+                ),
+            ])));
+        }
         if !self.request.kinds.is_empty() && self.request.kinds.len() < Kind::ALL.len() {
             filters.push(Box::new(BooleanQuery::union(
                 self.request

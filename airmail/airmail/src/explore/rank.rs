@@ -90,13 +90,17 @@ fn legacy_tile_key(key: &str) -> bool {
         || key.starts_with("toilets:")
 }
 
-fn supported(term: Predicate, legacy: bool) -> bool {
+fn supports_tag(term: Predicate, legacy: bool) -> bool {
     match term {
         Predicate::Exact(t) => !legacy || legacy_tile_key(t.key),
         Predicate::Missing { missing } => !legacy || legacy_tile_key(missing),
         // Both inventories retain opening_hours. Only OpenNow needs a local clock.
         Predicate::Hours { opening_hours } => opening_hours == HoursFilter::Open24Hours,
     }
+}
+
+pub(super) fn supported(q: &OsmQuery, legacy: bool) -> bool {
+    q.supported_by(&|term| supports_tag(term, legacy))
 }
 
 fn matches(term: Predicate, poi: &Tags) -> bool {
@@ -112,7 +116,7 @@ fn matches(term: Predicate, poi: &Tags) -> bool {
 // This avoids scanning the entire vocabulary per POI on the initial sheet.
 type ByValue = HashMap<&'static str, Vec<Concept>>;
 type ByKey = HashMap<&'static str, ByValue>;
-static BY_TAG: LazyLock<ByKey> = LazyLock::new(|| {
+fn reverse_index(concepts: impl Iterator<Item = Concept>) -> ByKey {
     fn index(q: &OsmQuery, f: Concept, tags: &mut ByKey) {
         match q {
             Expr::Term(Predicate::Exact(t)) => {
@@ -135,11 +139,20 @@ static BY_TAG: LazyLock<ByKey> = LazyLock::new(|| {
         }
     }
     let mut table = HashMap::new();
-    for f in filters().iter().filter(|f| personal(f)) {
+    for f in concepts {
         index(&f.osm, f, &mut table);
     }
     table
-});
+}
+static BY_TAG: LazyLock<ByKey> =
+    LazyLock::new(|| reverse_index(filters().iter().filter(|f| personal(f))));
+#[cfg(feature = "explore-search")]
+pub(super) fn indexed_concepts(tags: &[(String, String)]) -> Vec<Concept> {
+    static ALL: LazyLock<ByKey> = LazyLock::new(|| reverse_index(filters().iter()));
+    let mut candidates = mapped(&ALL, tags.iter().map(|(k, v)| (k, v)));
+    candidates.retain(|f| f.osm.matches_with_hours(tags, &|_, _| false));
+    candidates
+}
 
 /// Only these columns are inputs to passive personalization. Keep stored
 /// names, addresses, notes and contact fields out of a ranking request.
@@ -148,9 +161,15 @@ pub fn history_keys() -> impl Iterator<Item = &'static str> {
 }
 
 fn destinations(poi: &Tags) -> Vec<Concept> {
+    let mut candidates = mapped(&BY_TAG, poi.iter());
+    candidates.retain(|f| f.osm.evaluate(&|term| matches(term, poi)));
+    candidates
+}
+
+fn mapped<'a>(index: &ByKey, tags: impl Iterator<Item = (&'a String, &'a String)>) -> Vec<Concept> {
     let mut candidates = Vec::new();
-    for (key, raw) in poi {
-        let Some(values) = BY_TAG.get(key.as_str()) else {
+    for (key, raw) in tags {
+        let Some(values) = index.get(key.as_str()) else {
             continue;
         };
         for value in raw.split(';').map(str::trim) {
@@ -168,7 +187,6 @@ fn destinations(poi: &Tags) -> Vec<Concept> {
     }
     candidates.sort_unstable_by_key(|f| f.name);
     candidates.dedup_by_key(|f| f.name);
-    candidates.retain(|f| f.osm.evaluate(&|term| matches(term, poi)));
     candidates
 }
 
@@ -367,13 +385,31 @@ struct Candidates {
     local: HashMap<&'static str, Vec<usize>>,
 }
 
-// Candidate generation is independent of final scoring. Keep the subset of
-// local matches so scoring the initial sheet doesn't repeat the index work.
-fn candidates(
-    selected: &[Query],
-    profile: &Preferences,
-    remaining: Option<&[&Tags]>,
-) -> Candidates {
+enum Row<'a> {
+    Tags(&'a Tags),
+    #[cfg(feature = "explore-search")]
+    Concepts(&'a [Concept]),
+}
+
+impl Row<'_> {
+    fn destinations(&self) -> Vec<Concept> {
+        match self {
+            Self::Tags(tags) => destinations(tags),
+            #[cfg(feature = "explore-search")]
+            Self::Concepts(items) => items.iter().copied().filter(|f| personal(f)).collect(),
+        }
+    }
+    fn matches(&self, _q: &Query, osm: &OsmQuery) -> bool {
+        match self {
+            Self::Tags(tags) => osm.evaluate(&|term| matches(term, tags)),
+            #[cfg(feature = "explore-search")]
+            Self::Concepts(items) => _q.evaluate(&|f| items.iter().any(|i| i.name == f.name)),
+        }
+    }
+}
+
+// Keep local matches so scoring the initial sheet does not repeat the index work.
+fn candidates(selected: &[Query], profile: &Preferences, remaining: Option<&[Row]>) -> Candidates {
     let mut terms = vec![];
     let mut alternatives = vec![];
     for q in selected {
@@ -483,7 +519,7 @@ fn candidates(
         // A useful local fallback when none of the usual starting points exist.
         if let Some(rows) = remaining {
             for (i, poi) in rows.iter().enumerate() {
-                for f in destinations(poi) {
+                for f in poi.destinations() {
                     let hits = candidates.local.entry(f.name).or_default();
                     if hits.is_empty() {
                         offer(Expr::Term(f), 0.2, f.group);
@@ -518,7 +554,7 @@ pub fn suggest(
                 .any(|row| row.get(TILE_VERSION_KEY).map(String::as_str) != Some("1")),
         ),
     };
-    let supports = |term| supported(term, legacy);
+    let supports = |term| supports_tag(term, legacy);
     let complete = active.supported_by(&supports);
     // Keep a superset if a required column is missing. An uncheckable
     // alternative can still succeed, but e.g. open_now cannot make a cafe
@@ -526,8 +562,34 @@ pub fn suggest(
     let remaining = places.map(|rows| {
         rows.iter()
             .filter(|poi| active.evaluate(&|term| !supports(term) || matches(term, poi)))
+            .map(Row::Tags)
             .collect::<Vec<_>>()
     });
+    score(selected, profile, hour, remaining, legacy, complete)
+}
+
+// The index has already intersected the active chips and evaluated schedules.
+#[cfg(feature = "explore-search")]
+pub(super) fn suggest_indexed(
+    selected: &[Query],
+    rows: &[Vec<Concept>],
+    profile: &Preferences,
+    hour: u8,
+    legacy: bool,
+) -> Vec<Suggestion> {
+    let remaining = rows.iter().map(|row| Row::Concepts(row)).collect();
+    score(selected, profile, hour, Some(remaining), legacy, true)
+}
+
+fn score(
+    selected: &[Query],
+    profile: &Preferences,
+    hour: u8,
+    remaining: Option<Vec<Row>>,
+    legacy: bool,
+    complete: bool,
+) -> Vec<Suggestion> {
+    let active = Expr::All(selected.iter().map(Query::to_osm).collect());
     if remaining.as_ref().is_some_and(Vec::is_empty) {
         return vec![];
     }
@@ -547,7 +609,7 @@ pub fn suggest(
         }
         let hits = remaining
             .as_ref()
-            .filter(|_| osm.supported_by(&supports))
+            .filter(|_| supported(&osm, legacy))
             .map(|rows| {
                 if let Expr::Term(f) = &q
                     && selected.is_empty()
@@ -557,7 +619,7 @@ pub fn suggest(
                 }
                 rows.iter()
                     .enumerate()
-                    .filter_map(|(i, p)| osm.evaluate(&|term| matches(term, p)).then_some(i))
+                    .filter_map(|(i, p)| p.matches(&q, &osm).then_some(i))
                     .collect::<Vec<_>>()
             });
         if let (Some(rows), Some(ids)) = (&remaining, &hits) {

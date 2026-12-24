@@ -96,6 +96,29 @@ void main() {
   });
 
   test(
+    'a pre-Explore index remains readable while a one-time rebuild runs',
+    () async {
+      final first = newIndex();
+      first.regionsChanged(sources([seattle]));
+      await first.settled;
+      final manifest = File('${tmp.path}/search/current.json');
+      final json =
+          jsonDecode(await manifest.readAsString()) as Map<String, dynamic>;
+      (json['sources'] as Map).remove('explore');
+      await manifest.writeAsString(jsonEncode(json));
+      final next = newIndex();
+      await next.load();
+      expect(next.current.value, first.current.value);
+      next.regionsChanged(sources([seattle]));
+      await next.settled;
+      expect(next.current.value, isNot(first.current.value));
+      next.regionsChanged(sources([seattle]));
+      await next.settled;
+      expect(builds, hasLength(2));
+    },
+  );
+
+  test(
     'adding and deleting regions rebuilds from all of them; the old index goes',
     () async {
       final index = newIndex();

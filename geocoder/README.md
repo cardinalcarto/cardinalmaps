@@ -27,20 +27,25 @@ different coverage by design.
 
 ### Offline Explore
 
-In offline mode, the Explore sheet searches the unobscured map viewport
-using the pinned [z14 basemap](../planetiler-openmaptiles/README.md#offline-explore).
-It needs the rebuilt tiles with stable POI IDs and `cardinal:explore=1` in
-both the `poi` and `geocoder` layers. There is no separate Explore index.
-Autocomplete can omit unnamed places, so Explore reads the tile features
-directly and reuses the decoded window for refinements.
+Building the phone's Airmail index also indexes Explore from the downloaded
+[z14 basemap](../planetiler-openmaptiles/README.md#offline-explore). Both
+`poi` and `geocoder` need stable IDs and `cardinal:explore=1`. For each
+pointer, the builder evaluates the vocabulary against the source tags
+and indexes the matching concepts. It stores opening hours separately so
+the reader can check the local time at the place. Unnamed facilities are
+available for Explore and ID lookup without appearing in autocomplete.
 
-The app displays the ten nearest matches to the viewport center. The same
-Airmail chip expressions and place-local schedule evaluator run on the
-device and the server. Changing the camera or map release invalidates the
-window. The app requires complete coverage within 25 tiles, 8 MiB of tile
-data and 4,096 candidate IDs. When coverage is incomplete or exceeds those
-limits, zoom in on a downloaded area. Older maps still supply conservative
-refinement counts. Update the map to see matching places.
+Airmail intersects the chip postings with the existing S2 covering and
+checks exact viewport bounds. It computes refinement counts on all matches
+before limiting results to the ten nearest the viewport center. Only these
+pointers need tile reads, grouped by tile. The index also contains a packed
+coverage file (`explore-tiles-v1`, four bytes per z14 tile). Missing coverage
+and older maps are reported separately from a valid search with no results.
+
+The device rebuilds older indexes from local downloads while text search
+continues to use the previous index. When changing predicate definitions,
+bump the Explore revision in `flutter/cardinal/lib/geocoder/search_index.dart`
+to trigger a rebuild. New source keys also require a versioned tile update.
 
 ## Planet release
 

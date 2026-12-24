@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'explore.dart';
 import 'extract.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -17,6 +18,12 @@ Future<PoiFeature?> poiFeature({
   required GeocoderTile tile,
   required BigInt poiId,
 }) => RustLib.instance.api.crateApiIndexPoiFeature(tile: tile, poiId: poiId);
+
+/// Hydrate the selected stable IDs in a single tile. Missing features are omitted.
+Future<Map<BigInt, PoiFeature>> poiFeatures({
+  required GeocoderTile tile,
+  required Uint64List poiIds,
+}) => RustLib.instance.api.crateApiIndexPoiFeatures(tile: tile, poiIds: poiIds);
 
 /// The boxes to fetch a region's Who's On First places in: its bounding box split into
 /// boxes at most `side` degrees each way (see `wof::boxes`).
@@ -67,6 +74,15 @@ abstract class OfflineIndex implements RustOpaqueInterface {
   /// How many documents it has.
   Future<PlatformInt64> documents();
 
+  /// Suggestions and nearest matches for a downloaded viewport.
+  Future<OfflineExplore> explore({
+    required List<String> chips,
+    String? search,
+    required ExploreContext context,
+    required List<double> bbox,
+    String? lang,
+  });
+
   /// Opens the index in `dir`, with the query tagger at `tagger` and the categorical
   /// model at `categories` if they're given.
   static Future<OfflineIndex> open({
@@ -85,6 +101,8 @@ abstract class OfflineIndex implements RustOpaqueInterface {
   /// Results as the server's `{"results": [...]}` JSON, with `pointer` on pointers.
   Future<String> search({required OfflineQuery query});
 }
+
+enum ExploreStatus { ready, missing, legacy, tooMany }
 
 /// What a build has made so far.
 class IndexBuildStats {
@@ -197,6 +215,31 @@ enum IndexErrorKind {
 
   /// The build was finished already.
   finished,
+}
+
+/// A plan and its selected pointers come from a single immutable snapshot.
+class OfflineExplore {
+  final ExplorePlan? plan;
+  final ExploreStatus status;
+  final String results;
+
+  const OfflineExplore({
+    this.plan,
+    required this.status,
+    required this.results,
+  });
+
+  @override
+  int get hashCode => plan.hashCode ^ status.hashCode ^ results.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfflineExplore &&
+          runtimeType == other.runtimeType &&
+          plan == other.plan &&
+          status == other.status &&
+          results == other.results;
 }
 
 /// A search, as the server's `/v1/search` takes it.

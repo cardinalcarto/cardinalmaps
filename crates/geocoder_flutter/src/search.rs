@@ -40,6 +40,7 @@ pub struct Query {
 /// The index on the device, opened for searching.
 pub struct DeviceIndex {
     index: AirmailIndex,
+    coverage: crate::coverage::Coverage,
     model: Option<CategoryModel>,
 }
 
@@ -61,7 +62,11 @@ impl DeviceIndex {
         let model = categories.map(CategoryModel::open).transpose()?;
         // Opens every segment now rather than on the first search.
         index.searcher()?;
-        Ok(Self { index, model })
+        Ok(Self {
+            index,
+            model,
+            coverage: crate::coverage::Coverage::open(dir)?,
+        })
     }
 
     /// How many documents it has.
@@ -103,6 +108,24 @@ impl DeviceIndex {
             .iter()
             .map(|hit| result_json(hit, &results.admins, query.lang.as_deref()))
             .collect())
+    }
+
+    /// A missing or pre-Explore coverage file leaves text search available.
+    /// Do not report a partial viewport as zero matches.
+    pub(crate) fn explore(
+        &self,
+        chips: &[airmail::explore::Query],
+        bbox: [f64; 4],
+        prefs: &airmail::explore::rank::Preferences,
+        hour: u8,
+    ) -> Result<Option<(bool, airmail::explore::search::ExplorePage)>> {
+        let Some(legacy) = self.coverage.legacy(bbox) else {
+            return Ok(None);
+        };
+        Ok(Some((
+            legacy,
+            self.index.explore(chips, bbox, prefs, hour, 10, legacy)?,
+        )))
     }
 
     /// The place with the result ID `id`, or `None` if there's none (or `id` isn't one).
@@ -181,7 +204,11 @@ const FALLBACK_NAME_KEYS: [&str; 4] = ["official_name", "alt_name", "short_name"
 /// A hit as the server's API gives it (`airmail_service/src/api.rs`, `result_json`, with
 /// shapes), plus `pointer` for a pointer document. A document from the tiles has no POI
 /// version or OSM version.
-fn result_json(hit: &SearchHit, admins: &HashMap<u64, WofPlace>, lang: Option<&str>) -> Value {
+pub(crate) fn result_json(
+    hit: &SearchHit,
+    admins: &HashMap<u64, WofPlace>,
+    lang: Option<&str>,
+) -> Value {
     let name = match hit.kind {
         Kind::Admin => hit.wof.as_ref().map(|w| w.display_name(lang).to_string()),
         Kind::Postcode => hit.tag("postal_code").map(str::to_string),

@@ -9,7 +9,6 @@
 import 'api/explore.dart';
 import 'api/extract.dart';
 import 'api/index.dart';
-import 'api/inventory.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -27,10 +26,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_ExploreWindowPtr => wire
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow;
-
-  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_IndexBuilderPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder;
 
@@ -41,12 +36,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_RegionExtractionPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegionExtraction;
-
-  @protected
-  ExploreWindow
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    dynamic raw,
-  );
 
   @protected
   IndexBuilder
@@ -79,12 +68,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ExploreWindow
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    dynamic raw,
-  );
-
-  @protected
   OfflineIndex
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOfflineIndex(
     dynamic raw,
@@ -94,10 +77,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
 
   @protected
-  ExploreWindow
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    dynamic raw,
-  );
+  Map<BigInt, PoiFeature> dco_decode_Map_u_64_poi_feature_None(dynamic raw);
 
   @protected
   IndexBuilder
@@ -122,12 +102,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
-
-  @protected
-  ExploreWindow
-  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    dynamic raw,
-  );
 
   @protected
   ExploreChoice dco_decode_box_autoadd_explore_choice(dynamic raw);
@@ -157,13 +131,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExploreContext dco_decode_explore_context(dynamic raw);
 
   @protected
-  ExploreMatch dco_decode_explore_match(dynamic raw);
-
-  @protected
   ExplorePlan dco_decode_explore_plan(dynamic raw);
 
   @protected
   ExploreQuery dco_decode_explore_query(dynamic raw);
+
+  @protected
+  ExploreStatus dco_decode_explore_status(dynamic raw);
 
   @protected
   ExtractError dco_decode_extract_error(dynamic raw);
@@ -208,9 +182,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExploreChoice> dco_decode_list_explore_choice(dynamic raw);
 
   @protected
-  List<ExploreMatch> dco_decode_list_explore_match(dynamic raw);
-
-  @protected
   List<GeocoderTile> dco_decode_list_geocoder_tile(dynamic raw);
 
   @protected
@@ -220,7 +191,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<List<String>> dco_decode_list_list_String(dynamic raw);
 
   @protected
+  List<double> dco_decode_list_prim_f_64_loose(dynamic raw);
+
+  @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
+
+  @protected
+  Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -229,19 +206,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<(BigInt, PoiFeature)> dco_decode_list_record_u_64_poi_feature(
+    dynamic raw,
+  );
+
+  @protected
   List<WofBox> dco_decode_list_wof_box(dynamic raw);
+
+  @protected
+  OfflineExplore dco_decode_offline_explore(dynamic raw);
 
   @protected
   OfflineQuery dco_decode_offline_query(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
-
-  @protected
-  ExploreWindow?
-  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    dynamic raw,
-  );
 
   @protected
   ExploreChoice? dco_decode_opt_box_autoadd_explore_choice(dynamic raw);
@@ -256,14 +235,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PoiFeature? dco_decode_opt_box_autoadd_poi_feature(dynamic raw);
 
   @protected
-  List<Map<String, String>>? dco_decode_opt_list_Map_String_String_None(
-    dynamic raw,
-  );
-
-  @protected
-  List<ExploreMatch>? dco_decode_opt_list_explore_match(dynamic raw);
-
-  @protected
   Float64List? dco_decode_opt_list_prim_f_64_strict(dynamic raw);
 
   @protected
@@ -271,6 +242,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, String) dco_decode_record_string_string(dynamic raw);
+
+  @protected
+  (BigInt, PoiFeature) dco_decode_record_u_64_poi_feature(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -289,12 +263,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WofBox dco_decode_wof_box(dynamic raw);
-
-  @protected
-  ExploreWindow
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    SseDeserializer deserializer,
-  );
 
   @protected
   IndexBuilder
@@ -327,12 +295,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ExploreWindow
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   OfflineIndex
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOfflineIndex(
     SseDeserializer deserializer,
@@ -344,8 +306,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ExploreWindow
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
+  Map<BigInt, PoiFeature> sse_decode_Map_u_64_poi_feature_None(
     SseDeserializer deserializer,
   );
 
@@ -372,12 +333,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
-
-  @protected
-  ExploreWindow
-  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    SseDeserializer deserializer,
-  );
 
   @protected
   ExploreChoice sse_decode_box_autoadd_explore_choice(
@@ -417,13 +372,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExploreContext sse_decode_explore_context(SseDeserializer deserializer);
 
   @protected
-  ExploreMatch sse_decode_explore_match(SseDeserializer deserializer);
-
-  @protected
   ExplorePlan sse_decode_explore_plan(SseDeserializer deserializer);
 
   @protected
   ExploreQuery sse_decode_explore_query(SseDeserializer deserializer);
+
+  @protected
+  ExploreStatus sse_decode_explore_status(SseDeserializer deserializer);
 
   @protected
   ExtractError sse_decode_extract_error(SseDeserializer deserializer);
@@ -472,11 +427,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<ExploreMatch> sse_decode_list_explore_match(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<GeocoderTile> sse_decode_list_geocoder_tile(
     SseDeserializer deserializer,
   );
@@ -488,7 +438,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
 
   @protected
+  List<double> sse_decode_list_prim_f_64_loose(SseDeserializer deserializer);
+
+  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
+
+  @protected
+  Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -499,19 +455,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<(BigInt, PoiFeature)> sse_decode_list_record_u_64_poi_feature(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WofBox> sse_decode_list_wof_box(SseDeserializer deserializer);
+
+  @protected
+  OfflineExplore sse_decode_offline_explore(SseDeserializer deserializer);
 
   @protected
   OfflineQuery sse_decode_offline_query(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
-
-  @protected
-  ExploreWindow?
-  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    SseDeserializer deserializer,
-  );
 
   @protected
   ExploreChoice? sse_decode_opt_box_autoadd_explore_choice(
@@ -534,16 +492,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<Map<String, String>>? sse_decode_opt_list_Map_String_String_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<ExploreMatch>? sse_decode_opt_list_explore_match(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   Float64List? sse_decode_opt_list_prim_f_64_strict(
     SseDeserializer deserializer,
   );
@@ -553,6 +501,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, String) sse_decode_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (BigInt, PoiFeature) sse_decode_record_u_64_poi_feature(
     SseDeserializer deserializer,
   );
 
@@ -573,13 +526,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WofBox sse_decode_wof_box(SseDeserializer deserializer);
-
-  @protected
-  void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    ExploreWindow self,
-    SseSerializer serializer,
-  );
 
   @protected
   void
@@ -618,13 +564,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    ExploreWindow self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOfflineIndex(
     OfflineIndex self,
     SseSerializer serializer,
@@ -637,9 +576,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    ExploreWindow self,
+  void sse_encode_Map_u_64_poi_feature_None(
+    Map<BigInt, PoiFeature> self,
     SseSerializer serializer,
   );
 
@@ -669,13 +607,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
-
-  @protected
-  void
-  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    ExploreWindow self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_box_autoadd_explore_choice(
@@ -729,13 +660,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_explore_match(ExploreMatch self, SseSerializer serializer);
-
-  @protected
   void sse_encode_explore_plan(ExplorePlan self, SseSerializer serializer);
 
   @protected
   void sse_encode_explore_query(ExploreQuery self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_explore_status(ExploreStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_extract_error(ExtractError self, SseSerializer serializer);
@@ -798,12 +729,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_explore_match(
-    List<ExploreMatch> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_geocoder_tile(
     List<GeocoderTile> self,
     SseSerializer serializer,
@@ -822,8 +747,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_f_64_loose(
+    List<double> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_64_strict(
     Float64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_64_strict(
+    Uint64List self,
     SseSerializer serializer,
   );
 
@@ -840,20 +777,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_u_64_poi_feature(
+    List<(BigInt, PoiFeature)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_wof_box(List<WofBox> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_offline_explore(
+    OfflineExplore self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_offline_query(OfflineQuery self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
-
-  @protected
-  void
-  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    ExploreWindow? self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_opt_box_autoadd_explore_choice(
@@ -880,18 +822,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_Map_String_String_None(
-    List<Map<String, String>>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_explore_match(
-    List<ExploreMatch>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_prim_f_64_strict(
     Float64List? self,
     SseSerializer serializer,
@@ -903,6 +833,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_string_string(
     (String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_64_poi_feature(
+    (BigInt, PoiFeature) self,
     SseSerializer serializer,
   );
 
@@ -929,22 +865,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
 class RustLibWire implements BaseWire {
   RustLibWire.fromExternalLibrary(ExternalLibrary lib);
-
-  void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    int ptr,
-  ) => wasmModule
-      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-        ptr,
-      );
-
-  void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    int ptr,
-  ) => wasmModule
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-        ptr,
-      );
 
   void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(
@@ -1001,16 +921,6 @@ external RustLibWasmModule get wasmModule;
 @JS()
 @anonymous
 extension type RustLibWasmModule._(JSObject _) implements JSObject {
-  external void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    int ptr,
-  );
-
-  external void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExploreWindow(
-    int ptr,
-  );
-
   external void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIndexBuilder(
     int ptr,

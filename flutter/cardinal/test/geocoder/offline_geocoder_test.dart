@@ -8,7 +8,8 @@ import 'package:cardinal/geocoder/search_index.dart';
 import 'package:cardinal/store/store.dart' show LngLat;
 import 'package:cardinal_address/lookup.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:geocoder/geocoder.dart' show OfflineQuery;
+import 'package:geocoder/geocoder.dart'
+    show OfflineQuery, OfflineExplore, ExploreContext, ExploreStatus;
 
 /// Pike Place Market as a pointer, and an address stored whole.
 const results = {
@@ -85,6 +86,18 @@ class FakeSearcher implements OfflineSearcher {
   final String dir;
   final GeocoderModelFiles models;
   final queries = <OfflineQuery>[];
+  final explorations = <OfflineExploreRequest>[];
+
+  @override
+  Future<OfflineExplore> explore(OfflineExploreRequest request) async {
+    explorations.add(request);
+    final rows = results['results'] as List;
+    return OfflineExplore(
+      status: ExploreStatus.ready,
+      results: jsonEncode(request.chips.isEmpty ? [] : [rows.first]),
+    );
+  }
+
   var disposed = false;
 
   @override
@@ -164,6 +177,35 @@ void main() {
   });
 
   tearDown(() => tmp.delete(recursive: true));
+
+  test(
+    'Explore reuses the index and only hydrates the selected page',
+    () async {
+      OfflineExploreRequest request(List<String> chips) => (
+        chips: chips,
+        search: null,
+        context: const ExploreContext(
+          hour: 12,
+          saved: [],
+          recent: [],
+          selections: [],
+        ),
+        bounds: (west: -122.4, south: 47.5, east: -122.3, north: 47.7),
+        lang: 'en',
+      );
+      await geocoder.explore(request([]));
+      expect(native.asked, isEmpty);
+      final response = await geocoder.explore(request(['market']));
+      expect(native.opened.single.queries, isEmpty);
+      expect(native.opened.single.explorations.last.chips, ['market']);
+      expect(native.asked.single.$2.single.poiId, 230413);
+      expect(response!.places.single.version, 41);
+      expect(response.places.single.admins!.single.name, 'Seattle');
+      index.current.value = null;
+      expect(await geocoder.explore(request(['market'])), isNull);
+      expect(native.asked, hasLength(1));
+    },
+  );
 
   test('shared addresses use a hard box around the pin', () async {
     const lookup = AddressLookup('85 Pike Place', 47.6097, -122.3421);

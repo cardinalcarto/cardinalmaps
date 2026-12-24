@@ -11,6 +11,9 @@ library;
 
 import 'src/rust/frb_generated.dart';
 
+export 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Uint64List;
+
 export 'src/rust/api/explore.dart'
     show
         ExploreQuery,
@@ -21,8 +24,6 @@ export 'src/rust/api/explore.dart'
         exploreHistoryKeys,
         exploreVocabulary,
         explorePlan;
-export 'src/rust/api/inventory.dart'
-    show ExploreWindow, ExploreMatch, exploreInventory;
 export 'src/rust/api/extract.dart'
     show
         ExtractError,
@@ -38,10 +39,13 @@ export 'src/rust/api/index.dart'
         IndexError,
         IndexErrorKind,
         OfflineIndex,
+        OfflineExplore,
+        ExploreStatus,
         OfflineQuery,
         PoiFeature,
         WofBox,
         poiFeature,
+        poiFeatures,
         wofBoxes;
 
 /// Loads the native library. Call once (it is safe to call again) before using it, in

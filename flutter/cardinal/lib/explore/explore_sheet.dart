@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../directions/route_source.dart';
+import '../geocoder/geocoder.dart';
+import '../geocoder/offline_geocoder.dart';
 import '../sheet/sheet.dart';
 import '../search/search_sheet.dart';
 import '../map/map.dart';
@@ -20,7 +22,7 @@ import '../ui/adaptive.dart';
 import '../ui/cupertino_search_row.dart';
 import '../ui/haptics.dart';
 import 'explore.dart';
-import 'inventory.dart';
+import 'viewport.dart';
 
 class ExploreSheet extends StatefulWidget {
   const ExploreSheet({super.key, this.source});
@@ -43,6 +45,7 @@ class _ExploreSheetState extends State<ExploreSheet> {
   late final ExploreController _filters;
   late final Listenable _camera;
   late final OfflineMode? _mode;
+  Listenable? _indexChanges;
   Timer? _settled;
   String? _submitted;
   double? _beforeEditing;
@@ -55,12 +58,20 @@ class _ExploreSheetState extends State<ExploreSheet> {
       widget.source ??
           ExploreSource(
             clock: DirectionsScope.of(context).clock,
-            inventory: ExploreInventory.of(context),
+            geocoder: switch (GeocoderScope.of(context).offline) {
+              final OfflineGeocoder offline => offline,
+              _ => null,
+            },
+            viewport: exploreViewport(context),
             offlineMode: _mode,
             store: StoreScope.of(context),
           ),
     )..refresh();
     _filters.addListener(_updated);
+    _filters.source.geocoder?.index.then((index) {
+      if (!mounted || index == null) return;
+      _indexChanges = index.current..addListener(_moved);
+    });
     _mode?.addListener(_modeChanged);
     _camera = MapScope.of(context).cameraMoved..addListener(_moved);
   }
@@ -80,6 +91,7 @@ class _ExploreSheetState extends State<ExploreSheet> {
 
   @override
   void dispose() {
+    _indexChanges?.removeListener(_moved);
     _camera.removeListener(_moved);
     _mode?.removeListener(_modeChanged);
     _settled?.cancel();

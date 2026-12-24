@@ -21,10 +21,22 @@ typedef GeocoderModelFiles = ({String? tagger, String? categories});
 /// A tile and the stable POI ID of a feature in it.
 typedef PoiInTile = ({int z, int x, int y, int poiId});
 
+typedef OfflineExploreRequest = ({
+  List<String> chips,
+  String? search,
+  rust.ExploreContext context,
+  Viewport bounds,
+  String lang,
+});
+
+typedef OfflineExplorePage = ({rust.OfflineExplore page, List<Place> places});
+
 /// The device's index, open for searching.
 abstract interface class OfflineSearcher {
   /// The server's `{"results": [...]}` JSON.
   Future<String> search(rust.OfflineQuery query);
+
+  Future<rust.OfflineExplore> explore(OfflineExploreRequest request);
 
   /// The server's `result` JSON, or null.
   Future<String?> place(String id, String? lang);
@@ -67,29 +79,31 @@ class RustOfflineSearch implements OfflineSearchNative {
   ) async {
     await sparkle.initSparkle();
     await rust.initGeocoder();
-    final keys = {for (final w in wanted) (w.z, w.x, w.y)}.toList();
+    final byTile = <(int, int, int), List<int>>{};
+    for (final w in wanted) {
+      (byTile[(w.z, w.x, w.y)] ??= []).add(w.poiId);
+    }
     final tiles = await sparkle.basemapReadTiles(
       path: basemap,
       keys: [
-        for (final (z, x, y) in keys) sparkle.BasemapTileKey(z: z, x: x, y: y),
+        for (final (z, x, y) in byTile.keys)
+          sparkle.BasemapTileKey(z: z, x: x, y: y),
       ],
     );
-    final byKey = {for (final t in tiles) (t.z, t.x, t.y): t};
-    return [
-      for (final w in wanted)
-        if (byKey[(w.z, w.x, w.y)] case final tile?)
-          (await rust.poiFeature(
-            tile: rust.GeocoderTile(
-              z: tile.z,
-              x: tile.x,
-              y: tile.y,
-              data: tile.data,
-            ),
-            poiId: BigInt.from(w.poiId),
-          ))?.properties
-        else
-          null,
-    ];
+    // Nearby results often share a tile. Cross the bridge and decode each
+    // tile once, then restore result order (including missing pointers).
+    final found = <PoiInTile, Map<String, String>>{};
+    for (final t in tiles) {
+      final features = await rust.poiFeatures(
+        tile: rust.GeocoderTile(z: t.z, x: t.x, y: t.y, data: t.data),
+        poiIds: rust.Uint64List.fromList(byTile[(t.z, t.x, t.y)]!),
+      );
+      for (final entry in features.entries) {
+        found[(z: t.z, x: t.x, y: t.y, poiId: entry.key.toInt())] =
+            entry.value.properties;
+      }
+    }
+    return [for (final w in wanted) found[w]];
   }
 }
 
@@ -100,6 +114,18 @@ class _RustSearcher implements OfflineSearcher {
 
   @override
   Future<String> search(rust.OfflineQuery query) => index.search(query: query);
+
+  @override
+  Future<rust.OfflineExplore> explore(OfflineExploreRequest request) {
+    final b = request.bounds;
+    return index.explore(
+      chips: request.chips,
+      search: request.search,
+      context: request.context,
+      bbox: [b.west, b.south, b.east, b.north],
+      lang: request.lang,
+    );
+  }
 
   @override
   Future<String?> place(String id, String? lang) =>
@@ -187,6 +213,20 @@ class OfflineGeocoder implements Geocoder, OfflineListener {
   void _close() {
     _open?.searcher.dispose();
     _open = null;
+  }
+
+  /// The index selects the pointers and ranks refinements together. Only
+  /// the requested page needs a tile read. Pin its basemap across the await.
+  Future<OfflineExplorePage?> explore(OfflineExploreRequest request) async {
+    final searcher = await _searcher();
+    if (searcher == null) return null;
+    final files = _open!.files;
+    final page = await searcher.explore(request);
+    if (_open?.files != files) return null;
+    final hits = (jsonDecode(page.results) as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final places = await _hydrate(hits, files.basemap, request.lang);
+    return (page: page, places: places);
   }
 
   @override

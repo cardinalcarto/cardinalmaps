@@ -455,6 +455,11 @@ impl ToIndexPoi {
         self.tag("cardinal:poi_id").and_then(|id| id.parse().ok())
     }
 
+    /// Unnamed, non-address tile pointers have no text-search fields.
+    pub fn explore_only(&self) -> bool {
+        self.tile.is_some() && self.kind == Kind::Poi && self.names.is_empty()
+    }
+
     /// Gives it a stable POI ID, of the feature it was read from in a tile.
     pub fn set_pointer(&mut self, pointer: Pointer) {
         self.tags.retain(|(k, _)| k != "cardinal:poi_id");
