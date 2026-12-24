@@ -38,6 +38,9 @@ enum Command {
         /// Original full extract if patching removed untagged nodes needed by OG.
         #[arg(long)]
         og_pbf: Option<PathBuf>,
+        /// Pass QRank's CSV or gzipped CSV to OG for Wikidata prominence.
+        #[arg(long)]
+        qrank: Option<PathBuf>,
         #[arg(long)]
         dir: PathBuf,
         #[arg(long, default_value_t = 4096)]
@@ -143,6 +146,7 @@ async fn main() -> Result<()> {
             pbf,
             wof,
             og_pbf,
+            qrank,
             dir,
             memory_mib,
         } => {
@@ -161,9 +165,13 @@ async fn main() -> Result<()> {
             }
             std::fs::create_dir_all(&dir)?;
 
+            if qrank.is_none() {
+                eprintln!("Building without QRank. Supply --qrank for OG popularity ranking.");
+            }
             build_osm_pack(&BuildOsmOptions {
                 inputs: vec![og_pbf.unwrap_or_else(|| pbf.clone())],
                 pack: pack.clone(),
+                qrank,
                 memory_budget_bytes: Some(
                     memory_mib
                         .checked_mul(1 << 20)

@@ -3,15 +3,25 @@
 use airmail::{
     geometry,
     index::{SearchHit, name_key},
-    poi::{Kind, WofPlace, one_per_placetype, postcode_key},
+    poi::{AdminBand, Kind, WofPlace, one_per_placetype, postcode_key},
 };
 use anyhow::{Context, Result, ensure};
 use geo::{Intersects, Point};
 use rusqlite::{Connection, OptionalExtension};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
+
+// OG's district layer includes both counties and city boroughs. Keep
+// these eligible only when the point and name also agree. A literal
+// placetype wins over a broader equivalent (e.g. locality vs localadmin).
+fn compatible(layer: &str, placetype: &str) -> bool {
+    if layer == "district" {
+        return placetype == "borough" || AdminBand::of(placetype) == Some(AdminBand::County);
+    }
+    AdminBand::of(layer).is_some_and(|band| AdminBand::of(placetype) == Some(band))
+}
 
 pub struct Areas {
     path: PathBuf,
@@ -108,32 +118,43 @@ impl Areas {
             local_id: None,
         }))
     }
-    pub fn link(
+    pub fn link<'a>(
         &self,
         db: &Connection,
         layer: &str,
-        name: &str,
+        names: impl IntoIterator<Item = &'a str>,
         point: Point,
     ) -> Result<Option<SearchHit>> {
-        let name = name_key(name);
+        // Compare actual names in the pack to actual WOF names. OG's
+        // search dictionary can also include shortened query aliases.
+        let names: HashSet<_> = names
+            .into_iter()
+            .map(name_key)
+            .filter(|s| !s.is_empty())
+            .collect();
         let ids = self.at(db, point)?;
         let mut q = db.prepare_cached("SELECT aliases FROM wof.areas WHERE id=?")?;
-        let mut candidate = None;
+        let mut direct = vec![];
+        let mut related = vec![];
         for (id, place) in self.summaries(db, ids)? {
-            if place.placetype != layer {
+            let exact = place.placetype == layer;
+            if !exact && !compatible(layer, &place.placetype) {
                 continue;
             }
             let data: Vec<u8> = q.query_row([i64::try_from(id)?], |r| r.get(0))?;
-            if serde_json::from_slice::<Vec<String>>(&data)?.contains(&name) {
-                if candidate.is_some() {
-                    return Ok(None);
+            let aliases: Vec<String> = serde_json::from_slice(&data)?;
+            if aliases.iter().any(|alias| names.contains(alias)) {
+                if exact {
+                    direct.push(id)
+                } else {
+                    related.push(id)
                 }
-                candidate = Some(id);
             }
         }
-        match candidate {
-            None => Ok(None),
-            Some(id) => self.lookup(db, id),
+        let ids = if direct.is_empty() { related } else { direct };
+        match ids.as_slice() {
+            [id] => self.lookup(db, *id),
+            _ => Ok(None),
         }
     }
     pub fn country(&self, db: &Connection, ids: &[u64]) -> Result<Option<String>> {

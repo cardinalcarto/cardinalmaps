@@ -1,14 +1,16 @@
 """Local HTTP regression checks and warm serial latency probe for the Washington snapshot."""
 
 import argparse
+from contextlib import closing
 import http.client
 import json
 import math
 from pathlib import Path
 import statistics
-import subprocess
 import time
 import urllib.parse
+
+from loopback import service
 
 HERE = Path(__file__).resolve().parent
 PREFIXES = (HERE / "prefixes.txt").read_text().splitlines()
@@ -48,11 +50,30 @@ def exercise(http, repeats):
     assert needle == place("osm:way/12903132")
     assert place(BICYCLE)["osm"]["tags"]["amenity"] == "bicycle_parking"
     assert search("space needle", prefix="false")[0]["id"] == NEEDLE
-    assert search("space nee", within=SEATTLE)[0]["id"] == NEEDLE
-    assert NEEDLE in [hit["id"] for hit in search("400 broad s")]
+    named = search("space nee", within=SEATTLE)[0]
+    assert named["id"] == NEEDLE and "matched_address" not in named
+    addressed = next(hit for hit in search("400 broad s") if hit["id"] == NEEDLE)
+    assert addressed["matched_address"]["street"] == "Broad Street"
+    assert addressed["matched_address"]["housenumber"] == "400"
+    assert addressed["name"] == needle["name"] and "matched_address" not in needle
+    for prefix in ("true", "false"):
+        city = search("seattle", prefix=prefix, limit=1)
+        assert [r["id"] for r in city] == [SEATTLE]
     assert search("seattle wa")[0]["id"] == SEATTLE
     assert search("98109")[0]["id"] == "postcode:US/98109"
     assert not search("space nee", bbox="0,0,1,1")
+    # The map is in Spokane, the most recent fix is in Seattle. Keep both
+    # useful even in a short list. The hard bounds must apply to both.
+    spokane = "-117.50,47.60,-117.35,47.70"
+    for prefix in ("true", "false"):
+        branches = search("starbucks", viewport=spokane, prefix=prefix, limit=4)
+        assert len({hit["id"] for hit in branches}) == 4
+        lons = [hit["center"][0] for hit in branches]
+        assert any(-122.4 < x < -122.25 for x in lons), branches
+        assert any(-117.5 < x < -117.35 for x in lons), branches
+        bounded = search("starbucks", viewport=spokane, prefix=prefix, bbox=spokane)
+        assert bounded and all(-117.5 <= hit["center"][0] <= -117.35 for hit in bounded)
+    assert search("space needle", viewport=spokane)[0]["id"] == NEEDLE
     request("/v1/place?id=poi:9999999999", status=404)
     request("/v1/explore", {"chips": ["no_such_filter"], "bbox": BBOX}, status=400)
     asian = ["restaurant", "vietnamese | thai"]
@@ -99,21 +120,9 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
-    binary = HERE / "target/release/cardinal-geocoder"
-    with subprocess.Popen([binary, "serve", "--dir", args.directory, "--bind", "127.0.0.1:0"],
-                          stderr=subprocess.PIPE, text=True) as server:
-        try:
-            for line in server.stderr:
-                if line.startswith("Listening on 127.0.0.1:"):
-                    connection = http.client.HTTPConnection(line.split()[-1], timeout=30)
-                    exercise(connection, args.repeats)
-                    connection.close()
-                    break
-                print(line.strip())
-            else:
-                raise RuntimeError("service did not start")
-        finally:
-            server.terminate()
+    with service(args.directory) as host:
+        with closing(http.client.HTTPConnection(host, timeout=30)) as connection:
+            exercise(connection, args.repeats)
 
 
 if __name__ == "__main__":
