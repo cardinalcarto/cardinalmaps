@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cardinal Maps saved places, version 1",
+  "description": "A GeoJSON FeatureCollection with one point per distinct saved place. Each feature's properties.entries records all copies of that place. Array order is insignificant. Sort sibling lists and entries separately by position, lowest first.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "cardinalSavedPlacesVersion", "lists", "features"],
+  "properties": {
+    "type": { "const": "FeatureCollection" },
+    "cardinalSavedPlacesVersion": { "const": 1 },
+    "lists": { "type": "array", "items": { "$ref": "#/$defs/list" } },
+    "features": { "type": "array", "items": { "$ref": "#/$defs/feature" } }
+  },
+  "$defs": {
+    "text": { "type": ["string", "null"] },
+    "time": { "type": "string", "format": "date-time", "description": "UTC instant" },
+    "parent": {
+      "type": ["integer", "null"],
+      "description": "The containing list's ID, or null at the top level."
+    },
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "parentId", "name", "note", "position", "shownOnMap"],
+      "properties": {
+        "id": { "type": "integer" },
+        "parentId": { "$ref": "#/$defs/parent" },
+        "name": { "type": "string" },
+        "note": { "$ref": "#/$defs/text" },
+        "position": { "type": "integer" },
+        "shownOnMap": {
+          "type": "boolean",
+          "description": "The list's setting when empty. A populated list's visibility follows its contents."
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "listId", "customName", "note", "emoji", "pinned", "shownOnMap", "position", "savedAt"],
+      "properties": {
+        "id": { "type": "integer", "description": "Unique across all entries in the file." },
+        "listId": { "$ref": "#/$defs/parent" },
+        "customName": { "$ref": "#/$defs/text" },
+        "note": { "$ref": "#/$defs/text" },
+        "emoji": { "$ref": "#/$defs/text" },
+        "pinned": { "type": "boolean", "description": "Pinned to Cardinal's home screen." },
+        "shownOnMap": { "type": "boolean" },
+        "position": { "type": "integer" },
+        "savedAt": { "$ref": "#/$defs/time" }
+      }
+    },
+    "feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "geometry", "properties"],
+      "properties": {
+        "type": { "const": "Feature" },
+        "id": { "type": "string", "description": "Cardinal place ID. Treat as opaque, especially for local or offline places." },
+        "geometry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "coordinates"],
+          "properties": {
+            "type": { "const": "Point" },
+            "coordinates": {
+              "description": "Stored center, WGS 84 longitude then latitude in degrees.",
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "prefixItems": [
+                { "type": "number", "minimum": -180, "maximum": 180 },
+                { "type": "number", "minimum": -90, "maximum": 90 }
+              ]
+            }
+          }
+        },
+        "properties": { "$ref": "#/$defs/place" }
+      }
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind", "name", "countryCode", "version", "osmType", "osmId", "bounds",
+        "shape", "address", "admins", "tags", "updatedAt", "accessedAt", "entries"
+      ],
+      "properties": {
+        "kind": { "type": "string", "examples": ["poi", "address", "admin", "point", "pin"] },
+        "name": { "$ref": "#/$defs/text", "description": "Stored name before per-entry custom names." },
+        "countryCode": { "$ref": "#/$defs/text" },
+        "version": { "type": ["integer", "null"], "description": "OpenStreetMap element version, if known." },
+        "osmType": { "enum": ["node", "way", "relation", null] },
+        "osmId": { "type": ["string", "null"], "pattern": "^[0-9]+$", "description": "Decimal OpenStreetMap element ID." },
+        "bounds": {
+          "description": "West, south, east, north in degrees.",
+          "type": ["array", "null"],
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "type": "number" }
+        },
+        "shape": {
+          "description": "Original GeoJSON geometry when stored, independent of the center.",
+          "type": ["object", "null"],
+          "required": ["type"],
+          "properties": { "type": { "type": "string" } }
+        },
+        "address": {
+          "type": ["object", "null"],
+          "required": ["housenumber", "street", "unit", "postcode"],
+          "properties": {
+            "housenumber": { "$ref": "#/$defs/text" },
+            "street": { "$ref": "#/$defs/text" },
+            "unit": { "$ref": "#/$defs/text" },
+            "postcode": { "$ref": "#/$defs/text" }
+          }
+        },
+        "admins": {
+          "description": "Containing administrative areas, smallest first.",
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["id", "placetype", "name", "abbreviation"],
+            "properties": {
+              "id": { "type": "string", "description": "Who's On First ID, or empty if only the name is known." },
+              "placetype": { "type": "string" },
+              "name": { "type": "string" },
+              "abbreviation": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "tags": { "type": "object", "additionalProperties": { "type": "string" } },
+        "updatedAt": { "$ref": "#/$defs/time", "description": "When Cardinal stored the place." },
+        "accessedAt": { "$ref": "#/$defs/time", "description": "Last local record access. This does not establish a visit." },
+        "entries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/entry" } }
+      }
+    }
+  }
+}

@@ -64,6 +64,7 @@ dev_dependencies:
   drift_dev: ^2.35.2
   build_runner: ^2.17.1
   fake_async: ^1.3.3
+  share_plus_platform_interface: ^7.2.0
   crypto: ^3.0.8
   # The routing package's, for `test_rust/` to load the host build of the library.
   flutter_rust_bridge: 2.13.0

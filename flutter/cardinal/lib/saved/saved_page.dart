@@ -12,9 +12,11 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoMenuAnchor,
         CupertinoMenuItem,
         showCupertinoModalPopup;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../routes.dart';
 import '../sheet/sheet.dart';
@@ -37,6 +39,7 @@ import 'saved_names.dart';
 ///
 /// | In | When | Then |
 /// |---|---|---|
+/// | browsing | top-level More options → Export all | save or share all places and lists as JSON |
 /// | browsing | a place's tapped | its card opens |
 /// | browsing | a list's tapped | it opens as a page over this one, at the same height |
 /// | browsing | back | up a list; from the top level, to search |
@@ -98,6 +101,8 @@ class _SavedPageState extends State<SavedPage> {
   List<SavedList> _lists = const [];
   List<SavedPlace> _places = const [];
 
+  final _moreButton = GlobalKey();
+  bool _exporting = false;
   bool _editing = false;
   final _selected = <Object>{};
 
@@ -185,6 +190,53 @@ class _SavedPageState extends State<SavedPage> {
       action: undo == null ? null : 'Undo',
       onAction: undo == null ? null : () => unawaited(store.restore(undo)),
     );
+  }
+
+  Future<void> _export() async {
+    if (_exporting) return;
+    _exporting = true;
+    try {
+      final android = Theme.of(context).platform == TargetPlatform.android;
+      final confirmed = await showAppDialog<bool>(
+        context: context,
+        title: 'Export all saved places?',
+        message:
+            'This JSON file includes all your lists, precise locations, custom names, notes and last access times. '
+            'Use only apps you trust to save or open this backup.',
+        scrollable: true,
+        actions: [
+          const AppDialogAction(label: 'Cancel', value: false),
+          AppDialogAction(
+            label: android ? 'Save JSON' : 'Share JSON',
+            value: true,
+            isDefault: true,
+          ),
+        ],
+      );
+      if (confirmed != true || !mounted) return;
+      final data = await _store.exportJson();
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      if (android) {
+        const channel = MethodChannel('cardinal/saved/export');
+        final saved = await channel.invokeMethod<bool>('save', data);
+        if (saved == true) _message('Saved places exported.');
+        return;
+      }
+      // The menu item is gone by now. Anchor the iPad popover to its button.
+      final box = _moreButton.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(data, mimeType: 'application/json')],
+          fileNameOverrides: const ['cardinal-saved-places.json'],
+          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
+    } on Object {
+      _message('Couldn’t export saved places. Try again.');
+    } finally {
+      _exporting = false;
+    }
   }
 
   Future<void> _newList() async {
@@ -458,6 +510,10 @@ class _SavedPageState extends State<SavedPage> {
                             onBack: widget.listId == null
                                 ? null
                                 : () => _goUp(1),
+                            moreButton: _moreButton,
+                            onExport: widget.listId == null && _items.isNotEmpty
+                                ? _export
+                                : null,
                             onNewList: _newList,
                             onSelect: _items.isEmpty ? null : _select,
                           ),
@@ -617,6 +673,8 @@ class _BrowsingHeader extends StatelessWidget {
     required this.crumbs,
     required this.onCrumb,
     required this.onBack,
+    required this.moreButton,
+    required this.onExport,
     required this.onNewList,
     required this.onSelect,
   });
@@ -631,6 +689,8 @@ class _BrowsingHeader extends StatelessWidget {
 
   /// Up a list, from a nested one; null at the top level.
   final VoidCallback? onBack;
+  final Key moreButton;
+  final VoidCallback? onExport;
   final VoidCallback onNewList;
 
   /// Selecting, null with nothing to select.
@@ -704,6 +764,7 @@ class _BrowsingHeader extends StatelessWidget {
             onPressed: onNewList,
           ),
           PopupMenuButton<void>(
+            key: moreButton,
             tooltip: 'More options',
             // Over the whole app, not clipped to the sheet.
             useRootNavigator: true,
@@ -713,6 +774,8 @@ class _BrowsingHeader extends StatelessWidget {
                 onTap: onSelect,
                 child: const Text('Select'),
               ),
+              if (onExport != null)
+                PopupMenuItem(onTap: onExport, child: const Text('Export all')),
             ],
           ),
         ],
@@ -761,6 +824,7 @@ class _BrowsingHeader extends StatelessWidget {
             ),
           ),
           CupertinoMenuAnchor(
+            key: moreButton,
             useRootOverlay: true,
             menuChildren: [
               CupertinoMenuItem(
@@ -773,6 +837,12 @@ class _BrowsingHeader extends StatelessWidget {
                 onPressed: onNewList,
                 child: const Text('New List'),
               ),
+              if (onExport != null)
+                CupertinoMenuItem(
+                  trailing: const Icon(CupertinoIcons.share),
+                  onPressed: onExport,
+                  child: const Text('Export All'),
+                ),
             ],
             builder: (context, controller, child) {
               void toggle() =>

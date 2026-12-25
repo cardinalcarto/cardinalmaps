@@ -1,0 +1,64 @@
+{
+  "type": "FeatureCollection",
+  "cardinalSavedPlacesVersion": 1,
+  "lists": [
+    { "id": 1, "parentId": null, "name": "Trips", "note": "Weekends", "position": 0, "shownOnMap": true },
+    { "id": 3, "parentId": 1, "name": "Breakfast", "note": null, "position": 1, "shownOnMap": true },
+    { "id": 4, "parentId": 1, "name": "Later", "note": null, "position": 0, "shownOnMap": false }
+  ],
+  "features": [
+    {
+      "type": "Feature",
+      "id": "poi:123",
+      "geometry": { "type": "Point", "coordinates": [-122.32, 47.61] },
+      "properties": {
+        "kind": "poi",
+        "name": "Example Café",
+        "countryCode": "US",
+        "version": 5,
+        "osmType": "way",
+        "osmId": "12345678901",
+        "bounds": [-122.321, 47.609, -122.319, 47.611],
+        "shape": {
+          "type": "Polygon",
+          "coordinates": [[[-122.321, 47.609], [-122.319, 47.609], [-122.32, 47.611], [-122.321, 47.609]]]
+        },
+        "address": { "housenumber": "12", "street": "Example St", "unit": "B", "postcode": "98101" },
+        "admins": [
+          { "id": "wof:101730401", "placetype": "locality", "name": "Seattle", "abbreviation": null },
+          { "id": "wof:85688623", "placetype": "region", "name": "Washington", "abbreviation": "WA" }
+        ],
+        "tags": { "amenity": "cafe", "outdoor_seating": "yes" },
+        "updatedAt": "2026-01-01T08:35:00.000Z",
+        "accessedAt": "2026-05-10T13:40:00.000Z",
+        "entries": [
+          { "id": 1, "listId": null, "customName": "Coffee", "note": "Quiet upstairs", "emoji": "☕", "pinned": true, "shownOnMap": true, "position": -1, "savedAt": "2026-01-01T08:36:00.000Z" },
+          { "id": 2, "listId": 3, "customName": null, "note": "Try the waffles", "emoji": null, "pinned": false, "shownOnMap": false, "position": 0, "savedAt": "2026-05-10T13:41:00.000Z" }
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "local:pin:47.620000,-122.310000",
+      "geometry": { "type": "Point", "coordinates": [-122.31, 47.62] },
+      "properties": {
+        "kind": "pin",
+        "name": null,
+        "countryCode": null,
+        "version": null,
+        "osmType": null,
+        "osmId": null,
+        "bounds": null,
+        "shape": null,
+        "address": null,
+        "admins": null,
+        "tags": {},
+        "updatedAt": "2026-05-10T14:00:00.000Z",
+        "accessedAt": "2026-05-10T14:00:00.000Z",
+        "entries": [
+          { "id": 3, "listId": null, "customName": "Meet here", "note": null, "emoji": "📍", "pinned": false, "shownOnMap": true, "position": -2, "savedAt": "2026-05-10T14:02:00.000Z" }
+        ]
+      }
+    }
+  ]
+}

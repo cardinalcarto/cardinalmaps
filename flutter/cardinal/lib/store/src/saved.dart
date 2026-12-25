@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 
 import 'database.dart';
 import 'place.dart';
+import 'saved_export.dart';
 
 /// Something in Saved: a list or a place.
 sealed class SavedItem {
@@ -247,6 +248,9 @@ class SavedStore {
 
   final CardinalDatabase _db;
   final DateTime Function() _now;
+
+  /// All lists, copies and their full stored places as UTF-8 GeoJSON.
+  Future<Uint8List> exportJson() => exportSavedPlaces(_db);
 
   /// A bounded, distinct sample for Explore. Reading tags must not touch
   /// access times or load shapes, personal names, notes and list contents.

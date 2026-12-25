@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cardinal/store/store.dart';
 import 'package:drift/drift.dart' show Value;
@@ -17,6 +18,11 @@ class FakeSavedStore implements SavedStore {
   final _changes = StreamController<void>.broadcast(sync: true);
   int _nextId = 1;
   int _nextEntry = 1;
+
+  late Future<Uint8List> Function() onExport;
+
+  @override
+  Future<Uint8List> exportJson() => onExport();
 
   @override
   Future<Map<String, Map<String, String>>> recentTags() async => {
