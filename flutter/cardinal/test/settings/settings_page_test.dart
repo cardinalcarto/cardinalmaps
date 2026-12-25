@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:cardinal/directions/route_source.dart';
+import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:cardinal/offline/offline_mode.dart';
@@ -7,6 +9,7 @@ import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/purchases.dart';
+import 'package:cardinal/settings/accessibility.dart';
 import 'package:cardinal/settings/settings_button.dart';
 import 'package:cardinal/settings/settings_page.dart';
 import 'package:cardinal/sheet/sheet.dart';
@@ -14,7 +17,9 @@ import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
+import 'package:cardinal/ui/adaptive.dart';
 import 'package:cardinal/ui/theme.dart';
+import 'package:cardinal/units.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoIcons, CupertinoNavigationBar;
 import 'package:flutter_test/flutter_test.dart';
@@ -51,7 +56,7 @@ void main() {
     bool settle = true,
   }) async {
     tester.view
-      ..physicalSize = appScreen * 2
+      ..physicalSize = const Size(400, 1400) * 2
       ..devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final places = FakePlaceStore();
@@ -126,9 +131,112 @@ void main() {
         tester.getTopLeft(find.text('Live transit in offline mode')).dy,
         greaterThan(tester.getTopLeft(find.text('Offline mode')).dy),
       );
-      expect(find.byType(Switch), findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: row('Live transit in offline mode'),
+          matching: find.byType(Switch),
+        ),
+        findsOneWidget,
+      );
     });
   });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    group('General on $platform', () {
+      Future<void> tap(WidgetTester tester, String text) async {
+        await tester.tap(find.text(text));
+        await tester.pumpAndSettle();
+      }
+
+      Finder control(String title) => find.descendant(
+        of: find.widgetWithText(AppSwitchTile, title),
+        matching: find.byType(AppSwitch),
+      );
+
+      testWidgets('changes distance units and can follow the device again', (
+        tester,
+      ) async {
+        final settings = SettingsStore.inMemory();
+        await pumpSettings(
+          tester,
+          Entitlements(const NoPurchases()),
+          platform: platform,
+          settings: settings,
+        );
+        expect(find.text('Automatic'), findsOneWidget);
+        for (final (label, units) in [
+          ('Metric', UnitSystem.metric),
+          ('Imperial', UnitSystem.imperial),
+          ('Automatic', UnitSystem.locale),
+        ]) {
+          await tap(tester, 'Distance units');
+          await tap(tester, label);
+          expect(await settings.get(unitSystem), units);
+          expect(find.text(label), findsOneWidget);
+        }
+      });
+
+      testWidgets(
+        'wheelchair routing resets transit access to the new default',
+        (tester) async {
+          final settings = SettingsStore.inMemory();
+          await settings.set(lastTransitAccess, TransitAccess.cycling);
+          await pumpSettings(
+            tester,
+            Entitlements(const NoPurchases()),
+            platform: platform,
+            settings: settings,
+          );
+          const title = 'Wheelchair routing';
+          final toggle = control(title);
+          expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+          await tap(tester, title);
+          expect(await settings.get(wheelchairByDefault), isTrue);
+          final access = await settings.get(lastTransitAccess);
+          expect(
+            transitAccess(access, wheelchair: true),
+            TransitAccess.wheelchair,
+          );
+          expect(tester.widget<AppSwitch>(toggle).value, isTrue);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expect(await settings.get(wheelchairByDefault), isFalse);
+        },
+      );
+
+      testWidgets('only clears recent searches after confirmation', (
+        tester,
+      ) async {
+        final settings = SettingsStore.inMemory();
+        await pumpSettings(
+          tester,
+          Entitlements(const NoPurchases()),
+          platform: platform,
+          settings: settings,
+        );
+        final history = StoreScope.of(tester.element(find.byType(SettingsPage)))
+            .recentSearches;
+        const place = Place(id: 'poi:1', kind: 'poi', center: LngLat(0, 0));
+        await history.record(place);
+        const title = 'Save search history';
+        final toggle = control(title);
+        expect(tester.widget<AppSwitch>(toggle).value, isTrue);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        await tap(tester, 'Cancel');
+        expect(await settings.get(saveSearchHistory), isTrue);
+        expect((await history.recentTags()).keys, [place.id]);
+        await tap(tester, title);
+        await tap(tester, 'Turn off and delete');
+        expect(await settings.get(saveSearchHistory), isFalse);
+        expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+        expect(await history.recentTags(), isEmpty);
+        await tap(tester, title);
+        expect(await settings.get(saveSearchHistory), isTrue);
+        expect(await history.recentTags(), isEmpty);
+      });
+    });
+  }
 
   group('navigation voice', () {
     /// Speech's data, ready, with Kyutai's voices.

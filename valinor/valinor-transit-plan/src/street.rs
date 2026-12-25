@@ -184,12 +184,10 @@ impl Default for StreetConfig {
 
 /// The pedestrian, bicycle, or wheelchair costing, as Thor's options and a Sif costing.
 fn costing_parts(mode: TravelMode) -> Result<(CostingProto, i32), StreetError> {
-    let (costing_type, options, key): (_, &[u8], _) = match mode {
-        TravelMode::Walking => (CostingType::Pedestrian, b"{}", "/none"),
-        TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => {
-            (CostingType::Bicycle, b"{}", "/none")
-        }
-        TravelMode::Wheelchair => (
+    let (costing_type, options, key): (_, &[u8], _) = match mode.transfer_mode() {
+        TransferMode::Walking => (CostingType::Pedestrian, b"{}", "/none"),
+        TransferMode::Cycling => (CostingType::Bicycle, b"{}", "/none"),
+        TransferMode::Wheelchair => (
             CostingType::Pedestrian,
             br#"{"o":{"type":"wheelchair"}}"#,
             "/o",
@@ -220,9 +218,9 @@ fn trip_options(mode: TravelMode, language: &str) -> Result<Options, StreetError
 }
 
 fn sif_mode(mode: TravelMode) -> SifMode {
-    match mode {
-        TravelMode::Walking | TravelMode::Wheelchair => SifMode::Pedestrian,
-        TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => SifMode::Bicycle,
+    match mode.transfer_mode() {
+        TransferMode::Walking | TransferMode::Wheelchair => SifMode::Pedestrian,
+        TransferMode::Cycling => SifMode::Bicycle,
     }
 }
 
@@ -387,7 +385,7 @@ impl ModeBindings {
         let attach = |mode| -> Result<Arc<StopAttachments>, OpenPlannerError> {
             let snaps = snaps(mode);
             let bindings = source.bindings(
-                transfer_mode(mode),
+                mode.transfer_mode(),
                 street,
                 Arc::clone(&snaps),
                 || -> Result<StopAttachments, OpenPlannerError> {
@@ -405,20 +403,11 @@ impl ModeBindings {
     }
 
     fn for_mode(&self, mode: TravelMode) -> &Arc<StopAttachments> {
-        match mode {
-            TravelMode::Walking => &self.walking,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => &self.cycling,
-            TravelMode::Wheelchair => &self.wheelchair,
+        match mode.transfer_mode() {
+            TransferMode::Walking => &self.walking,
+            TransferMode::Cycling => &self.cycling,
+            TransferMode::Wheelchair => &self.wheelchair,
         }
-    }
-}
-
-/// The transfer tiles' name for a travel mode.
-fn transfer_mode(mode: TravelMode) -> TransferMode {
-    match mode {
-        TravelMode::Walking => TransferMode::Walking,
-        TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => TransferMode::Cycling,
-        TravelMode::Wheelchair => TransferMode::Wheelchair,
     }
 }
 
@@ -481,10 +470,7 @@ impl<'a> ModeWorker<'a> {
         let mut access = StopTables::new(tiles, any_costing(mode)?);
         let mut egress = StopTables::new(tiles, any_costing(mode)?);
         // Access and egress run on every plan; transfers and their draws keep the table's factor.
-        if matches!(
-            mode,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy
-        ) {
+        if mode.transfer_mode() == TransferMode::Cycling {
             access.set_cost_factor_override(Some(CYCLING_ACCESS_COST_FACTOR));
             egress.set_cost_factor_override(Some(CYCLING_ACCESS_COST_FACTOR));
         }
@@ -756,10 +742,10 @@ impl StreetSearch<'_, '_> {
         from: LatLon,
         to: LatLon,
     ) -> DirectSearch {
-        let speed = match self.mode {
-            TravelMode::Walking => WALKING_SPEED_MPS,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => CYCLING_SPEED_MPS,
-            TravelMode::Wheelchair => WHEELCHAIR_SPEED_MPS,
+        let speed = match self.mode.transfer_mode() {
+            TransferMode::Walking => WALKING_SPEED_MPS,
+            TransferMode::Cycling => CYCLING_SPEED_MPS,
+            TransferMode::Wheelchair => WHEELCHAIR_SPEED_MPS,
         };
         if approximate_meters(from, to) / speed > DIRECT_SEARCH_MAX_SECONDS {
             return DirectSearch::NotSearched;
@@ -1163,10 +1149,10 @@ struct BaseSnaps {
 
 impl BaseSnaps {
     fn for_mode(&self, mode: TravelMode) -> Arc<StopSnaps> {
-        Arc::clone(match mode {
-            TravelMode::Walking => &self.walking,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => &self.cycling,
-            TravelMode::Wheelchair => &self.wheelchair,
+        Arc::clone(match mode.transfer_mode() {
+            TransferMode::Walking => &self.walking,
+            TransferMode::Cycling => &self.cycling,
+            TransferMode::Wheelchair => &self.wheelchair,
         })
     }
 }
@@ -1224,10 +1210,10 @@ impl StopSnapper for TileSnapper {
                 cycling,
                 wheelchair,
                 ..
-            } => Ok(Arc::clone(match mode {
-                TravelMode::Walking => walking,
-                TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => cycling,
-                TravelMode::Wheelchair => wheelchair,
+            } => Ok(Arc::clone(match mode.transfer_mode() {
+                TransferMode::Walking => walking,
+                TransferMode::Cycling => cycling,
+                TransferMode::Wheelchair => wheelchair,
             })),
             #[cfg(any(test, feature = "test-support"))]
             BaseTransfers::Build {
@@ -1239,12 +1225,10 @@ impl StopSnapper for TileSnapper {
                 let costing = any_costing(mode).map_err(snap_setup_error)?;
                 let threads =
                     std::thread::available_parallelism().unwrap_or(core::num::NonZeroUsize::MIN);
-                let seconds = match mode {
-                    TravelMode::Walking => *walking_seconds,
-                    TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => {
-                        *cycling_seconds
-                    }
-                    TravelMode::Wheelchair => *wheelchair_seconds,
+                let seconds = match mode.transfer_mode() {
+                    TransferMode::Walking => *walking_seconds,
+                    TransferMode::Cycling => *cycling_seconds,
+                    TransferMode::Wheelchair => *wheelchair_seconds,
                 };
                 TransferTable::build(&tiles, &costing, snaps, seconds, threads, &|| false)?
                     .map(Arc::new)
@@ -1475,10 +1459,10 @@ impl StreetPlanner {
         let modes = ModeBindings::open(
             &tiles,
             &|mode| {
-                Arc::clone(match mode {
-                    TravelMode::Walking => &walking,
-                    TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => &cycling,
-                    TravelMode::Wheelchair => &wheelchair,
+                Arc::clone(match mode.transfer_mode() {
+                    TransferMode::Walking => &walking,
+                    TransferMode::Cycling => &cycling,
+                    TransferMode::Wheelchair => &wheelchair,
                 })
             },
             Some(&build.bindings),
@@ -1817,10 +1801,10 @@ impl StreetPlanner {
             transfer,
             spare_tables,
             costing,
-        } = match context.mode {
-            TravelMode::Walking => walking,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => cycling,
-            TravelMode::Wheelchair => wheelchair,
+        } = match context.mode.transfer_mode() {
+            TransferMode::Walking => walking,
+            TransferMode::Cycling => cycling,
+            TransferMode::Wheelchair => wheelchair,
         };
         let bindings = Arc::clone(pool.bindings()?.for_mode(context.mode));
         let search = StreetSearch {

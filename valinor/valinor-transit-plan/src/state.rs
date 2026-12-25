@@ -73,6 +73,7 @@ use valinor_gtfs_rt::{
     RiderData, build_overlay,
 };
 use valinor_transit::{RouteId, ServiceDate, Snapshot, StopId};
+use valinor_walk::transfer_tile::TransferMode;
 use valinor_walk::{SnappedStop, StopAttachments, StopSnaps, TransferTable, WalkError};
 
 use crate::error::StateError;
@@ -263,10 +264,10 @@ pub struct ModeSnaps {
 impl ModeSnaps {
     /// The snaps for a travel mode.
     pub fn for_mode(&self, mode: TravelMode) -> &Arc<StopSnaps> {
-        match mode {
-            TravelMode::Walking => &self.walking,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => &self.cycling,
-            TravelMode::Wheelchair => &self.wheelchair,
+        match mode.transfer_mode() {
+            TransferMode::Walking => &self.walking,
+            TransferMode::Cycling => &self.cycling,
+            TransferMode::Wheelchair => &self.wheelchair,
         }
     }
 
@@ -274,21 +275,19 @@ impl ModeSnaps {
     /// the base stops' bindings; `None` without new stops.
     pub fn new_stop_bindings(&self, mode: TravelMode) -> Option<&Arc<StopAttachments>> {
         let [walking, cycling, wheelchair] = self.new_stops.as_ref()?;
-        Some(match mode {
-            TravelMode::Walking => walking,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => cycling,
-            TravelMode::Wheelchair => wheelchair,
+        Some(match mode.transfer_mode() {
+            TransferMode::Walking => walking,
+            TransferMode::Cycling => cycling,
+            TransferMode::Wheelchair => wheelchair,
         })
     }
 
     /// The precomputed walks between stops for a travel mode.
     pub fn transfers_for_mode(&self, mode: TravelMode) -> &Arc<TransferTable> {
-        match mode {
-            TravelMode::Walking => &self.walking_transfers,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => {
-                &self.cycling_transfers
-            }
-            TravelMode::Wheelchair => &self.wheelchair_transfers,
+        match mode.transfer_mode() {
+            TransferMode::Walking => &self.walking_transfers,
+            TransferMode::Cycling => &self.cycling_transfers,
+            TransferMode::Wheelchair => &self.wheelchair_transfers,
         }
     }
 

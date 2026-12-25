@@ -1339,8 +1339,9 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
             return Ok(());
         }
 
-        // A brand-new trip copies its route's bicycle rule if its route is known. It says nothing
-        // about wheelchairs unless its vehicle does, and unknown accessibility is allowed.
+        // A brand-new trip has no trip-level bike policy. Retain inherited
+        // eligibility for older clients, and let warning-capable clients
+        // offer it even if there's no scheduled pattern to inherit from.
         let route_id = update.trip.route_id.clone();
         let bikes = route_id
             .as_deref()
@@ -1356,7 +1357,8 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
             RouteAttributes::NONE
         } else {
             RouteAttributes::WHEELCHAIR_ACCESSIBLE
-        } | bikes;
+        } | bikes
+            | RouteAttributes::BIKES_UNKNOWN;
         self.added
             .entry((stops, attributes))
             .or_default()

@@ -223,13 +223,16 @@ fn metro_trips() -> Vec<Trip> {
     ));
     // Afternoon routes for the stop choice, apart from the morning's.
     // Route 8 rides from `N1` to `N2` for longer than the walk between them takes.
-    for (id, n1) in [("R8-1335", hm(13, 35) + 40), ("R8-1344", hm(13, 44))] {
+    for (id, n1, access) in [
+        ("R8-1335", hm(13, 35) + 40, "2"),
+        ("R8-1344", hm(13, 44), "1"),
+    ] {
         trips.push((
             "R8",
             id.to_owned(),
             "Long Way",
             "0",
-            "",
+            access,
             "",
             vec![("N1", n1, ""), ("N2", n1 + 380, ""), ("NF", n1 + 900, "")],
         ));
@@ -657,6 +660,7 @@ fn detail_request(route: &str, headsigns: &[&str], stop: &str, time: i64) -> Rou
         time,
         now: FEED_TIME + 15,
         mode: TravelMode::Walking,
+        include_inaccessible: false,
         walk_seconds: 0,
         horizon_seconds: 7200,
         max_departures: 3,
@@ -1044,6 +1048,36 @@ fn the_earliest_trip_is_caught_at_the_nearest_stop_where_it_still_can_be() {
 }
 
 #[test]
+fn wheelchair_browsing_prefers_a_stop_for_an_accessible_trip_and_lists_all_runs_there() {
+    let state = state();
+    let browse = |time| {
+        let response = run(
+            &state,
+            &NearbyRequest {
+                mode: TravelMode::Wheelchair,
+                include_inaccessible: true,
+                ..request(time)
+            },
+        );
+        route(&response, FEED, "R8").pages[0].clone()
+    };
+    // The earlier, inaccessible bus is still catchable at N2. The next bus
+    // can be boarded closer to home at N1.
+    let page = browse(at(13, 35, 41) - i64::from(WALK_N1));
+    assert_eq!(page.stop.stop_id, "N1");
+    assert_eq!(rows(&page), vec![("R8-1344", at(13, 44, 0), SCHEDULED)]);
+
+    // A second earlier both trips are visible there, in departure order.
+    let page = browse(at(13, 35, 40) - i64::from(WALK_N1));
+    assert_eq!(
+        page.departures[0].accessibility,
+        Accessibility::Inaccessible
+    );
+    assert_eq!(page.departures[1].accessibility, Accessibility::Accessible);
+    assert_eq!(page.soonest_departure, at(13, 35, 40));
+}
+
+#[test]
 fn equal_walks_take_the_earlier_departure() {
     let state = state();
     // `N3` and `N1` are both 42 s away; the trip leaves `N3` first.
@@ -1051,6 +1085,23 @@ fn equal_walks_take_the_earlier_departure() {
     let twins = &route(&response, FEED, "R9").pages[0];
     assert_eq!(twins.stop.stop_id, "N3");
     assert_eq!(rows(twins), vec![("R9-1305", june_15(13, 5), SCHEDULED)]);
+}
+
+#[test]
+fn wheelchair_browsing_prefers_a_usable_stop_even_when_the_trip_is_unknown() {
+    let response = run(
+        &state(),
+        &NearbyRequest {
+            mode: TravelMode::Wheelchair,
+            include_inaccessible: true,
+            ..request(june_15(13, 0))
+        },
+    );
+    let page = &route(&response, FEED, "R9").pages[0];
+    // The same run calls at inaccessible N3 first.
+    assert_eq!(page.stop.stop_id, "N1");
+    assert_eq!(rows(page), vec![("R9-1305", june_15(13, 6), SCHEDULED)]);
+    assert_eq!(page.departures[0].accessibility, Accessibility::Unknown);
 }
 
 #[test]
@@ -1165,6 +1216,45 @@ fn a_wheelchair_rider_sees_only_what_they_can_board() {
             .iter()
             .all(|d| d.accessibility == Accessibility::Accessible)
     );
+}
+
+#[test]
+fn wheelchair_browsing_includes_inaccessible_trips_and_stops_in_both_views() {
+    let state = state();
+    let time = june_15(8, 0);
+    let body = serde_json::json!({
+        "location": {"lat": HOME.lat, "lon": HOME.lon},
+        "time": time,
+        "mode": "wheelchair",
+        "include_inaccessible": true,
+    });
+    let browse = crate::json::parse_nearby(body.to_string().as_bytes(), FEED_TIME + 15)
+        .expect("nearby request");
+    assert_eq!(browse.mode, TravelMode::Wheelchair);
+    let response = run(&state, &browse);
+    // The synthetic search gives both modes the same travel times.
+    assert_eq!(response, run(&state, &request(time)));
+    for id in ["R4", "R5"] {
+        let page = &route(&response, FEED, id).pages[0];
+        let departure = &page.departures[0];
+        assert_eq!(departure.accessibility, Accessibility::Inaccessible);
+        let query = RouteDetailRequest {
+            mode: TravelMode::Wheelchair,
+            include_inaccessible: true,
+            walk_seconds: page.walk_seconds,
+            trip: Some(TripChoice {
+                trip_id: departure.trip_id.clone(),
+                start_date: departure.start_date.clone(),
+            }),
+            ..detail_request(id, &[&page.headsigns[0]], &page.stop.stop_id, time)
+        };
+        let answer = detail(&state, &query);
+        assert_eq!(&answer.departures[0], departure);
+        assert_eq!(
+            answer.ride.expect("selected trip").accessibility,
+            Accessibility::Inaccessible
+        );
+    }
 }
 
 #[test]

@@ -151,6 +151,7 @@ void main() {
       {
         'location': {'lat': 47.65, 'lon': -122.35},
         'mode': 'wheelchair',
+        'include_inaccessible': true,
         'max_walk_seconds': 1800,
         'horizon_seconds': 7200,
         'max_departures': 3,
@@ -187,6 +188,7 @@ void main() {
         'headsigns': ['Northgate', 'Northgate via 2nd'],
         'stop_id': 'N1',
         'mode': 'wheelchair',
+        'include_inaccessible': true,
         'walk_seconds': 42,
         'horizon_seconds': 7200,
         'max_departures': 6,

@@ -43,7 +43,7 @@ pub struct PlanResponse {
     pub window: Window,
     /// What real-time data this answer used, and how old it was.
     pub realtime: RealtimeStatus,
-    /// Every Pareto-optimal journey of the window, by departure then trips.
+    /// Pareto-optimal journeys after the direct walking or rolling comparison, by departure then trips.
     pub journeys: Vec<Journey>,
     /// Why `journeys` is empty; absent when it isn't.
     pub no_journeys_reason: Option<NoJourneysReason>,
@@ -108,8 +108,8 @@ pub enum NoJourneysReason {
     NoEgress,
     /// Stops are in range at both ends, but no service connects them in the window.
     NoService,
-    /// Transit was found, but every journey is slower than going there directly.
-    SlowerThanDirect,
+    /// Every journey requires more walking or rolling than going directly.
+    MoreWalkingThanDirect,
 }
 
 /// How a direct street search for the whole trip fared.

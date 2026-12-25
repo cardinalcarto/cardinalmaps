@@ -1,6 +1,6 @@
 //! Replays a compiled file into `valinor-transit`'s builder.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use valinor_transit::{
     BuildError, PairRule, ResolvedTrip, RouteAttributes, RouteId, Seconds, ServiceDate, ServiceId,
@@ -15,8 +15,8 @@ use crate::format::layout::{
 };
 use crate::format::reader::{CompiledTimetable, Tables};
 
-/// Keep file IDs for all patterns, appending a second routing pattern only
-/// where some trips qualify for the fallback and others do not.
+/// Preserve file IDs and append routing patterns only where a compiled
+/// pattern groups trips with different bike eligibility.
 #[derive(Debug, Default)]
 pub(super) struct RoutingPatterns {
     pub(super) attributes: Vec<RouteAttributes>,
@@ -24,11 +24,10 @@ pub(super) struct RoutingPatterns {
     splits: HashMap<usize, Split>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Split {
-    extra: RouteId,
-    moved: HashSet<usize>,
-    /// Which half (or both) runs each original GTFS route.
+    moved: HashMap<usize, RouteId>,
+    /// Which patterns run each original GTFS route.
     routes: HashMap<u32, Vec<RouteId>>,
 }
 
@@ -37,14 +36,13 @@ impl RoutingPatterns {
         self.originals.get(&index).copied().unwrap_or(index)
     }
 
-    /// Keep qualifying trips on the original pattern. Both halves run the first
-    /// GTFS route and share the file's stop list, times, and trip numbering.
+    /// The original and extra patterns share stops, times, and trip IDs.
     fn split(
         &mut self,
         index: usize,
         route: u32,
         start: usize,
-        blocked: &[bool],
+        policies: &[RouteAttributes],
     ) -> Result<(), DecodeError> {
         let id = |i| {
             u32::try_from(i)
@@ -54,33 +52,45 @@ impl RoutingPatterns {
                     reason: "too many routing patterns",
                 })
         };
-        let extra = id(self.attributes.len())?;
-        self.originals.insert(self.attributes.len(), index);
-        self.attributes.push(self.attributes[index]);
-        let moved = blocked
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &blocked)| blocked.then_some(start + i))
-            .collect();
-        let routes = HashMap::from([(route, vec![id(index)?, extra])]);
-        self.splits.insert(
-            index,
-            Split {
-                extra,
-                moved,
-                routes,
-            },
-        );
+        let base = self.attributes[index];
+        let Some(&first) = policies.first() else {
+            return Ok(());
+        };
+        self.attributes[index] = base | first;
+        if policies.iter().all(|&policy| policy == first) {
+            return Ok(());
+        }
+        let mut split = Split::default();
+        let mut patterns = vec![id(index)?];
+        for (i, &policy) in policies.iter().enumerate() {
+            if policy == first {
+                continue;
+            }
+            let attributes = base | policy;
+            let pattern = if let Some(&pattern) = patterns
+                .iter()
+                .find(|p| self.attributes[p.into_inner() as usize] == attributes)
+            {
+                pattern
+            } else {
+                let extra = id(self.attributes.len())?;
+                self.originals.insert(self.attributes.len(), index);
+                self.attributes.push(attributes);
+                patterns.push(extra);
+                extra
+            };
+            split.moved.insert(start + i, pattern);
+        }
+        split.routes.insert(route, patterns);
+        self.splits.insert(index, split);
         Ok(())
     }
 
     pub(super) fn trip_pattern(&self, pattern: u32, trip: usize) -> RouteId {
-        if let Some(split) = self.splits.get(&(pattern as usize))
-            && split.moved.contains(&trip)
-        {
-            return split.extra;
-        }
-        RouteId::new(pattern)
+        self.splits
+            .get(&(pattern as usize))
+            .and_then(|split| split.moved.get(&trip).copied())
+            .unwrap_or_else(|| RouteId::new(pattern))
     }
 
     pub(super) fn route_patterns(&self, pattern: u32, route: u32, out: &mut Vec<RouteId>) {
@@ -98,6 +108,7 @@ impl RoutingPatterns {
 /// Derive cycling eligibility once at load time, including for existing downloads.
 /// Agency row numbers are unique across feeds within this file.
 pub(super) fn routing_patterns(tables: &Tables<'_>) -> Result<RoutingPatterns, DecodeError> {
+    // Older clients only warn for buses at agencies with no bus policies.
     let bus_agency = |route: u32| {
         let route = &tables.routes[route as usize];
         let agency = route.agency.get();
@@ -126,13 +137,20 @@ pub(super) fn routing_patterns(tables: &Tables<'_>) -> Result<RoutingPatterns, D
         }
     }
     let assume_bikes = |route| bus_agency(route).is_some_and(|agency| !reports[agency]);
-    let mut blocked = vec![false; tables.trips.len()];
-    for segment in tables.trip_segments {
-        if !assume_bikes(segment.route.get()) {
-            blocked[segment.trip.get() as usize] = true;
-        }
-    }
-
+    // Permission is already a pattern bit. The compiled format groups
+    // unknown and forbidden together, so recover the distinction from
+    // the individual rider records, including on existing downloads.
+    let mut policies: Vec<_> = tables
+        .trip_riders
+        .iter()
+        .map(|rider| {
+            if rider.bikes == 0 {
+                RouteAttributes::BIKES_UNKNOWN
+            } else {
+                RouteAttributes::NONE
+            }
+        })
+        .collect();
     let mut routing = RoutingPatterns {
         attributes: tables
             .patterns
@@ -141,20 +159,30 @@ pub(super) fn routing_patterns(tables: &Tables<'_>) -> Result<RoutingPatterns, D
             .collect(),
         ..RoutingPatterns::default()
     };
-    for (index, pattern) in tables.patterns.iter().enumerate() {
-        if !assume_bikes(pattern.route.get()) {
-            continue;
+    for pattern in tables.patterns {
+        if assume_bikes(pattern.route.get()) {
+            let start = pattern.trips_start.get() as usize;
+            let end = start + pattern.trip_count.get() as usize;
+            policies[start..end]
+                .fill(RouteAttributes::BIKES_UNKNOWN | RouteAttributes::BIKES_ASSUMED);
         }
+    }
+    // Stay-seated chains can mix missing and explicitly negative rules.
+    // A prohibition anywhere on the through trip takes precedence.
+    for segment in tables.trip_segments {
+        let policy = &mut policies[segment.trip.get() as usize];
+        if segment.bikes == 2 {
+            *policy = RouteAttributes::NONE;
+        } else if !assume_bikes(segment.route.get())
+            && policy.contains(RouteAttributes::BIKES_UNKNOWN)
+        {
+            *policy = RouteAttributes::BIKES_UNKNOWN;
+        }
+    }
+    for (index, pattern) in tables.patterns.iter().enumerate() {
         let start = pattern.trips_start.get() as usize;
         let end = start + pattern.trip_count.get() as usize;
-        let trips = &blocked[start..end];
-        if trips.iter().all(|&b| b) {
-            continue;
-        }
-        if trips.contains(&true) {
-            routing.split(index, pattern.route.get(), start, trips)?;
-        }
-        routing.attributes[index] = routing.attributes[index] | RouteAttributes::BIKES_ASSUMED;
+        routing.split(index, pattern.route.get(), start, &policies[start..end])?;
     }
     if !routing.splits.is_empty() {
         for segment in tables.trip_segments {

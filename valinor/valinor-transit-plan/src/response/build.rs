@@ -54,24 +54,33 @@ pub(crate) fn build_response<A: AccessEgressSearch>(
     direct: &DirectSearch,
     (access_egress, start): (&mut A, JourneyStart),
 ) -> Result<PlanResponse, A::Error> {
-    let found = profile.entries.len();
+    // A slower trip can still save walking or rolling. Compare only the
+    // street legs, before drawing paths and looking up departures.
+    let limit = match (request.mode, direct) {
+        (TravelMode::Walking | TravelMode::Wheelchair, DirectSearch::Found(seconds)) => {
+            Some(i64::from(seconds.into_inner()))
+        }
+        _ => None,
+    };
     let mut builder = JourneyBuilder::new(snapshot, request, access_egress, start);
-    let mut journeys = Vec::new();
+    let mut journeys = Vec::with_capacity(profile.entries.len());
+    let mut reason = NoJourneysReason::NoService;
     for entry in profile.entries {
-        // A journey no faster than going there directly only adds a wait.
-        let duration = entry.arrival.into_inner() - entry.departure.into_inner();
-        if let DirectSearch::Found(direct) = direct
-            && i64::from(duration) > i64::from(direct.into_inner())
-        {
-            continue;
+        if let Some(limit) = limit {
+            let walking: i64 = entry
+                .journey
+                .legs
+                .iter()
+                .map(|leg| builder.street_seconds(leg))
+                .sum();
+            if walking > limit {
+                reason = NoJourneysReason::MoreWalkingThanDirect;
+                continue;
+            }
         }
         journeys.push(builder.journey(entry)?);
     }
-    let reason = match (journeys.is_empty(), found) {
-        (false, _) => None,
-        (true, 0) => Some(NoJourneysReason::NoService),
-        (true, _) => Some(NoJourneysReason::SlowerThanDirect),
-    };
+    let reason = journeys.is_empty().then_some(reason);
     Ok(assemble(snapshot, request, journeys, reason, direct))
 }
 
@@ -346,6 +355,22 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
         }
     }
 
+    /// Time moving on the street, shared by the direct comparison and the
+    /// displayed durations. A transfer's routing cost can include waiting.
+    fn street_seconds(&self, leg: &Leg<A::Walk>) -> i64 {
+        match leg {
+            Leg::Access { duration, .. } | Leg::Egress { duration, .. } => {
+                i64::from(duration.into_inner())
+            }
+            Leg::Transfer { walk, duration, .. } => i64::from(
+                self.access_egress
+                    .transfer_seconds(walk)
+                    .unwrap_or_else(|| duration.into_inner()),
+            ),
+            Leg::Ride(_) => 0,
+        }
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "one linear assembly of a journey's legs"
@@ -374,9 +399,9 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
             JourneyStart::OnBoard(ignored) => Some(ignored),
         };
         for leg in entry.journey.legs {
+            let duration = self.street_seconds(&leg);
             match leg {
-                Leg::Access { stop, duration } => {
-                    let duration = i64::from(duration.into_inner());
+                Leg::Access { stop, .. } => {
                     ready = self.request.departure + duration;
                     access += duration;
                     let walk = self.access_path(stop)?;
@@ -435,19 +460,15 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
                 Leg::Transfer {
                     from,
                     to,
-                    duration,
+                    duration: cost,
                     walk,
                 } => {
                     // Routing's cost of the walk, which includes any minimum transfer time.
                     if let Some((alighted_at, _)) = alighted.take() {
-                        ready = alighted_at + i64::from(duration.into_inner());
+                        ready = alighted_at + i64::from(cost.into_inner());
                     }
                     // The walk's own seconds: any more the transfer cost is a wait to board,
                     // which the next ride's `wait_seconds` shows.
-                    let duration = self
-                        .access_egress
-                        .transfer_seconds(&walk)
-                        .map_or_else(|| i64::from(duration.into_inner()), i64::from);
                     transfers += duration;
                     let path = {
                         let snapshot = self.rides.snapshot;
@@ -474,8 +495,7 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
                     })));
                     clock += duration;
                 }
-                Leg::Egress { stop, duration } => {
-                    let duration = i64::from(duration.into_inner());
+                Leg::Egress { stop, .. } => {
                     egress += duration;
                     let walk = self.egress_path(stop)?;
                     legs.push(JourneyLeg::Egress(AccessEgressLeg {
@@ -1546,22 +1566,25 @@ pub(super) fn leg_accessibility(
     board: Option<Accessibility>,
     alight: Option<Accessibility>,
 ) -> Accessibility {
-    let parts = trip.into_iter().chain(board).chain(alight);
-    let mut all_accessible = true;
-    let mut seen_any = false;
-    for part in parts {
-        seen_any = true;
-        match part {
-            Accessibility::Inaccessible => return Accessibility::Inaccessible,
-            Accessibility::Unknown => all_accessible = false,
-            Accessibility::Accessible => {}
-        }
-    }
-    if seen_any && all_accessible {
-        Accessibility::Accessible
-    } else {
-        Accessibility::Unknown
-    }
+    // A trip known only from real-time data can have no static trip record.
+    // Even two accessible stops can't establish whether its vehicle is accessible.
+    combined_accessibility(
+        [trip, board, alight]
+            .into_iter()
+            .map(|part| part.unwrap_or(Accessibility::Unknown)),
+    )
+}
+
+#[test]
+fn missing_wheelchair_information_never_confirms_access() {
+    let yes = Some(Accessibility::Accessible);
+    let no = Some(Accessibility::Inaccessible);
+    assert_eq!(leg_accessibility(None, yes, yes), Accessibility::Unknown);
+    assert_eq!(leg_accessibility(yes, None, yes), Accessibility::Unknown);
+    assert_eq!(
+        leg_accessibility(None, yes, no),
+        Accessibility::Inaccessible
+    );
 }
 
 /// The name of a `pickup_type` or `drop_off_type` that isn't regular.

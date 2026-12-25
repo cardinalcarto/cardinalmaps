@@ -468,6 +468,7 @@ fn kinds_at(state: &TransitState, at: i64, date: &str) -> Vec<(&'static str, Str
                     time: at,
                     now: START,
                     mode: TravelMode::Walking,
+                    include_inaccessible: false,
                     walk_seconds: 0,
                     horizon_seconds: 3600,
                     max_departures: 3,

@@ -15,7 +15,8 @@
 //!   trip are one, so no trip is on two pages.
 //! - A departure is catchable when it leaves at or after the request's time plus the walk to its
 //!   stop, as routing counts a first boarding. A page's stop is the nearest of those where
-//!   its earliest catchable trip can still be caught.
+//!   its earliest catchable trip can still be caught. When showing all service in
+//!   wheelchair mode, prefer boardings that aren't marked inaccessible.
 //!
 //! Like [`crate::plan`], this has no clock: `now` is always an argument.
 
@@ -23,6 +24,7 @@ use core::error::Error;
 
 use valinor_gtfs::LatLon;
 use valinor_transit::StopId;
+use valinor_walk::transfer_tile::TransferMode;
 
 use crate::error::{PlanError, StateError};
 use crate::plan::{
@@ -60,6 +62,9 @@ pub struct NearbyRequest {
     pub now: i64,
     /// [`TravelMode::Walking`] or [`TravelMode::Wheelchair`].
     pub mode: TravelMode,
+    /// List service even when the trip or stop is marked wheelchair-inaccessible.
+    /// This never changes which streets the rider can use to get to the stop.
+    pub include_inaccessible: bool,
     /// The longest walk to a stop, in seconds.
     pub max_walk_seconds: u32,
     /// How far after `time` departures are listed, in seconds; at most a day.
@@ -79,6 +84,7 @@ impl NearbyRequest {
             time,
             now,
             mode: TravelMode::Walking,
+            include_inaccessible: false,
             max_walk_seconds: DEFAULT_NEARBY_WALK_SECONDS,
             horizon_seconds: DEFAULT_HORIZON_SECONDS,
             max_departures: DEFAULT_NEARBY_DEPARTURES,
@@ -114,6 +120,9 @@ pub struct RouteDetailRequest {
     pub now: i64,
     /// [`TravelMode::Walking`] or [`TravelMode::Wheelchair`].
     pub mode: TravelMode,
+    /// List service even when the trip or stop is marked wheelchair-inaccessible.
+    /// This never changes which streets the rider can use to get to the stop.
+    pub include_inaccessible: bool,
     /// The walk to the stop, in seconds: departures before `time` plus this are not listed.
     pub walk_seconds: u32,
     /// How far after `time` departures are listed, in seconds; at most a day.
@@ -127,13 +136,11 @@ pub struct RouteDetailRequest {
 fn check_mode<T: Error + 'static, A: Error + 'static>(
     mode: TravelMode,
 ) -> Result<(), PlanError<T, A>> {
-    match mode {
-        TravelMode::Walking | TravelMode::Wheelchair => Ok(()),
-        TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => {
-            Err(PlanError::InvalidRequest(
-                "nearby departures are for a rider on foot or in a wheelchair",
-            ))
-        }
+    match mode.transfer_mode() {
+        TransferMode::Walking | TransferMode::Wheelchair => Ok(()),
+        TransferMode::Cycling => Err(PlanError::InvalidRequest(
+            "nearby departures are for a rider on foot or in a wheelchair",
+        )),
     }
 }
 

@@ -944,6 +944,10 @@ fn bus_bike_fallback_checks_every_part_of_a_stay_seated_trip() {
         assert_eq!(view.trip_count(), 1);
         let attributes = view.route_attributes_of(RouteId::new(0)).expect("pattern");
         assert_eq!(
+            attributes.contains(RouteAttributes::BIKES_UNKNOWN),
+            rule != 2
+        );
+        assert_eq!(
             attributes.contains(RouteAttributes::BIKES_ASSUMED),
             eligible
         );

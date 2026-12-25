@@ -182,6 +182,7 @@ fn request(route: &str, headsigns: &[&str], stop: &str) -> RouteDetailRequest {
         time: june_15(8, 55),
         now: FEED_TIME + 15,
         mode: TravelMode::Walking,
+        include_inaccessible: false,
         walk_seconds: 0,
         horizon_seconds: 7200,
         max_departures: 3,

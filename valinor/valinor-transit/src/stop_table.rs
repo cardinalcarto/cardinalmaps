@@ -184,7 +184,7 @@ impl Clone for StopTable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RouteFilter {
     required: RouteAttributes,
-    allow_assumed_bikes: bool,
+    alternative: Option<RouteAttributes>,
     wheelchair: bool,
 }
 
@@ -192,21 +192,29 @@ impl RouteFilter {
     /// Every route.
     pub const ALL: Self = Self {
         required: RouteAttributes::NONE,
-        allow_assumed_bikes: false,
+        alternative: None,
         wheelchair: false,
     };
 
     /// A rider in a wheelchair: routes not marked inaccessible, and stops not marked inaccessible.
     pub const WHEELCHAIR: Self = Self {
         required: RouteAttributes::WHEELCHAIR_ACCESSIBLE,
-        allow_assumed_bikes: false,
+        alternative: None,
         wheelchair: true,
     };
 
     /// Trips allowing bikes, plus buses whose agency publishes no bus bike rules.
     pub const CYCLING_WITH_UNKNOWN_BUS_POLICY: Self = Self {
         required: RouteAttributes::BIKES_ALLOWED,
-        allow_assumed_bikes: true,
+        alternative: Some(RouteAttributes::BIKES_ASSUMED),
+        ..Self::ALL
+    };
+
+    /// Trips that allow bikes or have no published policy, for clients
+    /// that warn the rider on every kind of transit.
+    pub const CYCLING_WITH_UNKNOWN_POLICY: Self = Self {
+        required: RouteAttributes::BIKES_ALLOWED,
+        alternative: Some(RouteAttributes::BIKES_UNKNOWN),
         ..Self::ALL
     };
 
@@ -222,7 +230,9 @@ impl RouteFilter {
     #[inline]
     pub fn allows(self, attributes: RouteAttributes) -> bool {
         attributes.contains(self.required)
-            || (self.allow_assumed_bikes && attributes.contains(RouteAttributes::BIKES_ASSUMED))
+            || self
+                .alternative
+                .is_some_and(|other| attributes.contains(other))
     }
 
     /// The rules a lane's rule byte gives a rider of this query: its wheelchair copy for a

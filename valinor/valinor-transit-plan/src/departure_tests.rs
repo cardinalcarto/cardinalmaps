@@ -684,6 +684,8 @@ fn an_added_trip_on_the_route_is_listed_live() {
         ]
     );
     let extra = &leg.departures[3];
+    // Both stops are accessible, but the added trip has no access information.
+    assert_eq!(extra.accessibility, Accessibility::Unknown);
     assert_eq!(extra.route, None, "the update names the leg's route");
     assert_eq!(
         extra.scheduled_departure, None,
@@ -2185,7 +2187,44 @@ fn a_departures_lookup_reads_the_rules_of_its_mode() {
 }
 
 #[test]
-fn cycling_fallback_is_per_agency_and_only_uses_bus_rules() {
+fn missing_policies_are_usable_per_trip_even_on_a_partially_reported_rail_line() {
+    // Unknown and forbidden share the same stops and compiled pattern.
+    // The train with a missing policy is the only usable trip in the window.
+    let source = main_source()
+        .with("routes.txt", "route_id,route_type\nR1,2\nR3,3\n")
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,bikes_allowed,wheelchair_accessible\n\
+             R1,WK,R1-0800,2,2\nR1,WK,R1-0830,0,0\nR1,WK,R1-0930,2,1\nR1,WK,R1-0900,1,1\nR3,WK,F1,2,2\n",
+        );
+    let state = TransitState::new(loaded(FEED, source), StateConfig::default()).expect("state");
+    for mode in ["cycling", "wheelchair"] {
+        let body = serde_json::json!({
+            "origin": {"lat": near_a().lat, "lon": near_a().lon},
+            "destination": {"lat": near_c().lat, "lon": near_c().lon},
+            "departure": june_15(7, 55), "window_seconds": 2400,
+            "mode": mode, "allow_unknown_bikes": true, "allow_unknown_bus_bikes": true
+        });
+        let (request, _) = crate::json::parse_body_for_test(body.to_string().as_bytes(), FEED_TIME);
+        let response = run(&state, &request);
+        let leg = leg_on(&response, "R1-0830");
+        assert_eq!(leg.trip.bikes_allowed, None);
+        assert_eq!(leg.accessibility, Accessibility::Unknown);
+        let mut lookup = between(FEED, ("A", "C"), june_15(9, 0));
+        lookup.mode = request.mode;
+        if mode == "cycling" {
+            assert_eq!(listed_trips(&list(&state, &lookup)), ["R1-0830", "R1-0900"]);
+        } else {
+            assert_eq!(
+                listed_trips(&list(&state, &lookup)),
+                ["R1-0830", "R1-0900", "R1-0930"]
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_cycling_fallback_is_per_agency_and_only_uses_bus_rules() {
     // R3 is a frequency bus. Its agency also runs R2, while R1 belongs
     // to another operator that explicitly permits bikes.
     for (kind, rule, include_bus) in [
@@ -2241,6 +2280,8 @@ fn cycling_fallback_is_per_agency_and_only_uses_bus_rules() {
                 .iter()
                 .all(|d| d.bikes_allowed.is_none())
         );
+        body["allow_unknown_bikes"] = true.into();
+        assert_eq!(list(&state, &parse(&body)).departures.len(), 4);
         request.mode = TravelMode::Walking;
         assert_eq!(list(&state, &request).departures.len(), 4);
     }

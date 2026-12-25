@@ -506,6 +506,34 @@ void main() {
   });
 
   group('wheelchair by default', () {
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        'the walking icon follows the global setting on ${platform.name}',
+        (tester) async {
+          // A separate choice for transit must not change the walking tab.
+          await store.settings.set(wheelchairByDefault, true);
+          await store.settings.set(lastTransitAccess, TransitAccess.cycling);
+          await open(tester, platform: platform);
+          Finder tab(IconData icon) => find.descendant(
+            of: find.byType(ModeTabs),
+            matching: find.byIcon(icon),
+          );
+          expect(tab(Icons.accessible), findsOneWidget);
+          expect(tab(Icons.directions_walk), findsNothing);
+
+          await store.settings.set(wheelchairByDefault, false);
+          await tester.pumpAndSettle();
+          expect(tab(Icons.directions_walk), findsOneWidget);
+          expect(tab(Icons.accessible), findsNothing);
+
+          await store.settings.set(wheelchairByDefault, true);
+          await tester.pumpAndSettle();
+          expect(tab(Icons.accessible), findsOneWidget);
+          expect(tab(Icons.directions_walk), findsNothing);
+        },
+      );
+    }
+
     testWidgets('off: the walking tab is Walking, routing on foot', (
       tester,
     ) async {
@@ -2195,7 +2223,7 @@ void main() {
 
     /// Chooses [way] from the menu of how stops are reached.
     Future<void> chooseAccess(WidgetTester tester, String way) async {
-      await tester.tap(find.text('Walking to stops'));
+      await tester.tap(find.text(accessToStops(transit.asked.last.access)));
       await tester.pumpAndSettle();
       await tester.tap(find.text(way).last);
       await tester.pumpAndSettle();
@@ -2829,17 +2857,22 @@ void main() {
         expect(transit.asked.last.access, TransitAccess.walking);
       });
 
-      testWidgets('once chosen, stay as chosen when the default changes', (
-        tester,
-      ) async {
-        await openTransit(tester);
-        await chooseAccess(tester, 'Bike');
-        final asked = transit.asked.length;
-        await store.settings.set(wheelchairByDefault, true);
-        await tester.pumpAndSettle();
-        expect(transit.asked, hasLength(asked));
-        expect(transit.asked.last.access, TransitAccess.cycling);
-      });
+      testWidgets(
+        'enabling wheelchair replaces earlier choices but allows new ones',
+        (tester) async {
+          await openTransit(tester);
+          await chooseAccess(tester, 'Bike');
+          final asked = transit.asked.length;
+          await store.settings.set(wheelchairByDefault, true);
+          await tester.pumpAndSettle();
+          expect(transit.asked, hasLength(asked + 1));
+          expect(transit.asked.last.access, TransitAccess.wheelchair);
+          await chooseAccess(tester, 'Bike');
+          await store.settings.set(wheelchairByDefault, false);
+          await tester.pumpAndSettle();
+          expect(transit.asked.last.access, TransitAccess.cycling);
+        },
+      );
     });
 
     testWidgets('says why there are no journeys', (tester) async {

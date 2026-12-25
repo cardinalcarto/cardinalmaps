@@ -25,6 +25,9 @@ impl RouteAttributes {
     pub const BIKES_ALLOWED: Self = Self(1);
     /// A bus with no published bike policy, for clients that warn the rider.
     pub const BIKES_ASSUMED: Self = Self(4);
+    /// This trip has no bike policy. Distinct from affirmative permission
+    /// and the older agency-wide bus fallback.
+    pub const BIKES_UNKNOWN: Self = Self(8);
     /// A rider in a wheelchair may ride: the trips aren't marked `wheelchair_accessible=2`.
     pub const WHEELCHAIR_ACCESSIBLE: Self = Self(2);
 

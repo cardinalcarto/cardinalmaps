@@ -24,7 +24,7 @@ class OfflineModeTile extends StatelessWidget {
     final change = mode == null || value == null
         ? null
         : (bool on) => unawaited(mode.set(on));
-    return _OfflineSwitch(
+    return AppSwitchTile(
       leading: leading,
       title: 'Offline mode',
       description: "Use only what's downloaded",
@@ -58,80 +58,11 @@ class LiveTransitTile extends StatelessWidget {
     );
   }
 
-  Widget _row(bool? value, ValueChanged<bool>? change) => _OfflineSwitch(
+  Widget _row(bool? value, ValueChanged<bool>? change) => AppSwitchTile(
     leading: leading,
     title: 'Live transit in offline mode',
     description: 'Get arrivals online. Trips stay on this device.',
     value: value ?? false,
     onChanged: change,
   );
-}
-
-class _OfflineSwitch extends StatelessWidget {
-  const _OfflineSwitch({
-    required this.leading,
-    required this.title,
-    required this.description,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final Widget? leading;
-  final String title;
-  final String description;
-  final bool value;
-  final ValueChanged<bool>? onChanged;
-
-  // CupertinoListTile defaults both labels to a single ellipsized line.
-  Widget _text(String label) => Builder(
-    builder: (context) => DefaultTextStyle(
-      style: DefaultTextStyle.of(context).style,
-      child: Text(label),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final control = AppSwitch(value: value, onChanged: onChanged);
-    final em = MediaQuery.textScalerOf(context).scale(16);
-    final toggle = onChanged == null ? null : () => onChanged!(!value);
-    // The Material list tile reports itself as enabled even with a disabled
-    // switch. Expose the row as one switch with the actual state and action.
-    return Semantics(
-      container: true,
-      excludeSemantics: true,
-      label: '$title\n$description',
-      toggled: value,
-      enabled: onChanged != null,
-      focusable: onChanged != null,
-      onTap: toggle,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // In a side-by-side tile the insets, switch and optional icon
-          // leave the labels little room at larger text sizes.
-          final controls = leading == null ? 100 : 140;
-          final stacked = constraints.maxWidth < controls + 8 * em;
-          return AppListTile(
-            leading: stacked ? null : leading,
-            padding: stacked
-                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
-                : null,
-            title: !stacked
-                ? _text(title)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(children: [?leading, const Spacer(), control]),
-                      const SizedBox(height: 4),
-                      _text(title),
-                    ],
-                  ),
-            subtitle: _text(description),
-            trailing: stacked ? null : control,
-            onTap: toggle,
-          );
-        },
-      ),
-    );
-  }
 }

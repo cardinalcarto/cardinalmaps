@@ -1,5 +1,5 @@
-/// Settings for offline mode, navigation's voice, the subscription, app information
-/// and developer mode. The settings button opens this page over the map.
+/// App preferences, subscription, app information and developer mode.
+/// The settings button opens this page over the map.
 library;
 
 import 'dart:async';
@@ -19,6 +19,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
 import '../developer/developer_mode.dart';
+import '../directions/route_source.dart' show lastTransitAccess;
 import '../offline/offline_mode_tile.dart';
 import '../offline/offline_scope.dart';
 import '../premium/entitlements.dart';
@@ -28,6 +29,8 @@ import '../speech/navigation_voice_page.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
+import '../units.dart';
+import 'accessibility.dart';
 
 /// Where the settings page is.
 const settingsLocation = '/settings';
@@ -98,15 +101,92 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-/// What the app does: offline mode and live transit, which the Offline tab has too, and
-/// navigation's voice.
-class _GeneralSection extends StatelessWidget {
+class _GeneralSection extends StatefulWidget {
   const _GeneralSection();
 
   @override
-  Widget build(BuildContext context) => const AppListSection(
+  State<_GeneralSection> createState() => _GeneralSectionState();
+}
+
+class _GeneralSectionState extends State<_GeneralSection> {
+  late final _settings = StoreScope.of(context).settings;
+  late final _wheelchair = _settings.watch(wheelchairByDefault);
+  late final _units = _settings.watch(unitSystem);
+  late final _history = _settings.watch(saveSearchHistory);
+
+  // Reset any earlier override so transit follows the new default until
+  // the rider explicitly chooses another way to get to stops.
+  Future<void> _setWheelchair(bool on) async {
+    if (on) await _settings.set(lastTransitAccess, null);
+    await _settings.set(wheelchairByDefault, on);
+  }
+
+  Future<void> _setHistory(bool on) async {
+    if (!on) {
+      final confirmed = await showAppDialog<bool>(
+        context: context,
+        title: 'Turn off search history?',
+        message:
+            'This will delete recent searches from this device. '
+            'Your saved places will stay.',
+        scrollable: true,
+        actions: const [
+          AppDialogAction(label: 'Cancel', value: false, isDefault: true),
+          AppDialogAction(
+            label: 'Turn off and delete',
+            value: true,
+            isDestructive: true,
+          ),
+        ],
+      );
+      if (confirmed != true) return;
+    }
+    await _settings.set(saveSearchHistory, on);
+  }
+
+  @override
+  Widget build(BuildContext context) => AppListSection(
     header: 'General',
-    children: [OfflineModeTile(), LiveTransitTile(), _NavigationVoiceTile()],
+    children: [
+      const OfflineModeTile(),
+      const LiveTransitTile(),
+      const _NavigationVoiceTile(),
+      StreamBuilder<UnitSystem>(
+        stream: _units,
+        builder: (context, snapshot) => _ChoiceRow(
+          title: 'Distance units',
+          value: snapshot.data,
+          options: const {
+            UnitSystem.locale: 'Automatic',
+            UnitSystem.metric: 'Metric',
+            UnitSystem.imperial: 'Imperial',
+          },
+          onChanged: (units) => unawaited(_settings.set(unitSystem, units)),
+        ),
+      ),
+      StreamBuilder<bool>(
+        stream: _wheelchair,
+        builder: (context, snapshot) => AppSwitchTile(
+          title: 'Wheelchair routing',
+          description: 'Use for walking and transit by default.',
+          value: snapshot.data ?? wheelchairByDefault.defaultValue,
+          onChanged: snapshot.hasData
+              ? (on) => unawaited(_setWheelchair(on))
+              : null,
+        ),
+      ),
+      StreamBuilder<bool>(
+        stream: _history,
+        builder: (context, snapshot) => AppSwitchTile(
+          title: 'Save search history',
+          description: 'Keep recent searches on this device.',
+          value: snapshot.data ?? saveSearchHistory.defaultValue,
+          onChanged: snapshot.hasData
+              ? (on) => unawaited(_setHistory(on))
+              : null,
+        ),
+      ),
+    ],
   );
 }
 
@@ -451,9 +531,6 @@ class _DeveloperSectionState extends State<_DeveloperSection> {
 
   @override
   Widget build(BuildContext context) {
-    final muted = TextStyle(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
     final offRouteDetection = _offRouteDetection;
     // Disabled until the setting's been read.
     final setOffRouteDetection = offRouteDetection == null
@@ -479,7 +556,12 @@ class _DeveloperSectionState extends State<_DeveloperSection> {
           ),
           onTap: _turnOff,
         ),
-        _SessionLogWindowRow(window: _window, onChanged: _choose, style: muted),
+        _ChoiceRow(
+          title: 'Session logs kept',
+          value: _window,
+          options: {for (final n in sessionLogWindows) n: '$n'},
+          onChanged: _choose,
+        ),
         AppListTile(
           title: const Text('Session logs'),
           chevron: true,
@@ -507,64 +589,72 @@ class _DeveloperSectionState extends State<_DeveloperSection> {
   }
 }
 
-/// How many session logs are kept, as a row that opens a menu of the choices, the one
-/// chosen marked: the platform's, as directions' choice of how stops are reached is
-/// (`journey_list.dart`).
-class _SessionLogWindowRow extends StatelessWidget {
-  const _SessionLogWindowRow({
-    required this.window,
+/// A setting with a platform menu, disabled until its value has been read.
+class _ChoiceRow<T extends Object> extends StatelessWidget {
+  const _ChoiceRow({
+    required this.title,
+    required this.value,
+    required this.options,
     required this.onChanged,
-    required this.style,
   });
 
-  /// The choice, or null until it's been read, when the row does nothing.
-  final int? window;
-  final ValueChanged<int> onChanged;
-
-  /// The choice's style.
-  final TextStyle style;
-
-  Widget _row(VoidCallback? onTap) => AppListTile(
-    title: const Text('Session logs kept'),
-    trailing: Text(window == null ? '' : '$window', style: style),
-    onTap: onTap,
-  );
+  final String title;
+  final T? value;
+  final Map<T, String> options;
+  final ValueChanged<T> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    final muted = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    Widget row(VoidCallback? onTap) => AppListTile(
+      title: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            Text(title, maxLines: 3),
+            Text(options[value] ?? '', style: muted, maxLines: 2),
+          ],
+        ),
+      ),
+      onTap: onTap,
+    );
     if (isCupertinoOf(context)) {
       return CupertinoMenuAnchor(
         useRootOverlay: true,
         menuChildren: [
-          for (final option in sessionLogWindows)
+          for (final option in options.entries)
             CupertinoMenuItem(
-              trailing: option == window
+              trailing: option.key == value
                   ? const Icon(CupertinoIcons.checkmark)
                   : null,
-              onPressed: () => onChanged(option),
-              child: Text('$option'),
+              onPressed: () => onChanged(option.key),
+              child: Text(option.value),
             ),
         ],
-        builder: (context, controller, child) => _row(
-          window == null
+        builder: (context, controller, child) => row(
+          value == null
               ? null
               : () =>
                     controller.isOpen ? controller.close() : controller.open(),
         ),
       );
     }
-    return PopupMenuButton<int>(
+    return PopupMenuButton<T>(
       // The row says what it is; no tooltip.
       tooltip: '',
-      enabled: window != null,
-      initialValue: window,
+      enabled: value != null,
+      initialValue: value,
       onSelected: onChanged,
       itemBuilder: (context) => [
-        for (final option in sessionLogWindows)
-          PopupMenuItem(value: option, child: Text('$option')),
+        for (final option in options.entries)
+          PopupMenuItem(value: option.key, child: Text(option.value)),
       ],
       // The menu button takes the row's taps.
-      child: _row(null),
+      child: row(null),
     );
   }
 }

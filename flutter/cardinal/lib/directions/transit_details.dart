@@ -694,6 +694,7 @@ class RideStops extends StatelessWidget {
                 : visit.scheduledDeparture,
             keepsScheduled: visit.predicted,
             skipped: visit.skipped,
+            showAccess: true,
             strong: i == 0,
           ),
         ),
@@ -2415,6 +2416,7 @@ class _StopText extends StatelessWidget {
     this.scheduled,
     this.keepsScheduled = false,
     this.strong = false,
+    this.showAccess = false,
     this.tag,
     this.prefix,
   });
@@ -2442,6 +2444,9 @@ class _StopText extends StatelessWidget {
 
   /// Whether the rider gets on or off here, rather than passing it.
   final bool strong;
+
+  /// Line details show every stop’s status. Itineraries only flag barriers.
+  final bool showAccess;
 
   /// A word after its name, in the primary color, as go mode's "Next".
   final String? tag;
@@ -2501,15 +2506,29 @@ class _StopText extends StatelessWidget {
                 ),
               ),
             ),
-          if (stop.accessibility == Accessibility.inaccessible)
+          if (showAccess || stop.accessibility == Accessibility.inaccessible)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 6, top: 2),
-              child: Icon(
-                Icons.not_accessible,
-                size: 16,
-                semanticLabel: 'Not wheelchair accessible',
-                color: theme.colorScheme.error,
-              ),
+              child: switch (stop.accessibility) {
+                Accessibility.accessible => Tooltip(
+                  message: 'Wheelchair accessible stop',
+                  child: Icon(
+                    Icons.accessible,
+                    size: 16,
+                    color: liveColor(theme),
+                  ),
+                ),
+                Accessibility.inaccessible => Icon(
+                  Icons.not_accessible,
+                  size: 16,
+                  semanticLabel: 'Not wheelchair accessible',
+                  color: theme.colorScheme.error,
+                ),
+                Accessibility.unknown => Tooltip(
+                  message: 'Wheelchair access unknown at this stop',
+                  child: Icon(Icons.help_outline, size: 16, color: muted),
+                ),
+              },
             ),
         ],
         timeStyle: timeStyle,
@@ -3279,6 +3298,12 @@ class VehicleStatus extends StatelessWidget {
                 text: 'Not wheelchair accessible',
                 tone: _Tone.error,
               ),
+              Accessibility.unknown when access == TransitAccess.wheelchair =>
+                const _Chip(
+                  icon: Icons.warning_amber,
+                  text: 'Wheelchair access is unknown for this trip or one of your stops. Check with the agency before you travel.',
+                  tone: _Tone.warning,
+                ),
               Accessibility.unknown => const _Chip(
                 icon: Icons.accessible,
                 text: 'Wheelchair access unknown',
@@ -3291,11 +3316,10 @@ class VehicleStatus extends StatelessWidget {
                 icon: Icons.pedal_bike,
                 text: bikes == 'yes' ? 'Bikes allowed' : 'No bikes',
               )
-            else if (access == TransitAccess.cycling &&
-                ride.hasUnknownBusBikePolicy(d))
+            else if (access == TransitAccess.cycling)
               const _Chip(
                 icon: Icons.warning_amber,
-                text: 'The agency hasn’t said whether bikes are allowed on this bus. Check before you travel.',
+                text: 'The agency hasn’t said whether bikes are allowed on this trip. Check before you travel.',
                 tone: _Tone.warning,
               ),
             if (d?.lastOfDay ?? false)
