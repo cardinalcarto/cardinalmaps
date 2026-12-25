@@ -1,5 +1,7 @@
 //! Replays a compiled file into `valinor-transit`'s builder.
 
+use std::collections::{HashMap, HashSet};
+
 use valinor_transit::{
     BuildError, PairRule, ResolvedTrip, RouteAttributes, RouteId, Seconds, ServiceDate, ServiceId,
     StopEvent, StopId, StopRules, StopTime, Time, Timetable, TimetableBuilder, TimetableSource,
@@ -8,10 +10,167 @@ use valinor_transit::{
 
 use crate::error::DecodeError;
 use crate::format::layout::{
-    NONE, PATTERN_BIKES_ALLOWED, PATTERN_WHEELCHAIR_ACCESSIBLE, RULE_DROP_OFF_SHIFT,
+    NONE, PATTERN_BIKES_ALLOWED, PATTERN_WHEELCHAIR_ACCESSIBLE, PatternRow, RULE_DROP_OFF_SHIFT,
     RULE_PICKUP_MASK, STOP_NO_CHANGE,
 };
-use crate::format::reader::CompiledTimetable;
+use crate::format::reader::{CompiledTimetable, Tables};
+
+/// Keep file IDs for all patterns, appending a second routing pattern only
+/// where some trips qualify for the fallback and others do not.
+#[derive(Debug, Default)]
+pub(super) struct RoutingPatterns {
+    pub(super) attributes: Vec<RouteAttributes>,
+    originals: HashMap<usize, usize>,
+    splits: HashMap<usize, Split>,
+}
+
+#[derive(Debug)]
+struct Split {
+    extra: RouteId,
+    moved: HashSet<usize>,
+    /// Which half (or both) runs each original GTFS route.
+    routes: HashMap<u32, Vec<RouteId>>,
+}
+
+impl RoutingPatterns {
+    fn original(&self, index: usize) -> usize {
+        self.originals.get(&index).copied().unwrap_or(index)
+    }
+
+    /// Keep qualifying trips on the original pattern. Both halves run the first
+    /// GTFS route and share the file's stop list, times, and trip numbering.
+    fn split(
+        &mut self,
+        index: usize,
+        route: u32,
+        start: usize,
+        blocked: &[bool],
+    ) -> Result<(), DecodeError> {
+        let id = |i| {
+            u32::try_from(i)
+                .map(RouteId::new)
+                .map_err(|_| DecodeError::InvalidValue {
+                    table: "patterns",
+                    reason: "too many routing patterns",
+                })
+        };
+        let extra = id(self.attributes.len())?;
+        self.originals.insert(self.attributes.len(), index);
+        self.attributes.push(self.attributes[index]);
+        let moved = blocked
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &blocked)| blocked.then_some(start + i))
+            .collect();
+        let routes = HashMap::from([(route, vec![id(index)?, extra])]);
+        self.splits.insert(
+            index,
+            Split {
+                extra,
+                moved,
+                routes,
+            },
+        );
+        Ok(())
+    }
+
+    pub(super) fn trip_pattern(&self, pattern: u32, trip: usize) -> RouteId {
+        if let Some(split) = self.splits.get(&(pattern as usize))
+            && split.moved.contains(&trip)
+        {
+            return split.extra;
+        }
+        RouteId::new(pattern)
+    }
+
+    pub(super) fn route_patterns(&self, pattern: u32, route: u32, out: &mut Vec<RouteId>) {
+        if let Some(split) = self.splits.get(&(pattern as usize)) {
+            if let Some(patterns) = split.routes.get(&route) {
+                out.extend_from_slice(patterns);
+            }
+        } else {
+            out.push(RouteId::new(pattern));
+        }
+    }
+}
+
+/// The compiled bike bit only records explicit permission.
+/// Derive cycling eligibility once at load time, including for existing downloads.
+/// Agency row numbers are unique across feeds within this file.
+pub(super) fn routing_patterns(tables: &Tables<'_>) -> Result<RoutingPatterns, DecodeError> {
+    let bus_agency = |route: u32| {
+        let route = &tables.routes[route as usize];
+        let agency = route.agency.get();
+        // Buses, trolleybuses, and the extended coach, bus, and trolleybus types.
+        (agency != NONE && matches!(route.route_type.get(), 3 | 11 | 200..=299 | 700..=899))
+            .then_some(agency as usize)
+    };
+    let mut reports = vec![false; tables.agencies.len()];
+    for pattern in tables.patterns {
+        if let Some(agency) = bus_agency(pattern.route.get())
+            && !reports[agency]
+        {
+            let start = pattern.trips_start.get() as usize;
+            let end = start + pattern.trip_count.get() as usize;
+            reports[agency] = tables.trip_riders[start..end]
+                .iter()
+                .any(|trip| trip.bikes != 0);
+        }
+    }
+    // A stay-seated trip's pattern and rider row describe its first route only.
+    for segment in tables.trip_segments {
+        if segment.bikes != 0
+            && let Some(agency) = bus_agency(segment.route.get())
+        {
+            reports[agency] = true;
+        }
+    }
+    let assume_bikes = |route| bus_agency(route).is_some_and(|agency| !reports[agency]);
+    let mut blocked = vec![false; tables.trips.len()];
+    for segment in tables.trip_segments {
+        if !assume_bikes(segment.route.get()) {
+            blocked[segment.trip.get() as usize] = true;
+        }
+    }
+
+    let mut routing = RoutingPatterns {
+        attributes: tables
+            .patterns
+            .iter()
+            .map(|p| attributes_of(p.attributes))
+            .collect(),
+        ..RoutingPatterns::default()
+    };
+    for (index, pattern) in tables.patterns.iter().enumerate() {
+        if !assume_bikes(pattern.route.get()) {
+            continue;
+        }
+        let start = pattern.trips_start.get() as usize;
+        let end = start + pattern.trip_count.get() as usize;
+        let trips = &blocked[start..end];
+        if trips.iter().all(|&b| b) {
+            continue;
+        }
+        if trips.contains(&true) {
+            routing.split(index, pattern.route.get(), start, trips)?;
+        }
+        routing.attributes[index] = routing.attributes[index] | RouteAttributes::BIKES_ASSUMED;
+    }
+    if !routing.splits.is_empty() {
+        for segment in tables.trip_segments {
+            let trip = segment.trip.get() as usize;
+            let original = tables.trips[trip].pattern.get();
+            let pattern = routing.trip_pattern(original, trip);
+            if let Some(split) = routing.splits.get_mut(&(original as usize)) {
+                let patterns = split.routes.entry(segment.route.get()).or_default();
+                if !patterns.contains(&pattern) {
+                    patterns.push(pattern);
+                }
+            }
+        }
+    }
+    Ok(routing)
+}
 
 /// Does a GTFS pickup or drop-off type admit riders?
 ///
@@ -29,7 +188,13 @@ pub(crate) fn stop_rules(byte: u8) -> StopRules {
     }
 }
 
-impl CompiledTimetable<'_> {
+impl<'a> CompiledTimetable<'a> {
+    pub(super) fn routing_pattern(&self, route: RouteId) -> Option<&'a PatternRow> {
+        self.tables
+            .patterns
+            .get(self.routing.original(route.into_inner() as usize))
+    }
+
     /// Builds a [`Timetable`] from this file.
     ///
     /// Trip IDs in the timetable are row numbers in this file,
@@ -81,7 +246,8 @@ impl CompiledTimetable<'_> {
         }
 
         let mut scratch = Vec::new();
-        for pattern in tables.patterns {
+        for (index, &attributes) in self.routing.attributes.iter().enumerate() {
+            let pattern = &tables.patterns[self.routing.original(index)];
             let start = pattern.stops_start.get() as usize;
             let count = pattern.stop_count.get() as usize;
             let stops = tables
@@ -101,7 +267,7 @@ impl CompiledTimetable<'_> {
                     })?;
                 scratch.push(*key);
             }
-            let key = builder.add_pattern(&scratch, attributes_of(pattern.attributes))?;
+            let key = builder.add_pattern(&scratch, attributes)?;
 
             let trips_start = pattern.trips_start.get() as usize;
             let trip_count = pattern.trip_count.get() as usize;
@@ -113,6 +279,14 @@ impl CompiledTimetable<'_> {
                     reason: "a pattern's trips leave the table",
                 })?;
             for (row, trip) in trips.iter().enumerate() {
+                if self
+                    .routing
+                    .trip_pattern(trip.pattern.get(), trips_start + row)
+                    .into_inner() as usize
+                    != index
+                {
+                    continue;
+                }
                 let times_start = trip.times_start.get() as usize;
                 let times = tables
                     .times
@@ -178,7 +352,13 @@ impl CompiledTimetable<'_> {
             };
             builder.add_transfer_pair(from, to, rule)?;
         }
-        let timetable = builder.build()?;
+        // Splitting a pattern can change which pattern is busiest.
+        // The file has already assigned stop IDs, so preserve their order.
+        let timetable = if self.routing.splits.is_empty() {
+            builder.build()?
+        } else {
+            builder.build_in_stop_order()
+        };
         for (index, key) in keys.iter().enumerate() {
             let assigned = timetable.stop_id(*key);
             let expected = u32::try_from(index).map_err(|_| DecodeError::InvalidValue {
@@ -314,7 +494,7 @@ impl TimetableSource for CompiledTimetable<'_> {
     }
 
     fn route_count(&self) -> usize {
-        self.tables.patterns.len()
+        self.pattern_count()
     }
 
     fn min_change(&self, stop: usize) -> i32 {
@@ -357,9 +537,7 @@ impl TimetableSource for CompiledTimetable<'_> {
 
     fn route_stops_of(&self, route: RouteId) -> Result<Vec<StopId>, BuildError> {
         let pattern = self
-            .tables
-            .patterns
-            .get(route.into_inner() as usize)
+            .routing_pattern(route)
             .ok_or(BuildError::UnknownRoute(route))?;
         let start = pattern.stops_start.get() as usize;
         let count = pattern.stop_count.get() as usize;
@@ -372,12 +550,11 @@ impl TimetableSource for CompiledTimetable<'_> {
     }
 
     fn route_attributes_of(&self, route: RouteId) -> Result<RouteAttributes, BuildError> {
-        let pattern = self
-            .tables
-            .patterns
+        self.routing
+            .attributes
             .get(route.into_inner() as usize)
-            .ok_or(BuildError::UnknownRoute(route))?;
-        Ok(attributes_of(pattern.attributes))
+            .copied()
+            .ok_or(BuildError::UnknownRoute(route))
     }
 
     fn resolved_trips_on(
@@ -387,9 +564,8 @@ impl TimetableSource for CompiledTimetable<'_> {
         offset: Time,
     ) -> Result<Vec<ResolvedTrip>, BuildError> {
         let tables = &self.tables;
-        let pattern = tables
-            .patterns
-            .get(route.into_inner() as usize)
+        let pattern = self
+            .routing_pattern(route)
             .ok_or(BuildError::UnknownRoute(route))?;
         let stop_count = pattern.stop_count.get() as usize;
         let trips_start = pattern.trips_start.get() as usize;
@@ -400,7 +576,12 @@ impl TimetableSource for CompiledTimetable<'_> {
             .ok_or(BuildError::UnknownRoute(route))?;
         let mut resolved = Vec::new();
         for (row, trip) in trips.iter().enumerate() {
-            if !self.service_active(trip.service.get(), date) {
+            if self
+                .routing
+                .trip_pattern(trip.pattern.get(), trips_start + row)
+                != route
+                || !self.service_active(trip.service.get(), date)
+            {
                 continue;
             }
             let times_start = trip.times_start.get() as usize;

@@ -1346,7 +1346,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
             .as_deref()
             .and_then(|id| self.lookup.route_patterns(feed, id).first().copied())
             .and_then(|route| self.base.route_attributes(route))
-            .is_some_and(|attributes| attributes.contains(RouteAttributes::BIKES_ALLOWED));
+            .map_or(RouteAttributes::NONE, RouteAttributes::bike_policy);
         let wheelchair_refused = update.vehicle.as_ref().is_some_and(|vehicle| {
             vehicle.wheelchair_accessible.is_some()
                 && vehicle.wheelchair_accessible()
@@ -1356,11 +1356,7 @@ impl<L: StaticLookup + ?Sized> Context<'_, L> {
             RouteAttributes::NONE
         } else {
             RouteAttributes::WHEELCHAIR_ACCESSIBLE
-        } | if bikes {
-            RouteAttributes::BIKES_ALLOWED
-        } else {
-            RouteAttributes::NONE
-        };
+        } | bikes;
         self.added
             .entry((stops, attributes))
             .or_default()

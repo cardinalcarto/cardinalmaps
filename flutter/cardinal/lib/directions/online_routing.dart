@@ -210,7 +210,7 @@ class OnlineTransitSource implements TransitSource {
       {
         'origin': {'lat': from.lat, 'lon': from.lon},
         'destination': {'lat': to.lat, 'lon': to.lon},
-        'mode': access.mode,
+        ...access.requestFields,
       },
       abort: abort,
       what: 'transit plan ${access.mode}',

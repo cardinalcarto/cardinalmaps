@@ -1736,6 +1736,7 @@ class _DirectionsPageState extends State<DirectionsPage>
                 return listed
                     ? JourneyRows(
                         journeys: journeys,
+                        access: access,
                         keys: keys,
                         selected: selected,
                         axis: axis,

@@ -241,7 +241,7 @@ Map<String, Object?> rideRequest(RideQuery query, TransitAccess access) => {
   'trip_id': query.tripId,
   'start_date': query.startDate,
   'departure': query.departure.millisecondsSinceEpoch ~/ 1000,
-  'mode': access.mode,
+  ...access.requestFields,
 };
 
 /// The departures between a ride's two stops, by what the plan gave of the ride: the
@@ -275,7 +275,7 @@ Map<String, Object?> departuresRequest(
   'departures_after': ?query.after,
   if (query.ready case final ready?)
     'ready': ready.millisecondsSinceEpoch ~/ 1000,
-  'mode': access.mode,
+  ...access.requestFields,
 };
 
 /// The departures from one stop, of the feed [feed], from [from] to [to] (both
@@ -299,7 +299,7 @@ Map<String, Object?> stopDeparturesRequest(
   'from': query.from.millisecondsSinceEpoch ~/ 1000,
   'to': query.to.millisecondsSinceEpoch ~/ 1000,
   'alight_stop_id': ?query.alightStopId,
-  'mode': access.mode,
+  ...access.requestFields,
 };
 
 /// A ride a rider is aboard, to plan from: the run of a trip ([tripId] on its service
@@ -329,7 +329,7 @@ Map<String, Object?> rideOriginRequest(
       'next_stop_arrival': arrival.millisecondsSinceEpoch ~/ 1000,
   },
   'destination': {'lat': to.lat, 'lon': to.lon},
-  'mode': access.mode,
+  ...access.requestFields,
 };
 
 /// The transit router can't list the departures between two stops: it's older than
@@ -609,7 +609,7 @@ class OfflineTransitSource implements TransitSource {
       jsonEncode({
         'origin': {'lat': from.lat, 'lon': from.lon},
         'destination': {'lat': to.lat, 'lon': to.lon},
-        'mode': access.mode,
+        ...access.requestFields,
       }),
     );
     final watch = Stopwatch()..start();

@@ -296,6 +296,7 @@ class JourneyTimeline extends StatefulWidget {
     this.chain,
     this.others,
     this.reserveOthers = false,
+    this.onTransitionEnd,
     this.eases,
     this.height = 26,
     this.room,
@@ -310,6 +311,9 @@ class JourneyTimeline extends StatefulWidget {
 
   /// Whether to keep the room of the line of other routes with none to show.
   final bool reserveOthers;
+
+  /// Called when a change of pieces, axis, or route captions has finished painting.
+  final VoidCallback? onTransitionEnd;
 
   /// Whether it eases to what it's given next, rather than just showing it: for a
   /// timeline that goes on being the same journey's, as its times or its axis
@@ -403,12 +407,22 @@ class JourneyTimelineState extends State<JourneyTimeline>
     if (!eases || painted == null) {
       _from = null;
       _t.value = 1;
+      if (widget.onTransitionEnd != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onTransitionEnd?.call();
+        });
+      }
       return;
     }
     _from = painted;
     _fromWidth = _frame.width;
     _fromOthers = _othersOf(oldWidget);
-    _t.forward(from: 0);
+    final transition = _t.forward(from: 0);
+    if (widget.onTransitionEnd != null) {
+      transition.then((_) {
+        if (mounted) widget.onTransitionEnd?.call();
+      });
+    }
   }
 
   @override

@@ -127,6 +127,7 @@ void main() {
         },
         'destination': {'lat': 47.61, 'lon': -122.33},
         'mode': 'cycling',
+        'allow_unknown_bus_bikes': true,
       },
     );
   });

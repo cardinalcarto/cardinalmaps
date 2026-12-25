@@ -229,9 +229,19 @@ impl TimetableBuilder {
         }
         pattern_order.sort_by_key(|&p| core::cmp::Reverse(trips_per_pattern[p]));
 
+        Ok(self.build_with_pattern_order(&pattern_order))
+    }
+
+    /// Keeps stop IDs in insertion order when replaying an already numbered file.
+    #[must_use]
+    pub fn build_in_stop_order(self) -> Timetable {
+        self.build_with_pattern_order(&[])
+    }
+
+    fn build_with_pattern_order(self, pattern_order: &[usize]) -> Timetable {
         let mut new_id: Vec<Option<StopId>> = vec![None; self.stops.len()];
         let mut next = 0_u32;
-        for &p in &pattern_order {
+        for &p in pattern_order {
             for &stop in &self.patterns[p].stops {
                 if new_id[stop as usize].is_none() {
                     new_id[stop as usize] = Some(StopId::new(next));
@@ -290,7 +300,7 @@ impl TimetableBuilder {
                 rule,
             })
             .collect();
-        Ok(Timetable {
+        Timetable {
             stop_map,
             min_change,
             no_change,
@@ -298,7 +308,7 @@ impl TimetableBuilder {
             services: self.services,
             routes,
             pairs,
-        })
+        }
     }
 }
 

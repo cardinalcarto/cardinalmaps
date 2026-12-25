@@ -666,6 +666,8 @@ type PatternKeyParts = (usize, u32, Vec<u32>, bool, bool);
 /// Groups each feed's trips by route, stop sequence, and bike and wheelchair rules, in a fixed order.
 ///
 /// Trips differing in those two rules go in different patterns, because a filter tests a pattern.
+/// Store only published rules here. The reader splits patterns by inferred bike eligibility
+/// for both newly compiled files and existing downloads, using every stay-seated segment.
 fn build_patterns(feeds: &[FeedModel], bases: &[FeedBases]) -> Vec<Pattern> {
     let mut map: BTreeMap<PatternKeyParts, Vec<usize>> = BTreeMap::new();
     for (feed_index, feed) in feeds.iter().enumerate() {

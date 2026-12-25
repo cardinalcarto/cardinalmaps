@@ -265,7 +265,7 @@ impl ModeSnaps {
     pub fn for_mode(&self, mode: TravelMode) -> &Arc<StopSnaps> {
         match mode {
             TravelMode::Walking => &self.walking,
-            TravelMode::Cycling => &self.cycling,
+            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => &self.cycling,
             TravelMode::Wheelchair => &self.wheelchair,
         }
     }
@@ -276,7 +276,7 @@ impl ModeSnaps {
         let [walking, cycling, wheelchair] = self.new_stops.as_ref()?;
         Some(match mode {
             TravelMode::Walking => walking,
-            TravelMode::Cycling => cycling,
+            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => cycling,
             TravelMode::Wheelchair => wheelchair,
         })
     }
@@ -285,7 +285,9 @@ impl ModeSnaps {
     pub fn transfers_for_mode(&self, mode: TravelMode) -> &Arc<TransferTable> {
         match mode {
             TravelMode::Walking => &self.walking_transfers,
-            TravelMode::Cycling => &self.cycling_transfers,
+            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => {
+                &self.cycling_transfers
+            }
             TravelMode::Wheelchair => &self.wheelchair_transfers,
         }
     }

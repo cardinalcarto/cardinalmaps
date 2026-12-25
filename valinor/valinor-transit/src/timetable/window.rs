@@ -23,8 +23,17 @@ impl RouteAttributes {
     pub const NONE: Self = Self(0);
     /// Bicycles may be taken on board.
     pub const BIKES_ALLOWED: Self = Self(1);
+    /// A bus with no published bike policy, for clients that warn the rider.
+    pub const BIKES_ASSUMED: Self = Self(4);
     /// A rider in a wheelchair may ride: the trips aren't marked `wheelchair_accessible=2`.
     pub const WHEELCHAIR_ACCESSIBLE: Self = Self(2);
+
+    /// The bike policy a new real-time trip inherits from its route.
+    #[inline]
+    #[must_use]
+    pub const fn bike_policy(self) -> Self {
+        Self(self.0 & (Self::BIKES_ALLOWED.0 | Self::BIKES_ASSUMED.0))
+    }
 
     /// Whether every attribute in `other` is present.
     #[inline]

@@ -129,9 +129,11 @@ fn check_mode<T: Error + 'static, A: Error + 'static>(
 ) -> Result<(), PlanError<T, A>> {
     match mode {
         TravelMode::Walking | TravelMode::Wheelchair => Ok(()),
-        TravelMode::Cycling => Err(PlanError::InvalidRequest(
-            "nearby departures are for a rider on foot or in a wheelchair",
-        )),
+        TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => {
+            Err(PlanError::InvalidRequest(
+                "nearby departures are for a rider on foot or in a wheelchair",
+            ))
+        }
     }
 }
 

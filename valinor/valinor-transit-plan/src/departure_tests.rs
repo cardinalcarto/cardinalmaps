@@ -2169,7 +2169,7 @@ fn a_departures_lookup_reads_the_rules_of_its_mode() {
             .iter()
             .all(|d| d.accessibility == Accessibility::Accessible)
     );
-    // Route 3's trip doesn't say it takes bikes.
+    // Route 3's trip doesn't say, but this agency publishes bike rules on route 1.
     request.mode = TravelMode::Cycling;
     let cycling = list(&state, &request);
     assert_eq!(
@@ -2182,6 +2182,68 @@ fn a_departures_lookup_reads_the_rules_of_its_mode() {
             .iter()
             .all(|d| d.bikes_allowed == Some("yes"))
     );
+}
+
+#[test]
+fn cycling_fallback_is_per_agency_and_only_uses_bus_rules() {
+    // R3 is a frequency bus. Its agency also runs R2, while R1 belongs
+    // to another operator that explicitly permits bikes.
+    for (kind, rule, include_bus) in [
+        (3, "", true),
+        (3, "0", true),
+        (3, "1", false),
+        (3, "2", false),
+        (2, "2", true),
+    ] {
+        let source = main_source()
+            .with(
+                "agency.txt",
+                "agency_id,agency_name,agency_timezone\n\
+                MT,Metro,America/Los_Angeles\nB,Bus,America/Los_Angeles\n",
+            )
+            .with(
+                "routes.txt",
+                &format!(
+                    "route_id,agency_id,route_type\n\
+                R1,MT,3\nR2,B,{kind}\nR3,B,3\n"
+                ),
+            )
+            .with(
+                "trips.txt",
+                &format!(
+                    "route_id,service_id,trip_id,bikes_allowed\n\
+                R1,WK,R1-0900,1\nR2,WK,R2-0815,{rule}\nR3,WK,F1,0\n"
+                ),
+            );
+        let state = TransitState::new(loaded(FEED, source), StateConfig::default()).expect("state");
+        let mut body = serde_json::json!({
+            "feed": FEED, "board_stop_id": "A", "alight_stop_id": "C",
+            "around": june_15(9, 0), "mode": "cycling"
+        });
+        let parse = |body: &serde_json::Value| {
+            crate::json::parse_departures(body.to_string().as_bytes(), FEED_TIME).expect("request")
+        };
+        let legacy = list(&state, &parse(&body));
+        assert_eq!(legacy.departures.len(), 1);
+        assert_eq!(legacy.departures[0].bikes_allowed, Some("yes"));
+        body["allow_unknown_bus_bikes"] = true.into();
+        let mut request = parse(&body);
+        let cycling = list(&state, &request);
+        let buses = if include_bus { 3 } else { 0 };
+        assert_eq!(
+            cycling.departures.len(),
+            1 + buses,
+            "kind {kind}, rule {rule}"
+        );
+        assert_eq!(cycling.departures[0].bikes_allowed, Some("yes"));
+        assert!(
+            cycling.departures[1..]
+                .iter()
+                .all(|d| d.bikes_allowed.is_none())
+        );
+        request.mode = TravelMode::Walking;
+        assert_eq!(list(&state, &request).departures.len(), 4);
+    }
 }
 
 #[test]

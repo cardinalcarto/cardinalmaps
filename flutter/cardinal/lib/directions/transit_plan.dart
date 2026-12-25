@@ -35,6 +35,12 @@ enum TransitAccess {
   /// The router's name for it.
   final String mode;
   final String label;
+
+  /// Only clients that display the unknown-policy warning may opt in.
+  Map<String, Object> get requestFields => {
+    'mode': mode,
+    if (this == cycling) 'allow_unknown_bus_bikes': true,
+  };
 }
 
 /// How current the real-time data behind a plan was.
@@ -452,6 +458,16 @@ class TransitLeg extends JourneyLeg {
   RideDeparture? get suggested =>
       departures.where((d) => d.suggested).firstOrNull;
 
+  /// Only the suggested departure can inherit the planned trip's policy.
+  String? bikePolicyFor(RideDeparture? departure) =>
+      departure == null || departure.suggested
+      ? departure?.bikesAllowed ?? bikesAllowed
+      : departure.bikesAllowed;
+
+  bool hasUnknownBusBikePolicy(RideDeparture? departure) =>
+      (departure?.route ?? route)?.kind == VehicleKind.bus &&
+      bikePolicyFor(departure) == null;
+
   StopVisit get boarding => stops.first;
   StopVisit get alighting => stops.last;
 
@@ -529,10 +545,10 @@ enum VehicleKind {
 
   /// From GTFS's `route_type`, including the extended values.
   static VehicleKind of(int type) => switch (type) {
-    0 || 5 || 11 || >= 900 && < 1000 => tram,
+    0 || 5 || >= 900 && < 1000 => tram,
     1 || >= 400 && < 500 => subway,
     2 || 12 || >= 100 && < 200 => rail,
-    3 || >= 200 && < 300 || >= 700 && < 900 => bus,
+    3 || 11 || >= 200 && < 300 || >= 700 && < 900 => bus,
     4 || >= 1000 && < 1300 => ferry,
     6 || 7 || >= 1300 && < 1500 => cableway,
     _ => other,

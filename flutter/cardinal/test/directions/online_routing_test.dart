@@ -92,6 +92,15 @@ void main() {
       });
     });
 
+    test('cycling opts into buses with unknown bike policies', () async {
+      final asked = <http.Request>[];
+      final source = OnlineTransitSource(
+        _router(asked, (_) => _json(fakePlanJson())),
+      );
+      await source.plan(access: TransitAccess.cycling, from: _from, to: _to);
+      expect(jsonDecode(asked.single.body)['allow_unknown_bus_bikes'], isTrue);
+    });
+
     test("an error is the router's kind", () async {
       final source = OnlineTransitSource(
         _router(

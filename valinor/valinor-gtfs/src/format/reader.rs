@@ -322,9 +322,10 @@ impl<'a> Tables<'a> {
 }
 
 /// A compiled timetable file, loaded without copying.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct CompiledTimetable<'a> {
     pub(crate) tables: Tables<'a>,
+    pub(super) routing: Arc<super::timetable::RoutingPatterns>,
 }
 
 impl<'a> CompiledTimetable<'a> {
@@ -340,7 +341,10 @@ impl<'a> CompiledTimetable<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, DecodeError> {
         let tables = Tables::read(bytes)?;
         validate(&tables)?;
-        Ok(Self { tables })
+        Ok(Self {
+            routing: Arc::new(super::timetable::routing_patterns(&tables)?),
+            tables,
+        })
     }
 
     /// The feeds in this file.
@@ -364,9 +368,9 @@ impl<'a> CompiledTimetable<'a> {
         self.tables.boardable_stops
     }
 
-    /// How many patterns (`valinor-transit` routes) the file holds.
+    /// How many routing patterns the file yields after splitting by bike eligibility.
     pub fn pattern_count(&self) -> usize {
-        self.tables.patterns.len()
+        self.routing.attributes.len()
     }
 
     /// How many GTFS routes the file holds.
@@ -624,14 +628,16 @@ impl<'a> CompiledTimetable<'a> {
         let row = self.tables.routes.get(route.0 as usize)?;
         let start = row.patterns_start.get() as usize;
         let count = row.pattern_count.get() as usize;
-        Some(
-            self.tables
-                .route_patterns
-                .get(start..start.checked_add(count)?)?
-                .iter()
-                .map(|pattern| RouteId::new(pattern.get()))
-                .collect(),
-        )
+        let mut patterns = Vec::with_capacity(count);
+        for pattern in self
+            .tables
+            .route_patterns
+            .get(start..start.checked_add(count)?)?
+        {
+            self.routing
+                .route_patterns(pattern.get(), route.0, &mut patterns);
+        }
+        Some(patterns)
     }
 
     /// The riders' view of an agency.
@@ -651,7 +657,7 @@ impl<'a> CompiledTimetable<'a> {
     /// The GTFS route, stop sequence, and bike rule of a pattern.
     pub fn pattern(&self, pattern: RouteId) -> Option<PatternInfo<'a>> {
         let tables = self.tables;
-        let row = tables.patterns.get(pattern.into_inner() as usize)?;
+        let row = self.routing_pattern(pattern)?;
         let start = row.stops_start.get() as usize;
         let count = row.stop_count.get() as usize;
         let stops = tables.pattern_stops.get(start..start.checked_add(count)?)?;
@@ -699,7 +705,9 @@ impl<'a> CompiledTimetable<'a> {
         Some(TripInfo {
             gtfs_id: tables.string(rider.gtfs_id)?,
             route: GtfsRoute(pattern.route.get()),
-            pattern: RouteId::new(row.pattern.get()),
+            pattern: self
+                .routing
+                .trip_pattern(row.pattern.get(), trip.into_inner() as usize),
             service: row.service.get(),
             headsign: non_empty(tables.string(rider.headsign)),
             block_id: non_empty(tables.string(rider.block)),
@@ -755,14 +763,15 @@ impl<'a> CompiledTimetable<'a> {
 
     /// Each combined trip's pattern, with the GTFS route of each of its original trips.
     ///
-    /// A pattern is listed under its first original trip's route only,
-    /// so this is how an alert about a later trip's route reaches it.
-    pub fn combined_pattern_routes(&self) -> impl Iterator<Item = (RouteId, GtfsRoute)> + 'a {
+    /// The pattern's own route is the first original trip's.
+    /// Alerts about later routes also need the matching routing pattern.
+    pub fn combined_pattern_routes(&self) -> impl Iterator<Item = (RouteId, GtfsRoute)> + '_ {
         let tables = self.tables;
         tables.trip_segments.iter().filter_map(move |segment| {
             let trip = tables.trips.get(segment.trip.get() as usize)?;
             Some((
-                RouteId::new(trip.pattern.get()),
+                self.routing
+                    .trip_pattern(trip.pattern.get(), segment.trip.get() as usize),
                 GtfsRoute(segment.route.get()),
             ))
         })
@@ -792,26 +801,25 @@ impl<'a> CompiledTimetable<'a> {
         feed: &str,
         trip_id: &str,
         date: ServiceDate,
-    ) -> impl Iterator<Item = TripRun> + 'a {
+    ) -> impl Iterator<Item = TripRun> + '_ {
         let start = self.service_day_start_unix(date);
-        let copy = *self;
         let rows = lookup_range(&self.tables, self.tables.trip_index, feed, trip_id);
         let trip_id_owned = trip_id.to_owned();
         rows.into_iter().filter_map(move |row| {
-            let trip_row = copy.tables.trips.get(row.get() as usize)?;
-            copy.service_active(trip_row.service.get(), date)
+            let trip_row = self.tables.trips.get(row.get() as usize)?;
+            self.service_active(trip_row.service.get(), date)
                 .then_some(())?;
             // A combined trip is found under each of its original trips, as that trip's stretch.
-            let segment = copy
+            let segment = self
                 .segment_rows(row.get())
-                .find(|segment| copy.tables.string(segment.gtfs_id) == Some(trip_id_owned.as_str()))
+                .find(|segment| self.tables.string(segment.gtfs_id) == Some(trip_id_owned.as_str()))
                 .map(|segment| (segment.first_position.get(), segment.last_position.get()));
             let first_position = segment.map_or(0, |(first, _)| first as usize);
-            let times = copy
+            let times = self
                 .tables
                 .times
                 .get(trip_row.times_start.get() as usize + first_position)?;
-            let kind = copy
+            let kind = self
                 .tables
                 .trip_riders
                 .get(row.get() as usize)?
@@ -1306,7 +1314,7 @@ pub struct PatternInfo<'a> {
     /// The GTFS route.
     pub route: GtfsRoute,
     stops: &'a [U32],
-    /// Whether bicycles are allowed on this pattern's trips.
+    /// Whether the feed explicitly allows bicycles on this pattern's trips.
     pub bikes_allowed: bool,
     /// Whether a rider in a wheelchair may ride this pattern's trips.
     pub wheelchair_accessible: bool,

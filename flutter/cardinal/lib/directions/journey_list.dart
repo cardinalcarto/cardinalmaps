@@ -69,10 +69,11 @@ String? streetTime(Journey journey) {
 ///
 /// Given a [scrub], its timeline scrubs (see [ScrubGraph]): the readout takes the place
 /// of when it leaves and arrives, and what follows that.
-class JourneyRow extends StatelessWidget {
+class JourneyRow extends StatefulWidget {
   const JourneyRow({
     super.key,
     required this.journey,
+    this.access = TransitAccess.walking,
     required this.axis,
     required this.now,
     required this.onTap,
@@ -82,6 +83,7 @@ class JourneyRow extends StatelessWidget {
   });
 
   final Journey journey;
+  final TransitAccess access;
 
   /// The span of time the list's timelines share.
   final TimelineAxis axis;
@@ -94,6 +96,26 @@ class JourneyRow extends StatelessWidget {
 
   /// What the page does as the row's timeline is scrubbed, or null if it isn't.
   final ScrubSink? scrub;
+
+  @override
+  State<JourneyRow> createState() => _JourneyRowState();
+}
+
+class _JourneyRowState extends State<JourneyRow> {
+  late var _others = otherRoutes(widget.journey);
+  bool _outgoingCaptions = false;
+
+  @override
+  void didUpdateWidget(JourneyRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.journey == widget.journey) return;
+    final previous = _others;
+    _others = otherRoutes(widget.journey);
+    // A second refresh with the same contents doesn't restart the fade.
+    _outgoingCaptions =
+        _others.every((routes) => routes.isEmpty) &&
+        (_outgoingCaptions || previous.any((routes) => routes.isNotEmpty));
+  }
 
   /// Between when to go and how long it takes, on the one line, and before the mark
   /// of a stop that has moved.
@@ -108,13 +130,28 @@ class JourneyRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final metrics = this.metrics ?? OptionRowMetrics.of(context);
+    final JourneyRow(
+      :journey,
+      :access,
+      :axis,
+      :now,
+      :onTap,
+      :selected,
+      :scrub,
+    ) = widget;
+    final metrics = widget.metrics ?? OptionRowMetrics.of(context);
     final offset = journeyUtcOffset(journey);
     final range =
         '${clock(context, journey.departure, utcOffset: offset)}'
         ' – '
         '${clock(context, journey.arrival, utcOffset: offset)}';
     final facts = journeyFacts(journey);
+    const bikeWarning = 'Bike policy unknown';
+    final warnBikes =
+        access == TransitAccess.cycling &&
+        journey.rides.any(
+          (ride) => ride.hasUnknownBusBikePolicy(ride.suggested),
+        );
     // The times, transfers and walking duration are supporting facts.
     // Use the iOS footnote style to leave room for the last one.
     final detail = isCupertinoOf(context)
@@ -124,7 +161,7 @@ class JourneyRow extends StatelessWidget {
       (leg) => leg.stopMoved.isNotEmpty,
     );
     final goIn = goInSpan(theme, journey, now);
-    final others = otherRoutes(journey);
+    final others = _others;
     final took = formatDuration(journey.duration.toDouble());
     // One line of its own width, shrunk to fit rather than cut off.
     Widget whole(Widget text, {required double height}) => SizedBox(
@@ -134,6 +171,34 @@ class JourneyRow extends StatelessWidget {
         alignment: AlignmentDirectional.centerStart,
         child: text,
       ),
+    );
+    // Keep the times and cycling duration together whenever the timeline's
+    // caption is free. Other routes keep their place under their own ride.
+    final warnBelow =
+        warnBikes &&
+        !_outgoingCaptions &&
+        others.every((routes) => routes.isEmpty);
+    final captionHeight = textLinesHeight(context, metrics.caption);
+    final warningColor = warningColors(theme).icon;
+    Widget warning() => whole(
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            AppSymbols.of(context).warning,
+            size: _warningWidth,
+            color: warningColor,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            bikeWarning,
+            style: metrics.caption.copyWith(color: warningColor),
+          ),
+        ],
+      ),
+      height: warnBelow
+          ? captionHeight
+          : textLinesHeight(context, metrics.name),
     );
     final headline = AnimatedDefaultTextStyle(
       duration: _fade,
@@ -167,6 +232,7 @@ class JourneyRow extends StatelessWidget {
           ...facts,
           timelineLabel(timelinePieces(journey), others: others),
           if (moved) 'A stop has moved',
+          if (warnBikes) bikeWarning,
         ].join(', '),
         excludeSemantics: scrubbing == null,
         onTap: onTap,
@@ -253,6 +319,10 @@ class JourneyRow extends StatelessWidget {
                         ),
                       ),
                       // Beside the first line, whatever that has room to say.
+                      if (warnBikes && !warnBelow) ...[
+                        const SizedBox(width: _gap),
+                        Flexible(child: warning()),
+                      ],
                       if (moved) ...[
                         const SizedBox(width: _gap),
                         SizedBox(
@@ -277,15 +347,29 @@ class JourneyRow extends StatelessWidget {
                 padding: const EdgeInsets.only(top: OptionRowMetrics.gap),
                 child: ExcludeSemantics(
                   excluding: scrubbing != null,
-                  child: JourneyTimeline(
-                    journey: journey,
-                    axis: axis,
-                    others: others,
-                    reserveOthers: true,
-                    eases: true,
-                    room: routeGraphHeight,
-                    othersGap: OptionRowMetrics.gap,
-                    othersHeight: textLinesHeight(context, metrics.caption),
+                  child: Stack(
+                    children: [
+                      JourneyTimeline(
+                        journey: journey,
+                        axis: axis,
+                        others: others,
+                        reserveOthers: true,
+                        onTransitionEnd: _outgoingCaptions
+                            ? () => setState(() => _outgoingCaptions = false)
+                            : null,
+                        eases: true,
+                        room: routeGraphHeight,
+                        othersGap: OptionRowMetrics.gap,
+                        othersHeight: captionHeight,
+                      ),
+                      if (warnBelow)
+                        PositionedDirectional(
+                          start: 0,
+                          end: 0,
+                          bottom: 0,
+                          child: ExcludeSemantics(child: warning()),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -310,6 +394,7 @@ class JourneyRows extends StatefulWidget {
   const JourneyRows({
     super.key,
     required this.journeys,
+    required this.access,
     required this.keys,
     required this.selected,
     required this.axis,
@@ -326,6 +411,7 @@ class JourneyRows extends StatefulWidget {
 
   /// The plan's journeys, in its order, and which each is ([journeyKeys]).
   final List<Journey> journeys;
+  final TransitAccess access;
   final List<JourneyKey> keys;
 
   /// The index of the selected one of [journeys].
@@ -511,6 +597,7 @@ class _JourneyRowsState extends State<JourneyRows> {
           onGone: () => _gone(entry),
           child: JourneyRow(
             journey: entry.journey,
+            access: widget.access,
             axis: widget.axis,
             now: widget.now,
             selected: entry.selected && !entry.leaving,
