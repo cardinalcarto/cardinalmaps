@@ -198,10 +198,17 @@ class ExploreController extends ChangeNotifier {
   // bounds. A stalled request never delays the next viewport.
   final _requests = <Completer<void>>[];
   ExploreResults? results;
-  String? message;
+  // During a long pan an older page can be visible until the next one
+  // arrives. Only the latest page can be retained across a refinement.
+  bool _placesCurrent = false;
+  String? _placesError;
+  String? _feedback;
+  bool _retryPlan = false;
   String? pending;
   bool loading = false;
-  bool canRetry = false;
+
+  String? get message => _placesError ?? _feedback;
+  bool get canRetry => _placesError != null || _retryPlan;
 
   bool get choosing => pending != null && !loading && suggestions.isNotEmpty;
 
@@ -258,6 +265,7 @@ class ExploreController extends ChangeNotifier {
 
   void modeChanged() {
     results = null;
+    _placesCurrent = false;
     if (_covered) {
       suggestions.clear();
       loading = true;
@@ -278,6 +286,11 @@ class ExploreController extends ChangeNotifier {
   /// and re-running the classifier on each pan once the plan is ready.
   void viewportChanged() {
     if (_covered) return;
+    _placesCurrent = false;
+    if (pending != null && loading && results != null) {
+      results = null;
+      notifyListeners();
+    }
     if (_online &&
         _requests.isNotEmpty &&
         loading &&
@@ -304,17 +317,19 @@ class ExploreController extends ChangeNotifier {
 
   void refresh([String? search]) {
     _cancel();
-    canRetry = false;
+    _placesError = null;
+    _retryPlan = false;
     if (search == null) {
-      results = null;
+      _placesCurrent = false;
       _requestChips = const [];
     }
+    if (!_placesCurrent) results = null;
     pending = search;
-    message = null;
+    _feedback = null;
     suggestions.clear();
     if (search != null && search.length > 240) {
       loading = false;
-      message = 'Try a shorter search.';
+      _feedback = 'Try a shorter search.';
       notifyListeners();
       return;
     }
@@ -329,16 +344,17 @@ class ExploreController extends ChangeNotifier {
     if (pending != null && selected != null) {
       final expression = selected.expression;
       if (_expressions.contains(expression)) {
-        message = 'That filter is already selected.';
+        _feedback = 'That filter is already selected.';
         return false;
       }
       if (active.length >= _maxFilters) {
-        message = 'Choose up to 16 filters.';
+        _feedback = 'Choose up to 16 filters.';
         return false;
       }
       active.add((label: selected.label, expression: expression));
       pending = null;
       results = null;
+      _placesCurrent = false;
     }
     suggestions.clear();
     if (active.length < _maxFilters) {
@@ -356,7 +372,7 @@ class ExploreController extends ChangeNotifier {
       }
     }
     if (pending != null && suggestions.isEmpty) {
-      message = 'Try describing the place another way.';
+      _feedback = 'Try describing the place another way.';
     }
     return pending == null;
   }
@@ -368,6 +384,7 @@ class ExploreController extends ChangeNotifier {
     }
     final request = Completer<void>();
     _requests.add(request);
+    var resolvingSearch = search != null;
     try {
       // Offline results and refinements always come from the same query.
       var response = placesOnly && _online
@@ -375,14 +392,17 @@ class ExploreController extends ChangeNotifier {
           : await source.plan(_expressions, search);
       if (!_requests.contains(request)) return;
       if (pending == null || !placesOnly) {
-        message = null;
-        canRetry = false;
+        _feedback = null;
+        _retryPlan = false;
       }
+      resolvingSearch = false;
       if (!placesOnly && !_applyPlan(response?.plan)) {
-        // An unresolved search normally keeps the previous pins. After a
-        // tab switch we only have the chips, so rebuild their query too.
-        if (active.isEmpty || _requestChips.isNotEmpty) return;
-        response = await source.plan(_expressions, null);
+        // Keep the accepted chips' page only for the same viewport. A
+        // pan or tab switch can require a fresh page even without a choice.
+        if (active.isEmpty || _placesCurrent) return;
+        response = _online && _requestChips.isNotEmpty
+            ? null
+            : await source.plan(_expressions, null);
         if (!_requests.contains(request)) return;
       }
       if (response != null) {
@@ -390,7 +410,12 @@ class ExploreController extends ChangeNotifier {
       }
       if (active.isNotEmpty && _online) {
         if (_requestChips.isEmpty) throw StateError('Missing Explore query');
-        if (loading && !placesOnly) notifyListeners();
+        if (loading && !placesOnly) {
+          // Unresolved choices are ready. Further pans can now refresh
+          // the accepted chips while this places request is in flight.
+          if (pending != null) loading = false;
+          notifyListeners();
+        }
         if (!_requests.contains(request)) return;
         final page = await source.onlinePlaces(_requestChips, request);
         if (!_requests.contains(request)) return;
@@ -398,8 +423,13 @@ class ExploreController extends ChangeNotifier {
       } else {
         results = response?.results;
       }
-      if (!placesOnly && suggestions.isEmpty && results == null) {
-        message = active.isEmpty
+      _placesCurrent = _requests.lastOrNull == request;
+      _placesError = null;
+      if (pending == null &&
+          !placesOnly &&
+          suggestions.isEmpty &&
+          results == null) {
+        _feedback = active.isEmpty
             ? 'No suggestions here. Try a different area.'
             : 'No more suggestions. Try removing a filter.';
       }
@@ -408,13 +438,20 @@ class ExploreController extends ChangeNotifier {
         _requests.remove(request);
         return;
       }
-      canRetry = true;
-      if (search == null || pending == null) results = null;
-      message = source.offlineMode?.value == true
+      final placesFailed = active.isNotEmpty && !resolvingSearch;
+      final errorMessage = source.offlineMode?.value == true
           ? 'Couldn’t search downloaded places. Please try again.'
-          : active.isNotEmpty && pending == null
+          : placesFailed
           ? 'Couldn’t load places. Please try again.'
           : 'Couldn’t load suggestions. Please try again.';
+      if (placesFailed) {
+        results = null;
+        _placesCurrent = false;
+        _placesError = errorMessage;
+      } else {
+        _retryPlan = true;
+        _feedback = errorMessage;
+      }
     } finally {
       final latest = _requests.lastOrNull == request;
       if (_requests.remove(request)) {

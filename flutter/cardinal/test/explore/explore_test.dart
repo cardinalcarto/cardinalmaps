@@ -434,6 +434,41 @@ void main() {
     );
   });
 
+  testWidgets('a failed refinement keeps pins only for the same viewport', (
+    tester,
+  ) async {
+    final source = OfflineSource();
+    final map = PannableMap();
+    await pumpExplore(tester, source, map: map);
+    source.suggest('Coffee', 'coffee');
+    await frame(tester);
+    await tester.tap(find.text('Coffee'));
+    source.finish([]);
+    await frame(tester);
+    source.searches.single.complete((
+      places: const [
+        Place(id: 'poi:1', kind: 'poi', name: 'Cafe', center: LngLat(1, 1)),
+      ],
+      message: null,
+    ));
+    await tester.pumpAndSettle();
+    final field = find.byType(CupertinoSearchTextField);
+    await tester.tap(field);
+    await tester.enterText(field, 'draft');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await frame(tester);
+    List pins() => (map.geoJson[exploreSource] as Map)['features'] as List;
+    expect(pins(), hasLength(1));
+    expect(find.text('Cafe'), findsOneWidget);
+    map.cameraMoved.value++;
+    await tester.pump(const Duration(seconds: 1));
+    source.current.completeError(StateError('lookup failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('Cafe'), findsNothing);
+    expect(pins(), isEmpty);
+  });
+
   testWidgets(
     'a pan supersedes a place search and the new result opens its place card',
     (tester) async {
@@ -696,6 +731,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(map.padding.bottom, range.lower);
     expect(viewport(), minimum);
+  });
+
+  testWidgets('a docked pan while editing refreshes only accepted filters', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    final map = PannableMap();
+    await pumpExplore(tester, source, map: map, width: 1200);
+    source.suggest('Coffee', 'coffee');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coffee'));
+    await frame(tester);
+    source.suggest('Wi-Fi', 'wifi');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(CupertinoSearchTextField), 'draft');
+    await frame(tester);
+    map.cameraMoved.value++;
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('draft'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await frame(tester);
+    expect(source.requests, hasLength(3));
+    expect(source.requests.last.$1, ['coffee']);
+    expect(source.requests.last.$2, isNull);
+    source.suggest('Takeout', 'takeout');
+    await tester.pumpAndSettle();
+    expect(find.text('Takeout'), findsOneWidget);
   });
 
   testWidgets('pans refresh once per second and once for the last position', (

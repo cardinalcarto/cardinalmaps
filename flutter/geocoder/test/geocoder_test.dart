@@ -178,6 +178,15 @@ void main() {
       'takeout',
       'open_now',
     ]);
+    const outdoors = ['lake', 'park', 'wheelchair'];
+    expect((await plan(chips: outdoors))!.requestChips, [
+      'lake | park',
+      'wheelchair_accessible',
+    ]);
+    expect(
+      exploreQuery(chips: outdoors)!.canonical,
+      '(lake | park) & wheelchair_accessible',
+    );
     const sports = ['court', 'pickleball', 'lit', 'tennis'];
     expect((await plan(chips: sports))!.requestChips, [
       'sports_field',

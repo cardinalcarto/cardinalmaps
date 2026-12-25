@@ -268,6 +268,80 @@ void main() {
   );
 
   test(
+    'a successful pan clears a places error and keeps pending choices',
+    () async {
+      var calls = 0;
+      final filters = controller(
+        MockClient((request) async {
+          if (++calls == 2) return http.Response('unavailable', 503);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'results': [_poi('poi:$calls', -122.34)],
+              }),
+            ),
+            200,
+          );
+        }),
+      );
+      filters.add((label: 'Coffee', expression: 'coffee'));
+      await pumpEventQueue();
+      filters.refresh('undecided');
+      await pumpEventQueue();
+      expect(filters.results!.places.single.id, 'poi:1');
+      filters.viewportChanged();
+      await pumpEventQueue();
+      expect(filters.results, isNull);
+      expect(filters.canRetry, isTrue);
+      filters.viewportChanged();
+      await pumpEventQueue();
+      expect(filters.results!.places.single.id, 'poi:3');
+      expect(filters.canRetry, isFalse);
+      expect(filters.message, isNull);
+      expect(filters.pending, 'undecided');
+      expect(filters.suggestions.map((chip) => chip.expression), [
+        'pizza',
+        'pasta',
+      ]);
+    },
+  );
+
+  test('a pan during classification refreshes accepted chips for an ambiguous search', () async {
+    final stalled = Completer<http.Response>();
+    var calls = 0;
+    final filters = controller(
+      MockClient((request) async {
+        if (++calls == 2) return stalled.future;
+        final west = jsonDecode(request.body)['bbox'][0] as double;
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'results': [_poi('poi:$west', west)],
+            }),
+          ),
+          200,
+        );
+      }),
+    );
+    filters.add((label: 'Coffee', expression: 'coffee'));
+    await pumpEventQueue();
+    filters.refresh('undecided');
+    view = (west: -122.33, south: 47.61, east: -122.32, north: 47.63);
+    filters.viewportChanged();
+    await pumpEventQueue();
+    expect(calls, 2);
+    expect(filters.results, isNull);
+    view = (west: -122.32, south: 47.61, east: -122.305, north: 47.63);
+    filters.viewportChanged();
+    await pumpEventQueue();
+    stalled.complete(http.Response('unavailable', 503));
+    await pumpEventQueue();
+    expect(filters.canRetry, isFalse);
+    expect(filters.choosing, isTrue);
+    expect(filters.results!.places.single.id, 'poi:-122.32');
+  });
+
+  test(
     'a stalled pan never blocks newer bounds or clears their results',
     () async {
       final replies = <Completer<http.StreamedResponse>>[];

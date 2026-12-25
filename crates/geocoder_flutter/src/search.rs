@@ -125,7 +125,10 @@ impl DeviceIndex {
         Ok(Some((
             legacy,
             self.index.explore(
-                &crate::selection::grouped(chips),
+                airmail::explore::search::ExploreSelection {
+                    predicates: &crate::selection::grouped(chips),
+                    chips,
+                },
                 bbox,
                 prefs,
                 hour,

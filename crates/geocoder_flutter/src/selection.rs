@@ -26,12 +26,14 @@ fn group(filter: &Filter) -> Option<Group> {
         return Some(Group::Sport);
     }
     // A top-level kind must be sufficient on its own. This excludes e.g.
-    // dispensing=yes at a pharmacy. Keep in sync with place/kinds.dart.
+    // dispensing=yes at a pharmacy. Include specialized place keys from
+    // the Explore dictionary alongside the kinds in place/kinds.dart.
     if filter.osm.evaluate(&|p| {
         matches!(p, Predicate::Exact(tag) if matches!(tag.key,
             "healthcare" | "emergency" | "railway" | "highway" | "public_transport"
             | "aeroway" | "aerialway" | "amenity" | "shop" | "tourism" | "leisure"
             | "historic" | "natural" | "craft" | "office" | "man_made" | "barrier"
+            | "water" | "waterway" | "station" | "information" | "social_facility"
         ))
     }) {
         return Some(Group::Place);
@@ -105,6 +107,25 @@ mod tests {
                 "wheelchair_accessible"
             ]
         );
+    }
+
+    #[test]
+    fn place_alternatives_include_specialized_osm_keys() {
+        for name in [
+            "lake",
+            "waterfall",
+            "subway_station",
+            "visitor_info_board",
+            "visitor_center",
+            "assisted_living",
+            "food_bank",
+            "soup_kitchen",
+        ] {
+            assert_eq!(
+                expressions(&[name, "park", "wheelchair"]),
+                [format!("{name} | park"), "wheelchair_accessible".into()]
+            );
+        }
     }
 
     #[test]

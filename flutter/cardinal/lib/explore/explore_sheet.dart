@@ -156,7 +156,11 @@ class _ExploreSheetState extends State<ExploreSheet> {
     // Sample the latest bounds once per second, even during a long pan.
     if (_viewportTimer?.isActive ?? false) return;
     _viewportTimer = Timer(const Duration(seconds: 1), () {
-      if (!_focus.hasFocus) _filters.viewportChanged();
+      // The map is still pannable beside a docked search field. Only
+      // submitted filters participate in a viewport refresh.
+      if (!_focus.hasFocus || _filters.active.isNotEmpty) {
+        _filters.viewportChanged();
+      }
     });
   }
 

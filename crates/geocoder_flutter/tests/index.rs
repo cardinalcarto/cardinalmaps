@@ -351,6 +351,11 @@ fn explore_uses_indexed_predicates_and_returns_only_pointers() {
     assert!(search(&[]).is_empty());
     assert!(!query(&[], bounds.clone()).plan.unwrap().choices.is_empty());
     assert_eq!(search(&["fast_food"]), ["poi:102", "poi:101"]);
+    let dining = ["food", "fast_food"];
+    let plan = query(&dining, bounds.clone()).plan.unwrap();
+    assert_eq!(plan.request_chips, ["food | fast_food"]);
+    assert!(plan.choices.iter().any(|c| c.expression == "takeout"));
+    assert_eq!(search(&["food", "fast_food", "takeout"]), ["poi:102"]);
     assert_eq!(search(&["coffee | fast_food", "takeout"]), ["poi:102"]);
     assert_eq!(search(&["thai", "open_24_hours"]), ["poi:101"]);
     assert_eq!(search(&["lit | (thai & open_now)"]), ["poi:103", "poi:101"]);
@@ -385,11 +390,22 @@ fn explore_uses_indexed_predicates_and_returns_only_pointers() {
     use airmail::explore::{
         parse,
         rank::{Inventory, Preferences, suggest},
+        search::ExploreSelection,
     };
     let chips = [parse("fast_food").unwrap()];
     let prefs = Preferences::new(&[], &[], &[]);
     let indexed = text
-        .explore(&chips, bounds.try_into().unwrap(), &prefs, 12, 1, false)
+        .explore(
+            ExploreSelection {
+                predicates: &chips,
+                chips: &chips,
+            },
+            bounds.try_into().unwrap(),
+            &prefs,
+            12,
+            1,
+            false,
+        )
         .unwrap();
     assert_eq!(indexed.results.hits.len(), 1);
     let features = geocoder_flutter::extract::extract_tile(
