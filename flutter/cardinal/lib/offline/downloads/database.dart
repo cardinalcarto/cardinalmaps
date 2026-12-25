@@ -4,7 +4,7 @@ import 'package:path_provider/path_provider.dart';
 
 part 'database.g.dart';
 
-/// The kinds of release, as `latest.json` names them.
+/// The kinds of release, as the release pointer names them.
 ///
 /// `geocoder` is the geocoder's models (`tagger.model`, `categorical/<lang>.amcats`),
 /// pinned on their own when they're first downloaded ([RegionKind.geocoderModels]).
@@ -77,7 +77,7 @@ enum ChunkKind {
 }
 
 /// The releases downloads are pinned to, one per kind: the first download pins those
-/// `latest.json` names, and later ones use them.
+/// the release pointer names, and later ones use them.
 @DataClassName('ReleaseRow')
 class Releases extends Table {
   TextColumn get kind => textEnum<ReleaseKind>()();

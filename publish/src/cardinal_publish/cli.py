@@ -171,11 +171,12 @@ def parser():
                       help="keep checkpoints this many days older than the newest, and the snapshots "
                            "they restore from (default: 28)")
 
-    step = steps.add_parser("latest", help="point latest.json at releases, checking they fit together")
-    add_target_args(step)
-    for kind in ("map", "routing", "transit", "geocoder", "speech"):
-        step.add_argument(f"--{kind}", help=f"the {kind} release (default: keep the current one)")
-    step.add_argument("--poi", help="the POI identity checkpoint, a replication sequence (default: keep the current one)")
+    for name in ("latest", "canary"):
+        step = steps.add_parser(name, help=f"point {name}.json at releases, checking they fit together")
+        add_target_args(step)
+        for kind in ("map", "routing", "transit", "geocoder", "speech"):
+            step.add_argument(f"--{kind}", help=f"the {kind} release (default: keep the current one)")
+        step.add_argument("--poi", help="the POI identity checkpoint, a replication sequence (default: keep the current one)")
     return top
 
 
@@ -243,11 +244,11 @@ def run(args):
             poi.run(publisher, args.staging.resolve(), args.latest, args.part_size_mib << 20)
         elif args.step == "poi-prune":
             poi.prune(publisher, args.keep_days)
-        elif args.step == "latest":
+        elif args.step in ("latest", "canary"):
             latest.run(publisher, {
                 "map": args.map, "routing": args.routing, "transit": args.transit, "geocoder": args.geocoder,
                 "speech": args.speech, "poi": args.poi,
-            })
+            }, canary=args.step == "canary")
     finally:
         state.close()
 

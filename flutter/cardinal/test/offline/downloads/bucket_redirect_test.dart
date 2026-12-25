@@ -42,12 +42,15 @@ void main() {
       Uri.parse('http://localhost:${origin.port}/releases'),
     );
     addTearDown(bucket.close);
-    expect(await bucket.json('latest.json'), isEmpty);
+    expect(await bucket.releasePointer(), isEmpty);
     expect((await bucket.head('tiles'))?.bytes, 100);
     final range = await bucket.range('tiles', 2, 2, ifMatch: '"abc"');
     expect(range.bytes, [2, 3]);
+    const pointer = bool.fromEnvironment('CARDINAL_CANARY_RELEASES')
+        ? 'canary.json'
+        : 'latest.json';
     expect(requests, [
-      ('GET', '/releases/latest.json', null, null),
+      ('GET', '/releases/$pointer', null, null),
       ('HEAD', '/releases/tiles', null, null),
       ('GET', '/releases/tiles', 'bytes=2-3', '"abc"'),
     ]);

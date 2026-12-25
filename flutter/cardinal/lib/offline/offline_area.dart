@@ -432,7 +432,7 @@ class OfflineAreas {
     final release = await downloads.mapRelease(offline: offline);
     if (release == null) {
       throw StateError(
-        'no map release: none pinned, and latest.json unreadable',
+        'no map release: none pinned, and release pointer unreadable',
       );
     }
     return (

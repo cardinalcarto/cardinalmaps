@@ -39,6 +39,10 @@ const wofUrl = String.fromEnvironment('CARDINAL_WOF_URL');
 /// `latest.json` (see `publish/README.md`). Empty means no downloads.
 const releasesUrl = String.fromEnvironment('CARDINAL_RELEASES_URL');
 
+/// Test builds can follow a separate release pointer in the same bucket.
+/// Both channels use the same dated files and the same device update rules.
+const canaryReleases = bool.fromEnvironment('CARDINAL_CANARY_RELEASES');
+
 /// The public GTFS-RT cache root, including its `gtfs-rt/` prefix.
 /// Empty means transit uses the static timetable without fetching real-time feeds.
 const realtimeCacheUrl = String.fromEnvironment('CARDINAL_REALTIME_CACHE_URL');

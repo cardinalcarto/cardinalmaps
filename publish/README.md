@@ -19,6 +19,7 @@ source, which Dagger loads on every call) so its virtualenv doesn't either.
 ```
 releases/
   latest.json                       {"map": DATE, "routing": DATE, "transit": DATE, "geocoder": DATE, "speech": DATE, "poi": SEQ}
+  canary.json                       optional, same fields as latest.json for test devices
   map/DATE/
     planet.pmtiles
     release.json                    size, SHA-256, tile type, zooms, bounds
@@ -104,7 +105,7 @@ the feeds the phone doesn't have. See `feed-index` in
 | --- | --- | --- | --- |
 | `*.json` indexes, summaries, manifests | `application/json` | `gzip` | 1 week |
 | `release.json` | `application/json` | none | 5 minutes |
-| `latest.json`, `schedule-priors/latest.json` | `application/json` | none | 1 minute |
+| `latest.json`, `canary.json`, `schedule-priors/latest.json` | `application/json` | none | 1 minute |
 | `*.pmtiles` | `application/vnd.pmtiles` | none | 1 week |
 | `*.gph`, `*.timetable`, `*.bin`, `*.model`, `*.amcats`, `*.gguf`, `*.safetensors`, `speech/**/tokenizer.json`, `*.sqfs`, `*.spatial.db`, `poi/**.zst` | `application/octet-stream` | none | 1 week |
 | `poi/snapshots/*/checkpoints.json` | `application/json` | none | 1 week |
@@ -468,8 +469,9 @@ deletes checkpoint releases more than `--keep-days` (28) older than the
 newest, except those between a kept checkpoint and the snapshot it restores
 from, then every snapshot that none of the remaining checkpoints restores
 from. With weekly snapshots, that keeps up to five weeks of deltas (2 to 6 MB
-each) and about five snapshots (1.9 GB each for the planet). It never deletes the newest checkpoint, the one `latest.json` names, a
-snapshot newer than every checkpoint (one whose checkpoint is still being
+each) and about five snapshots (1.9 GB each for the planet). It never deletes
+the newest checkpoint, a checkpoint named by `latest.json` or `canary.json`,
+a snapshot newer than every checkpoint (one whose checkpoint is still being
 uploaded), or a prefix without a `release.json`. Each release's
 `release.json` goes first, so an interrupted prune leaves incomplete releases
 rather than broken ones. Uploads never delete anything. `--dry-run` lists
@@ -487,6 +489,48 @@ points `latest.json` at those releases; a kind left out keeps its current one.
 A geocoder release must have phone models (a `tagger` in its `release.json`),
 and a speech release a language at least.
 `--poi SEQ` names a POI identity checkpoint.
+
+### Testing an update on canary devices
+
+Both channels use the same dated releases. Upload the new map once with
+`cardinal-publish map`. The canary command validates the same release combinations
+as `latest` and writes only `releases/canary.json`. Both pointers are public
+and can be cached for one minute.
+
+1. Before the first test, seed canary from the current public releases.
+
+   ```sh
+   uv run cardinal-publish canary --target s3://BUCKET
+   ```
+
+   The first run copies the public release set and applies any supplied options.
+   Later runs keep the existing canary values for omitted options. Changes to
+   `latest.json` do not move canary.
+
+2. Add `--dart-define=CARDINAL_CANARY_RELEASES=true` to the test device build.
+   Keep the usual releases and tile URLs. Download an area on the old map, or
+   install over an existing test app with an area already saved.
+
+3. Point canary at a newer published map. Use the same date as the upload.
+
+   ```sh
+   uv run cardinal-publish canary --target s3://BUCKET --map 2026-12-25
+   ```
+
+   Resume the online test app and check **Offline → Update all**. With no
+   saved areas the update is automatic. Devices reject older map releases.
+   To repeat the same update, use a fresh test install with canary pointing
+   at the older release first. If canary is unavailable, test builds keep any
+   existing pins and do not fall back to public releases.
+
+4. To roll out that map, update the public pointer explicitly. This keeps
+   other public releases in place even if canary tested other changes.
+
+   ```sh
+   uv run cardinal-publish latest --target s3://BUCKET --map 2026-12-25
+   ```
+
+The separate historical traffic pointer at `schedule-priors/latest.json` is unchanged.
 
 ## Testing
 

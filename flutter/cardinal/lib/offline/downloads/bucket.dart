@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../config.dart' show canaryReleases;
 import '../../user_agent.dart';
 
 /// A request to the bucket that didn't get what it asked for.
@@ -30,13 +31,18 @@ typedef RangeBytes = ({Uint8List bytes, String? etag, int? total});
 /// planning and for the small JSON files a region keeps. Files a region downloads in
 /// bulk go through the background downloader instead.
 class Bucket {
-  Bucket(this.base, {Duration timeout = const Duration(seconds: 30)})
-    : _timeout = timeout {
+  Bucket(
+    this.base, {
+    bool canary = canaryReleases,
+    Duration timeout = const Duration(seconds: 30),
+  }) : _pointer = canary ? 'canary.json' : 'latest.json',
+       _timeout = timeout {
     _client.connectionTimeout = timeout;
   }
 
   /// The bucket's `releases/`, such as `https://example.org/releases`.
   final Uri base;
+  final String _pointer;
   final Duration _timeout;
   final _client = HttpClient();
 
@@ -92,6 +98,11 @@ class Bucket {
     }
     return body;
   }
+
+  /// Only the top-level pointer varies by channel. Never fall back to another
+  /// channel if the selected pointer is missing or unreadable.
+  Future<Map<String, Object?>> releasePointer() async =>
+      await json(_pointer, maxBytes: 16384) as Map<String, Object?>;
 
   /// A JSON object, inflated if the bucket stored it gzipped.
   Future<Object?> json(String key, {int? maxBytes}) async {
