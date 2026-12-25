@@ -51,7 +51,6 @@ class _ExploreSheetState extends State<ExploreSheet> {
 
   final _text = TextEditingController();
   final _focus = FocusNode();
-  final _selectedScroll = ScrollController();
   late final ExploreController _filters;
   late final SparkleMapController _map;
   late final MapOverlays _overlays;
@@ -172,7 +171,6 @@ class _ExploreSheetState extends State<ExploreSheet> {
     _filters.dispose();
     _text.dispose();
     _focus.dispose();
-    _selectedScroll.dispose();
     super.dispose();
   }
 
@@ -191,12 +189,7 @@ class _ExploreSheetState extends State<ExploreSheet> {
     if (_submitted != null && _filters.pending == null) {
       if (_text.text.trim() == _submitted) _text.clear();
       _submitted = null;
-      _showLatest();
     }
-  }
-
-  void _showLatest() {
-    if (_selectedScroll.hasClients) _selectedScroll.jumpTo(0);
   }
 
   void _beginEditing() {
@@ -233,7 +226,6 @@ class _ExploreSheetState extends State<ExploreSheet> {
     _submitted = null;
     _endEditing();
     _text.clear();
-    _showLatest();
     action();
   }
 
@@ -341,35 +333,9 @@ class _ExploreSheetState extends State<ExploreSheet> {
               child: SheetBuilder(
                 builder: (_, sheet, child) =>
                     ColoredBox(color: sheet.surfaceColor, child: child),
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                      child: _searchField(context),
-                    ),
-                    if (active.isNotEmpty)
-                      SizedBox(
-                        width: double.infinity,
-                        child: SingleChildScrollView(
-                          controller: _selectedScroll,
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            spacing: 8,
-                            children: [
-                              for (final chip in active.reversed)
-                                _Pill(
-                                  key: ValueKey(chip.expression),
-                                  chip: chip,
-                                  selected: true,
-                                  onTap: () =>
-                                      _change(() => _filters.remove(chip)),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: _searchField(context),
                 ),
               ),
             ),
@@ -379,6 +345,22 @@ class _ExploreSheetState extends State<ExploreSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (active.isNotEmpty) ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final chip in active)
+                            _Pill(
+                              key: ValueKey(chip.expression),
+                              chip: chip,
+                              selected: true,
+                              onTap: () => _change(() => _filters.remove(chip)),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     Row(
                       children: [
                         Expanded(

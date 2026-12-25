@@ -203,6 +203,38 @@ void main() {
         expect(sheet.extent, closeTo(height, 1));
       },
     );
+    testWidgets('Explore appends and wraps filters on ${platform.name}', (
+      tester,
+    ) async {
+      final source = FakeSource();
+      await pumpExplore(tester, source, platform: platform, width: 360);
+      source.suggest('Gym', 'gym');
+      await tester.pumpAndSettle();
+      await raiseExplore(tester);
+      await tester.tap(find.text('Gym'));
+      await frame(tester);
+      source.suggest('Pool', 'pool');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pool'));
+      await frame(tester);
+      source.suggest('Wheelchair accessible', 'accessible');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wheelchair accessible'));
+      await frame(tester);
+      source.finish([]);
+      await tester.pumpAndSettle();
+
+      final gym = tester.getCenter(find.text('Gym'));
+      final pool = tester.getCenter(find.text('Pool'));
+      final accessible = find.text('Wheelchair accessible');
+      expect(pool.dy, closeTo(gym.dy, 1));
+      expect(pool.dx, greaterThan(gym.dx));
+      expect(tester.getCenter(accessible).dy, greaterThan(pool.dy));
+      await tester.tap(accessible);
+      await frame(tester);
+      expect(source.requests.last.$1, ['gym', 'pool']);
+    });
+
     testWidgets('Explore remembers the tab on ${platform.name}', (
       tester,
     ) async {
