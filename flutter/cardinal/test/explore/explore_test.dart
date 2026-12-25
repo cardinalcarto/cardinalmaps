@@ -481,6 +481,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Coffee'), findsOneWidget);
       expect(pins().single['properties']['place'], place.id);
+
+      // Crossing the edge of a download should change the list and pins together.
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(seconds: 1));
+      source.finish([]);
+      await frame(tester);
+      source.searches.last.complete((
+        places: const <Place>[],
+        message: 'Download this area to explore offline',
+      ));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Download this area to explore offline'),
+        findsOneWidget,
+      );
+      expect(find.text('Coffee House'), findsNothing);
+      expect(pins(), isEmpty);
+
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(seconds: 1));
+      source.finish([]);
+      await frame(tester);
+      source.searches.last.complete((places: [place], message: null));
+      await tester.pumpAndSettle();
+      expect(find.text('Coffee House'), findsOneWidget);
+      expect(pins().single['properties']['place'], place.id);
       await tester.tap(find.text('Coffee'));
       await frame(tester);
       expect(overlays.shown, isTrue);

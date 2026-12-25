@@ -47,7 +47,8 @@ impl Coverage {
         Ok(Self(keys.iter().copied().map(u32::from_le_bytes).collect()))
     }
 
-    /// None for partial coverage, otherwise whether any tile predates Explore.
+    /// None if no indexed tile intersects the viewport, otherwise whether
+    /// any of the intersecting tiles predates Explore.
     pub fn legacy(&self, [w, s, e, n]: [f64; 4]) -> Option<bool> {
         if !(w != e
             && s < n
@@ -62,19 +63,25 @@ impl Coverage {
         let x = |lon: f64| at((lon + 180.) / 360.);
         let y = |lat: f64| at((1. - lat.to_radians().tan().asinh() / std::f64::consts::PI) / 2.);
         let (top, bottom) = (y(n), y(s));
-        let mut old = false;
+        let mut covered = false;
         for rect in airmail::geometry::bbox_rects([w, s, e, n]) {
             for column in x(rect.min().x)..=x(rect.max().x) {
                 let start = column * SIDE + top;
+                let end = column * SIDE + bottom;
                 let i = self.0.partition_point(|v| v >> 1 < start);
-                let last = i + (bottom - top) as usize;
-                if *self.0.get(last)? >> 1 != column * SIDE + bottom {
-                    return None;
+                // The index can have gaps, even within one column.
+                for &tile in &self.0[i..] {
+                    if tile >> 1 > end {
+                        break;
+                    }
+                    if tile & 1 != 0 {
+                        return Some(true);
+                    }
+                    covered = true;
                 }
-                old |= self.0[i..=last].iter().any(|v| v & 1 != 0);
             }
         }
-        Some(old)
+        covered.then_some(false)
     }
 }
 
@@ -82,17 +89,18 @@ impl Coverage {
 mod tests {
     use super::*;
     #[test]
-    fn requires_every_tile_including_both_sides_of_the_date_line() {
+    fn partial_coverage_on_either_side_of_the_date_line_counts() {
         let mut c = Coverage::default();
         let b = [179.999, -0.001, -179.999, 0.001];
+        assert_eq!(c.legacy(b), None);
         for x in [0, SIDE - 1] {
-            for y in [8191, 8192] {
-                assert_eq!(c.legacy(b), None);
-                c.add(TileKey { z: 14, x, y }, &[]);
-            }
+            let mut single = Coverage::default();
+            single.add(TileKey { z: 14, x, y: 8192 }, &[]);
+            assert_eq!(single.legacy(b), Some(false));
+            c.add(TileKey { z: 14, x, y: 8192 }, &[]);
         }
         assert_eq!(c.legacy(b), Some(false));
-        c.0[2] |= 1;
+        c.0[0] |= 1;
         assert_eq!(c.legacy(b), Some(true));
         assert_eq!(c.legacy([0., -0.001, 0.001, 0.001]), None);
     }

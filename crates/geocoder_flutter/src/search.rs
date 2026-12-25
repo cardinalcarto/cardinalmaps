@@ -110,8 +110,8 @@ impl DeviceIndex {
             .collect())
     }
 
-    /// A missing or pre-Explore coverage file leaves text search available.
-    /// Do not report a partial viewport as zero matches.
+    /// Search the original viewport even when it extends beyond a download.
+    /// Only downloaded points are indexed, and Airmail checks their coordinates.
     pub(crate) fn explore(
         &self,
         chips: &[airmail::explore::Query],

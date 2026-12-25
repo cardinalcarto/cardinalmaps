@@ -122,12 +122,12 @@ class ExploreSource {
     }
     final places = response?.places ?? const <Place>[];
     final message = switch (response?.page.status) {
-      rust.ExploreStatus.ready =>
-        places.isEmpty ? 'No matching places in this area.' : null,
+      rust.ExploreStatus.ready => places.isEmpty ? 'No matching places' : null,
       rust.ExploreStatus.legacy =>
         'Update your downloaded map to use Explore here.',
       rust.ExploreStatus.tooMany => 'Choose up to 16 filters.',
-      rust.ExploreStatus.missing || null => 'To see places, move the map to a downloaded area or wait for indexing to finish.',
+      rust.ExploreStatus.missing ||
+      null => 'Download this area to explore offline',
     };
     return (plan: plan, results: (places: places, message: message));
   }

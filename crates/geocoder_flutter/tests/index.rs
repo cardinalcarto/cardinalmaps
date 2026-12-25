@@ -364,9 +364,17 @@ fn explore_uses_indexed_predicates_and_returns_only_pointers() {
             .len(),
         1
     );
+    // The center and most of this viewport are outside the downloaded tile.
+    // Only the first restaurant falls inside the visible part of the tile.
+    let edge = query(&["fast_food"], vec![-122.5, 47.5, -122.322, 47.6135]);
+    assert!(matches!(edge.status, ExploreStatus::Ready));
+    assert_eq!(edge.results, small.results);
+    let outside = query(&["fast_food"], vec![-122.5, 47.5, -122.45, 47.6]);
+    assert!(matches!(outside.status, ExploreStatus::Missing));
+    assert_eq!(outside.results, "[]");
     assert!(matches!(
         query(&["coffee"], vec![-123., 47., -122., 48.]).status,
-        ExploreStatus::Missing
+        ExploreStatus::Legacy
     ));
     assert!(matches!(
         query(&["coffee"], vec![-122.233, 47.962, -122.213, 47.974]).status,
