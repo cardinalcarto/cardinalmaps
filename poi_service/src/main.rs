@@ -18,6 +18,7 @@
 
 mod bootstrap;
 mod db;
+mod enrichment;
 mod export;
 mod fetch;
 mod identity;
@@ -101,7 +102,7 @@ enum Command {
         qrank: Option<PathBuf>,
         /// Read identifiers from published releases in this directory (as
         /// `fetch` or `export` writes them) instead of the database. The
-        /// output is the same.
+        /// output omits private website enrichment.
         #[arg(long)]
         releases: Option<PathBuf>,
         /// With `--releases`, the checkpoint to use (default: the newest).
@@ -110,7 +111,16 @@ enum Command {
     },
     /// Print the latest checkpoint's sequence and checksum, which together
     /// identify every identifier `patch` can add.
-    Checkpoint,
+    Checkpoint {
+        /// Include the website snapshot in the build cache key.
+        #[arg(long)]
+        with_enrichment: bool,
+    },
+    /// Atomically replace the private website snapshot from a complete crawler export.
+    ImportEnrichment {
+        #[arg(long)]
+        input: PathBuf,
+    },
     /// Check that the database has applied diffs up to an .osm.pbf file's
     /// replication timestamp, so `patch` can identify all of its POIs. Prints
     /// the file's timestamp, then the latest checkpoint's sequence and
@@ -224,9 +234,19 @@ async fn database_command(pool: &PgPool, command: Command) -> Result<()> {
             let importances = load_importances(locations.as_deref(), qrank.as_deref())?;
             patch::patch(ids, checkpoint, importances, patch_files(input, output, locations, locations_output)).await
         }
-        Command::Checkpoint => {
+        Command::ImportEnrichment { input } => enrichment::import(pool, &input).await,
+        Command::Checkpoint { with_enrichment } => {
             let checkpoint = db::latest_checkpoint(pool).await?.context("no checkpoint")?;
-            println!("{} {}", checkpoint.sequence, hex::encode(&checkpoint.checksum));
+            let extra = if with_enrichment {
+                sqlx::query_scalar::<_, String>("SELECT digest FROM enrichment_snapshot")
+                    .fetch_optional(pool)
+                    .await?
+                    .map(|digest| format!(" {digest}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            println!("{} {}{extra}", checkpoint.sequence, hex::encode(&checkpoint.checksum));
             Ok(())
         }
         Command::Covers { input, .. } => covers(&input, &db::latest_checkpoint(pool).await?.context("no checkpoint")?),

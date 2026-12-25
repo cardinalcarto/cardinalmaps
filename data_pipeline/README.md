@@ -43,7 +43,7 @@ podman. `PLANET.md` walks through a planet build from scratch.
 - `--database-url` gives POIs their identifiers; without it, POIs have none.
   For a database on this machine, add `--database=tcp://localhost:5432` and
   use host `database` in the URL. A patched extract is reused until the
-  database's latest checkpoint changes.
+  database's latest checkpoint or [website enrichment snapshot](../poi_crawler/README.md) changes.
 - `--wof-db` is a Who's On First SpatiaLite database covering the extract.
   Every administrative area in it is indexed for search, so for a regional
   deployment use one covering the region, and the planet's for a global one.

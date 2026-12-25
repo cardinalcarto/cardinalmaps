@@ -43,6 +43,7 @@ check() (
         python:format) ;; # No established Python formatter yet.
         python:test)
             (cd publish && uv run --locked pytest)
+            (cd poi_crawler && uv run --locked python -B -m unittest discover)
             (
                 cd deploy/gtfs-rt-cache
                 uv run --no-project --with-requirements requirements.txt python -B -m unittest discover

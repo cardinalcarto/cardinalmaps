@@ -71,6 +71,28 @@ cargo run --release -- update --follow
 `--follow` keeps polling for new ones. For a quick test, bootstrap from a
 Geofabrik extract with `--replication-url` set to its `-updates/` URL.
 
+## Optional website enrichment
+
+The [crawler runbook](../poi_crawler/README.md) covers queue creation,
+resuming on a separate host, exporting observations and patching both
+planet files. `import-enrichment --input sweep.snapshot` replaces the
+private website snapshot in PostgreSQL. Keep test imports in a separate
+database. Each changed field in the output PBF carries a corresponding
+`source:<field>` URL. Neither the original OSM tags in `pois` nor identity
+assignment changes.
+
+The patch can replace `opening_hours` with an ordinary weekly schedule,
+including standard OSM quoted comments. It preserves the supplied rule
+separators and comments verbatim. Kitchen hours, arrival instructions
+and other practical details go in Cardinal's `opening_hours:notes`.
+The patch can fill this field and add `source:opening_hours:notes` even
+when public hours stay the same. See the
+[extraction examples](../poi_crawler/README.md#optional-local-qwen-extraction).
+
+Use `checkpoint --with-enrichment` for a build cache key. It appends the
+snapshot digest when present. The default `checkpoint` is still suitable
+for comparing identity assignments alone.
+
 ## Adding identifiers to an extract
 
 ```sh
@@ -236,13 +258,14 @@ DATABASE_URL=... poi_service import --releases poi-releases
 
 `fetch` downloads the releases that reach the checkpoint `latest.json` names
 (or `--sequence`), keeping files it already has. `patch --releases` gives
-byte-identical output to `patch` from the database at the same checkpoint.
+byte-identical output to `patch` from the database at the same checkpoint
+when no private website corrections apply. Releases omit enrichment.
 `status` writes the geocoder's status file (the snapshot's, updated by each
 delta since), replacing `--output` by a rename. `import` restores an empty
 database from the snapshot, then applies each delta, or brings a database up
-to date with the deltas after its checkpoint; the restored database is
+to date with the deltas after its checkpoint. Restored identity data is
 identical to the original, row for row, except `poi_changes` rows from
-before the snapshot.
+before the snapshot. Restore the private enrichment snapshot separately.
 
 Everything that reads releases checks each file's SHA-256, that each delta
 follows the checkpoint before it, and that its rows give its checksum and

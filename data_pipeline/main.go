@@ -326,11 +326,10 @@ func (m *DataPipeline) patch(
 		ctr = ctr.WithServiceBinding("database", database)
 	}
 	// The database changes as diffs are applied, which Dagger can't see, so
-	// the patch is keyed on its latest checkpoint and redone only when that
-	// changes.
+	// the patch is keyed on the latest checkpoint and website snapshot.
 	checkpoint, err := ctr.
 		WithEnvVariable("CACHE_BUSTER", time.Now().String()).
-		WithExec([]string{"poi_service", "checkpoint"}).
+		WithExec([]string{"poi_service", "checkpoint", "--with-enrichment"}).
 		Stdout(ctx)
 	if err != nil {
 		return nil, nil, err

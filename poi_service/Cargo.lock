@@ -1541,6 +1541,7 @@ dependencies = [
  "prost",
  "quick-xml",
  "rayon",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
