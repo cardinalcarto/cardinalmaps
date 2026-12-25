@@ -9,13 +9,13 @@ use valinor_gtfs::{
 };
 use valinor_gtfs_rt::proto::alert::Effect;
 use valinor_gtfs_rt::{FeedId, FeedKind, StaticLookup, TripQuery};
-use valinor_transit::{RouteAttributes, RouteFilter, Router, StopId};
+use valinor_transit::{RouteAttributes, RouteFilter, Router, Seconds, StopId};
 
 use crate::error::{PlanError, StateError};
 use crate::lookup::CompiledLookup;
 use crate::plan::{
-    AccessEgressRequest, AccessEgressSearch, AccessEgressTables, TransitOptions, TransitRequest,
-    TravelMode, plan,
+    AccessEgressRequest, AccessEgressSearch, AccessEgressTables, DirectSearch, TransitOptions,
+    TransitRequest, TravelMode, plan,
 };
 use crate::response::{FeedState, JourneyLeg, PlanResponse, RealtimeLevel, TransitLeg};
 use crate::state::{FeedUpdate, IngestOutcome, StateConfig, TransitSnapshot, TransitState};
@@ -1070,7 +1070,7 @@ fn the_response_has_everything_a_rider_might_want() {
 
 /// Tells the response layer a transfer's real walk was short.
 #[derive(Default)]
-struct ShortWalks(StraightLineAccess);
+struct ShortWalks(DirectSearch);
 
 impl AccessEgressSearch for ShortWalks {
     type Error = Infallible;
@@ -1081,7 +1081,9 @@ impl AccessEgressSearch for ShortWalks {
         request: &AccessEgressRequest<'_>,
         interrupt: &dyn Fn() -> bool,
     ) -> Result<AccessEgressTables, Infallible> {
-        self.0.tables(request, interrupt)
+        let mut tables = StraightLineAccess::default().tables(request, interrupt)?;
+        tables.direct = self.0.clone();
+        Ok(tables)
     }
 
     fn transfer_seconds(&self, _walk: &StraightWalk) -> Option<u32> {
@@ -1598,6 +1600,28 @@ fn seated_leg(response: &PlanResponse) -> &TransitLeg {
 }
 
 #[test]
+fn wheelchair_routing_works_without_accessibility_columns() {
+    use crate::response::Accessibility;
+
+    // Neither stops.txt nor trips.txt in this agency's feed has a wheelchair column.
+    let response = run(
+        &seated_state(),
+        &TransitRequest {
+            mode: TravelMode::Wheelchair,
+            ..morning_request()
+        },
+    );
+    let leg = seated_leg(&response);
+    assert_eq!(leg.segments.len(), 2);
+    assert_eq!(leg.accessibility, Accessibility::Unknown);
+    assert!(
+        leg.stops
+            .iter()
+            .all(|visit| visit.stop.accessibility == Accessibility::Unknown)
+    );
+}
+
+#[test]
 fn a_stay_seated_ride_is_one_leg_with_its_segments() {
     let state = seated_state();
     let response = run(&state, &morning_request());
@@ -1860,7 +1884,7 @@ fn a_cycling_query_only_rides_routes_that_allow_bikes() {
 }
 
 #[test]
-fn journeys_slower_than_the_direct_trip_are_dropped() {
+fn journeys_slower_than_the_direct_trip_are_still_offered() {
     let state = synthetic_state();
     let snapshot = state.pin(june_15(8, 0)).expect("pin");
     let mut router = Router::new(StraightLineTransfers::new(
@@ -1881,12 +1905,103 @@ fn journeys_slower_than_the_direct_trip_are_dropped() {
         &|| false,
     )
     .expect("plan");
-    assert!(response.journeys.is_empty());
-    assert_eq!(
-        response.no_journeys_reason,
-        Some(crate::response::NoJourneysReason::SlowerThanDirect)
-    );
+    assert!(!response.journeys.is_empty());
+    assert_eq!(response.no_journeys_reason, None);
     assert_eq!(response.direct.status, "found");
+    let direct = i64::from(response.direct.seconds.expect("direct time"));
+    assert!(
+        response
+            .journeys
+            .iter()
+            .any(|journey| journey.duration_seconds > direct)
+    );
+    assert!(
+        response
+            .journeys
+            .iter()
+            .all(|journey| journey.walking.total_seconds <= direct)
+    );
+}
+
+#[test]
+fn the_direct_limit_counts_only_the_walks_including_the_transfer() {
+    let state = synthetic_state();
+    let request = morning_request();
+    let snapshot = state.pin(request.now).expect("pin");
+    let mut router = Router::new(StraightLineTransfers::new(
+        snapshot.stop_locations(),
+        500.0,
+        1.33,
+    ));
+    let mut query = |direct| {
+        plan(
+            &state,
+            &mut router,
+            &mut ShortWalks(direct),
+            &request,
+            &|| false,
+        )
+        .expect("plan")
+    };
+    let baseline = query(DirectSearch::NotSearched);
+    let target = two_trip_journey(&baseline);
+    let walking = target.walking;
+    assert!(walking.access_seconds > 0 && walking.egress_seconds > 0);
+    assert_eq!(walking.transfer_seconds, 17);
+    let total = u32::try_from(walking.access_seconds + 17 + walking.egress_seconds).expect("walk");
+    let direct = |seconds| DirectSearch::Found(Seconds::try_new(seconds).expect("seconds"));
+    // Waiting for the next ride, including the transfer minimum, doesn't break a tie.
+    let tied = query(direct(total));
+    assert_eq!(two_trip_journey(&tied), target);
+    assert_eq!(tied.no_journeys_reason, None);
+    let shorter = query(direct(total - 1));
+    assert!(!shorter.journeys.contains(target));
+    for unavailable in [
+        DirectSearch::NoRoute,
+        DirectSearch::Failed("unavailable".to_owned()),
+    ] {
+        assert_eq!(query(unavailable).journeys, baseline.journeys);
+    }
+}
+
+#[test]
+fn a_bus_that_requires_more_walking_or_rolling_than_going_directly_is_omitted() {
+    let state = synthetic_state();
+    // Both ends are near S2. Going back to S1 and riding to S3 leaves
+    // almost the same distance to cover on the other side of S2.
+    for mode in [TravelMode::Walking, TravelMode::Wheelchair] {
+        let request = TransitRequest {
+            origin: LatLon {
+                lat: 47.6099,
+                lon: -122.3300,
+            },
+            destination: LatLon {
+                lat: 47.6101,
+                lon: -122.3300,
+            },
+            departure: june_15(7, 40),
+            mode,
+            ..morning_request()
+        };
+        let baseline = run(&state, &request);
+        assert!(!baseline.journeys.is_empty(), "{mode:?}");
+        let snapshot = state.pin(request.now).expect("pin");
+        let mut router = Router::new(StraightLineTransfers::new(
+            snapshot.stop_locations(),
+            500.0,
+            1.33,
+        ));
+        let mut access = StraightLineAccess {
+            include_direct: true,
+            ..StraightLineAccess::default()
+        };
+        let response = plan(&state, &mut router, &mut access, &request, &|| false).expect("plan");
+        assert!(response.journeys.is_empty());
+        assert_eq!(
+            response.no_journeys_reason,
+            Some(crate::response::NoJourneysReason::MoreWalkingThanDirect)
+        );
+    }
 }
 
 #[test]
@@ -2070,7 +2185,7 @@ fn an_added_trip_gets_a_leg_with_predictions_and_no_schedule() {
             ..proto::TripDescriptor::default()
         },
         stop_time_update: vec![
-            timed_stop_update("S2", 1, june_15(7, 58)),
+            timed_stop_update("S1", 1, june_15(7, 58)),
             timed_stop_update("S4", 2, june_15(8, 2)),
         ],
         ..proto::TripUpdate::default()
@@ -2078,7 +2193,7 @@ fn an_added_trip_gets_a_leg_with_predictions_and_no_schedule() {
     trip_feed(&state, FEED_TIME, vec![item]);
     let request = TransitRequest {
         origin: LatLon {
-            lat: 47.6101,
+            lat: 47.6001,
             lon: -122.3300,
         },
         destination: LatLon {
@@ -2106,6 +2221,18 @@ fn an_added_trip_gets_a_leg_with_predictions_and_no_schedule() {
     assert_eq!(leg.stops[0].scheduled_departure, None);
     assert_eq!(leg.stops[0].predicted_departure, Some(june_15(7, 58)));
     assert_eq!(leg.shape, None);
+
+    for mode in [TravelMode::CyclingWithUnknownPolicy, TravelMode::Wheelchair] {
+        let response = run(&state, &TransitRequest { mode, ..request });
+        let extra = response
+            .journeys
+            .iter()
+            .flat_map(transit_legs)
+            .find(|leg| leg.trip.trip_id == "EXTRA")
+            .expect("added trip with missing policy");
+        assert_eq!(extra.trip.bikes_allowed, None);
+        assert_eq!(extra.accessibility, crate::Accessibility::Unknown);
+    }
 }
 
 #[test]

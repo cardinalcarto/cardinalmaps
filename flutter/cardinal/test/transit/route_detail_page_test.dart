@@ -6,6 +6,7 @@ import 'package:cardinal/directions/route_source.dart' show TransitPlanError;
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/routes.dart';
+import 'package:cardinal/settings/accessibility.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/transit/nearby_page.dart';
@@ -446,6 +447,48 @@ void main() {
       isEmpty,
     );
   });
+
+  testWidgets(
+    'line details follow the selected departure and show each stop’s access',
+    (tester) async {
+      await settings.set(wheelchairByDefault, true);
+      await openList(tester);
+      await open44(tester);
+      expect(source.routesAsked.single.access, TransitAccess.wheelchair);
+      expect(find.text('Wheelchair boarding unknown'), findsOneWidget);
+
+      final ride = _ride('a', 10, [_ballard, 'Leary Ave', 'U District']);
+      final stops = ride['stops']! as List;
+      (stops.first as Map)['accessibility'] = 'accessible';
+      (stops.last as Map)['accessibility'] = 'inaccessible';
+      // The end of the line doesn't determine whether you can board here.
+      ride['accessibility'] = 'inaccessible';
+      await answerRoute(
+        tester,
+        _detail([
+          {...nearbyDepartureJson('a', 10), 'accessibility': 'accessible'},
+          {...nearbyDepartureJson('b', 20), 'accessibility': 'inaccessible'},
+          nearbyDepartureJson('c', 30)..remove('accessibility'),
+        ], ride: ride),
+      );
+      expect(find.text('Wheelchair boarding available'), findsOneWidget);
+      expect(find.byTooltip('Wheelchair accessible stop'), findsOneWidget);
+      expect(
+        find.byTooltip('Wheelchair access unknown at this stop'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.not_accessible), findsOneWidget);
+
+      // The previous trip may still be on the map while the new one loads.
+      await tester.tap(_tile('b'));
+      await tester.pumpAndSettle();
+      expect(find.text('No wheelchair boarding'), findsOneWidget);
+      await tester.tap(_tile('c'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wheelchair boarding unknown'), findsOneWidget);
+      expect(source.routesAsked.last.access, TransitAccess.wheelchair);
+    },
+  );
 
   group('tiles', () {
     testWidgets('count down as rows do, and say what each departure is', (

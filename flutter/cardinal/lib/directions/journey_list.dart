@@ -146,12 +146,21 @@ class _JourneyRowState extends State<JourneyRow> {
         ' – '
         '${clock(context, journey.arrival, utcOffset: offset)}';
     final facts = journeyFacts(journey);
-    const bikeWarning = 'Bike policy unknown';
-    final warnBikes =
-        access == TransitAccess.cycling &&
-        journey.rides.any(
-          (ride) => ride.hasUnknownBusBikePolicy(ride.suggested),
-        );
+    final warningText = switch (access) {
+      TransitAccess.cycling
+          when journey.rides.any(
+            (ride) => ride.bikePolicyFor(ride.suggested) == null,
+          ) =>
+        'Bike policy unknown',
+      TransitAccess.wheelchair
+          when journey.rides.any(
+            (ride) =>
+                (ride.suggested?.accessibility ?? ride.accessibility) ==
+                Accessibility.unknown,
+          ) =>
+        'Wheelchair access unknown',
+      _ => null,
+    };
     // The times, transfers and walking duration are supporting facts.
     // Use the iOS footnote style to leave room for the last one.
     final detail = isCupertinoOf(context)
@@ -172,10 +181,10 @@ class _JourneyRowState extends State<JourneyRow> {
         child: text,
       ),
     );
-    // Keep the times and cycling duration together whenever the timeline's
+    // Keep the times and street duration together whenever the timeline's
     // caption is free. Other routes keep their place under their own ride.
     final warnBelow =
-        warnBikes &&
+        warningText != null &&
         !_outgoingCaptions &&
         others.every((routes) => routes.isEmpty);
     final captionHeight = textLinesHeight(context, metrics.caption);
@@ -191,7 +200,7 @@ class _JourneyRowState extends State<JourneyRow> {
           ),
           const SizedBox(width: 4),
           Text(
-            bikeWarning,
+            warningText!,
             style: metrics.caption.copyWith(color: warningColor),
           ),
         ],
@@ -232,7 +241,7 @@ class _JourneyRowState extends State<JourneyRow> {
           ...facts,
           timelineLabel(timelinePieces(journey), others: others),
           if (moved) 'A stop has moved',
-          if (warnBikes) bikeWarning,
+          ?warningText,
         ].join(', '),
         excludeSemantics: scrubbing == null,
         onTap: onTap,
@@ -319,7 +328,7 @@ class _JourneyRowState extends State<JourneyRow> {
                         ),
                       ),
                       // Beside the first line, whatever that has room to say.
-                      if (warnBikes && !warnBelow) ...[
+                      if (warningText != null && !warnBelow) ...[
                         const SizedBox(width: _gap),
                         Flexible(child: warning()),
                       ],

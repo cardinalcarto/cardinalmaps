@@ -841,7 +841,15 @@ class _NearbyPage extends StatelessWidget {
                     ),
                     if (page != null) ...[
                       const SizedBox(width: 6),
-                      Icon(accessIcon(access), size: 14, color: muted?.color),
+                      // A wheelchair symbol here could suggest the line is accessible.
+                      Icon(
+                        access == TransitAccess.wheelchair
+                            ? Icons.schedule
+                            : accessIcon(access),
+                        semanticLabel: 'Time to stop',
+                        size: 14,
+                        color: muted?.color,
+                      ),
                       Text(
                         formatDuration(page.walkSeconds.toDouble()),
                         style: muted,

@@ -7,6 +7,7 @@ use valinor_transit::{
     RouteAttributes, RouteFilter, Router, SearchError, Seconds, StopId, StopTable, Time,
     TransferSearch, TransitQuery,
 };
+use valinor_walk::transfer_tile::TransferMode;
 
 use crate::error::PlanError;
 use crate::response::{
@@ -30,6 +31,8 @@ pub enum TravelMode {
     /// Also include buses whose agency publishes no bus bike rules.
     /// The client must warn the rider when permission is unknown.
     CyclingWithUnknownBusPolicy,
+    /// Allow unknown bike policy on any trip, with a warning.
+    CyclingWithUnknownPolicy,
     /// In a wheelchair: only trips and stops not marked inaccessible may be used.
     Wheelchair,
 }
@@ -40,17 +43,25 @@ impl TravelMode {
             Self::Walking => RouteFilter::ALL,
             Self::Cycling => RouteFilter::requiring(RouteAttributes::BIKES_ALLOWED),
             Self::CyclingWithUnknownBusPolicy => RouteFilter::CYCLING_WITH_UNKNOWN_BUS_POLICY,
+            Self::CyclingWithUnknownPolicy => RouteFilter::CYCLING_WITH_UNKNOWN_POLICY,
             Self::Wheelchair => RouteFilter::WHEELCHAIR,
+        }
+    }
+
+    /// Boarding policy never changes the street search or transfer tables.
+    pub(crate) fn transfer_mode(self) -> TransferMode {
+        match self {
+            Self::Walking => TransferMode::Walking,
+            Self::Cycling | Self::CyclingWithUnknownBusPolicy | Self::CyclingWithUnknownPolicy => {
+                TransferMode::Cycling
+            }
+            Self::Wheelchair => TransferMode::Wheelchair,
         }
     }
 
     /// The name used in response JSON.
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Walking => "walking",
-            Self::Cycling | Self::CyclingWithUnknownBusPolicy => "cycling",
-            Self::Wheelchair => "wheelchair",
-        }
+        self.transfer_mode().as_str()
     }
 }
 
@@ -202,7 +213,7 @@ pub struct AccessEgressTables {
     pub access: StopTable,
     /// Seconds from each stop to the destination.
     pub egress: StopTable,
-    /// How a direct trip without transit fared; journeys slower than it are removed.
+    /// How a direct trip without transit fared, for comparison.
     pub direct: DirectSearch,
 }
 

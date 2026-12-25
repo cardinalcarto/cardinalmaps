@@ -14,10 +14,9 @@ use valinor_transit::{
     Clock, Direction, Seconds, StopId, StopTable, TransferArrival, TransferOutcome,
     TransferRequest, TransferSearch, TransferSink,
 };
+use valinor_walk::transfer_tile::TransferMode;
 
-use crate::plan::{
-    AccessEgressRequest, AccessEgressSearch, AccessEgressTables, DirectSearch, TravelMode,
-};
+use crate::plan::{AccessEgressRequest, AccessEgressSearch, AccessEgressTables, DirectSearch};
 use crate::state::{StateConfig, StopLocation, TransitSnapshot, TransitState};
 
 pub(crate) const FEED: &str = "metro";
@@ -457,9 +456,9 @@ impl AccessEgressSearch for StraightLineAccess {
         request: &AccessEgressRequest<'_>,
         _interrupt: &dyn Fn() -> bool,
     ) -> Result<AccessEgressTables, Self::Error> {
-        let speed = match request.mode {
-            TravelMode::Walking | TravelMode::Wheelchair => self.walk_speed,
-            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => self.bike_speed,
+        let speed = match request.mode.transfer_mode() {
+            TransferMode::Walking | TransferMode::Wheelchair => self.walk_speed,
+            TransferMode::Cycling => self.bike_speed,
         };
         Ok(AccessEgressTables {
             access: self.table(request.snapshot, request.origin, speed),

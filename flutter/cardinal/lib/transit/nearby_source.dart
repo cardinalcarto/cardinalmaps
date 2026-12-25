@@ -32,7 +32,9 @@ const nearbyRowDepartures = 3;
 const routeDetailDepartures = 6;
 
 /// How nearby transit gets to stops: by [wheelchair] (the `wheelchairByDefault`
-/// setting), or else on foot. Nearby departures are never by bike.
+/// setting), or else on foot. Browse all service at reachable stops, even
+/// when the trip or boarding stop is marked inaccessible. Directions still
+/// applies the boarding restrictions.
 TransitAccess nearbyAccess({required bool wheelchair}) =>
     wheelchair ? TransitAccess.wheelchair : TransitAccess.walking;
 
@@ -101,6 +103,7 @@ Map<String, Object?> nearbyRequest(LngLat location, TransitAccess access) {
   return {
     'location': {'lat': location.lat, 'lon': location.lon},
     'mode': access.mode,
+    if (access == TransitAccess.wheelchair) 'include_inaccessible': true,
     'max_walk_seconds': nearbyWalkLimit.inSeconds,
     'horizon_seconds': nearbyHorizon.inSeconds,
     'max_departures': nearbyRowDepartures,
@@ -122,6 +125,7 @@ Map<String, Object?> routeRequest(
     'headsigns': query.headsigns,
     'stop_id': query.stopId,
     'mode': access.mode,
+    if (access == TransitAccess.wheelchair) 'include_inaccessible': true,
     'walk_seconds': query.walkSeconds,
     'horizon_seconds': nearbyHorizon.inSeconds,
     'max_departures': routeDetailDepartures,

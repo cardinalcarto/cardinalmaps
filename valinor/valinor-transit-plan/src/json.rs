@@ -64,12 +64,15 @@ pub struct PlanRequestBody {
     /// The departure window's length in seconds; 60 minutes when absent.
     #[serde(default)]
     pub window_seconds: Option<u32>,
-    /// `walking` (the default) or `cycling`.
+    /// `walking` (the default), `cycling`, or `wheelchair`.
     #[serde(default)]
     pub mode: Option<String>,
     /// A cycling client that warns about unknown bus bike policies can opt in to those buses.
     #[serde(default)]
     pub allow_unknown_bus_bikes: bool,
+    /// A cycling client that warns on all transit can include any trip with no bike policy.
+    #[serde(default)]
+    pub allow_unknown_bikes: bool,
     /// The most trips a journey may use.
     #[serde(default)]
     pub max_trips: Option<u8>,
@@ -140,9 +143,11 @@ pub(crate) fn parse_ride_plan_for_test(body: &[u8], now: i64) -> Result<RidePlan
 fn parse_mode(
     mode: Option<&str>,
     allow_unknown_bus_bikes: bool,
+    allow_unknown_bikes: bool,
 ) -> Result<TravelMode, JsonResponse> {
     match mode {
         None | Some("walking") => Ok(TravelMode::Walking),
+        Some("cycling") if allow_unknown_bikes => Ok(TravelMode::CyclingWithUnknownPolicy),
         Some("cycling") if allow_unknown_bus_bikes => Ok(TravelMode::CyclingWithUnknownBusPolicy),
         Some("cycling") => Ok(TravelMode::Cycling),
         Some("wheelchair") => Ok(TravelMode::Wheelchair),
@@ -161,7 +166,11 @@ fn parse_json<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, JsonResponse>
 
 fn parse_plan(body: &[u8], now: i64) -> Result<(PlanFrom, String), JsonResponse> {
     let parsed: PlanRequestBody = parse_json(body)?;
-    let mode = parse_mode(parsed.mode.as_deref(), parsed.allow_unknown_bus_bikes)?;
+    let mode = parse_mode(
+        parsed.mode.as_deref(),
+        parsed.allow_unknown_bus_bikes,
+        parsed.allow_unknown_bikes,
+    )?;
     let language = parsed
         .language
         .clone()
@@ -242,6 +251,9 @@ pub struct NearbyRequestBody {
     /// `walking` (the default) or `wheelchair`.
     #[serde(default)]
     pub mode: Option<String>,
+    /// Include wheelchair-inaccessible trips and stops when browsing service.
+    #[serde(default)]
+    pub include_inaccessible: bool,
     /// The longest walk to a stop, in seconds; 30 minutes when absent.
     #[serde(default)]
     pub max_walk_seconds: Option<u32>,
@@ -275,6 +287,9 @@ pub struct RouteRequestBody {
     /// `walking` (the default) or `wheelchair`.
     #[serde(default)]
     pub mode: Option<String>,
+    /// Include wheelchair-inaccessible trips and stops when browsing service.
+    #[serde(default)]
+    pub include_inaccessible: bool,
     /// The walk to the stop, in seconds; zero when absent.
     #[serde(default)]
     pub walk_seconds: Option<u32>,
@@ -319,6 +334,9 @@ pub struct RideRequestBody {
     /// A cycling client that warns about unknown bus bike policies can opt in to those buses.
     #[serde(default)]
     pub allow_unknown_bus_bikes: bool,
+    /// A cycling client that warns on all transit can include any trip with no bike policy.
+    #[serde(default)]
+    pub allow_unknown_bikes: bool,
 }
 
 fn parse_ride(body: &[u8], now: i64) -> Result<RideRequest, JsonResponse> {
@@ -330,7 +348,11 @@ fn parse_ride(body: &[u8], now: i64) -> Result<RideRequest, JsonResponse> {
         trip_id: parsed.trip_id,
         start_date: parsed.start_date,
         departure: parsed.departure,
-        mode: parse_mode(parsed.mode.as_deref(), parsed.allow_unknown_bus_bikes)?,
+        mode: parse_mode(
+            parsed.mode.as_deref(),
+            parsed.allow_unknown_bus_bikes,
+            parsed.allow_unknown_bikes,
+        )?,
         now,
     })
 }
@@ -363,6 +385,9 @@ pub struct DeparturesRequestBody {
     /// A cycling client that warns about unknown bus bike policies can opt in to those buses.
     #[serde(default)]
     pub allow_unknown_bus_bikes: bool,
+    /// A cycling client that warns on all transit can include any trip with no bike policy.
+    #[serde(default)]
+    pub allow_unknown_bikes: bool,
 }
 
 pub(crate) fn parse_departures(body: &[u8], now: i64) -> Result<DeparturesRequest, JsonResponse> {
@@ -379,7 +404,11 @@ pub(crate) fn parse_departures(body: &[u8], now: i64) -> Result<DeparturesReques
             ..defaults
         },
         ready: parsed.ready,
-        mode: parse_mode(parsed.mode.as_deref(), parsed.allow_unknown_bus_bikes)?,
+        mode: parse_mode(
+            parsed.mode.as_deref(),
+            parsed.allow_unknown_bus_bikes,
+            parsed.allow_unknown_bikes,
+        )?,
         now,
     })
 }
@@ -406,6 +435,9 @@ pub struct StopDeparturesRequestBody {
     /// A cycling client that warns about unknown bus bike policies can opt in to those buses.
     #[serde(default)]
     pub allow_unknown_bus_bikes: bool,
+    /// A cycling client that warns on all transit can include any trip with no bike policy.
+    #[serde(default)]
+    pub allow_unknown_bikes: bool,
 }
 
 pub(crate) fn parse_stop_departures(
@@ -419,7 +451,11 @@ pub(crate) fn parse_stop_departures(
         from: parsed.from,
         to: parsed.to,
         alight_stop_id: parsed.alight_stop_id,
-        mode: parse_mode(parsed.mode.as_deref(), parsed.allow_unknown_bus_bikes)?,
+        mode: parse_mode(
+            parsed.mode.as_deref(),
+            parsed.allow_unknown_bus_bikes,
+            parsed.allow_unknown_bikes,
+        )?,
         now,
     })
 }
@@ -434,7 +470,8 @@ pub(crate) fn parse_nearby(body: &[u8], now: i64) -> Result<NearbyRequest, JsonR
         parsed.time.unwrap_or(now),
         now,
     );
-    request.mode = parse_mode(parsed.mode.as_deref(), false)?;
+    request.mode = parse_mode(parsed.mode.as_deref(), false, false)?;
+    request.include_inaccessible = parsed.include_inaccessible;
     request.max_walk_seconds = parsed.max_walk_seconds.unwrap_or(request.max_walk_seconds);
     request.horizon_seconds = parsed.horizon_seconds.unwrap_or(request.horizon_seconds);
     request.max_departures = parsed.max_departures.unwrap_or(request.max_departures);
@@ -465,7 +502,8 @@ fn parse_route(body: &[u8], now: i64) -> Result<RouteDetailRequest, JsonResponse
         stop_id: parsed.stop_id,
         time: parsed.time.unwrap_or(now),
         now,
-        mode: parse_mode(parsed.mode.as_deref(), false)?,
+        mode: parse_mode(parsed.mode.as_deref(), false, false)?,
+        include_inaccessible: parsed.include_inaccessible,
         walk_seconds: parsed.walk_seconds.unwrap_or(0),
         horizon_seconds: parsed.horizon_seconds.unwrap_or(DEFAULT_HORIZON_SECONDS),
         max_departures: parsed.max_departures.unwrap_or(DEFAULT_NEARBY_DEPARTURES),

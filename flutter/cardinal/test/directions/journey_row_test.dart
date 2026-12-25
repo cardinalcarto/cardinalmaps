@@ -74,7 +74,7 @@ void main() {
   OptionRowMetrics metricsOf(WidgetTester tester) =>
       OptionRowMetrics.of(tester.element(timeline));
 
-  testWidgets('only cycling with an unknown bus policy warns in the list', (
+  testWidgets('cycling warns for any planned ride with no bike policy', (
     tester,
   ) async {
     final unknown = journeyWith((_) {});
@@ -94,10 +94,45 @@ void main() {
     );
 
     // The other ride is light rail and has no bike policy.
+    final unknownRail = journeyWith((legs) {
+      (legs[1]['trip']! as Map)['bikes_allowed'] = 'yes';
+    });
+    await pumpRow(tester, unknownRail, access: TransitAccess.cycling);
+    expect(warning, findsOneWidget);
+
     final allowed = journeyWith((legs) {
+      (legs[3]['trip']! as Map)['bikes_allowed'] = 'yes';
       (legs[1]['trip']! as Map)['bikes_allowed'] = 'yes';
     });
     await pumpRow(tester, allowed, access: TransitAccess.cycling);
+    expect(warning, findsNothing);
+  });
+
+  testWidgets('warns for unknown wheelchair access on any planned ride only', (
+    tester,
+  ) async {
+    final unknown = journeyWith((_) {});
+    final warning = find.text('Wheelchair access unknown');
+    await pumpRow(tester, unknown);
+    expect(warning, findsNothing);
+    await pumpRow(
+      tester,
+      unknown,
+      width: 320,
+      access: TransitAccess.wheelchair,
+    );
+    expect(warning, findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('Wheelchair access unknown')),
+      findsOneWidget,
+    );
+
+    // Other departures and non-transit legs do not describe the planned rides.
+    final known = journeyWith((legs) {
+      legs[3]['accessibility'] = 'accessible';
+      legs[3].remove('departures');
+    });
+    await pumpRow(tester, known, access: TransitAccess.wheelchair);
     expect(warning, findsNothing);
   });
 

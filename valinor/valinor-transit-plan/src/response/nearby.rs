@@ -265,6 +265,8 @@ struct Seen {
     stop: StopId,
     walk: u32,
     candidate: Candidate,
+    /// A boarding excluded by the rider's mode but included for browsing.
+    fallback: bool,
     /// The position of the boarded GTFS trip's last stop on the candidate's pattern.
     end: u32,
     /// The boarded GTFS trip's `direction_id`.
@@ -365,14 +367,25 @@ fn listed_span<'a>(departures: impl Iterator<Item = &'a Candidate>, max: u8) -> 
 fn chosen_boarding<'s>(seen: impl Iterator<Item = &'s Seen> + Clone) -> Option<&'s Seen> {
     // Canceled and skipped departures are listed, but can't be caught.
     let running = seen.filter(|s| s.runs());
-    let earliest = running
+    // Prefer a usable trip *and* stop. If none exists, the line still
+    // has a page with the usual boarding and the agency's warning.
+    let mut has_fallback = false;
+    let earliest = running.clone().min_by_key(|s| {
+        has_fallback |= s.fallback;
+        (s.fallback, s.candidate.board.departure, s.walk, s.stop)
+    })?;
+    let chosen = running
         .clone()
-        .min_by_key(|s| (s.candidate.board.departure, s.walk, s.stop))?
-        .candidate
-        .key;
-    running
-        .filter(|s| s.candidate.key == earliest)
-        .min_by_key(|s| (s.walk, s.candidate.board.departure, s.stop))
+        .filter(|s| s.candidate.key == earliest.candidate.key)
+        .min_by_key(|s| (s.fallback, s.walk, s.candidate.board.departure, s.stop))?;
+    // The preference only decides the stop. The page still lists and
+    // ranks by the first departure there, even if it's inaccessible.
+    if has_fallback && !chosen.fallback {
+        return running
+            .filter(|s| s.stop == chosen.stop)
+            .min_by_key(|s| s.candidate.board.departure);
+    }
+    Some(chosen)
 }
 
 /// Whether two trips call at the same stops, from where both are boarded, until one of them
@@ -774,12 +787,19 @@ impl RideDescriber<'_> {
         &self,
         stop: StopId,
         (ready, end): (i64, i64),
+        include_inaccessible: bool,
         accepts: &mut dyn FnMut(TripKey, Pair) -> bool,
     ) -> Vec<Candidate> {
         if ready > end {
             return Vec::new();
         }
-        let filter = self.mode.route_filter();
+        // The street search has already used the rider's mode. Only relax
+        // wheelchair boarding rules here, retaining pickup and service rules.
+        let filter = if include_inaccessible {
+            RouteFilter::ALL
+        } else {
+            self.mode.route_filter()
+        };
         let pairs = boardings(&self.snapshot.snapshot, filter, stop);
         if pairs.is_empty() {
             return Vec::new();
@@ -942,7 +962,12 @@ impl RideDescriber<'_> {
             }
             // As routing counts a first boarding: at the stop by the time plus the walk.
             let ready = request.time.saturating_add(i64::from(walk));
-            for candidate in self.stop_departures(stop, (ready, end), &mut |_, _| true) {
+            for candidate in self.stop_departures(
+                stop,
+                (ready, end),
+                request.include_inaccessible,
+                &mut |_, _| true,
+            ) {
                 let Some(boarded) = self.boarded_at(candidate.key, candidate.pair) else {
                     continue;
                 };
@@ -953,7 +978,18 @@ impl RideDescriber<'_> {
                     self.headsign_at(candidate.key, candidate.pair.route, candidate.pair.board);
                 let route = by_route.entry((boarded.part, boarded.route)).or_default();
                 let headsign = route.intern(headsign);
+                let snapshot = &self.snapshot.snapshot;
+                let filter = self.mode.route_filter();
+                let fallback = request.include_inaccessible
+                    && candidate.found == Found::Runs
+                    && (!snapshot
+                        .route_attributes(candidate.pair.route)
+                        .is_some_and(|attrs| filter.allows(attrs))
+                        || !snapshot
+                            .lane_rules(candidate.lane, candidate.pair.board, filter)
+                            .is_some_and(|rules| rules.pickup));
                 route.seen.push(Seen {
+                    fallback,
                     stop,
                     walk,
                     candidate,
@@ -1099,9 +1135,12 @@ impl RideDescriber<'_> {
         let end = request
             .time
             .saturating_add(i64::from(request.horizon_seconds));
-        let mut found = self.stop_departures(stop, (ready, end), &mut |key, pair| {
-            of_route(self.boarded_at(key, pair))
-        });
+        let mut found = self.stop_departures(
+            stop,
+            (ready, end),
+            request.include_inaccessible,
+            &mut |key, pair| of_route(self.boarded_at(key, pair)),
+        );
         found.retain(|c| on_page(self.headsign_at(c.key, c.pair.route, c.pair.board)));
         found.sort_unstable_by_key(Candidate::order);
 

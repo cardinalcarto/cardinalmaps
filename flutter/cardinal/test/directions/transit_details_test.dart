@@ -127,7 +127,7 @@ void main() {
       find.ancestor(of: find.text(time), matching: find.byType(ConnectionTile));
 
   const bikeWarning =
-      'The agency hasn’t said whether bikes are allowed on this bus. Check before you travel.';
+      'The agency hasn’t said whether bikes are allowed on this trip. Check before you travel.';
 
   group('departure tiles', () {
     testWidgets('the suggested one says so, and is described', (tester) async {
@@ -186,6 +186,28 @@ void main() {
       expect(find.text('Live · 4 min late'), findsOneWidget);
       expect(tester.widget<ConnectionTile>(tile('5:40 PM')).selected, isTrue);
     });
+
+    testWidgets(
+      'unknown wheelchair access warns on the selected departure only',
+      (tester) async {
+        final json = fakePlanJson();
+        final legs =
+            ((json['journeys']! as List).single as Map)['legs'] as List;
+        final departures = (legs[1] as Map)['departures'] as List;
+        (departures[3] as Map).remove('accessibility');
+        final trip = TransitPlan.fromJson(json).journeys.single;
+        final warning = find.textContaining('Check with the agency');
+        await range(tester, 0, of: trip, access: TransitAccess.wheelchair);
+        expect(warning, findsNothing);
+        await tester.tap(tile('5:52 PM'));
+        await tester.pumpAndSettle();
+        expect(warning, findsOneWidget);
+        expect(find.text(bikeWarning), findsNothing);
+        await tester.tap(tile('5:40 PM'));
+        await tester.pumpAndSettle();
+        expect(warning, findsNothing);
+      },
+    );
 
     testWidgets('alerts change beside the bike warning', (tester) async {
       await range(tester, 0, access: TransitAccess.cycling);
@@ -1476,7 +1498,7 @@ void main() {
         expect(find.text('Departures'), findsNothing);
       });
 
-      testWidgets('only cycling on an unconfirmed bus shows a bike warning', (
+      testWidgets('cycling warns about missing policies on buses and rail', (
         tester,
       ) async {
         await range(tester, 0);
@@ -1487,7 +1509,7 @@ void main() {
         expect(find.text('Bikes allowed'), findsNothing);
         await range(tester, 1, access: TransitAccess.cycling);
         await tester.pumpAndSettle();
-        expect(find.text(bikeWarning), findsNothing);
+        expect(find.text(bikeWarning), findsOneWidget);
       });
 
       testWidgets('chips say how it runs, never its vehicle\'s number', (

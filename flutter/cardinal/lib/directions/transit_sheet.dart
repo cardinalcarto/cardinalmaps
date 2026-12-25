@@ -51,6 +51,10 @@ String noJourneysMessage(TransitPlan plan, TransitAccess access) {
     NoJourneysReason.noAccess => 'No stops within $getting range of the start',
     NoJourneysReason.noEgress =>
       'No stops within $getting range of the destination',
+    NoJourneysReason.moreWalkingThanDirect =>
+      access == TransitAccess.wheelchair
+          ? 'Going directly requires less rolling'
+          : 'Going directly requires less walking',
     NoJourneysReason.slowerThanDirect =>
       plan.directSeconds != null
           ? 'Going there directly is faster '
@@ -243,7 +247,7 @@ class IconLine extends StatelessWidget {
   final String text;
   final TextStyle? style;
   final Color? color;
-  final int maxLines;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -273,9 +277,16 @@ class IconLine extends StatelessWidget {
 }
 
 class AccessibilityLine extends StatelessWidget {
-  const AccessibilityLine({super.key, required this.accessibility});
+  const AccessibilityLine({
+    super.key,
+    required this.accessibility,
+    this.boarding = false,
+  });
 
   final Accessibility accessibility;
+
+  /// A selected departure at a stop, rather than a complete leg.
+  final bool boarding;
 
   @override
   Widget build(BuildContext context) {
@@ -283,21 +294,22 @@ class AccessibilityLine extends StatelessWidget {
     final (icon, text, color) = switch (accessibility) {
       Accessibility.accessible => (
         Icons.accessible,
-        'Wheelchair accessible',
+        boarding ? 'Wheelchair boarding available' : 'Wheelchair accessible',
         liveColor(theme),
       ),
       Accessibility.inaccessible => (
         Icons.not_accessible,
-        'Not wheelchair accessible',
+        boarding ? 'No wheelchair boarding' : 'Not wheelchair accessible',
         theme.colorScheme.error,
       ),
       Accessibility.unknown => (
         Icons.accessible,
-        'Wheelchair access unknown',
+        boarding ? 'Wheelchair boarding unknown' : 'Wheelchair access unknown',
         theme.colorScheme.onSurfaceVariant,
       ),
     };
     return IconLine(
+      maxLines: boarding ? null : 1,
       icon: icon,
       text: text,
       color: color,

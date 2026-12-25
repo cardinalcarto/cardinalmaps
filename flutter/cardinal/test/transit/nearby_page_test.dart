@@ -257,18 +257,33 @@ void main() {
     expect(ys, orderedEquals([...ys]..sort()));
   });
 
-  testWidgets('asks by wheelchair when that is the default, and again when it '
-      'changes', (tester) async {
-    await settings.set(wheelchairByDefault, true);
-    await open(tester);
-    expect(source.asked.single.access, TransitAccess.wheelchair);
-    await answer(tester, [_route('40')]);
+  testWidgets(
+    'Nearby shows all lines without access labels even with wheelchair routing',
+    (tester) async {
+      await settings.set(wheelchairByDefault, true);
+      await open(tester);
+      expect(source.asked.single.access, TransitAccess.wheelchair);
+      await answer(tester, [
+        _route(
+          '40',
+          departures: [
+            {...nearbyDepartureJson('a', 10), 'accessibility': 'inaccessible'},
+          ],
+        ),
+        _route('62'),
+      ]);
+      expect(_row('40'), findsOneWidget);
+      expect(_row('62'), findsOneWidget);
+      expect(find.byIcon(Icons.accessible), findsNothing);
+      expect(find.byIcon(Icons.not_accessible), findsNothing);
+      expect(find.textContaining('Wheelchair'), findsNothing);
 
-    await settings.set(wheelchairByDefault, false);
-    await tester.pumpAndSettle();
-    expect(source.asked, hasLength(2));
-    expect(source.asked.last.access, TransitAccess.walking);
-  });
+      await settings.set(wheelchairByDefault, false);
+      await tester.pumpAndSettle();
+      expect(source.asked, hasLength(2));
+      expect(source.asked.last.access, TransitAccess.walking);
+    },
+  );
 
   testWidgets('says so without your location, and asks nothing', (
     tester,

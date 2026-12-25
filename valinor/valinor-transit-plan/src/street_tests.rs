@@ -121,6 +121,30 @@ fn plan(planner: &StreetPlanner, request: &TransitRequest) -> PlanResponse {
 }
 
 #[test]
+fn browsing_all_service_keeps_wheelchair_street_times() {
+    let planner = planner();
+    let trip = request(TravelMode::Wheelchair);
+    let nearby = |mode, include_inaccessible| {
+        let query = NearbyRequest {
+            mode,
+            include_inaccessible,
+            ..NearbyRequest::new(trip.origin, trip.departure, trip.now)
+        };
+        let response = planner.nearby(&query, &|| false).expect("nearby");
+        response
+            .routes
+            .iter()
+            .find(|r| r.route.route_id == "L1")
+            .expect("first bus")
+            .pages[0]
+            .walk_seconds
+    };
+    let seconds = nearby(TravelMode::Wheelchair, true);
+    assert_eq!(seconds, nearby(TravelMode::Wheelchair, false));
+    assert_ne!(seconds, nearby(TravelMode::Walking, false));
+}
+
+#[test]
 fn real_streets_expand_every_walking_leg() {
     let planner = planner();
     let response = plan(&planner, &request(TravelMode::Walking));

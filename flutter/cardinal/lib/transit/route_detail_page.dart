@@ -16,7 +16,7 @@ import 'package:routing/routing.dart' show DirectionsPoint;
 
 import '../directions/transit_details.dart' show RideStops;
 import '../directions/transit_plan.dart';
-import '../directions/transit_sheet.dart' show clock;
+import '../directions/transit_sheet.dart' show AccessibilityLine, clock;
 import '../map/map.dart';
 import '../map/route_layer.dart';
 import '../routes.dart';
@@ -382,6 +382,11 @@ class _RouteDetailPageState extends State<RouteDetailPage> with RouteAware {
     final walkSeconds = controller.query.walkSeconds;
     final ride = _ride;
     final departures = controller.departures;
+    // The departure covers this trip and its boarding stop. The ride also
+    // includes the terminus, and may still belong to the previous selection.
+    final selected = departures
+        .where((d) => runOf(d) == controller.selected)
+        .firstOrNull;
     return SheetContent(
       showsBottomBar: true,
       collapsible: true,
@@ -421,6 +426,17 @@ class _RouteDetailPageState extends State<RouteDetailPage> with RouteAware {
                     const _Placeholder('No departures in the next 2 hours.')
                   else if (controller.failed)
                     const _Placeholder("Couldn't find departures."),
+                  if (selected != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      child: AccessibilityLine(
+                        accessibility: selected.accessibility,
+                        boarding: true,
+                      ),
+                    ),
                   if (controller.failed && controller.detail != null)
                     const _Placeholder("Couldn't refresh departures."),
                   Padding(

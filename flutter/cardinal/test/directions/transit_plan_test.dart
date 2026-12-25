@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cardinal/directions/transit_plan.dart';
+import 'package:cardinal/directions/transit_sheet.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fakes/fake_transit.dart';
@@ -90,6 +91,18 @@ void main() {
     final plan = emptyPlan('slower_than_direct');
     expect(plan.journeys, isEmpty);
     expect(plan.noJourneysReason, NoJourneysReason.slowerThanDirect);
+  });
+
+  test('the direct comparison explains the walking or rolling saved', () {
+    final plan = emptyPlan('more_walking_than_direct');
+    expect(
+      noJourneysMessage(plan, TransitAccess.walking),
+      'Going directly requires less walking',
+    );
+    expect(
+      noJourneysMessage(plan, TransitAccess.wheelchair),
+      'Going directly requires less rolling',
+    );
   });
 
   test('polyline6 decodes negative and large steps', () {

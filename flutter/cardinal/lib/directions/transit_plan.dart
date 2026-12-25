@@ -39,7 +39,11 @@ enum TransitAccess {
   /// Only clients that display the unknown-policy warning may opt in.
   Map<String, Object> get requestFields => {
     'mode': mode,
-    if (this == cycling) 'allow_unknown_bus_bikes': true,
+    if (this == cycling) ...{
+      'allow_unknown_bikes': true,
+      // Older routers support only the bus fallback.
+      'allow_unknown_bus_bikes': true,
+    },
   };
 }
 
@@ -104,6 +108,7 @@ enum NoJourneysReason {
   noAccess,
   noEgress,
   noService,
+  moreWalkingThanDirect,
   slowerThanDirect,
   unknown;
 
@@ -112,6 +117,7 @@ enum NoJourneysReason {
     'no_access' => noAccess,
     'no_egress' => noEgress,
     'no_service' => noService,
+    'more_walking_than_direct' => moreWalkingThanDirect,
     'slower_than_direct' => slowerThanDirect,
     _ => unknown,
   };
@@ -463,10 +469,6 @@ class TransitLeg extends JourneyLeg {
       departure == null || departure.suggested
       ? departure?.bikesAllowed ?? bikesAllowed
       : departure.bikesAllowed;
-
-  bool hasUnknownBusBikePolicy(RideDeparture? departure) =>
-      (departure?.route ?? route)?.kind == VehicleKind.bus &&
-      bikePolicyFor(departure) == null;
 
   StopVisit get boarding => stops.first;
   StopVisit get alighting => stops.last;

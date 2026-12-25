@@ -695,7 +695,7 @@ fn e2e_cycling_with_no_bus_bike_rules_in_raleigh() {
             downtown,
             at - 3600,
             at,
-            TravelMode::CyclingWithUnknownBusPolicy,
+            TravelMode::CyclingWithUnknownPolicy,
         );
         let legs: Vec<_> = response.journeys.iter().flat_map(transit_legs).collect();
         assert!(!legs.is_empty(), "no bus from {name}");
