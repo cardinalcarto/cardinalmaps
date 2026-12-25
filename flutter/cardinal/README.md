@@ -7,6 +7,10 @@ A new Flutter project.
 Servers come from `--dart-define`s, as in `dart_defines.example.json`; `lib/config.dart`
 says what each one does. For development there are also:
 
+- `CARDINAL_CANARY_RELEASES=true` selects `canary.json` under the usual
+  `CARDINAL_RELEASES_URL`. The default is `latest.json`. See the
+  [canary update procedure](../../publish/README.md#testing-an-update-on-canary-devices)
+  for staging an update and testing existing downloads.
 - `CARDINAL_SIMULATE_NAVIGATION=true`: navigation drives a simulated trip along the
   route, at a typical speed for the mode, instead of following the device's location, so
   it can be tried on the Linux desktop or at a desk. Off by default. It's honored in any

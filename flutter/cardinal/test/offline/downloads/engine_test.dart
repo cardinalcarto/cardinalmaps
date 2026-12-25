@@ -34,10 +34,10 @@ late OfflineDownloads engine;
 late RecordingListener listener;
 late String root;
 
-OfflineDownloads newEngine() => OfflineDownloads(
+OfflineDownloads newEngine({bool canary = false}) => OfflineDownloads(
   db: db,
   root: root,
-  bucket: Bucket(Uri.parse(server.releasesUrl)),
+  bucket: Bucket(Uri.parse(server.releasesUrl), canary: canary),
   transfers: transfers,
   native: native,
 );
@@ -864,18 +864,61 @@ void main() {
           changed: (old) async => changes.add(old),
         );
 
-    Future<void> publishMap() async {
+    Future<void> publishMap({String pointer = 'latest.json'}) async {
       await release.put(
         'map/$next/planet.pmtiles',
         await File('${release.root}/releases/map/$mapDate/planet.pmtiles')
             .readAsBytes(),
       );
-      await release.putJson('latest.json', {
+      await release.putJson(pointer, {
         'map': next,
         'routing': routingDate,
         'transit': transitDate,
       }, gzipped: false);
     }
+
+    test('only a canary build offers and installs a staged map over an existing area', () async {
+      await publishMap(pointer: 'canary.json');
+      final id = await download(downtown);
+      expect(await engine.mapRelease(), mapDate);
+      expect(await refresh(), PinStatus.current);
+      expect(server.requests, isNot(contains('canary.json')));
+
+      await engine.close();
+      engine = newEngine(canary: true);
+      await engine.open();
+      server.requests.clear();
+      expect(await refresh(), PinStatus.available);
+      expect(await engine.mapRelease(), mapDate);
+      expect((await region(id)).state, RegionState.ready);
+      expect(await refresh(update: true), PinStatus.updated);
+      await settle();
+      expect((await region(id)).state, RegionState.ready);
+      expect(await engine.mapRelease(), next);
+      expect(changes, [mapDate]);
+      expect(server.requests, contains('canary.json'));
+      expect(server.requests, isNot(contains('latest.json')));
+    });
+
+    test(
+      'canary first launch and planning never fall back to public releases',
+      () async {
+        await engine.close();
+        engine = newEngine(canary: true);
+        await engine.open();
+        expect(await engine.mapRelease(), isNull);
+        expect(await engine.pinned(), isEmpty);
+        await publishMap(pointer: 'canary.json');
+        expect(await engine.mapRelease(), next);
+        final plan = await engine.plan(downtown);
+        expect(plan.releases.map, next);
+        expect(plan.releases.routing, routingDate);
+        // Only the public pointer names models.
+        expect(await engine.planGeocoderModels('eng'), isNull);
+        expect(await engine.planSpeech('eng'), isNull);
+        expect(server.requests, isNot(contains('latest.json')));
+      },
+    );
 
     test(
       'no request in offline mode and automatic update without areas',

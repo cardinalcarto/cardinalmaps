@@ -547,11 +547,11 @@ class OfflineDownloads {
     );
   }
 
-  /// The map release the app shows: the pinned one, or else `latest.json`'s, which this
-  /// pins. Online tiles and the downloaded basemap then come from one release, and a
+  /// The app shows the pinned map or pins the map named by the release pointer.
+  /// Online tiles and the downloaded basemap then come from one release, and a
   /// tile cache never mixes two (that shows as seams); moving to a newer release is
   /// the update flow's job. Null if none is pinned and offline mode forbids the
-  /// lookup, `latest.json` can't be read or it names no map release.
+  /// lookup, the pointer can't be read or it names no map release.
   Future<String?> mapRelease({
     // The mode may have changed while earlier downloads were finishing.
     Future<bool> Function()? offline,
@@ -560,10 +560,10 @@ class OfflineDownloads {
     if (await offline?.call() ?? false) return null;
     final String? latest;
     try {
-      final json = await bucket.json('latest.json') as Map<String, Object?>;
+      final json = await bucket.releasePointer();
       latest = json['map'] as String?;
     } on Object catch (e) {
-      debugPrint('offline: no map release pinned, and latest.json: $e');
+      debugPrint('offline: could not read the map release: $e');
       return null;
     }
     if (latest == null) return null;
@@ -671,14 +671,14 @@ class OfflineDownloads {
 
   /// What downloading the geocoder's models takes: `tagger.model` and, if the release
   /// has one for [language] (ISO 639-3, such as `eng`), `categorical/<language>.amcats`,
-  /// with their sizes. From the pinned geocoder release, or else `latest.json`'s
+  /// with their sizes. From the pinned geocoder release, or else the channel's
   /// (pinned when the download starts). Null if there's no geocoder release or it has
-  /// no tagger. Reads the bucket (`latest.json` and a `HEAD` per file) and downloads
+  /// no tagger. Reads the bucket (the pointer and a `HEAD` per file) and downloads
   /// nothing.
   Future<GeocoderModelsPlan?> planGeocoderModels(String? language) async {
     var release = (await pinned())[ReleaseKind.geocoder]?.date;
     if (release == null) {
-      final json = await bucket.json('latest.json') as Map<String, Object?>;
+      final json = await bucket.releasePointer();
       release = json['geocoder'] as String?;
     }
     if (release == null) return null;
@@ -819,16 +819,16 @@ class OfflineDownloads {
   /// What downloading speech synthesis for [language] (ISO 639-3, such as `eng`) takes:
   /// its model, tokenizer and voices, with their sizes and SHA-256s, as the speech
   /// release's `release.json` lists them ([speechPlanOf]). From the pinned speech
-  /// release, or else `latest.json`'s (pinned when the download starts). Null, asking
+  /// release, or else the channel's (pinned when the download starts). Null, asking
   /// nothing of the network, for a null [language]; null too if there's no speech release
-  /// or it has no model for [language]. Reads the bucket (`latest.json` and
+  /// or it has no model for [language]. Reads the bucket (the pointer and
   /// `release.json`) and downloads nothing; throws if they can't be read (offline, say)
   /// or the manifest isn't one.
   Future<SpeechPlan?> planSpeech(String? language) async {
     if (language == null) return null;
     var release = (await pinned())[ReleaseKind.speech]?.date;
     if (release == null) {
-      final json = await bucket.json('latest.json') as Map<String, Object?>;
+      final json = await bucket.releasePointer();
       release = json['speech'] as String?;
     }
     if (release == null) return null;
@@ -908,7 +908,7 @@ class OfflineDownloads {
     }
     final pinnedDate = (await pinned())[ReleaseKind.speech]?.date;
     if (pinnedDate == null) return null;
-    final latest = await bucket.json('latest.json') as Map<String, Object?>;
+    final latest = await bucket.releasePointer();
     final date = latest['speech'] as String?;
     if (date == null) return null;
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}(\.\d+)?$').hasMatch(date)) {

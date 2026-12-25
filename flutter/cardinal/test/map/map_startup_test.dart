@@ -30,11 +30,10 @@ class _Bucket extends Fake implements Bucket {
   Completer<void>? hold;
 
   @override
-  Future<Object?> json(String key, {int? maxBytes}) async {
-    expect(key, 'latest.json');
+  Future<Map<String, Object?>> releasePointer() async {
     requests++;
     await hold?.future;
-    if (!connected) throw BucketError(key, null, 'offline');
+    if (!connected) throw const BucketError('latest.json', null, 'offline');
     return {'map': '2026-12-01'};
   }
 }

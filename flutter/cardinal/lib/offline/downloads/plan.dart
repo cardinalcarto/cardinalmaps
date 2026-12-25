@@ -8,7 +8,7 @@ import 'geometry.dart';
 import 'native.dart';
 
 /// The releases a plan downloads from: the pinned ones, or, before the first download,
-/// those `latest.json` names (pinned when that download starts).
+/// those the release pointer names (pinned when that download starts).
 @immutable
 class PlanReleases {
   const PlanReleases({
@@ -32,7 +32,7 @@ class PlanReleases {
   /// The map archive's ETag, which its ranges must match.
   final String? mapEtag;
 
-  /// Whether these are the pinned releases (false: from `latest.json`, to pin).
+  /// Whether these are the pinned releases (false: from the release pointer, to pin).
   final bool pinned;
 }
 
@@ -562,7 +562,7 @@ class Planner {
   final Bucket bucket;
   final OfflineNative native;
 
-  /// The releases to plan with: [pinned] if there are any, else `latest.json`'s.
+  /// The releases to plan with: [pinned] if there are any, else the channel's.
   /// Throws [StateError] if the transit release isn't over the routing release.
   Future<PlanReleases> releases(
     Map<ReleaseKind, ReleaseRow> pinned, {
@@ -583,10 +583,10 @@ class Planner {
         manifestId: pinned[ReleaseKind.transit]?.manifestId,
       );
     }
-    latest ??= await bucket.json('latest.json') as Map<String, Object?>;
+    latest ??= await bucket.releasePointer();
     final routing = latest['routing'] as String?;
     if (routing == null) {
-      throw StateError('latest.json names no routing release');
+      throw StateError('release pointer names no routing release');
     }
     final routingRelease = await bucket.json(
       'routing/$routing/release.json',

@@ -49,10 +49,7 @@ extension PinUpdates on OfflineDownloads {
     if (!pins.keys.any(_areaReleases.contains) || !online()) {
       return PinStatus.current;
     }
-    final latest = await bucket.json(
-      'latest.json',
-      maxBytes: 16384,
-    ) as Map<String, Object?>;
+    final latest = await bucket.releasePointer();
     return _serially(() async {
       final old = await pinned();
       bool newer = false;

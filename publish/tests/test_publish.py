@@ -172,6 +172,43 @@ def test_latest_refuses_transit_on_other_routing(tmp_path):
     assert document["routing"] == "2026-11-11"
 
 
+def test_canary_seeds_from_latest_then_advances_independently(tmp_path):
+    from cardinal_publish import cli
+
+    publisher = dir_publisher(tmp_path)
+    target = ["--target", f"dir:{tmp_path / 'bucket'}", "--state", str(tmp_path / "cli-state.sqlite")]
+    assert cli.main(["canary", *target]) == 1
+    assert publisher.get_json("canary.json") is None
+    for date in ("2026-11-11", "2026-11-12"):
+        fake_release(publisher, "map", date)
+    fake_release(publisher, "routing", "2026-11-11", valhalla_build_id=1)
+    fake_release(publisher, "routing", "2026-11-12", valhalla_build_id=2)
+    fake_release(publisher, "transit", "2026-11-11", valhalla_build_id=1, routing_release="2026-11-11")
+    public = latest.run(publisher, {"map": "2026-11-11", "routing": "2026-11-11", "transit": "2026-11-11"})
+
+    assert cli.main(["canary", *target, "--map", "2026-11-12", "--dry-run"]) == 0
+    assert publisher.get_json("canary.json") is None
+    assert cli.main(["canary", *target, "--routing", "2026-11-12"]) == 1
+    assert publisher.get_json("canary.json") is None
+    # Seed with the same releases so a test phone can download an area before the update.
+    assert cli.main(["canary", *target]) == 0
+    assert publisher.get_json("canary.json") == public
+    assert cli.main(["canary", *target, "--map", "2026-11-12"]) == 0
+    staged = {**public, "map": "2026-11-12"}
+    assert publisher.get_json("canary.json") == staged
+    assert publisher.get_json("latest.json") == public
+    meta = json.loads((tmp_path / "bucket/.meta/releases/canary.json.json").read_text())
+    assert meta["cache_control"] == "public, max-age=60"
+
+    assert cli.main(["canary", *target, "--map", "2026-11-13"]) == 1
+    assert publisher.get_json("canary.json") == staged
+    fake_release(publisher, "poi", 101)
+    assert cli.main(["latest", *target, "--poi", "101"]) == 0
+    assert cli.main(["canary", *target, "--routing", "2026-11-11"]) == 0
+    assert publisher.get_json("canary.json") == staged
+    assert publisher.get_json("latest.json") == {**public, "poi": 101}
+
+
 def write_pmtiles(path: Path, size, tile_type=6, compression=2):
     header = bytearray(127)
     header[:8] = b"PMTiles\x03"
@@ -537,6 +574,20 @@ def test_poi_prune_keeps_four_weeks_and_their_snapshots(tmp_path):
     assert not (tmp_path / "bucket/.meta/releases/poi/100").exists()
     # Pruning again changes nothing.
     assert poi.prune(publisher, 28) == []
+
+
+def test_poi_prune_keeps_the_canary_restore_chain(tmp_path):
+    staging = tmp_path / "staging"
+    stage_poi(staging, range(100, 115))
+    publisher = dir_publisher(tmp_path)
+    poi.run(publisher, staging, False, 1 << 20)
+    latest.run(publisher, {"poi": 114})
+    latest.run(publisher, {"poi": 102}, canary=True)
+    poi.prune(publisher, 1)
+    dailies, snapshots = published_poi(tmp_path / "bucket")
+    assert 100 in snapshots
+    assert {101, 102} <= set(dailies)
+    assert 103 not in dailies
 
 
 def test_poi_prune_works_on_a_staging_directory(tmp_path):

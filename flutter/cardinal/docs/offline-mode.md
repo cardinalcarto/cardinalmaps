@@ -44,8 +44,10 @@ tiles already being fetched finish.
 
 ## Updating offline maps
 
-With offline mode off, the app checks the releases in `latest.json` at startup,
-on resume, and when offline mode is turned off. The first map lookup still
+The app checks `latest.json` by default. Test builds with
+`--dart-define=CARDINAL_CANARY_RELEASES=true` check `canary.json` in the
+same bucket. Checks run at startup and on resume while online, and when
+offline mode is turned off. The first map lookup still
 pins the initial release. Without saved areas, newer releases take effect
 automatically. The app discards on-demand routing data and the phone and car
 tile caches. Speech, search models and historical traffic update separately.

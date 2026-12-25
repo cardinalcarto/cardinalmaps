@@ -162,9 +162,11 @@ def plan_prune(publisher, keep_days: int, base: str = POI):
     cutoff = parse_time(dailies[newest]["timestamp"]) - timedelta(days=keep_days)
     keep = {s for s, r in dailies.items() if parse_time(r["timestamp"]) >= cutoff}
     keep.add(newest)
-    current = (publisher.get_json(latest.LATEST) or {}).get("poi") if base == POI else None
-    if current is not None:
-        keep.add(current)
+    if base == POI:
+        for pointer in (latest.LATEST, latest.CANARY):
+            current = (publisher.get_json(pointer) or {}).get("poi")
+            if current is not None:
+                keep.add(current)
     # Restoring a checkpoint needs its snapshot and every delta after it, so those stay too.
     for sequence in list(keep):
         if sequence in dailies:
@@ -186,7 +188,7 @@ def plan_prune(publisher, keep_days: int, base: str = POI):
 def prune(publisher, keep_days: int, base: str = POI):
     """Deletes checkpoint releases more than `keep_days` older than the newest, and snapshots none of
     the rest restores from. A release kept keeps its snapshot and every delta between them, and the
-    newest release and the one `latest.json` names are always kept."""
+    newest release and those named by `latest.json` or `canary.json` are always kept."""
     if keep_days < 1:
         raise PublishError("--keep-days must be at least 1")
     doomed, keep, keep_snapshots = plan_prune(publisher, keep_days, base)

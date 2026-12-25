@@ -1,6 +1,6 @@
-"""The latest step: pointing `latest.json` at a release of each kind.
+"""The latest and canary steps select a release of each kind.
 
-The app downloads one release of each kind, so `latest.json` must never pair a transit
+The app downloads one release of each kind, so neither pointer may pair a transit
 release with routing tiles other than the ones its walks were computed on.
 
 `geocoder` names the release whose models a phone's offline search downloads, so it must
@@ -19,6 +19,7 @@ import sys
 from .common import CACHE_LATEST, KINDS, PublishError, Upload, check_date
 
 LATEST = "latest.json"
+CANARY = "canary.json"
 
 
 def check_sequence(sequence) -> int:
@@ -31,9 +32,14 @@ def check_sequence(sequence) -> int:
     return value
 
 
-def run(publisher, wanted):
-    current = publisher.get_json(LATEST) or {}
-    latest = {kind: current.get(kind) for kind in (*KINDS, "poi")}
+def run(publisher, wanted, *, canary=False):
+    pointer = CANARY if canary else LATEST
+    current = publisher.get_json(pointer)
+    # Seed only the first canary from production. Subsequent updates keep its own pins.
+    base = current or {}
+    if canary and current is None:
+        base = publisher.get_json(LATEST) or {}
+    latest = {kind: base.get(kind) for kind in (*KINDS, "poi")}
     for kind, date in wanted.items():
         if date is not None:
             latest[kind] = check_sequence(date) if kind == "poi" else check_date(date)
@@ -56,7 +62,7 @@ def run(publisher, wanted):
         raise PublishError(f"speech {latest['speech']} lists no languages; name another release")
     transit, routing = releases.get("transit"), releases.get("routing")
     if transit and not routing:
-        raise PublishError("latest.json can't name a transit release without a routing release")
+        raise PublishError(f"{pointer} can't name a transit release without a routing release")
     if transit and transit["valhalla_build_id"] != routing["valhalla_build_id"]:
         raise PublishError(
             f"transit {latest['transit']} was built on Valhalla build {transit['valhalla_build_id']} "
@@ -64,9 +70,11 @@ def run(publisher, wanted):
             f"{routing['valhalla_build_id']}; publish transit on that routing release, or point both at a matching pair"
         )
     document = {kind: date for kind, date in latest.items() if date is not None}
-    if document == {kind: current.get(kind) for kind in document} and set(current) <= set(document):
-        print(f"{publisher.key(LATEST)} already says {document}", file=sys.stderr)
+    if canary and not document:
+        raise PublishError("No releases to seed canary.json. Specify a release or check latest.json.")
+    if document == (current or {}):
+        print(f"{publisher.key(pointer)} already says {document}", file=sys.stderr)
         return document
-    publisher.put(Upload.of_plain_json(LATEST, document, CACHE_LATEST))
-    print(f"{'would write' if publisher.dry_run else 'wrote'} {publisher.key(LATEST)}: {document}", file=sys.stderr)
+    publisher.put(Upload.of_plain_json(pointer, document, CACHE_LATEST))
+    print(f"{'would write' if publisher.dry_run else 'wrote'} {publisher.key(pointer)}: {document}", file=sys.stderr)
     return document
