@@ -90,7 +90,6 @@ pub async fn import(pool: &PgPool, path: &Path) -> Result<()> {
     sqlx::query("CREATE TEMP TABLE incoming (LIKE poi_enrichment INCLUDING INDEXES) ON COMMIT DROP")
         .execute(&mut *tx)
         .await?;
-    let mut digest = Sha256::new();
     let mut rows = Vec::new();
     let mut count = 0u64;
     let mut complete = false;
@@ -114,8 +113,6 @@ pub async fn import(pool: &PgPool, path: &Path) -> Result<()> {
             );
         }
         count += 1;
-        digest.update(line.as_bytes());
-        digest.update(b"\n");
         rows.push(line);
         if rows.len() == 1000 {
             batch(&mut tx, &rows).await?;
@@ -134,6 +131,18 @@ pub async fn import(pool: &PgPool, path: &Path) -> Result<()> {
     .await?
     .rows_affected();
     ensure!(imported > 0, "no active POI versions matched");
+    // Only matched rows are published. Stream fixed-size hashes in stable
+    // order so neither input ordering nor rejected rows affect the key.
+    let mut digest = Sha256::new();
+    {
+        let mut hashes = sqlx::query_scalar::<_, Vec<u8>>(
+            "SELECT sha256(convert_to(to_jsonb(e)::text, 'UTF8')) FROM poi_enrichment e ORDER BY poi_id",
+        )
+        .fetch(&mut *tx);
+        while let Some(hash) = hashes.try_next().await? {
+            digest.update(hash);
+        }
+    }
     sqlx::query("INSERT INTO enrichment_snapshot(digest) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET digest=excluded.digest")
         .bind(hex::encode(digest.finalize())).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -154,13 +163,13 @@ async fn batch(conn: &mut sqlx::PgConnection, rows: &[String]) -> Result<()> {
 
 pub type Corrections = HashMap<(i64, i32), BTreeMap<String, Field>>;
 
-pub async fn load(pool: &PgPool) -> Result<Corrections> {
+pub async fn load(conn: &mut sqlx::PgConnection) -> Result<Corrections> {
     let mut result = HashMap::new();
     let mut rows = sqlx::query_as::<_, (i64, i32, String)>(
         "SELECT e.poi_id,e.version,e.fields::text FROM poi_enrichment e JOIN pois p USING(poi_id,version)
          WHERE p.active AND e.fields <> '{}'::jsonb",
     )
-    .fetch(pool);
+    .fetch(conn);
     while let Some((id, version, raw)) = rows.try_next().await? {
         result.insert((id, version), serde_json::from_str(&raw)?);
     }
@@ -170,6 +179,46 @@ pub async fn load(pool: &PgPool) -> Result<Corrections> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
+
+    #[sqlx::test]
+    #[ignore = "requires a PostgreSQL DATABASE_URL with permission to create a test database"]
+    async fn snapshot_key_and_rows_stay_together(pool: PgPool) -> Result<()> {
+        sqlx::query("INSERT INTO checkpoints VALUES (1, now(), 3, decode(repeat('00',32),'hex'), now(), true)")
+            .execute(&pool)
+            .await?;
+        sqlx::query("INSERT INTO pois VALUES ('node',1,1,1,true,'{}'), ('node',2,1,2,false,'{}')")
+            .execute(&pool)
+            .await?;
+        let file = tempfile::NamedTempFile::new()?;
+        let url = "https://example.org/";
+        let row = |id: i64| {
+            serde_json::json!({
+                "poi_id": id, "version": 1, "osm": format!("node/{id}"),
+                "sources": [{"url": url}], "fields": {"price_range": {"source": url, "value": "$"}}
+            })
+        };
+        std::fs::write(file.path(), format!("{}\n{}\nEND 2\n", row(1), row(2)))?;
+        import(&pool, file.path()).await?;
+        // The same file now matches both rows, with no checkpoint change.
+        sqlx::query("UPDATE pois SET active=true WHERE poi_id=2").execute(&pool).await?;
+        let (mut prior, _, before) = db::build_snapshot(&pool, true).await?;
+        import(&pool, file.path()).await?;
+        let (mut current, _, after) = db::build_snapshot(&pool, true).await?;
+        assert_ne!(before, after);
+        assert_eq!(load(&mut prior).await?.len(), 1);
+        assert_eq!(load(&mut current).await?.len(), 2);
+        prior.commit().await?;
+        current.commit().await?;
+        // Reordering the same retained rows must not invalidate the key.
+        std::fs::write(file.path(), format!("{}\n{}\nEND 2\n", row(2), row(1)))?;
+        import(&pool, file.path()).await?;
+        let (tx, _, reordered) = db::build_snapshot(&pool, true).await?;
+        assert_eq!(reordered, after);
+        tx.commit().await?;
+        Ok(())
+    }
+
     #[test]
     fn only_accept_price_tiers_and_well_formed_phones() {
         for tier in ["$", "$$", "$$$", "$$$$"] {

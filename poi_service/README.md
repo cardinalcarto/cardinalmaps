@@ -89,8 +89,12 @@ The patch can fill this field and add `source:opening_hours:notes` even
 when public hours stay the same. See the
 [extraction examples](../poi_crawler/README.md#optional-local-qwen-extraction).
 
-Use `checkpoint --with-enrichment` for a build cache key. It appends the
-snapshot digest when present. The default `checkpoint` is still suitable
+Use `checkpoint --with-enrichment` for a build cache key. It appends a
+digest of the committed observations in POI ID order. Set
+`POI_SERVICE_CHECKPOINT` to this output when patching from PostgreSQL.
+The patch verifies the key and loads IDs and corrections in a single
+repeatable-read transaction. A mismatch exits with code 75 before writing
+either output. The default `checkpoint` is still suitable
 for comparing identity assignments alone.
 
 ## Adding identifiers to an extract

@@ -58,14 +58,30 @@ def upload(client, bucket, data):
 
 
 async def run(db, web, bucket=None, client=None, limit=None, model=None):
-    phase, old = db.execute("SELECT phase,bucket FROM sweep").fetchone() or (None, None)
+    phase, old, endpoint = db.execute(
+        "SELECT phase,bucket,endpoint FROM sweep"
+    ).fetchone() or (None, None, None)
     if phase not in ("pages", "ready"):
         raise ValueError("run seed first")
     if bucket and old and old != bucket:
         raise ValueError("use the same media bucket when resuming")
     if bucket:
+        # Use the SDK's resolved URL, including endpoint overrides from the environment.
+        destination = client.meta.endpoint_url.rstrip("/")
+        if endpoint and endpoint != destination:
+            raise ValueError("use the same media endpoint when resuming")
+        if (
+            endpoint is None
+            and old
+            and db.execute(
+                "SELECT 1 FROM media WHERE object_key IS NOT NULL LIMIT 1"
+            ).fetchone()
+        ):
+            raise ValueError(
+                "legacy media uploads have no recorded endpoint; verify the destination before resuming"
+            )
         with db:
-            db.execute("UPDATE sweep SET bucket=?", (bucket,))
+            db.execute("UPDATE sweep SET bucket=?,endpoint=?", (bucket, destination))
 
     async def handle(i, url, media):
         try:

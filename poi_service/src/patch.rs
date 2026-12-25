@@ -17,12 +17,12 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
 use futures_util::TryStreamExt;
 use prost::Message;
 use rayon::prelude::*;
-use sqlx::PgPool;
 
 use crate::db::Checkpoint;
 use crate::identity::VersionRow;
@@ -40,6 +40,16 @@ pub const VERSION_TAG: &str = "cardinal:version";
 /// Blobs processed in parallel at a time.
 const BLOBS_PER_CHUNK: usize = 256;
 
+// Accept only ordinary weekly selectors and times in the original PBF.
+// A website week cannot represent calendar exceptions or mapper comments.
+fn ordinary_week(value: &[u8]) -> bool {
+    static WEEK: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"(?ix)^\s*(?:24/7|Mo|Tu|We|Th|Fr|Sa|Su|off|closed|[0-9]{1,2}:[0-9]{2}|[-;,\s])+$")
+            .unwrap()
+    });
+    value.is_empty() || WEEK.is_match(value)
+}
+
 /// Every known POI version's identifier, sorted for lookup.
 #[derive(Default)]
 pub struct PoiIds {
@@ -49,15 +59,16 @@ pub struct PoiIds {
 }
 
 impl PoiIds {
-    pub async fn load(pool: &PgPool) -> Result<PoiIds> {
+    pub async fn load(conn: &mut sqlx::PgConnection) -> Result<PoiIds> {
         let mut by_type: [Vec<(i64, i32, i64)>; 3] = Default::default();
         let mut rows =
             sqlx::query_as::<_, (OsmType, i64, i32, i64)>("SELECT osm_type, osm_id, version, poi_id FROM poi_versions")
-                .fetch(pool);
+                .fetch(&mut *conn);
         while let Some((osm_type, osm_id, version, poi_id)) = rows.try_next().await? {
             by_type[osm_type as usize].push((osm_id, version, poi_id));
         }
-        let mut ids = PoiIds { by_type, corrections: crate::enrichment::load(pool).await? };
+        drop(rows);
+        let mut ids = PoiIds { by_type, corrections: crate::enrichment::load(conn).await? };
         ids.finish();
         Ok(ids)
     }
@@ -311,15 +322,16 @@ impl Retagger<'_> {
             let is_key = |k: u32, name: &str| self.strings.get(k as usize).is_some_and(|v| v == name.as_bytes());
             // OSM uses both instagram and contact:instagram, etc. Check the
             // raw element too, even when the crawler saw a different catalog.
-            let bare = key.strip_prefix("contact:");
+            let alias = match key.as_str() {
+                "website" => Some("contact:website"),
+                _ => key.strip_prefix("contact:"),
+            };
             if tags.iter().any(|&(k, v)| {
-                bare.is_some_and(|name| is_key(k, name))
+                alias.is_some_and(|name| is_key(k, name))
                     || (is_key(k, key)
                         && (key != "opening_hours"
                             || is_key(v, &field.value)
-                            // A source URL alone cannot distinguish mapper comments
-                            // from restrictions in a previously enriched catalog.
-                            || self.strings.get(v as usize).is_some_and(|s| s.contains(&b'"'))))
+                            || !self.strings.get(v as usize).is_some_and(|s| ordinary_week(s))))
             }) {
                 continue;
             }
@@ -461,13 +473,26 @@ mod tests {
 
     #[test]
     fn mapper_restrictions_survive_even_with_a_website_source() {
+        for mapped in [
+            r#"Sa "By appointment""#,
+            "Mo-Fr 09:00-17:00; PH off",
+            "Mo-Su 08:00-19:00; easter -2 days off",
+            "Jan-Jun Mo-Fr 09:00-17:00",
+            "week 01-20 Mo 08:00-10:00",
+        ] {
+            check_protected_hours(mapped);
+        }
+        assert!(ordinary_week(b"Mo-Fr 09:00-17:00; Sa,Su 12:00-18:00"));
+    }
+
+    fn check_protected_hours(mapped: &str) {
         let mut block = PrimitiveBlock {
             stringtable: strings(&[
                 "",
                 "shop",
                 "bakery",
                 "opening_hours",
-                r#"Sa "By appointment""#,
+                mapped,
                 "source:opening_hours",
                 "https://a.example/",
             ]),
@@ -512,13 +537,15 @@ mod tests {
                 "instagram",
                 "mapped",
                 "contact:facebook",
+                "contact:website",
+                "https://mapped.example/",
             ]),
             primitivegroup: vec![PrimitiveGroup {
                 ways: (1..=2)
                     .map(|id| Way {
                         id,
-                        keys: vec![1, 3, 5, 7, 9, 11, 13],
-                        vals: vec![2, 4, 6, 8, 10, 12, 12],
+                        keys: vec![1, 3, 5, 7, 9, 11, 13, 14],
+                        vals: vec![2, 4, 6, 8, 10, 12, 12, 15],
                         info: Some(Info { version: Some(2), ..Default::default() }),
                         ..Default::default()
                     })
@@ -534,6 +561,10 @@ mod tests {
                 [
                     ("opening_hours".into(), Field { value: hours.into(), source: "https://a.example/".into() }),
                     ("price_range".into(), Field { value: "$$".into(), source: "https://a.example/".into() }),
+                    (
+                        "website".into(),
+                        Field { value: "https://new.example/".into(), source: "https://a.example/".into() },
+                    ),
                     (
                         "contact:instagram".into(),
                         Field { value: "https://instagram.com/a".into(), source: "https://a.example/".into() },
@@ -569,6 +600,9 @@ mod tests {
         assert_eq!(t["price_range"], "$");
         assert_eq!(t["instagram"], "mapped");
         assert_eq!(t["contact:facebook"], "mapped");
+        assert_eq!(t["contact:website"], "https://mapped.example/");
+        assert!(!t.contains_key("website"));
+        assert!(!t.contains_key("source:website"));
         assert!(!t.contains_key("contact:instagram"));
         assert!(!t.contains_key("source:contact:instagram"));
         assert!(!t.contains_key("source:contact:facebook"));

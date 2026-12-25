@@ -113,7 +113,10 @@ The following are examples of individual rules.
 
 Only explicitly open or ordinary unqualified intervals count as open.
 A comma adds a rule on the same day or preserves an overnight interval.
-Existing OSM comments and recognized calendar exceptions are protected.
+The crawler preserves mapped hours that it cannot interpret as an ordinary
+week, including calendar exceptions such as `easter -2 days off`. An OSM time
+range alone applies every day. In a weekday schedule an omitted day is closed.
+Website schedules still need to account for the whole week.
 A website interval of `00:00-00:00` denotes a closed day. In existing
 OSM hours the same interval spans 24 hours. Appointment restrictions from
 a previous crawl can be refreshed when patching the original PBF. The
@@ -213,6 +216,12 @@ use the same state file, a private bucket with public access disabled and
 boto3 credentials restricted to writing the `poi-media/` prefix. The bucket
 must support conditional PutObject with If-None-Match. Add `--endpoint` for
 compatible S3 providers. This command finishes any remaining page jobs first.
+The queue records the bucket and the SDK's resolved endpoint, including
+environment overrides. Resume against the same destination. For legacy queues
+with completed uploads and no endpoint record, page export still works.
+To continue uploads, first verify where the existing objects were written
+and set `sweep.endpoint` to that exact SDK endpoint without a trailing slash.
+If the destination is unknown, start a new sweep.
 
 ```sh
 uv run --locked python -m crawler "$state" run --contact "$CONTACT" --bucket "$PRIVATE_BUCKET"
@@ -280,8 +289,9 @@ Check the import log's matched count against the trailer. Only active rows
 matching the stable ID, OSM type, element ID and version qualify. A partial
 match can commit. Failed imports roll back. A later OSM version needs a new
 observation. The private snapshot persists until replaced. The ordinary
-identity checksum stays unchanged. The extended checkpoint adds the snapshot
-digest used in Dagger's patch cache key.
+identity checksum stays unchanged. The extended checkpoint includes a digest
+of the matched rows in POI ID order. Reimporting the same file can produce a
+new digest when the set of active matching versions has changed.
 
 ## 7. Patch both planet files
 
@@ -296,7 +306,7 @@ build="$work/patched"
 mkdir "$build"
 osmium add-locations-to-ways --keep-member-nodes -i "dense_file_array,$build/nodes.idx" \
   -o "$build/planet-low.osm.pbf" "$PLANET_PBF"
-"$POI_SERVICE" patch \
+POI_SERVICE_CHECKPOINT="$(cat "$work/build.checkpoint")" "$POI_SERVICE" patch \
   --input "$PLANET_PBF" --output "$build/planet-ids.osm.pbf" \
   --locations "$build/planet-low.osm.pbf" \
   --locations-output "$build/planet-low-ids.osm.pbf" --qrank "$QRANK"
@@ -304,10 +314,17 @@ osmium add-locations-to-ways --keep-member-nodes -i "dense_file_array,$build/nod
 cmp "$work/build.checkpoint" "$work/after.checkpoint"
 ```
 
-If the checkpoint changed during the build, identify which input advanced
+Exit 75 means the expected checkpoint changed before the patch began.
+Capture a fresh checkpoint and retry. If the checkpoint changed during the build, identify which input advanced
 and repeat from a consistent snapshot. For a rollback, reimport the retained
 good snapshot and patch the original files again. Public `patch --releases`
 has no private corrections.
+
+**Client cache limitation.** Rebuilding the files withdraws a correction from
+the new release. An existing Cardinal client can keep a cached field or its
+source when it merges a record with the same OSM version. A client update
+needs to handle same-version withdrawals before a rollback can reliably
+remove those values from saved places.
 
 | File | Consumer |
 | --- | --- |

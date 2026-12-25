@@ -287,8 +287,11 @@ The build never queries the database for each POI. Instead, its first step,
 1. Builds `poi_service` from this repository, inside Dagger.
 2. Runs `poi_service checkpoint --with-enrichment` on every build. The
    cache key includes the latest applied replication sequence and checksum
-   plus the private website snapshot digest when present. Importing a new
-   snapshot invalidates the patch cache even at the same OSM sequence.
+   plus the digest of retained website observations when present. A change
+   to those rows invalidates the cache even at the same OSM sequence.
+   The patch checks the key in the transaction that loads identifiers and
+   corrections. If the database advanced before that read, Dagger refreshes
+   the key and retries up to twice.
 3. Runs `poi_service patch`. This loads every known `(element, version) →
    poi_id` into memory (about 24 bytes each), then copies the extract,
    adding two tags to every element whose exact version the database has:

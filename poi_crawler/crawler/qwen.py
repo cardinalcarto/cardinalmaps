@@ -67,7 +67,7 @@ def quote_from_page(value, text):
 
 
 def day_rules(value, text):
-    if value == "off":
+    if value in ("off", "00:00-00:00"):
         return []
     if isinstance(value, str):
         value = [dict(time=value, state="open")]
@@ -96,6 +96,8 @@ def day_rules(value, text):
             return [("", modifier)]
         if not isinstance(times, str):
             raise ValueError
+        if times == "00:00-00:00" and len(value) == 1 and not modifier:
+            return []
         spans = []
         for span in times.split(","):
             span = span.strip()

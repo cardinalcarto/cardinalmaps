@@ -92,6 +92,9 @@ def parse(text, *, osm=False):
     text = re.sub(r"\s+", " ", text.replace("–", "-").replace("—", "-")).strip()
     if text.lower() in ("24/7", "open 24/7", "24 hours daily"):
         return "24/7"
+    if osm and re.fullmatch(rf"{SPAN}(?:\s*,\s*{SPAN})*", text, re.I):
+        # A time range without a day selector applies every day in OSM.
+        text = "Daily " + text
     if match := re.fullmatch(rf"({SPAN}) (?:daily|every day)", text, re.I):
         text = "Daily " + match[1]
     text = re.sub(r"\bweekdays\b", "Mo-Fr", text, flags=re.I)
@@ -126,6 +129,11 @@ def parse(text, *, osm=False):
                     if index in week:
                         return None
                     week[index] = spans
+        if osm:
+            # Omitted weekdays are closed in a mapped schedule. Website text
+            # still has to account for every day before we publish it.
+            for i in range(7):
+                week.setdefault(i, [])
         return render(week)
     except ValueError:
         return None

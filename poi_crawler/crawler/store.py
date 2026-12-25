@@ -16,7 +16,7 @@ URL_FIELDS = {"website", "website:menu", "website:orders", "website:reservation"
 URL_FIELDS.update("contact:" + network for network in SOCIAL.values())
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS sweep(generation TEXT PRIMARY KEY, cursor INTEGER, phase TEXT, bucket TEXT);
+CREATE TABLE IF NOT EXISTS sweep(generation TEXT PRIMARY KEY, cursor INTEGER, phase TEXT, bucket TEXT, endpoint TEXT);
 CREATE TABLE IF NOT EXISTS sites(
  id INTEGER PRIMARY KEY, key TEXT UNIQUE, url TEXT, final_url TEXT, destination TEXT,
  state TEXT DEFAULT 'pending', error TEXT, observed INTEGER, evidence TEXT
@@ -47,6 +47,8 @@ def connect(path):
     db = sqlite3.connect(path)
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
+    if "endpoint" not in {row[1] for row in db.execute("PRAGMA table_info(sweep)")}:
+        db.execute("ALTER TABLE sweep ADD COLUMN endpoint TEXT")
     return db
 
 
@@ -104,7 +106,10 @@ def seed(db, path):
     source = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         (generation,) = source.execute("SELECT generation FROM meta").fetchone()
-        db.execute("INSERT OR IGNORE INTO sweep VALUES(?,0,'seed',NULL)", (generation,))
+        db.execute(
+            "INSERT OR IGNORE INTO sweep(generation,cursor,phase) VALUES(?,0,'seed')",
+            (generation,),
+        )
         if db.execute("SELECT count(*) FROM sweep").fetchone()[0] != 1:
             db.rollback()
             raise ValueError("use a separate state file per catalog generation")
@@ -271,10 +276,12 @@ def observations(db):
                 if previously_sourced and (old == fields[key] or '"' in old):
                     continue
                 if (
-                    not previously_sourced and hours.matches(old, fields[key])
-                ) or re.search(
-                    r'(?i)\b(?:PH|SH|week|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|sunrise|sunset|unknown)\b|[\["|+]',
-                    old,
+                    (not previously_sourced and hours.matches(old, fields[key]))
+                    or (old and hours.parse(old, osm=True) is None)
+                    or re.search(
+                        r'(?i)\b(?:PH|SH|week|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|sunrise|sunset|unknown)\b|[\["|+]',
+                        old,
+                    )
                 ):
                     del fields[key]
             elif not previously_sourced and (

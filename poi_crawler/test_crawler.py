@@ -185,6 +185,15 @@ class Metadata(unittest.TestCase):
             },
         )
 
+    def test_qwen_midnight_closure_in_mixed_week(self):
+        week = dict.fromkeys(hours.DAYS, "09:00-17:00")
+        for sunday in ("00:00-00:00", [{"time": "00:00-00:00", "state": "open"}]):
+            week["Su"] = sunday
+            self.assertEqual(qwen.parse_week(week, ""), "Mo-Sa 09:00-17:00")
+        for sunday in ("09:00-09:00", "00:00-00:00,10:00-14:00"):
+            week["Su"] = sunday
+            self.assertIsNone(qwen.parse_week(week, ""))
+
     def test_reject_invalid_or_unsupported_model_output(self):
         text = 'By appointment. Say "hi" here. Kitchen closes early.'
         for day in [
@@ -322,7 +331,12 @@ class Metadata(unittest.TestCase):
         self.assertFalse(hours.matches(week.replace(", ", "; "), week))
 
     def test_complete_weeks(self):
+        self.assertIsNone(hours.parse("11:00-21:15"))
+        self.assertEqual(hours.parse("11:00-21:15", osm=True), "Mo-Su 11:00-21:15")
         self.assertIsNone(hours.parse("Mo-Fr 09:00-17:00"))
+        self.assertEqual(
+            hours.parse("Mo-Fr 09:00-17:00", osm=True), "Mo-Fr 09:00-17:00"
+        )
         self.assertEqual(
             hours.parse("Mon-Fri 9am-5pm Sat-Sun Closed"), "Mo-Fr 09:00-17:00"
         )
@@ -623,6 +637,26 @@ class Crawl(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(mapped["fields"], {})
 
+    async def test_unparsed_calendar_rules_survive_export(self):
+        url = "https://x.org/"
+        self.seed(
+            [
+                (
+                    0,
+                    {
+                        "website": url,
+                        "opening_hours": "Mo-Su 08:00-19:00; easter -2 days off",
+                    },
+                )
+            ]
+        )
+        await run(
+            self.db, Fake({url: (url, html(ld(openingHours="24/7", priceRange="$")))})
+        )
+        self.assertEqual(
+            set(next(store.observations(self.db))["fields"]), {"price_range"}
+        )
+
     async def test_refresh_keeps_sourced_fields_and_osm_holiday_exceptions(self):
         self.seed(
             [
@@ -673,6 +707,21 @@ class Crawl(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(store.observations(self.db)), [])
         self.assertEqual(list(self.db.execute("select * from media")), [])
 
+    def test_legacy_sweep_adds_endpoint_without_losing_progress(self):
+        old = self.path.with_name("old.sqlite")
+        with sqlite3.connect(old) as db:
+            db.execute(
+                "CREATE TABLE sweep(generation TEXT PRIMARY KEY, cursor INTEGER, phase TEXT, bucket TEXT)"
+            )
+            db.execute("INSERT INTO sweep VALUES('pilot',7,'ready','bucket')")
+        db.close()
+        db = store.connect(old)
+        self.addCleanup(db.close)
+        self.assertEqual(
+            db.execute("SELECT * FROM sweep").fetchone(),
+            ("pilot", 7, "ready", "bucket", None),
+        )
+
     async def test_resume_and_export(self):
         self.seed(
             [
@@ -708,13 +757,21 @@ class Crawl(unittest.IsolatedAsyncioTestCase):
             }
         )
         s3 = Mock()
+        s3.meta.endpoint_url = "https://one.example/"
         await run(self.db, web, limit=1)
         with self.assertRaises(ValueError):
             list(store.observations(self.db))
         db = store.connect(self.path)
         self.addCleanup(db.close)
         await run(db, web, "bucket", s3)
+        s3.meta.endpoint_url = "https://two.example"
+        with self.assertRaisesRegex(ValueError, "same media endpoint"):
+            await run(db, web, "bucket", s3)
+        s3.meta.endpoint_url = "https://one.example"
         await run(db, web, "bucket", s3)
+        db.execute("UPDATE sweep SET endpoint=NULL")
+        with self.assertRaisesRegex(ValueError, "legacy media uploads"):
+            await run(db, web, "bucket", s3)
         self.assertEqual(len(web.calls), 3)
         self.assertEqual(
             list(db.execute("select final_url,publisher from ad_sites")),

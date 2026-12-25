@@ -178,7 +178,7 @@ enum Command {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> Result<std::process::ExitCode> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
@@ -196,6 +196,21 @@ async fn main() -> Result<()> {
             let importances = load_importances(locations.as_deref(), qrank.as_deref())?;
             patch::patch(ids, Some(checkpoint), importances, patch_files(input, output, locations, locations_output))
                 .await
+        }
+        Command::Patch { input, output, locations, locations_output, qrank, .. } => {
+            let pool = connect().await?;
+            let (mut tx, checkpoint, key) = db::build_snapshot(&pool, true).await?;
+            if let Some(expected) = std::env::var_os("POI_SERVICE_CHECKPOINT")
+                && expected.to_str() != key.as_deref()
+            {
+                tx.rollback().await?;
+                eprintln!("POI checkpoint changed before patching; refresh the build key and retry");
+                return Ok(std::process::ExitCode::from(75));
+            }
+            let ids = patch::PoiIds::load(&mut tx).await?;
+            tx.commit().await?;
+            let importances = load_importances(locations.as_deref(), qrank.as_deref())?;
+            patch::patch(ids, checkpoint, importances, patch_files(input, output, locations, locations_output)).await
         }
         Command::Covers { input, releases: Some(releases) } => {
             covers(&input, &import::latest_checkpoint(&Releases::new(&releases))?)
@@ -217,7 +232,8 @@ async fn main() -> Result<()> {
             Ok(())
         }
         command => database_command(&connect().await?, command).await,
-    }
+    }?;
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 async fn database_command(pool: &PgPool, command: Command) -> Result<()> {
@@ -228,25 +244,11 @@ async fn database_command(pool: &PgPool, command: Command) -> Result<()> {
         Command::Update { follow, poll_seconds, max_diffs } => {
             update(pool, follow, Duration::from_secs(poll_seconds), max_diffs.unwrap_or(usize::MAX)).await
         }
-        Command::Patch { input, output, locations, locations_output, qrank, .. } => {
-            let checkpoint = db::latest_checkpoint(pool).await?;
-            let ids = patch::PoiIds::load(pool).await?;
-            let importances = load_importances(locations.as_deref(), qrank.as_deref())?;
-            patch::patch(ids, checkpoint, importances, patch_files(input, output, locations, locations_output)).await
-        }
         Command::ImportEnrichment { input } => enrichment::import(pool, &input).await,
         Command::Checkpoint { with_enrichment } => {
-            let checkpoint = db::latest_checkpoint(pool).await?.context("no checkpoint")?;
-            let extra = if with_enrichment {
-                sqlx::query_scalar::<_, String>("SELECT digest FROM enrichment_snapshot")
-                    .fetch_optional(pool)
-                    .await?
-                    .map(|digest| format!(" {digest}"))
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            println!("{} {}{extra}", checkpoint.sequence, hex::encode(&checkpoint.checksum));
+            let (tx, _, key) = db::build_snapshot(pool, with_enrichment).await?;
+            tx.commit().await?;
+            println!("{}", key.context("no checkpoint")?);
             Ok(())
         }
         Command::Covers { input, .. } => covers(&input, &db::latest_checkpoint(pool).await?.context("no checkpoint")?),
