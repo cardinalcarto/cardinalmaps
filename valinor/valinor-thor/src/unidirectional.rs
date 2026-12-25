@@ -441,12 +441,15 @@ impl<const FORWARD: bool> UnidirectionalAStar<FORWARD> {
             Some((opp_id, graph::edge(&endtile, opp_id)?))
         };
 
+        let end_node = graph::node(&endtile, edge.end_node_id())?;
         let edge_cost = match opp {
-            None => ctx.edge_cost(edge, edge_id, tile, time_info)?,
-            Some((opp_id, opp_edge)) => ctx.edge_cost(opp_edge, opp_id, &endtile, time_info)?,
+            None => ctx.edge_cost(edge, edge_id, tile, nodeinfo, time_info)?,
+            Some((opp_id, opp_edge)) => {
+                ctx.edge_cost(opp_edge, opp_id, &endtile, end_node, time_info)?
+            }
         };
         let has_measured_speed = !edge_cost.flow_sources.is_empty();
-        let endpoint = graph::node_ll(&endtile, graph::node(&endtile, edge.end_node_id())?);
+        let endpoint = graph::node_ll(&endtile, end_node);
         let edge_count = tile.directed_edges().len();
         // Unidirectional searches check access at the node's time zone.
         let time = TimeContext::new(time_info.local_time, tz_index(nodeinfo));

@@ -7,6 +7,7 @@ use tower::ServiceExt;
 use valinor_sif::SpeedProfile;
 
 mod congestion;
+mod route_timings;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valhalla-graphtile/fixtures")
