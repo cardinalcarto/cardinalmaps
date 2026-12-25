@@ -1,5 +1,11 @@
 part of '../sheet.dart';
 
+/// A tab can keep its resting anchor or fraction across route replacements
+/// without keeping the page, its listeners or its scroll controller alive.
+class SheetPosition {
+  _Rest? _rest;
+}
+
 /// A page's content in the sheet: where the sheet can rest while it's showing, and the
 /// slivers it scrolls through once the sheet is at its highest anchor.
 ///
@@ -10,6 +16,7 @@ class SheetContent extends StatefulWidget {
     super.key,
     required this.anchors,
     this.freeRanges = const [],
+    this.position,
     this.initialAnchor = 0,
     this.initialSection,
     this.initialMaxFraction = 1,
@@ -38,6 +45,9 @@ class SheetContent extends StatefulWidget {
   /// Stretches between pairs of [anchors] where the sheet rests wherever it's let go,
   /// gliding to a stop after a fling, rather than springing to an anchor.
   final List<SheetRange> freeRanges;
+
+  /// Retain the last resting position when this content is recreated.
+  final SheetPosition? position;
 
   /// The index into [anchors] the sheet moves to when this content first shows.
   final int initialAnchor;
@@ -155,7 +165,10 @@ class SheetContent extends StatefulWidget {
 
 class _SheetContentState extends State<SheetContent>
     with TickerProviderStateMixin {
-  late final _SheetEntry _entry = _SheetEntry(this);
+  late final _SheetEntry _entry = _SheetEntry(
+    this,
+    widget.position ?? SheetPosition(),
+  );
   _SheetScaffoldState? _scaffold;
   _SheetScrollController? _scroll;
 
@@ -356,7 +369,7 @@ class _SheetContentState extends State<SheetContent>
 /// The sheet's view of a page's content: where its sections are, where its anchors
 /// rest, and where the sheet last rested on it.
 class _SheetEntry extends ChangeNotifier {
-  _SheetEntry(TickerProvider vsync) {
+  _SheetEntry(TickerProvider vsync, this._position) {
     holds = _SheetHolds(vsync, this);
   }
 
@@ -412,7 +425,9 @@ class _SheetEntry extends ChangeNotifier {
   List<ResolvedRange> ranges = const [];
 
   /// Where the sheet rested when this page was last current.
-  _Rest? memory;
+  final SheetPosition _position;
+  _Rest? get memory => _position._rest;
+  set memory(_Rest? value) => _position._rest = value;
 
   _RenderSheetContent? content;
   bool _notifying = false;

@@ -144,6 +144,15 @@ Future<void> frame(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 250));
 }
 
+// Reveal controls below the initial 30% sheet before interacting with them.
+Future<void> raiseExplore(WidgetTester tester) async {
+  final sheet = SheetScaffold.controllerOf(
+    tester.element(find.byType(ExploreSheet)),
+  );
+  sheet.animateTo(const SheetAnchor.full());
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
@@ -158,10 +167,8 @@ void main() {
         final size = MediaQuery.sizeOf(context);
         final sheet = SheetScaffold.controllerOf(context);
         final range = sheet.ranges.single;
-        expect(range.lower, greaterThan(0));
+        expect(range.lower, closeTo(size.height * .3, 1));
         expect(range.upper, closeTo(size.height, 1));
-        sheet.animateTo(sheet.ranges.single.range.from);
-        await tester.pumpAndSettle();
         expect(sheet.extent, closeTo(range.lower, 1));
         await tester.timedDragFrom(
           Offset(size.width / 2, size.height - sheet.extent + 12),
@@ -196,7 +203,82 @@ void main() {
         expect(sheet.extent, closeTo(height, 1));
       },
     );
+    testWidgets('Explore remembers the tab on ${platform.name}', (
+      tester,
+    ) async {
+      final source = MapSource();
+      final map = PannableMap();
+      await pumpFakeApp(
+        tester,
+        platform: platform,
+        location: '/explore',
+        size: const Size(390, 844),
+        exploreSource: source,
+        map: map,
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(ExploreSheet));
+      final sheet = SheetScaffold.controllerOf(context);
+      final overlays = MapScope.overlaysOf(context);
+      final range = sheet.ranges.single;
+      expect(sheet.extent, closeTo(844 * .3, 1));
+      sheet.animateWithin(range.range, .6);
+      await tester.pumpAndSettle();
+      final height = sheet.extent;
+      await tester.tap(find.text('Coffee'));
+      await tester.pumpAndSettle();
+      expect(overlays.explorePlaces!.single.id, 'poi:1');
+      Future<void> tab(String name) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AppNavigationBar),
+            matching: find.text(name),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await tab('Saved');
+      expect(overlays.exploring, isFalse);
+      final calls = source.calls;
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(source.calls, calls);
+      await tab('Explore');
+      expect(sheet.extent, closeTo(height, 1));
+      expect(find.text('Coffee House'), findsOneWidget);
+      expect(overlays.explorePlaces!.single.id, 'poi:1');
+      expect(source.calls, greaterThan(calls));
+
+      await tester.tap(find.text('Coffee'));
+      await tester.pumpAndSettle();
+      await tab('Search');
+      await tab('Explore');
+      expect(find.text('Coffee House'), findsNothing);
+      expect(overlays.exploring, isFalse);
+    });
   }
+
+  testWidgets('Explore keeps an unsubmitted draft without searching it', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    await pumpExplore(tester, source);
+    source.suggest('Coffee', 'coffee');
+    await tester.pumpAndSettle();
+    final field = find.byType(CupertinoSearchTextField);
+    await tester.enterText(field, 'court');
+    final router = GoRouter.of(tester.element(field));
+    router.go('/saved');
+    await tester.pumpAndSettle();
+    router.go('/explore');
+    await frame(tester);
+    expect(source.requests.last.$2, isNull);
+    source.suggest('Coffee', 'coffee');
+    await tester.pumpAndSettle();
+    expect(find.text('court'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
 
   testWidgets('Android search offers choices and keeps prior filters', (
     tester,
@@ -210,6 +292,7 @@ void main() {
     );
     source.suggest('Open now', 'open_now');
     await tester.pumpAndSettle();
+    await raiseExplore(tester);
     await tester.tap(find.byType(ActionChip));
     await frame(tester);
     source.finish([]);
@@ -392,6 +475,7 @@ void main() {
         final sheet = SheetScaffold.controllerOf(context);
         source.suggest('Coffee', 'coffee');
         await tester.pumpAndSettle();
+        await raiseExplore(tester);
         await tester.tap(find.text('Coffee'));
         await tester.pump();
         source.finish([]);
@@ -516,11 +600,12 @@ void main() {
     final sheet = SheetScaffold.controllerOf(context);
     final range = sheet.ranges.single;
     final viewport = exploreViewport(context);
+    await raiseExplore(tester);
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
     sheet.animateTo(range.range.from);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.text('Coffee'));
-    await tester.pumpAndSettle();
     final minimum = viewport()!;
     expect(map.padding.bottom, range.lower);
     final calls = source.calls;
@@ -623,6 +708,7 @@ void main() {
       await frame(tester);
       source.suggest('Wi-Fi', 'wifi');
       await frame(tester);
+      await raiseExplore(tester);
       map.cameraMoved.value++;
       await tester.pump(const Duration(milliseconds: 200));
       map.cameraMoved.value++;
@@ -663,6 +749,7 @@ void main() {
       await frame(tester);
       source.current.completeError(StateError('failed'));
       await tester.pumpAndSettle();
+      await raiseExplore(tester);
       await tester.tap(find.text('Try again'));
       await frame(tester);
       expect(source.requests.last.$2, 'pizza');
@@ -706,6 +793,7 @@ void main() {
       'bouldering gym',
     );
     expect(find.text('Open now'), findsOneWidget);
+    await raiseExplore(tester);
     await tester.tap(find.text('Climbing gym'));
     await frame(tester);
     expect(source.requests.last.$1, ['open_now', 'climbing & sports_center']);
@@ -875,6 +963,7 @@ void main() {
       await frame(tester);
       expect(find.text('Museums'), findsOneWidget);
 
+      await raiseExplore(tester);
       await tester.tap(find.text('Accessible'));
       await frame(tester);
       expect(source.requests.last.$1, ['museum', 'wheelchair_accessible']);
@@ -991,6 +1080,7 @@ void main() {
       source.current.completeError(StateError('failed'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Couldn’t load suggestions'), findsOneWidget);
+      await raiseExplore(tester);
       await tester.tap(find.text('Try again'));
       await frame(tester);
       expect(source.requests, hasLength(2));

@@ -48,7 +48,12 @@ class _Source extends ExploreSource {
             ...selected,
           if (search == 'private input') 'pizza | pasta',
         ],
-        choices: const [ExploreChoice(label: 'Coffee', expression: 'coffee')],
+        choices: search == 'undecided'
+            ? const [
+                ExploreChoice(label: 'Pizza', expression: 'pizza'),
+                ExploreChoice(label: 'Pasta', expression: 'pasta'),
+              ]
+            : const [ExploreChoice(label: 'Coffee', expression: 'coffee')],
         selection: search == 'private input'
             ? const ExploreChoice(label: 'Dining', expression: 'pizza | pasta')
             : null,
@@ -223,6 +228,42 @@ void main() {
         ['coffee | restaurant'],
         ['restaurant'],
       ]);
+    },
+  );
+
+  test(
+    'restoring an ambiguous search keeps pins for the accepted chips',
+    () async {
+      final requests = <Object?>[];
+      final filters = controller(
+        MockClient((request) async {
+          requests.add(jsonDecode(request.body)['chips']);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'results': [_poi('poi:1', -122.34)],
+              }),
+            ),
+            200,
+          );
+        }),
+      );
+      filters.active.addAll([
+        (label: 'Coffee', expression: 'coffee'),
+        (label: 'Restaurant', expression: 'restaurant'),
+      ]);
+      filters.refresh('undecided');
+      await pumpEventQueue();
+      expect(requests, [
+        ['coffee | restaurant'],
+      ]);
+      expect(filters.pending, 'undecided');
+      expect(filters.choosing, isTrue);
+      expect(filters.suggestions.map((chip) => chip.expression), [
+        'pizza',
+        'pasta',
+      ]);
+      expect(filters.results!.places.single.id, 'poi:1');
     },
   );
 

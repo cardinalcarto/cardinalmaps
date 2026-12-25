@@ -24,9 +24,19 @@ import '../ui/haptics.dart';
 import 'explore.dart';
 import 'viewport.dart';
 
-class ExploreSheet extends StatefulWidget {
-  const ExploreSheet({super.key, this.source});
+/// Owned by the tab route for this router's lifetime. Places and suggestions
+/// are fetched again against the current map and search mode on return.
+class ExploreSession {
+  final position = SheetPosition();
+  List<ExploreChip> _active = const [];
+  String _draft = '';
+  String? _pending;
+}
 
+class ExploreSheet extends StatefulWidget {
+  const ExploreSheet({super.key, required this.session, this.source});
+
+  final ExploreSession session;
   final ExploreSource? source;
 
   @override
@@ -34,11 +44,10 @@ class ExploreSheet extends StatefulWidget {
 }
 
 class _ExploreSheetState extends State<ExploreSheet> {
-  static const _minimumFraction = .4;
+  static const _minimumFraction = .3;
   static const _lower = SheetAnchor.fraction(_minimumFraction);
   static const _upper = SheetAnchor.full();
   static const _range = SheetRange(_lower, _upper);
-  static const _end = #exploreEnd;
 
   final _text = TextEditingController();
   final _focus = FocusNode();
@@ -61,6 +70,9 @@ class _ExploreSheetState extends State<ExploreSheet> {
     _map = MapScope.of(context);
     _overlays = MapScope.overlaysOf(context);
     _mode = OfflineModeScope.maybeRead(context);
+    final session = widget.session;
+    _text.text = session._draft;
+    _submitted = session._pending;
     _filters = ExploreController(
       widget.source ??
           ExploreSource(
@@ -77,7 +89,9 @@ class _ExploreSheetState extends State<ExploreSheet> {
             offlineMode: _mode,
             store: StoreScope.of(context),
           ),
-    )..refresh();
+    );
+    _filters.active.addAll(session._active);
+    _filters.refresh(_submitted);
     _filters.addListener(_updated);
     _filters.source.geocoder?.index.then((index) {
       if (!mounted || index == null) return;
@@ -106,6 +120,10 @@ class _ExploreSheetState extends State<ExploreSheet> {
       _syncPins();
       _moved();
     } else {
+      widget.session
+        .._active = List.of(_filters.active)
+        .._draft = _text.text
+        .._pending = _filters.pending;
       _viewportTimer?.cancel();
       _overlays.showExplore(_map, null);
     }
@@ -311,14 +329,13 @@ class _ExploreSheetState extends State<ExploreSheet> {
           _ => active.isEmpty ? 'Explore' : 'Refine',
         };
         return SheetContent(
+          position: widget.session.position,
           showsBottomBar: true,
           collapsible: true,
           expandOnReturn: true,
           mapInsetFraction: _minimumFraction,
           anchors: const [_lower, _upper],
           freeRanges: const [_range],
-          initialSection: _end,
-          initialMaxFraction: .61,
           slivers: [
             PinnedHeaderSliver(
               child: SheetBuilder(
@@ -478,7 +495,6 @@ class _ExploreSheetState extends State<ExploreSheet> {
                 onTap: (place) => openSearchResult(context, place),
               ),
             ],
-            const SliverToBoxAdapter(child: SheetSection(id: _end)),
           ],
         );
       },

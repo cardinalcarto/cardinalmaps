@@ -370,7 +370,7 @@ class ExploreController extends ChangeNotifier {
     _requests.add(request);
     try {
       // Offline results and refinements always come from the same query.
-      final response = placesOnly && _online
+      var response = placesOnly && _online
           ? null
           : await source.plan(_expressions, search);
       if (!_requests.contains(request)) return;
@@ -378,7 +378,13 @@ class ExploreController extends ChangeNotifier {
         message = null;
         canRetry = false;
       }
-      if (!placesOnly && !_applyPlan(response?.plan)) return;
+      if (!placesOnly && !_applyPlan(response?.plan)) {
+        // An unresolved search normally keeps the previous pins. After a
+        // tab switch we only have the chips, so rebuild their query too.
+        if (active.isEmpty || _requestChips.isNotEmpty) return;
+        response = await source.plan(_expressions, null);
+        if (!_requests.contains(request)) return;
+      }
       if (response != null) {
         _requestChips = response.plan?.requestChips ?? const [];
       }

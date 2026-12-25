@@ -354,7 +354,10 @@ List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
       ),
     ],
   ),
-  _topLevel('/explore', ExploreSheet(source: exploreSource)),
+  _topLevel(
+    '/explore',
+    ExploreSheet(session: ExploreSession(), source: exploreSource),
+  ),
   _topLevel(
     '/transit',
     const NearbyTransitPage(),
