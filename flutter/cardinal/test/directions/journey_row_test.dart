@@ -118,6 +118,27 @@ void main() {
       tester.getBottomLeft(warning).dy,
       lessThanOrEqualTo(tester.getTopLeft(timeline).dy),
     );
+
+    // The old captions still paint while the new plan eases in.
+    final single = journeyWith((_) {});
+    await pumpRow(tester, single, width: 320, access: TransitAccess.cycling);
+    await tester.pump(const Duration(milliseconds: 100));
+    // Another copy of the new plan arrives before the fade finishes.
+    await pumpRow(
+      tester,
+      journeyWith((_) {}),
+      width: 320,
+      access: TransitAccess.cycling,
+    );
+    expect(
+      tester.getBottomLeft(warning).dy,
+      lessThanOrEqualTo(tester.getTopLeft(timeline).dy),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(warning).dy,
+      greaterThan(tester.getTopLeft(timeline).dy),
+    );
   });
 
   /// Where the row's lines are: within its fill and its padding.

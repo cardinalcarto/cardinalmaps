@@ -69,7 +69,7 @@ String? streetTime(Journey journey) {
 ///
 /// Given a [scrub], its timeline scrubs (see [ScrubGraph]): the readout takes the place
 /// of when it leaves and arrives, and what follows that.
-class JourneyRow extends StatelessWidget {
+class JourneyRow extends StatefulWidget {
   const JourneyRow({
     super.key,
     required this.journey,
@@ -97,6 +97,26 @@ class JourneyRow extends StatelessWidget {
   /// What the page does as the row's timeline is scrubbed, or null if it isn't.
   final ScrubSink? scrub;
 
+  @override
+  State<JourneyRow> createState() => _JourneyRowState();
+}
+
+class _JourneyRowState extends State<JourneyRow> {
+  late var _others = otherRoutes(widget.journey);
+  bool _outgoingCaptions = false;
+
+  @override
+  void didUpdateWidget(JourneyRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.journey == widget.journey) return;
+    final previous = _others;
+    _others = otherRoutes(widget.journey);
+    // A second refresh with the same contents doesn't restart the fade.
+    _outgoingCaptions =
+        _others.every((routes) => routes.isEmpty) &&
+        (_outgoingCaptions || previous.any((routes) => routes.isNotEmpty));
+  }
+
   /// Between when to go and how long it takes, on the one line, and before the mark
   /// of a stop that has moved.
   static const _gap = 8.0;
@@ -110,7 +130,16 @@ class JourneyRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final metrics = this.metrics ?? OptionRowMetrics.of(context);
+    final JourneyRow(
+      :journey,
+      :access,
+      :axis,
+      :now,
+      :onTap,
+      :selected,
+      :scrub,
+    ) = widget;
+    final metrics = widget.metrics ?? OptionRowMetrics.of(context);
     final offset = journeyUtcOffset(journey);
     final range =
         '${clock(context, journey.departure, utcOffset: offset)}'
@@ -132,7 +161,7 @@ class JourneyRow extends StatelessWidget {
       (leg) => leg.stopMoved.isNotEmpty,
     );
     final goIn = goInSpan(theme, journey, now);
-    final others = otherRoutes(journey);
+    final others = _others;
     final took = formatDuration(journey.duration.toDouble());
     // One line of its own width, shrunk to fit rather than cut off.
     Widget whole(Widget text, {required double height}) => SizedBox(
@@ -145,7 +174,10 @@ class JourneyRow extends StatelessWidget {
     );
     // Keep the times and cycling duration together whenever the timeline's
     // caption is free. Other routes keep their place under their own ride.
-    final warnBelow = warnBikes && others.every((routes) => routes.isEmpty);
+    final warnBelow =
+        warnBikes &&
+        !_outgoingCaptions &&
+        others.every((routes) => routes.isEmpty);
     final captionHeight = textLinesHeight(context, metrics.caption);
     final warningColor = warningColors(theme).icon;
     Widget warning() => whole(
@@ -322,6 +354,9 @@ class JourneyRow extends StatelessWidget {
                         axis: axis,
                         others: others,
                         reserveOthers: true,
+                        onTransitionEnd: _outgoingCaptions
+                            ? () => setState(() => _outgoingCaptions = false)
+                            : null,
                         eases: true,
                         room: routeGraphHeight,
                         othersGap: OptionRowMetrics.gap,

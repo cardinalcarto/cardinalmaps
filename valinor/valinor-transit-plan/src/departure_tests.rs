@@ -2216,8 +2216,18 @@ fn cycling_fallback_is_per_agency_and_only_uses_bus_rules() {
                 ),
             );
         let state = TransitState::new(loaded(FEED, source), StateConfig::default()).expect("state");
-        let mut request = between(FEED, ("A", "C"), june_15(9, 0));
-        request.mode = TravelMode::Cycling;
+        let mut body = serde_json::json!({
+            "feed": FEED, "board_stop_id": "A", "alight_stop_id": "C",
+            "around": june_15(9, 0), "mode": "cycling"
+        });
+        let parse = |body: &serde_json::Value| {
+            crate::json::parse_departures(body.to_string().as_bytes(), FEED_TIME).expect("request")
+        };
+        let legacy = list(&state, &parse(&body));
+        assert_eq!(legacy.departures.len(), 1);
+        assert_eq!(legacy.departures[0].bikes_allowed, Some("yes"));
+        body["allow_unknown_bus_bikes"] = true.into();
+        let mut request = parse(&body);
         let cycling = list(&state, &request);
         let buses = if include_bus { 3 } else { 0 };
         assert_eq!(

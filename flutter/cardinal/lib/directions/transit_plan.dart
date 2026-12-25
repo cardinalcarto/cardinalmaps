@@ -35,6 +35,12 @@ enum TransitAccess {
   /// The router's name for it.
   final String mode;
   final String label;
+
+  /// Only clients that display the unknown-policy warning may opt in.
+  Map<String, Object> get requestFields => {
+    'mode': mode,
+    if (this == cycling) 'allow_unknown_bus_bikes': true,
+  };
 }
 
 /// How current the real-time data behind a plan was.

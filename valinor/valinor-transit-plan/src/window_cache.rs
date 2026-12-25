@@ -97,8 +97,8 @@ impl WindowCache {
             .tempfile_in(directory)
             .map_err(unusable)?;
         let mut feed_set = Sha256::new();
-        // Windows include route attributes. Rebuild those made before the bus bike fallback.
-        feed_set.update(b"transit-window-feeds-2\n");
+        // Windows include route attributes. Keep assumed bike eligibility distinct from permission.
+        feed_set.update(b"transit-window-feeds-3\n");
         for (feed, part) in set.feeds() {
             feed_set.update((feed.len() as u64).to_le_bytes());
             feed_set.update(feed.as_bytes());

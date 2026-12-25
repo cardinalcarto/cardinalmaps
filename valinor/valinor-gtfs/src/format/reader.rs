@@ -13,7 +13,7 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use memmap2::Mmap;
 use self_cell::self_cell;
-use valinor_transit::{RouteAttributes, RouteId, ServiceDate, ServiceDay, StopId, Time, TripId};
+use valinor_transit::{RouteId, ServiceDate, ServiceDay, StopId, Time, TripId};
 use zerocopy::little_endian::{F32, U32};
 use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
@@ -325,8 +325,7 @@ impl<'a> Tables<'a> {
 #[derive(Debug, Clone)]
 pub struct CompiledTimetable<'a> {
     pub(crate) tables: Tables<'a>,
-    /// One byte per pattern. Routing can assume permission without changing rider metadata.
-    pub(super) routing_attributes: Arc<[RouteAttributes]>,
+    pub(super) routing: Arc<super::timetable::RoutingPatterns>,
 }
 
 impl<'a> CompiledTimetable<'a> {
@@ -343,7 +342,7 @@ impl<'a> CompiledTimetable<'a> {
         let tables = Tables::read(bytes)?;
         validate(&tables)?;
         Ok(Self {
-            routing_attributes: super::timetable::routing_attributes(&tables).into(),
+            routing: Arc::new(super::timetable::routing_patterns(&tables)?),
             tables,
         })
     }
@@ -369,9 +368,9 @@ impl<'a> CompiledTimetable<'a> {
         self.tables.boardable_stops
     }
 
-    /// How many patterns (`valinor-transit` routes) the file holds.
+    /// How many routing patterns the file yields after splitting by bike eligibility.
     pub fn pattern_count(&self) -> usize {
-        self.tables.patterns.len()
+        self.routing.attributes.len()
     }
 
     /// How many GTFS routes the file holds.
@@ -629,14 +628,16 @@ impl<'a> CompiledTimetable<'a> {
         let row = self.tables.routes.get(route.0 as usize)?;
         let start = row.patterns_start.get() as usize;
         let count = row.pattern_count.get() as usize;
-        Some(
-            self.tables
-                .route_patterns
-                .get(start..start.checked_add(count)?)?
-                .iter()
-                .map(|pattern| RouteId::new(pattern.get()))
-                .collect(),
-        )
+        let mut patterns = Vec::with_capacity(count);
+        for pattern in self
+            .tables
+            .route_patterns
+            .get(start..start.checked_add(count)?)?
+        {
+            self.routing
+                .route_patterns(pattern.get(), route.0, &mut patterns);
+        }
+        Some(patterns)
     }
 
     /// The riders' view of an agency.
@@ -656,7 +657,7 @@ impl<'a> CompiledTimetable<'a> {
     /// The GTFS route, stop sequence, and bike rule of a pattern.
     pub fn pattern(&self, pattern: RouteId) -> Option<PatternInfo<'a>> {
         let tables = self.tables;
-        let row = tables.patterns.get(pattern.into_inner() as usize)?;
+        let row = self.routing_pattern(pattern)?;
         let start = row.stops_start.get() as usize;
         let count = row.stop_count.get() as usize;
         let stops = tables.pattern_stops.get(start..start.checked_add(count)?)?;
@@ -704,7 +705,9 @@ impl<'a> CompiledTimetable<'a> {
         Some(TripInfo {
             gtfs_id: tables.string(rider.gtfs_id)?,
             route: GtfsRoute(pattern.route.get()),
-            pattern: RouteId::new(row.pattern.get()),
+            pattern: self
+                .routing
+                .trip_pattern(row.pattern.get(), trip.into_inner() as usize),
             service: row.service.get(),
             headsign: non_empty(tables.string(rider.headsign)),
             block_id: non_empty(tables.string(rider.block)),
@@ -760,14 +763,15 @@ impl<'a> CompiledTimetable<'a> {
 
     /// Each combined trip's pattern, with the GTFS route of each of its original trips.
     ///
-    /// A pattern is listed under its first original trip's route only,
-    /// so this is how an alert about a later trip's route reaches it.
-    pub fn combined_pattern_routes(&self) -> impl Iterator<Item = (RouteId, GtfsRoute)> + 'a {
+    /// The pattern's own route is the first original trip's.
+    /// Alerts about later routes also need the matching routing pattern.
+    pub fn combined_pattern_routes(&self) -> impl Iterator<Item = (RouteId, GtfsRoute)> + '_ {
         let tables = self.tables;
         tables.trip_segments.iter().filter_map(move |segment| {
             let trip = tables.trips.get(segment.trip.get() as usize)?;
             Some((
-                RouteId::new(trip.pattern.get()),
+                self.routing
+                    .trip_pattern(trip.pattern.get(), segment.trip.get() as usize),
                 GtfsRoute(segment.route.get()),
             ))
         })

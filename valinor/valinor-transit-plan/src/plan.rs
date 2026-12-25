@@ -25,8 +25,11 @@ pub enum TravelMode {
     /// On foot; all routes may be ridden.
     #[default]
     Walking,
-    /// With a bicycle on board. Buses are assumed eligible if the agency reports no bus bike rules.
+    /// With a bicycle on board, requiring explicit permission.
     Cycling,
+    /// Also include buses whose agency publishes no bus bike rules.
+    /// The client must warn the rider when permission is unknown.
+    CyclingWithUnknownBusPolicy,
     /// In a wheelchair: only trips and stops not marked inaccessible may be used.
     Wheelchair,
 }
@@ -36,6 +39,7 @@ impl TravelMode {
         match self {
             Self::Walking => RouteFilter::ALL,
             Self::Cycling => RouteFilter::requiring(RouteAttributes::BIKES_ALLOWED),
+            Self::CyclingWithUnknownBusPolicy => RouteFilter::CYCLING_WITH_UNKNOWN_BUS_POLICY,
             Self::Wheelchair => RouteFilter::WHEELCHAIR,
         }
     }
@@ -44,7 +48,7 @@ impl TravelMode {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Walking => "walking",
-            Self::Cycling => "cycling",
+            Self::Cycling | Self::CyclingWithUnknownBusPolicy => "cycling",
             Self::Wheelchair => "wheelchair",
         }
     }

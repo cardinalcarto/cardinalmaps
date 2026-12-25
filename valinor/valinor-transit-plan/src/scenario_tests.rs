@@ -1809,14 +1809,19 @@ fn cycling_can_take_an_unreported_bus_without_claiming_permission() {
             stale_after: None,
         })
         .expect("known feed");
-    let response = run(
-        &state,
-        &TransitRequest {
-            now: FEED_TIME,
-            mode: TravelMode::Cycling,
-            ..morning_request()
-        },
-    );
+    let mut body = serde_json::json!({
+        "origin": {"lat": origin().lat, "lon": origin().lon},
+        "destination": {"lat": destination().lat, "lon": destination().lon},
+        "departure": morning_request().departure,
+        "mode": "cycling"
+    });
+    let query = |body: &serde_json::Value| {
+        let (request, _) = crate::json::parse_body_for_test(body.to_string().as_bytes(), FEED_TIME);
+        run(&state, &request)
+    };
+    assert!(query(&body).journeys.is_empty());
+    body["allow_unknown_bus_bikes"] = true.into();
+    let response = query(&body);
     let leg = seated_leg(&response);
     assert_eq!(leg.segments.len(), 2);
     assert_eq!(leg.trip.bikes_allowed, None);

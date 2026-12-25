@@ -459,7 +459,7 @@ impl AccessEgressSearch for StraightLineAccess {
     ) -> Result<AccessEgressTables, Self::Error> {
         let speed = match request.mode {
             TravelMode::Walking | TravelMode::Wheelchair => self.walk_speed,
-            TravelMode::Cycling => self.bike_speed,
+            TravelMode::Cycling | TravelMode::CyclingWithUnknownBusPolicy => self.bike_speed,
         };
         Ok(AccessEgressTables {
             access: self.table(request.snapshot, request.origin, speed),

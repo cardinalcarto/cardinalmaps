@@ -8,7 +8,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use proptest::prelude::*;
 use valinor_transit::{
-    PairRule, RouteAttributes, RouteId, ServiceDate, StopId, Timetable, TimetableSource, TripId,
+    PairRule, RouteAttributes, RouteId, ServiceDate, StopId, Time, Timetable, TimetableSource,
+    TripId,
 };
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -943,9 +944,76 @@ fn bus_bike_fallback_checks_every_part_of_a_stay_seated_trip() {
         assert_eq!(view.trip_count(), 1);
         let attributes = view.route_attributes_of(RouteId::new(0)).expect("pattern");
         assert_eq!(
-            attributes.contains(RouteAttributes::BIKES_ALLOWED),
+            attributes.contains(RouteAttributes::BIKES_ASSUMED),
             eligible
         );
+    }
+}
+
+#[test]
+fn bus_only_and_mixed_chains_with_the_same_stops_route_separately() {
+    // R0 sorts first but runs less often than R1 before the split.
+    // Renumbering by trip count after splitting would move N ahead of A.
+    let feed = seated_feed("08:35:00", "09:00:00", "M", BLOCK_TRIPS, None, DAY_ONE)
+        .with(
+            "routes.txt",
+            "route_id,route_type\nR0,2\nR1,3\nR2,3\nR3,2\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,block_id\n\
+            R0,D,T0,\nR1,D,T1,X\nR2,D,T2,X\nR1,D,T3,Y\nR3,D,T4,Y\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+            T0,07:00:00,07:00:00,N,1\nT0,07:30:00,07:30:00,M,2\n\
+            T1,08:00:00,08:00:00,A,1\nT1,08:30:00,08:30:00,M,2\n\
+            T2,08:35:00,08:35:00,M,1\nT2,09:00:00,09:00:00,B,2\n\
+            T3,09:00:00,09:00:00,A,1\nT3,09:30:00,09:30:00,M,2\n\
+            T4,09:35:00,09:35:00,M,1\nT4,10:00:00,10:00:00,B,2\n",
+        );
+    let output = compile_one(feed);
+    let view = CompiledTimetable::parse(&output.bytes).expect("parse");
+    let replay = view.to_timetable().expect("replay");
+    let day = date("20260602");
+    let offset = Time::try_new(0).expect("zero");
+    let routes = |id| {
+        view.route_patterns(view.route_by_gtfs_id("kcm", id).expect("route"))
+            .expect("patterns")
+    };
+    assert_eq!(
+        view.tables.patterns.len(),
+        2,
+        "both chains share a file pattern"
+    );
+    assert_eq!(view.pattern_count(), 3);
+    assert_eq!(routes("R1").len(), 2);
+    for (trip, route, eligible) in [("T2", "R2", true), ("T4", "R3", false)] {
+        let run = view
+            .trip_run_for_start_time("kcm", trip, day, None)
+            .expect("run");
+        let pattern = view.trip(run.trip).expect("trip").pattern;
+        assert_eq!(routes(route), [pattern]);
+        assert!(routes("R1").contains(&pattern));
+        assert!(!view.pattern(pattern).expect("pattern").bikes_allowed);
+        assert!(
+            view.combined_pattern_routes()
+                .any(|(p, r)| p == pattern && view.route(r).expect("route").gtfs_id == route)
+        );
+        for source in [&view as &dyn TimetableSource, &replay] {
+            let attributes = source.route_attributes_of(pattern).expect("attributes");
+            assert_eq!(
+                attributes.contains(RouteAttributes::BIKES_ASSUMED),
+                eligible
+            );
+            assert!(!attributes.contains(RouteAttributes::BIKES_ALLOWED));
+            let trips = source
+                .resolved_trips_on(pattern, day, offset)
+                .expect("trips");
+            assert_eq!(trips.len(), 1);
+            assert_eq!(trips[0].trip, run.trip);
+        }
     }
 }
 
