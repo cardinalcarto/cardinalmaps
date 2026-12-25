@@ -92,9 +92,8 @@ pub struct DirectionsStep {
     pub distance: f64,
     /// How long this step takes, in seconds.
     pub duration: f64,
-    /// What a driver calls the road this step is on: its route number if it has one
-    /// ("I-5 North", "SR 99"), else the street's name. None if the road has neither, or
-    /// the answer didn't say.
+    /// The route number on motorways and the street name on other roads.
+    /// Uses whichever is available if only one is given, or none if both are absent.
     pub road_name: Option<String>,
     /// What its maneuver is, broadly: a turn, a merge, the arrival. None if the answer
     /// didn't say, or said something this doesn't know.
@@ -109,10 +108,10 @@ pub struct DirectionsStep {
 
 impl DirectionsStep {
     /// `step`, with what else the answer said of it, if anything.
-    fn new(step: RouteStep, details: Option<StepDetails>) -> Self {
+    fn new(step: &RouteStep, details: Option<StepDetails>) -> Self {
         let details = details.unwrap_or_default();
         Self {
-            instruction: step.instruction,
+            instruction: step.instruction.clone(),
             distance: step.distance,
             duration: step.duration,
             road_name: details.road_name,
@@ -504,15 +503,28 @@ impl From<&OsrmStep> for StepSigns {
 }
 
 impl OsrmLeg {
-    /// What a driver calls the road `step` of this leg is on ([`road_name`]), written
-    /// as it is in the country the step starts in.
-    fn road_name(&self, step: &OsrmStep) -> Option<String> {
-        let country = step
-            .intersections
-            .first()
+    /// The first intersection describes the road leaving the maneuver.
+    fn step_details(&self, step: &OsrmStep) -> StepDetails {
+        let start = step.intersections.first();
+        let classes = start
+            .map(|i| RoadClasses::of(&i.classes))
+            .unwrap_or_default();
+        let country = start
             .and_then(|intersection| self.admins.get(intersection.admin_index?))
             .and_then(|admin| admin.iso_3166_1.as_deref());
-        road_name(&step.name, step.refs.as_deref(), country == Some("US"))
+        let maneuver = step.maneuver.as_ref();
+        StepDetails {
+            signs: step.into(),
+            motorway: classes.motorway,
+            road_name: road_name(
+                &step.name,
+                step.refs.as_deref(),
+                classes,
+                country == Some("US"),
+            ),
+            maneuver_type: maneuver.and_then(OsrmManeuver::maneuver_type),
+            maneuver_modifier: maneuver.and_then(OsrmManeuver::modifier),
+        }
     }
 
     /// How many segments the leg's line has, by its annotation; none without one.
@@ -683,6 +695,7 @@ impl OsrmRoute {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StepDetails {
     pub(crate) signs: StepSigns,
+    motorway: bool,
     /// What a driver calls the road it's on, if anything.
     pub(crate) road_name: Option<String>,
     /// What its maneuver is, if the answer said in words this knows.
@@ -726,18 +739,12 @@ fn route_details(body: &[u8]) -> Vec<RouteDetails> {
         let mut route_roads = Vec::new();
         for leg in &route.legs {
             for step in &leg.steps {
-                let road_name = leg.road_name(step);
+                let step_details = leg.step_details(step);
                 route_roads.push(StepRoad {
-                    name: road_name.clone(),
+                    name: step_details.road_name.clone(),
                     length: step.distance,
                 });
-                let maneuver = step.maneuver.as_ref();
-                details.steps.push(StepDetails {
-                    signs: step.into(),
-                    road_name,
-                    maneuver_type: maneuver.and_then(OsrmManeuver::maneuver_type),
-                    maneuver_modifier: maneuver.and_then(OsrmManeuver::modifier),
-                });
+                details.steps.push(step_details);
                 for intersection in &step.intersections {
                     details.classes = details.classes.or(RoadClasses::of(&intersection.classes));
                 }
@@ -943,10 +950,16 @@ impl DirectionsRoute {
     /// `route`, its instructions in `language`, with what else the answer said of it.
     /// `details.steps` are used only if there's one for each of the route's steps: if
     /// not, no step has signs, a road name or a maneuver, rather than some other step's.
-    fn new(route: Route, language: &'static str, details: RouteDetails) -> Self {
+    fn new(mut route: Route, language: &'static str, details: RouteDetails) -> Self {
         let mut step_details = details.steps;
         if step_details.len() != route.steps.len() {
             step_details.clear();
+        }
+        // Ferrostar only reads `name`. Give navigation the same motorway label as the sheet.
+        for (step, details) in route.steps.iter_mut().zip(&step_details) {
+            if details.motorway {
+                step.road_name.clone_from(&details.road_name);
+            }
         }
         let signs = step_details.iter().map(|step| step.signs).collect();
         let mut step_details = step_details.into_iter();
@@ -959,7 +972,6 @@ impl DirectionsRoute {
             steps: route
                 .steps
                 .iter()
-                .cloned()
                 .map(|step| DirectionsStep::new(step, step_details.next()))
                 .collect(),
             road_names: details.road_names,
@@ -1576,6 +1588,33 @@ mod tests {
         // Andorra's main road goes by its number, where it has no street name.
         let routes = parse_fixture(ANDORRA_CROSS_COUNTRY);
         assert_eq!(names(&routes), [["CG-2"]]);
+    }
+
+    #[test]
+    fn only_motorways_prefer_the_route_number_to_the_street_name() {
+        let mut body = fixture(SEATTLE_ALTERNATES);
+        let leg = &mut body["routes"][0]["legs"][0];
+        leg["admins"] = json!([{ "iso_3166_1": "US" }]);
+        let step = &mut leg["steps"][5];
+        step["name"] = json!("Seattle Freeway");
+        step["ref"] = json!(" ; I 5 North; US 2");
+        step["intersections"][0]["classes"] = json!(["toll", "motorway"]);
+
+        let check = |body: &serde_json::Value, expected: &str| {
+            let routes = parse(body);
+            let route = &routes[0];
+            assert_eq!(route.road_names, [expected]);
+            assert_eq!(route.steps[5].road_name.as_deref(), Some(expected));
+            assert_eq!(
+                route.navigable.steps()[5].road_name.as_deref(),
+                Some(expected)
+            );
+        };
+        check(&body, "I-5 North");
+
+        // Later intersections on the same step are still on the motorway.
+        body["routes"][0]["legs"][0]["steps"][5]["intersections"][0]["classes"] = json!(["toll"]);
+        check(&body, "Seattle Freeway");
     }
 
     #[test]
