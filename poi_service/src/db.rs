@@ -76,11 +76,11 @@ pub async fn checkpoints(conn: &mut sqlx::PgConnection) -> Result<Vec<Checkpoint
         .collect())
 }
 
-pub async fn latest_checkpoint(pool: &PgPool) -> Result<Option<Checkpoint>> {
+pub async fn latest_checkpoint(conn: impl sqlx::PgExecutor<'_>) -> Result<Option<Checkpoint>> {
     let row = sqlx::query(
         "SELECT sequence, timestamp, next_poi_id, checksum FROM checkpoints ORDER BY sequence DESC LIMIT 1",
     )
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?;
     Ok(row.map(|row| Checkpoint {
         sequence: row.get(0),
@@ -88,6 +88,27 @@ pub async fn latest_checkpoint(pool: &PgPool) -> Result<Option<Checkpoint>> {
         next_poi_id: row.get(2),
         checksum: row.get(3),
     }))
+}
+
+/// Read the identity checkpoint and optional enrichment digest in one snapshot.
+/// The patch command keeps this transaction open until both datasets are loaded.
+pub async fn build_snapshot(
+    pool: &PgPool,
+    with_enrichment: bool,
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Option<Checkpoint>, Option<String>)> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let checkpoint = latest_checkpoint(&mut *tx).await?;
+    let mut key = checkpoint.as_ref().map(|c| format!("{} {}", c.sequence, hex::encode(&c.checksum)));
+    if with_enrichment
+        && let Some(key) = &mut key
+        && let Some(digest) =
+            sqlx::query_scalar::<_, String>("SELECT digest FROM enrichment_snapshot").fetch_optional(&mut *tx).await?
+    {
+        key.push(' ');
+        key.push_str(&digest);
+    }
+    Ok((tx, checkpoint, key))
 }
 
 /// The tracked state of whichever of `keys` the database knows.

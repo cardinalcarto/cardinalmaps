@@ -4,7 +4,8 @@
 //!
 //! Every known (type, id, version) is loaded into memory first, from
 //! PostgreSQL or from published releases, so neither is involved while the
-//! file is rewritten; both give the same identifiers, so the same output. An element gets the tags if its
+//! file is rewritten. Both give the same identifiers. PostgreSQL can also
+//! provide private website corrections. An element gets the tags if its
 //! exact version is in `poi_versions`. Blocks without any are copied
 //! unchanged; others are decoded, retagged and recompressed. Existing
 //! `cardinal:poi_id`, `cardinal:version` and `cardinal:importance` tags are
@@ -16,12 +17,12 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
 use futures_util::TryStreamExt;
 use prost::Message;
 use rayon::prelude::*;
-use sqlx::PgPool;
 
 use crate::db::Checkpoint;
 use crate::identity::VersionRow;
@@ -39,23 +40,35 @@ pub const VERSION_TAG: &str = "cardinal:version";
 /// Blobs processed in parallel at a time.
 const BLOBS_PER_CHUNK: usize = 256;
 
+// Accept only ordinary weekly selectors and times in the original PBF.
+// A website week cannot represent calendar exceptions or mapper comments.
+fn ordinary_week(value: &[u8]) -> bool {
+    static WEEK: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"(?ix)^\s*(?:24/7|Mo|Tu|We|Th|Fr|Sa|Su|off|closed|[0-9]{1,2}:[0-9]{2}|[-;,\s])+$")
+            .unwrap()
+    });
+    value.is_empty() || WEEK.is_match(value)
+}
+
 /// Every known POI version's identifier, sorted for lookup.
 #[derive(Default)]
 pub struct PoiIds {
     /// (osm_id, version, poi_id) for nodes, ways and relations.
     by_type: [Vec<(i64, i32, i64)>; 3],
+    corrections: crate::enrichment::Corrections,
 }
 
 impl PoiIds {
-    pub async fn load(pool: &PgPool) -> Result<PoiIds> {
+    pub async fn load(conn: &mut sqlx::PgConnection) -> Result<PoiIds> {
         let mut by_type: [Vec<(i64, i32, i64)>; 3] = Default::default();
         let mut rows =
             sqlx::query_as::<_, (OsmType, i64, i32, i64)>("SELECT osm_type, osm_id, version, poi_id FROM poi_versions")
-                .fetch(pool);
+                .fetch(&mut *conn);
         while let Some((osm_type, osm_id, version, poi_id)) = rows.try_next().await? {
             by_type[osm_type as usize].push((osm_id, version, poi_id));
         }
-        let mut ids = PoiIds { by_type };
+        drop(rows);
+        let mut ids = PoiIds { by_type, corrections: crate::enrichment::load(conn).await? };
         ids.finish();
         Ok(ids)
     }
@@ -299,6 +312,36 @@ impl Retagger<'_> {
         Ok((poi_id.is_some() || importance.is_some()).then_some(PoiVersion { poi_id, version, importance }))
     }
 
+    /// Return the corrected tag list only for POIs in this snapshot. Replace
+    /// the value and its source together. Never replace another mapped field.
+    fn corrected(&mut self, poi: PoiVersion, tags: impl Iterator<Item = (u32, u32)>) -> Option<Vec<(u32, u32)>> {
+        let fields = self.ids.corrections.get(&(poi.poi_id?, poi.version))?;
+        let mut tags: Vec<_> = tags.collect();
+        for (key, field) in fields {
+            let source = format!("source:{key}");
+            let is_key = |k: u32, name: &str| self.strings.get(k as usize).is_some_and(|v| v == name.as_bytes());
+            // OSM uses both instagram and contact:instagram, etc. Check the
+            // raw element too, even when the crawler saw a different catalog.
+            let alias = match key.as_str() {
+                "website" => Some("contact:website"),
+                _ => key.strip_prefix("contact:"),
+            };
+            if tags.iter().any(|&(k, v)| {
+                alias.is_some_and(|name| is_key(k, name))
+                    || (is_key(k, key)
+                        && (key != "opening_hours"
+                            || is_key(v, &field.value)
+                            || !self.strings.get(v as usize).is_some_and(|s| ordinary_week(s))))
+            }) {
+                continue;
+            }
+            tags.retain(|&(k, _)| !is_key(k, key) && !is_key(k, &source));
+            tags.push((self.string_index(key.as_bytes()), self.string_index(field.value.as_bytes())));
+            tags.push((self.string_index(source.as_bytes()), self.string_index(field.source.as_bytes())));
+        }
+        Some(tags)
+    }
+
     /// Retags an element with parallel key and value lists, returning whether
     /// they changed.
     fn retag(
@@ -316,6 +359,9 @@ impl Retagger<'_> {
         let class = self.classify(osm_type, keys.iter().copied().zip(vals.iter().copied()));
         let poi = self.poi(osm_type, id, version, class)?;
         if let Some(poi) = poi {
+            if let Some(tags) = self.corrected(poi, keys.iter().copied().zip(vals.iter().copied())) {
+                (*keys, *vals) = tags.into_iter().unzip();
+            }
             for (k, v) in self.tags(poi) {
                 keys.push(k);
                 vals.push(v);
@@ -348,8 +394,14 @@ impl Retagger<'_> {
             pos += 1;
             let version = dense.denseinfo.as_ref().and_then(|info| info.version.get(i).copied());
             let tags = keys_vals[start..].as_chunks::<2>().0.iter().map(|&[k, v]| (k as u32, v as u32));
-            let class = self.classify(OsmType::Node, tags);
+            let class = self.classify(OsmType::Node, tags.clone());
             if let Some(poi) = self.poi(OsmType::Node, id, version, class)? {
+                if let Some(corrected) = self.corrected(poi, tags) {
+                    keys_vals.truncate(start);
+                    for (k, v) in corrected {
+                        keys_vals.extend([k as i32, v as i32]);
+                    }
+                }
                 for (k, v) in self.tags(poi) {
                     keys_vals.extend([k as i32, v as i32]);
                 }
@@ -420,6 +472,147 @@ mod tests {
     }
 
     #[test]
+    fn mapper_restrictions_survive_even_with_a_website_source() {
+        for mapped in [
+            r#"Sa "By appointment""#,
+            "Mo-Fr 09:00-17:00; PH off",
+            "Mo-Su 08:00-19:00; easter -2 days off",
+            "Jan-Jun Mo-Fr 09:00-17:00",
+            "week 01-20 Mo 08:00-10:00",
+        ] {
+            check_protected_hours(mapped);
+        }
+        assert!(ordinary_week(b"Mo-Fr 09:00-17:00; Sa,Su 12:00-18:00"));
+    }
+
+    fn check_protected_hours(mapped: &str) {
+        let mut block = PrimitiveBlock {
+            stringtable: strings(&[
+                "",
+                "shop",
+                "bakery",
+                "opening_hours",
+                mapped,
+                "source:opening_hours",
+                "https://a.example/",
+            ]),
+            primitivegroup: vec![PrimitiveGroup {
+                ways: vec![Way {
+                    id: 1,
+                    keys: vec![1, 3, 5],
+                    vals: vec![2, 4, 6],
+                    info: Some(Info { version: Some(2), ..Default::default() }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut ids = PoiIds { by_type: [vec![], vec![(1, 2, 10)], vec![]], ..Default::default() };
+        let field = crate::enrichment::Field { value: "24/7".into(), source: "https://b.example/".into() };
+        ids.corrections.insert((10, 2), [("opening_hours".into(), field)].into());
+        patch_block(&mut block, &ids, &Importances::default(), &mut Stats::default()).unwrap();
+        let way = &block.primitivegroup[0].ways[0];
+        assert!(way.keys.iter().zip(&way.vals).any(|pair| pair == (&3, &4)));
+        assert!(way.keys.iter().zip(&way.vals).any(|pair| pair == (&5, &6)));
+    }
+
+    #[test]
+    fn sources_follow_each_changed_field_only_on_the_matching_version() {
+        use crate::enrichment::Field;
+        let hours = r#"Mo-Fr 07:00-18:00, Mo-Fr 18:00-20:00 open "Bar only"; Sa "By appointment""#;
+        let mut block = PrimitiveBlock {
+            stringtable: strings(&[
+                "",
+                "name",
+                "A",
+                "shop",
+                "bakery",
+                "opening_hours",
+                "24/7",
+                "source:opening_hours",
+                "survey",
+                "price_range",
+                "$",
+                "instagram",
+                "mapped",
+                "contact:facebook",
+                "contact:website",
+                "https://mapped.example/",
+            ]),
+            primitivegroup: vec![PrimitiveGroup {
+                ways: (1..=2)
+                    .map(|id| Way {
+                        id,
+                        keys: vec![1, 3, 5, 7, 9, 11, 13, 14],
+                        vals: vec![2, 4, 6, 8, 10, 12, 12, 15],
+                        info: Some(Info { version: Some(2), ..Default::default() }),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut ids = PoiIds { by_type: [vec![], vec![(1, 2, 10), (2, 2, 20)], vec![]], ..Default::default() };
+        for key in [(10, 2), (20, 1)] {
+            ids.corrections.insert(
+                key,
+                [
+                    ("opening_hours".into(), Field { value: hours.into(), source: "https://a.example/".into() }),
+                    ("price_range".into(), Field { value: "$$".into(), source: "https://a.example/".into() }),
+                    (
+                        "website".into(),
+                        Field { value: "https://new.example/".into(), source: "https://a.example/".into() },
+                    ),
+                    (
+                        "contact:instagram".into(),
+                        Field { value: "https://instagram.com/a".into(), source: "https://a.example/".into() },
+                    ),
+                    (
+                        "contact:facebook".into(),
+                        Field { value: "https://facebook.com/a".into(), source: "https://a.example/".into() },
+                    ),
+                    (
+                        "opening_hours:notes".into(),
+                        Field { value: "Kitchen closes at 5pm".into(), source: "https://a.example/menu".into() },
+                    ),
+                    ("payment:visa".into(), Field { value: "yes".into(), source: "https://a.example/contact".into() }),
+                ]
+                .into(),
+            );
+        }
+        patch_block(&mut block, &ids, &Importances::default(), &mut Stats::default()).unwrap();
+        let tags = |w: &Way| {
+            let s = |&k: &u32| std::str::from_utf8(&block.stringtable.s[k as usize]).unwrap();
+            w.keys.iter().zip(&w.vals).map(|(k, v)| (s(k), s(v))).collect::<HashMap<_, _>>()
+        };
+        let ways = &block.primitivegroup[0].ways;
+        let t = tags(&ways[0]);
+        assert_eq!(ways[0].keys.len(), t.len());
+        assert_eq!(t["opening_hours"], hours);
+        assert!(!t.contains_key("opening_hours:kitchen"));
+        assert!(!t.contains_key("source:opening_hours:kitchen"));
+        assert_eq!(t["source:opening_hours"], "https://a.example/");
+        assert_eq!(t["opening_hours:notes"], "Kitchen closes at 5pm");
+        assert_eq!(t["source:opening_hours:notes"], "https://a.example/menu");
+        assert!(!tags(&ways[1]).contains_key("opening_hours:notes"));
+        assert_eq!(t["price_range"], "$");
+        assert_eq!(t["instagram"], "mapped");
+        assert_eq!(t["contact:facebook"], "mapped");
+        assert_eq!(t["contact:website"], "https://mapped.example/");
+        assert!(!t.contains_key("website"));
+        assert!(!t.contains_key("source:website"));
+        assert!(!t.contains_key("contact:instagram"));
+        assert!(!t.contains_key("source:contact:instagram"));
+        assert!(!t.contains_key("source:contact:facebook"));
+        assert!(!t.contains_key("source:price_range"));
+        assert_eq!(t["source:payment:visa"], "https://a.example/contact");
+        assert_eq!(tags(&ways[1])["source:opening_hours"], "survey");
+        assert!(!tags(&ways[1]).contains_key("payment:visa"));
+    }
+
+    #[test]
     fn tags_known_pois_and_replaces_old_tags() {
         let mut block = PrimitiveBlock {
             stringtable: strings(&["", "name", "X", "shop", "bakery", POI_ID_TAG, "7", VERSION_TAG, "9"]),
@@ -444,7 +637,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let ids = PoiIds { by_type: [vec![(1, 3, 100)], vec![(10, 2, 200)], vec![]] };
+        let ids = PoiIds { by_type: [vec![(1, 3, 100)], vec![(10, 2, 200)], vec![]], ..Default::default() };
         let mut stats = Stats::default();
         assert!(patch_block(&mut block, &ids, &Importances::default(), &mut stats).unwrap());
 
@@ -482,7 +675,7 @@ mod tests {
         };
         // Way 1 has an identifier and an importance, way 2 only an importance,
         // and way 3 a stale importance tag and none now.
-        let ids = PoiIds { by_type: [vec![], vec![(1, 1, 100)], vec![]] };
+        let ids = PoiIds { by_type: [vec![], vec![(1, 1, 100)], vec![]], ..Default::default() };
         let importances = Importances::from_entries(vec![(OsmType::Way, 1, 1, 0.123456), (OsmType::Way, 2, 1, 0.08)]);
         let mut stats = Stats::default();
         assert!(patch_block(&mut block, &ids, &importances, &mut stats).unwrap());
@@ -540,7 +733,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let ids = PoiIds { by_type: [vec![], vec![(1, 1, 100), (2, 1, 101)], vec![]] };
+        let ids = PoiIds { by_type: [vec![], vec![(1, 1, 100), (2, 1, 101)], vec![]], ..Default::default() };
         let importances = Importances::from_entries(vec![
             (OsmType::Way, 1, 1, 0.2),
             (OsmType::Way, 2, 1, 0.1),
@@ -577,7 +770,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let ids = PoiIds { by_type: [vec![], vec![(1, 1, 100), (2, 1, 200)], vec![]] };
+        let ids = PoiIds { by_type: [vec![], vec![(1, 1, 100), (2, 1, 200)], vec![]], ..Default::default() };
         let mut stats = Stats::default();
         patch_block(&mut block, &ids, &Importances::default(), &mut stats).unwrap();
         // Only the bus stop is a POI, so the residential road isn't tagged

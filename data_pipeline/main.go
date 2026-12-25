@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -325,35 +326,41 @@ func (m *DataPipeline) patch(
 	if database != nil {
 		ctr = ctr.WithServiceBinding("database", database)
 	}
-	// The database changes as diffs are applied, which Dagger can't see, so
-	// the patch is keyed on its latest checkpoint and redone only when that
-	// changes.
-	checkpoint, err := ctr.
-		WithEnvVariable("CACHE_BUSTER", time.Now().String()).
-		WithExec([]string{"poi_service", "checkpoint"}).
-		Stdout(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
+	service := ctr
 	cmd := []string{"poi_service", "patch",
 		"--input=/input/input.osm.pbf", "--output=/out/output.osm.pbf",
 		"--locations=/input/locations.osm.pbf", "--locations-output=/out/locations.osm.pbf"}
 	ctr = ctr.
-		WithEnvVariable("POI_SERVICE_CHECKPOINT", strings.TrimSpace(checkpoint)).
 		WithMountedFile("/input/input.osm.pbf", osm).
 		WithMountedFile("/input/locations.osm.pbf", located)
 	if qrank != nil {
 		ctr = ctr.WithMountedFile("/input/qrank.csv.gz", qrank)
 		cmd = append(cmd, "--qrank=/input/qrank.csv.gz")
 	}
-	ctr, err = ctr.
-		WithExec([]string{"mkdir", "-p", "/out"}).
-		WithExec(cmd).
-		Sync(ctx)
-	if err != nil {
-		return nil, nil, err
+	// Dagger cannot observe replication or website imports. The service verifies
+	// this key in the same transaction that reads the patch inputs. Exit 75
+	// means the database advanced before that transaction started.
+	for attempt := 0; ; attempt++ {
+		checkpoint, err := service.
+			WithEnvVariable("CACHE_BUSTER", time.Now().String()).
+			WithExec([]string{"poi_service", "checkpoint", "--with-enrichment"}).
+			Stdout(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		result, err := ctr.
+			WithEnvVariable("POI_SERVICE_CHECKPOINT", strings.TrimSpace(checkpoint)).
+			WithExec([]string{"mkdir", "-p", "/out"}).
+			WithExec(cmd).
+			Sync(ctx)
+		if err == nil {
+			return result.File("/out/output.osm.pbf"), result.File("/out/locations.osm.pbf"), nil
+		}
+		var execErr *dagger.ExecError
+		if attempt >= 2 || !errors.As(err, &execErr) || execErr.ExitCode != 75 {
+			return nil, nil, err
+		}
 	}
-	return ctr.File("/out/output.osm.pbf"), ctr.File("/out/locations.osm.pbf"), nil
 }
 
 // The planetiler-openmaptiles fork's executable jar with dependencies.

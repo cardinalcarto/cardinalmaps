@@ -441,9 +441,18 @@ public class Poi implements
   // Existing place-card fields also appear below z14, including the original tags used to title unnamed POIs.
   private static final Set<String> PLACE_CARD_KEYS = Set.of(
     "amenity", "shop", "emergency", "craft", "healthcare", "office", "tourism", "natural", "cuisine", "phone",
-    "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "access", "fee",
+    "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "opening_hours:notes",
+    "access", "fee",
     "reservation", "payment:cash", "check_date", "railway", "highway", "public_transport", "aeroway", "aerialway",
     "leisure", "historic", "man_made", "barrier");
+
+  // Keep each website-sourced field and its attribution together on both kinds of place card.
+  private static boolean websiteField(String key) {
+    return switch (key) {
+      case "opening_hours", "opening_hours:notes", "price_range", "reservation", "website", "website:orders", "website:menu", "website:reservation" -> true;
+      default -> key.startsWith("contact:") || key.startsWith("payment:");
+    };
+  }
 
   /** Copy original values, including negative answers and semicolon lists. Both layers resolve associated streets. */
   static void addIncludedTags(FeatureCollector.Feature feature, SourceFeature source) {
@@ -456,7 +465,10 @@ public class Poi implements
     }
     for (var tag : source.tags().entrySet()) {
       String key = tag.getKey();
-      if ((key.startsWith("addr:") && !key.equals("addr:street")) ||
+      boolean attributed = key.startsWith("source:") ?
+        websiteField(key.substring(7)) && source.hasTag(key.substring(7)) :
+        websiteField(key) && source.hasTag("source:" + key);
+      if (attributed || (key.startsWith("addr:") && !key.equals("addr:street")) ||
         (placeCard && (PLACE_CARD_KEYS.contains(key) || key.startsWith("diet:") || key.startsWith("brand:") ||
           key.startsWith("toilets:") || key.startsWith("contact:")))) {
         feature.setAttr(key, tag.getValue());

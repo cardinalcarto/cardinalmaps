@@ -111,6 +111,16 @@ class PoiTest extends AbstractLayerTest {
   }
 
   @Test
+  void websiteFieldsKeepTheirSources() {
+    var tags = Map.<String, Object>of(
+      "opening_hours", "24/7", "source:opening_hours", "https://example.org/hours",
+      "opening_hours:notes", "Kitchen closes at 10pm", "source:opening_hours:notes", "https://example.org/menu",
+      "payment:visa", "yes", "source:payment:visa", "https://example.org/faq",
+      "website:menu", "https://example.org/menu", "source:website:menu", "https://example.org/");
+    assertFeatures(14, List.of(tags), process(cafeWithOsmId(tags)));
+  }
+
+  @Test
   void testKeepsKindKeys() {
     assertFeatures(14, List.of(Map.of("leisure", "stadium")),
       process(pointFeature(Map.of("leisure", "stadium", "name", "Fenway Park"))));
