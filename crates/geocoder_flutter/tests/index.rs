@@ -351,6 +351,11 @@ fn explore_uses_indexed_predicates_and_returns_only_pointers() {
     assert!(search(&[]).is_empty());
     assert!(!query(&[], bounds.clone()).plan.unwrap().choices.is_empty());
     assert_eq!(search(&["fast_food"]), ["poi:102", "poi:101"]);
+    let dining = ["food", "fast_food"];
+    let plan = query(&dining, bounds.clone()).plan.unwrap();
+    assert_eq!(plan.request_chips, ["food | fast_food"]);
+    assert!(plan.choices.iter().any(|c| c.expression == "takeout"));
+    assert_eq!(search(&["food", "fast_food", "takeout"]), ["poi:102"]);
     assert_eq!(search(&["coffee | fast_food", "takeout"]), ["poi:102"]);
     assert_eq!(search(&["thai", "open_24_hours"]), ["poi:101"]);
     assert_eq!(search(&["lit | (thai & open_now)"]), ["poi:103", "poi:101"]);
@@ -364,9 +369,17 @@ fn explore_uses_indexed_predicates_and_returns_only_pointers() {
             .len(),
         1
     );
+    // The center and most of this viewport are outside the downloaded tile.
+    // Only the first restaurant falls inside the visible part of the tile.
+    let edge = query(&["fast_food"], vec![-122.5, 47.5, -122.322, 47.6135]);
+    assert!(matches!(edge.status, ExploreStatus::Ready));
+    assert_eq!(edge.results, small.results);
+    let outside = query(&["fast_food"], vec![-122.5, 47.5, -122.45, 47.6]);
+    assert!(matches!(outside.status, ExploreStatus::Missing));
+    assert_eq!(outside.results, "[]");
     assert!(matches!(
         query(&["coffee"], vec![-123., 47., -122., 48.]).status,
-        ExploreStatus::Missing
+        ExploreStatus::Legacy
     ));
     assert!(matches!(
         query(&["coffee"], vec![-122.233, 47.962, -122.213, 47.974]).status,
@@ -377,11 +390,22 @@ fn explore_uses_indexed_predicates_and_returns_only_pointers() {
     use airmail::explore::{
         parse,
         rank::{Inventory, Preferences, suggest},
+        search::ExploreSelection,
     };
     let chips = [parse("fast_food").unwrap()];
     let prefs = Preferences::new(&[], &[], &[]);
     let indexed = text
-        .explore(&chips, bounds.try_into().unwrap(), &prefs, 12, 1, false)
+        .explore(
+            ExploreSelection {
+                predicates: &chips,
+                chips: &chips,
+            },
+            bounds.try_into().unwrap(),
+            &prefs,
+            12,
+            1,
+            false,
+        )
         .unwrap();
     assert_eq!(indexed.results.hits.len(), 1);
     let features = geocoder_flutter::extract::extract_tile(

@@ -137,6 +137,13 @@ fn compile(q: &Query, field: Field) -> Box<dyn TantivyQuery> {
     }
 }
 
+pub struct ExploreSelection<'a> {
+    /// Expressions intersected to match places, including grouped alternatives.
+    pub predicates: &'a [Query],
+    /// Individual selections supply refinement context even inside a group.
+    pub chips: &'a [Query],
+}
+
 pub struct ExplorePage {
     pub suggestions: Vec<Suggestion>,
     pub results: SearchResults,
@@ -147,13 +154,14 @@ impl AirmailIndex {
     /// pass. Only the winning documents and their areas touch the store.
     pub fn explore(
         &self,
-        chips: &[Query],
+        selection: ExploreSelection<'_>,
         bbox: [f64; 4],
         profile: &Preferences,
         hour: u8,
         limit: usize,
         legacy: bool,
     ) -> Result<ExplorePage> {
+        let ExploreSelection { predicates, chips } = selection;
         let [w, s, e, n] = bbox;
         ensure!(
             (-180.0..=180.).contains(&w)
@@ -165,10 +173,14 @@ impl AirmailIndex {
             "invalid Explore bounds"
         );
         ensure!(
-            chips.len() <= 16 && (1..=50).contains(&limit),
+            chips.len() <= 16 && predicates.len() <= 16 && (1..=50).contains(&limit),
             "invalid Explore request"
         );
-        if legacy && chips.iter().any(|q| !rank::supported(&q.to_osm(), true)) {
+        if legacy
+            && predicates
+                .iter()
+                .any(|q| !rank::supported(&q.to_osm(), true))
+        {
             // Old tiles cannot prove an active predicate on an omitted column.
             return Ok(ExplorePage {
                 suggestions: rank::suggest(chips, rank::Inventory::Unknown, profile, hour),
@@ -179,13 +191,13 @@ impl AirmailIndex {
         let field = searcher.schema().get_field(CONCEPT)?;
         let rects = geometry::bbox_rects(bbox);
         let mut clauses = vec![self.covering_query(&geometry::query_cells(&rects))];
-        if chips.is_empty() {
+        if predicates.is_empty() {
             clauses.push(posting(field, ALL));
         }
-        clauses.extend(chips.iter().map(|q| compile(q, field)));
+        clauses.extend(predicates.iter().map(|q| compile(q, field)));
         let query = BooleanQuery::intersection(clauses);
         let weight = query.weight(EnableScoring::disabled_from_searcher(&searcher))?;
-        let timed = chips
+        let timed = predicates
             .iter()
             .any(|q| !q.supported_by(&|f| dynamic(f).is_none()));
         let all_day = super::resolve("open_24_hours").context("missing 24-hour filter")?;
@@ -205,7 +217,7 @@ impl AirmailIndex {
             let concepts = fast.str(CONCEPT)?.context("missing Explore column")?;
             // Match the raw inventory's literal 24/7 refinement without
             // decoding a schedule per place or requiring a new index.
-            let schedules = if chips.is_empty() {
+            let schedules = if predicates.is_empty() {
                 None
             } else {
                 fast.str(SCHEDULE)?
@@ -255,7 +267,7 @@ impl AirmailIndex {
                     if let (Some(col), Some(k)) = (&schedules, schedule_ord) {
                         col.ord_to_str(k, &mut text)?;
                     }
-                    if !chips.iter().all(|q| {
+                    if !predicates.iter().all(|q| {
                         q.evaluate(&|f| match dynamic(f) {
                             Some(which) => !text.is_empty() && hours(which, &text, center, now),
                             None => items.iter().any(|i| i.name == f.name),
@@ -266,7 +278,7 @@ impl AirmailIndex {
                 }
                 seen.insert(poi);
                 rows.push(items);
-                if !chips.is_empty() && !legacy {
+                if !predicates.is_empty() && !legacy {
                     matches.push((
                         Haversine.distance(focus, center),
                         poi,

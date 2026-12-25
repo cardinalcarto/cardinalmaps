@@ -1059,11 +1059,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExplorePlan dco_decode_explore_plan(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return ExplorePlan(
-      selection: dco_decode_opt_box_autoadd_explore_choice(arr[0]),
-      choices: dco_decode_list_explore_choice(arr[1]),
+      requestChips: dco_decode_list_String(arr[0]),
+      selection: dco_decode_opt_box_autoadd_explore_choice(arr[1]),
+      choices: dco_decode_list_explore_choice(arr[2]),
     );
   }
 
@@ -1661,9 +1662,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ExplorePlan sse_decode_explore_plan(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_requestChips = sse_decode_list_String(deserializer);
     var var_selection = sse_decode_opt_box_autoadd_explore_choice(deserializer);
     var var_choices = sse_decode_list_explore_choice(deserializer);
-    return ExplorePlan(selection: var_selection, choices: var_choices);
+    return ExplorePlan(
+      requestChips: var_requestChips,
+      selection: var_selection,
+      choices: var_choices,
+    );
   }
 
   @protected
@@ -2388,6 +2394,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_explore_plan(ExplorePlan self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_String(self.requestChips, serializer);
     sse_encode_opt_box_autoadd_explore_choice(self.selection, serializer);
     sse_encode_list_explore_choice(self.choices, serializer);
   }

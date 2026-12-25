@@ -74,6 +74,25 @@ void main() {
       final start = await page([]);
       expect(start.plan!.choices, isNotEmpty);
       expect(jsonDecode(start.results), isEmpty);
+      Future<Iterable<String>> ids(List<String> chips) async {
+        final response = await page(chips);
+        expect(response.status, ExploreStatus.ready);
+        return (jsonDecode(response.results) as List).map(
+          (r) => r['id'] as String,
+        );
+      }
+
+      expect(
+        await ids(['fast_food', 'restroom']),
+        unorderedEquals(['poi:101', 'poi:102', 'poi:105']),
+      );
+      expect(await ids(['fast_food', 'restroom', 'wheelchair']), ['poi:105']);
+      expect(
+        await ids(['restaurant', 'fast_food', 'pizza', 'thai', 'open_now']),
+        ['poi:101'],
+      );
+      expect(await ids(['restaurant', 'pizza', 'thai']), isEmpty);
+      expect(await ids(['fast_food', 'pizza', 'thai', 'takeout']), isEmpty);
       final matches = await page(['thai | coffee', 'open_now']);
       expect(matches.status, ExploreStatus.ready);
       final pointer = (jsonDecode(matches.results) as List).single['pointer'];
@@ -149,6 +168,34 @@ void main() {
         recent: const [],
         selections: prior,
       ),
+    );
+    final grouped = await plan(
+      chips: ['restaurant', 'thai', 'takeout', 'coffee', 'pizza', 'open_now'],
+    );
+    expect(grouped!.requestChips, [
+      'restaurant | coffee',
+      'thai | pizza',
+      'takeout',
+      'open_now',
+    ]);
+    const outdoors = ['lake', 'park', 'wheelchair'];
+    expect((await plan(chips: outdoors))!.requestChips, [
+      'lake | park',
+      'wheelchair_accessible',
+    ]);
+    expect(
+      exploreQuery(chips: outdoors)!.canonical,
+      '(lake | park) & wheelchair_accessible',
+    );
+    const sports = ['court', 'pickleball', 'lit', 'tennis'];
+    expect((await plan(chips: sports))!.requestChips, [
+      'sports_field',
+      'pickleball | tennis',
+      'lit',
+    ]);
+    expect(
+      exploreQuery(chips: sports)!.canonical,
+      'sports_field & (pickleball | tennis) & lit',
     );
     final start = (await plan())!;
     // The host library ranks canonical chips. Typed search is compiled into

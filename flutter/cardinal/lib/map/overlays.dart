@@ -8,7 +8,10 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:sparkle/sparkle.dart';
 
+import '../store/store.dart';
+import 'explore_layer.dart';
 import 'map.dart';
 
 /// See the library's comment.
@@ -16,7 +19,20 @@ class MapOverlays extends ChangeNotifier {
   int _hiding = 0;
 
   /// Whether overlays may show: nothing is hiding them.
-  bool get shown => _hiding == 0;
+  bool get shown => _hiding == 0 && !exploring;
+
+  /// Null restores ordinary POIs. An empty page still hides unrelated pins.
+  List<Place>? get explorePlaces => _explorePlaces;
+  List<Place>? _explorePlaces;
+  bool get exploring => _explorePlaces != null;
+
+  void showExplore(SparkleMapController map, List<Place>? places) {
+    if (identical(places, _explorePlaces)) return;
+    final wasExploring = exploring;
+    _explorePlaces = places;
+    map.setGeoJson(exploreSource, exploreGeoJson(places ?? const []));
+    if (wasExploring != exploring) notifyListeners();
+  }
 
   /// Hides overlays until the function returned is called. Screens can overlap as one
   /// opens over another, so overlays come back only when the last has let go. Calling

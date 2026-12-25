@@ -1,5 +1,11 @@
 part of '../sheet.dart';
 
+/// A tab can keep its resting anchor or fraction across route replacements
+/// without keeping the page, its listeners or its scroll controller alive.
+class SheetPosition {
+  _Rest? _rest;
+}
+
 /// A page's content in the sheet: where the sheet can rest while it's showing, and the
 /// slivers it scrolls through once the sheet is at its highest anchor.
 ///
@@ -10,6 +16,7 @@ class SheetContent extends StatefulWidget {
     super.key,
     required this.anchors,
     this.freeRanges = const [],
+    this.position,
     this.initialAnchor = 0,
     this.initialSection,
     this.initialMaxFraction = 1,
@@ -18,13 +25,19 @@ class SheetContent extends StatefulWidget {
     this.collapsible = false,
     this.onCollapsed,
     this.keepsHeight = false,
+    this.expandOnReturn = false,
+    this.mapInsetFraction,
     this.scrollId,
     this.footer,
     this.held,
     this.holdDuration = const Duration(milliseconds: 200),
     this.holdCurve = Curves.easeOut,
     required this.slivers,
-  }) : assert(anchors.length > 0);
+  }) : assert(anchors.length > 0),
+       assert(
+         mapInsetFraction == null ||
+             (mapInsetFraction >= 0 && mapInsetFraction <= 1),
+       );
 
   /// Where the sheet can rest, in any order.
   final List<SheetAnchor> anchors;
@@ -32,6 +45,9 @@ class SheetContent extends StatefulWidget {
   /// Stretches between pairs of [anchors] where the sheet rests wherever it's let go,
   /// gliding to a stop after a fling, rather than springing to an anchor.
   final List<SheetRange> freeRanges;
+
+  /// Retain the last resting position when this content is recreated.
+  final SheetPosition? position;
 
   /// The index into [anchors] the sheet moves to when this content first shows.
   final int initialAnchor;
@@ -75,6 +91,14 @@ class SheetContent extends StatefulWidget {
   /// it moves to the [initialAnchor] of a page pushed, and back to where it was left
   /// on a page gone back to.
   final bool keepsHeight;
+
+  /// Return to the initial height if another page covered this one while
+  /// collapsed. A visible sheet still returns to the height it was left at.
+  final bool expandOnReturn;
+
+  /// Keep the map framed at this fraction of the available height while
+  /// the sheet is open. Controls still follow the actual sheet edge.
+  final double? mapInsetFraction;
 
   /// Which content [slivers] are, for a page that shows different content in turn
   /// (a list, then one of its items). When it changes, the content scrolls to where
@@ -141,7 +165,10 @@ class SheetContent extends StatefulWidget {
 
 class _SheetContentState extends State<SheetContent>
     with TickerProviderStateMixin {
-  late final _SheetEntry _entry = _SheetEntry(this);
+  late final _SheetEntry _entry = _SheetEntry(
+    this,
+    widget.position ?? SheetPosition(),
+  );
   _SheetScaffoldState? _scaffold;
   _SheetScrollController? _scroll;
 
@@ -195,7 +222,9 @@ class _SheetContentState extends State<SheetContent>
       ..initialMaxFraction = widget.initialMaxFraction
       ..showsBottomBar = widget.showsBottomBar
       ..draggable = widget.draggable
-      ..keepsHeight = widget.keepsHeight;
+      ..keepsHeight = widget.keepsHeight
+      ..expandOnReturn = widget.expandOnReturn
+      ..mapInsetFraction = widget.mapInsetFraction;
     _scaffold!._scheduleUpdate();
   }
 
@@ -224,7 +253,9 @@ class _SheetContentState extends State<SheetContent>
       ..initialMaxFraction = widget.initialMaxFraction
       ..showsBottomBar = widget.showsBottomBar
       ..draggable = widget.draggable
-      ..keepsHeight = widget.keepsHeight;
+      ..keepsHeight = widget.keepsHeight
+      ..expandOnReturn = widget.expandOnReturn
+      ..mapInsetFraction = widget.mapInsetFraction;
     _entry.holds
       ..duration = widget.holdDuration
       ..curve = widget.holdCurve
@@ -338,7 +369,7 @@ class _SheetContentState extends State<SheetContent>
 /// The sheet's view of a page's content: where its sections are, where its anchors
 /// rest, and where the sheet last rested on it.
 class _SheetEntry extends ChangeNotifier {
-  _SheetEntry(TickerProvider vsync) {
+  _SheetEntry(TickerProvider vsync, this._position) {
     holds = _SheetHolds(vsync, this);
   }
 
@@ -364,6 +395,8 @@ class _SheetEntry extends ChangeNotifier {
   bool showsBottomBar = false;
   bool draggable = true;
   bool keepsHeight = false;
+  bool expandOnReturn = false;
+  double? mapInsetFraction;
 
   /// What the bottom bar's [_SheetScaffoldState._barShown] is on this page.
   double get _barValue => showsBottomBar ? 1 : 0;
@@ -392,7 +425,9 @@ class _SheetEntry extends ChangeNotifier {
   List<ResolvedRange> ranges = const [];
 
   /// Where the sheet rested when this page was last current.
-  _Rest? memory;
+  final SheetPosition _position;
+  _Rest? get memory => _position._rest;
+  set memory(_Rest? value) => _position._rest = value;
 
   _RenderSheetContent? content;
   bool _notifying = false;
@@ -841,6 +876,20 @@ class SheetView {
   EdgeInsets get obscured => geometry.placement == SheetPlacement.docked
       ? geometry.obscured(extent)
       : geometry.obscured(math.max(extent, bottomBarCover));
+
+  /// Insets shared by the map camera and queries for the area it shows.
+  /// The keyboard can lift the sheet without changing the map's framing.
+  EdgeInsets get mapInsets {
+    final fraction = controller._mapInsetFraction;
+    if (fraction == null ||
+        extent <= 0 ||
+        geometry.placement == SheetPlacement.docked) {
+      return obscured;
+    }
+    return geometry.obscured(
+      math.max(geometry.maxExtent * fraction, bottomBarCover),
+    );
+  }
 
   /// How much of the section [id] shows above the bottom inset, from 0 (none of it) to
   /// 1 (all of it). Always 0 outside a [SheetContent], or before the section's laid out.

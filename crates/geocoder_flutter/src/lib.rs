@@ -72,4 +72,5 @@ pub mod merge;
 pub mod pool;
 pub mod region;
 pub mod search;
+mod selection;
 pub mod wof;

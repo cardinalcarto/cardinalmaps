@@ -147,10 +147,41 @@ class OnlineGeocoder implements Geocoder {
     Future<void>? abort,
   ) async {
     final json = await _get('/v1/search', parameters, abort);
-    return [
-      for (final r in json['results'] as List<Object?>)
-        placeFromResult(r as _Json),
-    ];
+    return _results(json);
+  }
+
+  List<Place> _results(_Json json) => [
+    for (final r in json['results'] as List<Object?>)
+      placeFromResult(r as _Json),
+  ];
+
+  /// Explore ranks a limited page around the center of this exact map box.
+  /// Send the selected expressions without the typed text or a location fix.
+  Future<List<Place>> explore({
+    required List<String> chips,
+    required Viewport viewport,
+    required String lang,
+    Future<void>? abort,
+  }) async {
+    final (:west, :south, :east, :north) = viewport;
+    if (!(west.abs() <= 180 &&
+        east.abs() <= 180 &&
+        west != east &&
+        south >= -90 &&
+        south < north &&
+        north <= 90)) {
+      throw GeocoderException('Invalid Explore viewport');
+    }
+    final request =
+        http.AbortableRequest('POST', _uri('/v1/explore'), abortTrigger: abort)
+          ..headers['Content-Type'] = 'application/json'
+          ..body = jsonEncode({
+            'chips': chips,
+            'bbox': [west, south, east, north],
+            'lang': lang,
+            'limit': 50,
+          });
+    return _results(await _send(request));
   }
 
   @override
@@ -169,12 +200,19 @@ class OnlineGeocoder implements Geocoder {
     String path,
     Map<String, String> query,
     Future<void>? abort,
-  ) async {
+  ) => _send(
+    http.AbortableRequest('GET', _uri(path, query), abortTrigger: abort),
+  );
+
+  Uri _uri(String path, [Map<String, String>? query]) {
     final basePath = base.path.endsWith('/')
         ? base.path.substring(0, base.path.length - 1)
         : base.path;
-    final uri = base.replace(path: '$basePath$path', queryParameters: query);
-    final request = http.AbortableRequest('GET', uri, abortTrigger: abort);
+    return base.replace(path: '$basePath$path', queryParameters: query);
+  }
+
+  Future<_Json> _send(http.AbortableRequest request) async {
+    final uri = request.url;
     final response = await http.Response.fromStream(
       await _client.send(request),
     );
