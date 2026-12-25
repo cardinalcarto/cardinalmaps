@@ -208,6 +208,7 @@ class _ExploreSheetState extends State<ExploreSheet> {
 
   void _submit(String input) {
     final search = input.trim();
+    if (search.isNotEmpty) _beforeEditing = null;
     _endEditing();
     if (search.isEmpty) return;
     _submitted = search;

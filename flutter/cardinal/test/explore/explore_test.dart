@@ -157,7 +157,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     testWidgets(
-      'Explore rests freely and restores the drag height on ${platform.name}',
+      'Explore restores height on cancel and stays full after search on ${platform.name}',
       (tester) async {
         final source = FakeSource();
         await pumpExplore(tester, source, platform: platform);
@@ -198,9 +198,10 @@ void main() {
         await tester.enterText(field, 'coffee');
         await tester.testTextInput.receiveAction(TextInputAction.search);
         await frame(tester);
+        expect(sheet.extent, closeTo(range.upper, 1));
         source.finish([], selection: 'coffee', label: 'Coffee');
         await tester.pumpAndSettle();
-        expect(sheet.extent, closeTo(height, 1));
+        expect(sheet.extent, closeTo(range.upper, 1));
       },
     );
     testWidgets('Explore appends and wraps filters on ${platform.name}', (
@@ -1077,7 +1078,7 @@ void main() {
       );
 
       await tester.pumpAndSettle();
-      expect(sheet.extent, closeTo(previousHeight, 1));
+      expect(sheet.extent, closeTo(sheet.ranges.single.upper, 1));
       expect(find.text('Takeout'), findsOneWidget);
       expect(find.text('Accessible'), findsOneWidget);
       expect(find.text('Open now'), findsOneWidget);
