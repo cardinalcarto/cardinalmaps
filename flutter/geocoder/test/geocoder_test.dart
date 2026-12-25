@@ -178,6 +178,16 @@ void main() {
       'takeout',
       'open_now',
     ]);
+    const sports = ['court', 'pickleball', 'lit', 'tennis'];
+    expect((await plan(chips: sports))!.requestChips, [
+      'sports_field',
+      'pickleball | tennis',
+      'lit',
+    ]);
+    expect(
+      exploreQuery(chips: sports)!.canonical,
+      'sports_field & (pickleball | tennis) & lit',
+    );
     final start = (await plan())!;
     // The host library ranks canonical chips. Typed search is compiled into
     // mobile builds and exercised by the native classifier and bridge tests.

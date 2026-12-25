@@ -6,6 +6,7 @@ use airmail::explore::{Expr, Filter, Predicate, Query};
 enum Group {
     Place,
     Cuisine,
+    Sport,
 }
 
 fn group(filter: &Filter) -> Option<Group> {
@@ -15,6 +16,14 @@ fn group(filter: &Filter) -> Option<Group> {
         "Features" | "Accessibility" | "Service" => return None,
         "Dishes" | "Cuisines" => return Some(Group::Cuisine),
         _ => {}
+    }
+    // A sport can also match a facility (e.g. swimming pools). Keep it
+    // separate from the selected venues whenever sport alone suffices.
+    if filter
+        .osm
+        .evaluate(&|p| matches!(p, Predicate::Exact(tag) if tag.key == "sport"))
+    {
+        return Some(Group::Sport);
     }
     // A top-level kind must be sufficient on its own. This excludes e.g.
     // dispensing=yes at a pharmacy. Keep in sync with place/kinds.dart.
@@ -99,6 +108,38 @@ mod tests {
     }
 
     #[test]
+    fn courts_can_offer_either_sport_but_must_still_be_lit() {
+        let chips = ["pickleball", "court", "lit", "tennis"].map(|s| parse(s).unwrap());
+        let query = Expr::All(grouped(&chips)).to_osm();
+        let matches = |leisure, sport, lit| {
+            query.matches(&[("leisure", leisure), ("sport", sport), ("lit", lit)])
+        };
+        for sport in ["tennis", "pickleball", "tennis;pickleball"] {
+            assert!(matches("pitch", sport, "yes"), "{sport}");
+        }
+        assert!(!matches("pitch", "basketball", "yes"));
+        assert!(!matches("pitch", "tennis", "no"));
+        assert!(!matches("sports_centre", "pickleball", "yes"));
+    }
+
+    #[test]
+    fn sports_with_facility_alternatives_stay_in_the_sport_group() {
+        assert_eq!(
+            expressions(&[
+                "sports_center",
+                "swimming",
+                "court",
+                "tennis",
+                "multi_sport"
+            ]),
+            [
+                "sports_center | sports_field",
+                "swimming | tennis | multi_sport"
+            ]
+        );
+    }
+
+    #[test]
     fn refinements_and_explicit_composites_stay_required() {
         let chips = [
             "sports_center",
@@ -120,9 +161,8 @@ mod tests {
 
     #[test]
     fn each_group_is_a_valid_api_expression_at_the_sheet_limit() {
-        let mut places = explore_names(Group::Place);
-        let mut cuisines = explore_names(Group::Cuisine);
-        for names in [&mut places, &mut cuisines] {
+        for group in [Group::Place, Group::Cuisine, Group::Sport] {
+            let mut names = explore_names(group);
             names.sort_by_key(|name| std::cmp::Reverse(name.len()));
             let groups = expressions(&names[..16]);
             assert_eq!(groups.len(), 1);
