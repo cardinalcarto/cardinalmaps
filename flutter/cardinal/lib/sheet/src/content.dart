@@ -18,13 +18,19 @@ class SheetContent extends StatefulWidget {
     this.collapsible = false,
     this.onCollapsed,
     this.keepsHeight = false,
+    this.expandOnReturn = false,
+    this.mapInsetFraction,
     this.scrollId,
     this.footer,
     this.held,
     this.holdDuration = const Duration(milliseconds: 200),
     this.holdCurve = Curves.easeOut,
     required this.slivers,
-  }) : assert(anchors.length > 0);
+  }) : assert(anchors.length > 0),
+       assert(
+         mapInsetFraction == null ||
+             (mapInsetFraction >= 0 && mapInsetFraction <= 1),
+       );
 
   /// Where the sheet can rest, in any order.
   final List<SheetAnchor> anchors;
@@ -75,6 +81,14 @@ class SheetContent extends StatefulWidget {
   /// it moves to the [initialAnchor] of a page pushed, and back to where it was left
   /// on a page gone back to.
   final bool keepsHeight;
+
+  /// Return to the initial height if another page covered this one while
+  /// collapsed. A visible sheet still returns to the height it was left at.
+  final bool expandOnReturn;
+
+  /// Keep the map framed at this fraction of the available height while
+  /// the sheet is open. Controls still follow the actual sheet edge.
+  final double? mapInsetFraction;
 
   /// Which content [slivers] are, for a page that shows different content in turn
   /// (a list, then one of its items). When it changes, the content scrolls to where
@@ -195,7 +209,9 @@ class _SheetContentState extends State<SheetContent>
       ..initialMaxFraction = widget.initialMaxFraction
       ..showsBottomBar = widget.showsBottomBar
       ..draggable = widget.draggable
-      ..keepsHeight = widget.keepsHeight;
+      ..keepsHeight = widget.keepsHeight
+      ..expandOnReturn = widget.expandOnReturn
+      ..mapInsetFraction = widget.mapInsetFraction;
     _scaffold!._scheduleUpdate();
   }
 
@@ -224,7 +240,9 @@ class _SheetContentState extends State<SheetContent>
       ..initialMaxFraction = widget.initialMaxFraction
       ..showsBottomBar = widget.showsBottomBar
       ..draggable = widget.draggable
-      ..keepsHeight = widget.keepsHeight;
+      ..keepsHeight = widget.keepsHeight
+      ..expandOnReturn = widget.expandOnReturn
+      ..mapInsetFraction = widget.mapInsetFraction;
     _entry.holds
       ..duration = widget.holdDuration
       ..curve = widget.holdCurve
@@ -364,6 +382,8 @@ class _SheetEntry extends ChangeNotifier {
   bool showsBottomBar = false;
   bool draggable = true;
   bool keepsHeight = false;
+  bool expandOnReturn = false;
+  double? mapInsetFraction;
 
   /// What the bottom bar's [_SheetScaffoldState._barShown] is on this page.
   double get _barValue => showsBottomBar ? 1 : 0;
@@ -841,6 +861,20 @@ class SheetView {
   EdgeInsets get obscured => geometry.placement == SheetPlacement.docked
       ? geometry.obscured(extent)
       : geometry.obscured(math.max(extent, bottomBarCover));
+
+  /// Insets shared by the map camera and queries for the area it shows.
+  /// The keyboard can lift the sheet without changing the map's framing.
+  EdgeInsets get mapInsets {
+    final fraction = controller._mapInsetFraction;
+    if (fraction == null ||
+        extent <= 0 ||
+        geometry.placement == SheetPlacement.docked) {
+      return obscured;
+    }
+    return geometry.obscured(
+      math.max(geometry.maxExtent * fraction, bottomBarCover),
+    );
+  }
 
   /// How much of the section [id] shows above the bottom inset, from 0 (none of it) to
   /// 1 (all of it). Always 0 outside a [SheetContent], or before the section's laid out.

@@ -17,7 +17,9 @@ import '../store/store.dart';
 import '../saved/saved_layers_sheet.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
+import 'explore_layer.dart';
 import 'location.dart';
+import 'poi.dart';
 import 'map_control.dart';
 import 'route_layer.dart';
 import 'saved_layer.dart';
@@ -87,6 +89,7 @@ class MapLayers {
     this.units = ContourUnits.imperial,
     this.dark = false,
     this.navigationStyle = false,
+    this.exploring = false,
     this.offline = false,
   });
 
@@ -111,6 +114,9 @@ class MapLayers {
   /// The temporary, simplified basemap for driving and cycling. Not a saved choice.
   final bool navigationStyle;
 
+  /// Explore supplies its own POIs while filters are active.
+  final bool exploring;
+
   /// Whether offline mode is on: an online style ([MapStyle.online], Satellite) shows
   /// as Streets meanwhile, and comes back when it's off. Not a saved choice: [style]
   /// stays what was chosen.
@@ -131,12 +137,14 @@ class MapLayers {
     ContourUnits? units,
     bool? dark,
     bool? navigationStyle,
+    bool? exploring,
     bool? offline,
   }) => MapLayers(
     style: style ?? this.style,
     units: units ?? this.units,
     dark: dark ?? this.dark,
     navigationStyle: navigationStyle ?? this.navigationStyle,
+    exploring: exploring ?? this.exploring,
     offline: offline ?? this.offline,
   );
 
@@ -147,10 +155,12 @@ class MapLayers {
       other.units == units &&
       other.dark == dark &&
       other.navigationStyle == navigationStyle &&
+      other.exploring == exploring &&
       other.offline == offline;
 
   @override
-  int get hashCode => Object.hash(style, units, dark, navigationStyle, offline);
+  int get hashCode =>
+      Object.hash(style, units, dark, navigationStyle, exploring, offline);
 }
 
 /// The layers to start the map in, given the [stored] ones: a premium style the
@@ -203,7 +213,18 @@ Future<Map<String, Object?>> styleFor(MapLayers layers) async {
     await rootBundle.loadString('assets/map/$file'),
   ) as Map<String, Object?>;
   setGlobalStateDefaults(style, {'units': layers.units.name});
+  if (layers.exploring) {
+    // Preserve layer IDs and order. Removing layers makes Sparkle drop all
+    // cached tiles when entering and leaving Explore.
+    for (final layer
+        in (style['layers'] as List).cast<Map<String, Object?>>()) {
+      if (layer['source-layer'] != poiLayer) continue;
+      final layout = layer['layout'] as Map<String, Object?>?;
+      layer['layout'] = {...?layout, 'visibility': 'none'};
+    }
+  }
   addSavedLayers(style, dark: dark);
+  addExploreLayers(style, dark: dark);
   addAreaLayers(style);
   addRouteLayers(style, dark: dark);
   addSelectionLayers(style);

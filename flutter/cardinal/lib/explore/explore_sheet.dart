@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
@@ -7,16 +6,17 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoButton,
         CupertinoIcons,
         CupertinoSearchTextField;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sparkle/sparkle.dart' show SparkleMapController;
 
 import '../directions/route_source.dart';
 import '../geocoder/geocoder.dart';
 import '../geocoder/offline_geocoder.dart';
-import '../sheet/sheet.dart';
-import '../search/search_sheet.dart';
 import '../map/map.dart';
+import '../map/overlays.dart';
 import '../offline/offline_mode.dart';
+import '../search/search_sheet.dart';
+import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/cupertino_search_row.dart';
@@ -34,7 +34,8 @@ class ExploreSheet extends StatefulWidget {
 }
 
 class _ExploreSheetState extends State<ExploreSheet> {
-  static const _lower = SheetAnchor.fraction(.4);
+  static const _minimumFraction = .4;
+  static const _lower = SheetAnchor.fraction(_minimumFraction);
   static const _upper = SheetAnchor.full();
   static const _range = SheetRange(_lower, _upper);
   static const _end = #exploreEnd;
@@ -43,21 +44,31 @@ class _ExploreSheetState extends State<ExploreSheet> {
   final _focus = FocusNode();
   final _selectedScroll = ScrollController();
   late final ExploreController _filters;
-  late final Listenable _camera;
+  late final SparkleMapController _map;
+  late final MapOverlays _overlays;
+  SheetController? _sheet;
+  Rect? _mapArea;
+  bool _current = true;
   late final OfflineMode? _mode;
   Listenable? _indexChanges;
-  Timer? _settled;
+  Timer? _viewportTimer;
   String? _submitted;
   double? _beforeEditing;
 
   @override
   void initState() {
     super.initState();
+    _map = MapScope.of(context);
+    _overlays = MapScope.overlaysOf(context);
     _mode = OfflineModeScope.maybeRead(context);
     _filters = ExploreController(
       widget.source ??
           ExploreSource(
             clock: DirectionsScope.of(context).clock,
+            online: switch (GeocoderScope.of(context).online) {
+              final OnlineGeocoder online => online,
+              _ => null,
+            },
             geocoder: switch (GeocoderScope.of(context).offline) {
               final OfflineGeocoder offline => offline,
               _ => null,
@@ -70,31 +81,76 @@ class _ExploreSheetState extends State<ExploreSheet> {
     _filters.addListener(_updated);
     _filters.source.geocoder?.index.then((index) {
       if (!mounted || index == null) return;
-      _indexChanges = index.current..addListener(_moved);
+      _indexChanges = index.current..addListener(_indexChanged);
     });
     _mode?.addListener(_modeChanged);
-    _camera = MapScope.of(context).cameraMoved..addListener(_moved);
+    _map.cameraMoved.addListener(_moved);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final sheet = SheetScaffold.controllerOf(context);
+    if (_sheet != sheet) {
+      _sheet?.removeListener(_resized);
+      _sheet = sheet..addListener(_resized);
+    }
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current == _current) {
+      _resized();
+      return;
+    }
+    _current = current;
+    _filters.setCovered(!current);
+    if (current) {
+      _syncPins();
+      _moved();
+    } else {
+      _viewportTimer?.cancel();
+      _overlays.showExplore(_map, null);
+    }
+  }
+
+  void _resized() {
+    if (!_current || _filters.source.viewport == null) return;
+    final area = exploreMapArea(SheetScaffold.viewOf(context));
+    final previous = _mapArea;
+    _mapArea = area;
+    if (previous != null && previous != area) _moved();
+  }
+
+  void _indexChanged() {
+    if (_mode?.value == true) _moved();
   }
 
   void _modeChanged() {
-    _settled?.cancel();
-    _filters.rerank();
+    _viewportTimer?.cancel();
+    _filters.modeChanged();
   }
 
   void _moved() {
-    if (_mode?.value != true) return;
-    _settled?.cancel();
-    _settled = Timer(const Duration(milliseconds: 300), () {
-      if (!_focus.hasFocus && _filters.pending == null) _filters.rerank();
+    if (!_current) return;
+    if (_mode?.value != true &&
+        _filters.active.isEmpty &&
+        _filters.pending == null &&
+        !_filters.loading) {
+      return;
+    }
+    // Sample the latest bounds once per window, even during a long pan.
+    if (_viewportTimer?.isActive ?? false) return;
+    _viewportTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_focus.hasFocus) _filters.viewportChanged();
     });
   }
 
   @override
   void dispose() {
-    _indexChanges?.removeListener(_moved);
-    _camera.removeListener(_moved);
+    _indexChanges?.removeListener(_indexChanged);
+    _sheet?.removeListener(_resized);
+    _map.cameraMoved.removeListener(_moved);
+    if (_current) _overlays.showExplore(_map, null);
     _mode?.removeListener(_modeChanged);
-    _settled?.cancel();
+    _viewportTimer?.cancel();
     _filters.dispose();
     _text.dispose();
     _focus.dispose();
@@ -102,7 +158,18 @@ class _ExploreSheetState extends State<ExploreSheet> {
     super.dispose();
   }
 
+  void _syncPins() {
+    if (!_current) return;
+    _overlays.showExplore(
+      _map,
+      _filters.active.isEmpty
+          ? null
+          : _filters.results?.places ?? const <Place>[],
+    );
+  }
+
   void _updated() {
+    _syncPins();
     if (_submitted != null && _filters.pending == null) {
       if (_text.text.trim() == _submitted) _text.clear();
       _submitted = null;
@@ -227,8 +294,12 @@ class _ExploreSheetState extends State<ExploreSheet> {
       listenable: Listenable.merge([_filters, _focus]),
       builder: (context, _) {
         final active = _filters.active;
-        final query = _filters.query;
         final results = _filters.results;
+        final feedback = _filters.message ?? results?.message;
+        final showPlacesFirst =
+            results != null &&
+            _filters.suggestions.isEmpty &&
+            _filters.pending == null;
         final heading = switch ((
           _filters.pending,
           _filters.loading,
@@ -236,18 +307,18 @@ class _ExploreSheetState extends State<ExploreSheet> {
         )) {
           (_, _, true) => 'Did you mean…',
           (final String _, true, _) => 'Searching…',
+          _ when showPlacesFirst => 'Places in this area',
           _ => active.isEmpty ? 'Explore' : 'Refine',
         };
         return SheetContent(
           showsBottomBar: true,
           collapsible: true,
+          expandOnReturn: true,
+          mapInsetFraction: _minimumFraction,
           anchors: const [_lower, _upper],
           freeRanges: const [_range],
           initialSection: _end,
           initialMaxFraction: .61,
-          footer: _filters.source.offlineMode?.value == true || results != null
-              ? null
-              : _QueryFooter(raw: query?.raw, expression: query?.canonical),
           slivers: [
             PinnedHeaderSliver(
               child: SheetBuilder(
@@ -307,7 +378,9 @@ class _ExploreSheetState extends State<ExploreSheet> {
                         ),
                         if (_filters.loading)
                           Semantics(
-                            label: 'Loading suggestions',
+                            label: active.isEmpty
+                                ? 'Loading suggestions'
+                                : 'Loading places',
                             child: isCupertinoOf(context)
                                 ? const CupertinoActivityIndicator()
                                 : const SizedBox.square(
@@ -326,6 +399,25 @@ class _ExploreSheetState extends State<ExploreSheet> {
                       ],
                     ),
                     const SizedBox(height: 12),
+                    if (feedback != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            feedback,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_filters.canRetry)
+                      AppButton(
+                        kind: AppButtonKind.plain,
+                        label: 'Try again',
+                        onPressed: () => _filters.refresh(_filters.pending),
+                      ),
                     if (_filters.choosing)
                       _Destinations(
                         choices: _filters.suggestions,
@@ -363,50 +455,28 @@ class _ExploreSheetState extends State<ExploreSheet> {
                               ),
                         ],
                       ),
-                    if (_filters.message case final String message)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            message,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (_filters.canRetry)
-                      AppButton(
-                        kind: AppButtonKind.plain,
-                        label: 'Try again',
-                        onPressed: () => _filters.refresh(_filters.pending),
-                      ),
                   ],
                 ),
               ),
             ),
-            if (results != null) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                  child: Semantics(
-                    header: results.places.isNotEmpty,
-                    liveRegion: true,
-                    child: Text(
-                      results.message ?? 'Places in this area',
-                      style: results.places.isEmpty
-                          ? theme.textTheme.bodyMedium
-                          : theme.textTheme.titleMedium,
+            if (results != null && results.places.isNotEmpty) ...[
+              if (!showPlacesFirst)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Places in this area',
+                        style: theme.textTheme.titleMedium,
+                      ),
                     ),
                   ),
                 ),
+              SearchResultList(
+                results: results.places,
+                onTap: (place) => openSearchResult(context, place),
               ),
-              if (results.places.isNotEmpty)
-                SearchResultList(
-                  results: results.places,
-                  onTap: (place) => openSearchResult(context, place),
-                ),
             ],
             const SliverToBoxAdapter(child: SheetSection(id: _end)),
           ],
@@ -556,153 +626,6 @@ class _Pill extends StatelessWidget {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The prototype exposes the actual serialized tag predicate. The compact
-/// preview stays put while the sheet moves. Larger trees open in a scroll view.
-class _QueryFooter extends StatelessWidget {
-  const _QueryFooter({required this.raw, required this.expression});
-
-  final String? raw;
-  final String? expression;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final onTap = raw == null ? null : () => _inspect(context);
-    final preview = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: colors.onSurface.withValues(alpha: .055),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    'Airmail query',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                if (expression case final String selected)
-                  Expanded(
-                    flex: 2,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        selected,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colors.primary,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (raw != null)
-                  Icon(
-                    isCupertinoOf(context)
-                        ? CupertinoIcons.arrow_up_left_arrow_down_right
-                        : Icons.open_in_full,
-                    size: 14,
-                    color: colors.onSurfaceVariant,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              raw ?? 'No filters selected',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: raw == null ? null : 'monospace',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-      child: isCupertinoOf(context)
-          ? CupertinoButton(
-              minimumSize: Size.zero,
-              padding: EdgeInsets.zero,
-              onPressed: onTap,
-              child: preview,
-            )
-          : InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: onTap,
-              child: preview,
-            ),
-    );
-  }
-
-  void _inspect(BuildContext context) {
-    FocusManager.instance.primaryFocus?.unfocus();
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        minimum: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Airmail query',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                AppButton(
-                  kind: AppButtonKind.plain,
-                  label: 'Copy',
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: raw!));
-                    Navigator.of(context).pop();
-                  },
-                ),
-              ],
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                child: SelectionArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(expression!),
-                      const SizedBox(height: 12),
-                      Text(
-                        const JsonEncoder.withIndent('  ')
-                            .convert(jsonDecode(raw!)),
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(fontFamily: 'monospace'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );

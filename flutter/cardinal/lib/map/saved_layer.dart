@@ -10,6 +10,7 @@ import 'package:sparkle/sparkle.dart';
 
 import '../saved/saved_names.dart';
 import '../store/store.dart';
+import 'map_fonts.dart';
 import 'overlays.dart';
 
 /// The style's GeoJSON source for the checked saved places.
@@ -50,7 +51,7 @@ void addSavedLayers(Map<String, Object?> style, {bool dark = false}) {
           : ['get', 'icon'],
       'icon-allow-overlap': true,
       'text-field': ['get', 'name'],
-      'text-font': _styleFont(layers),
+      'text-font': styleFont(layers),
       'text-size': 12,
       'text-anchor': 'top',
       'text-offset': [0, 1.3],
@@ -63,21 +64,6 @@ void addSavedLayers(Map<String, Object?> style, {bool dark = false}) {
       'text-halo-width': 1.5,
     },
   });
-}
-
-/// The first plain font list any of the style's [layers] uses, which it's sure to have.
-List<Object?> _styleFont(List<Object?> layers) {
-  for (final layer in layers.cast<Map<String, Object?>>()) {
-    final layout = layer['layout'];
-    if (layout is! Map<String, Object?>) continue;
-    final font = layout['text-font'];
-    if (font is List<Object?> &&
-        font.isNotEmpty &&
-        font.every((f) => f is String && f.contains(' '))) {
-      return font;
-    }
-  }
-  return const ['Noto Sans Regular'];
 }
 
 /// What a marker's dark version adds to its name.

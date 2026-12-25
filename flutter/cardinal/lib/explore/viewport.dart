@@ -6,21 +6,20 @@ import '../geocoder/geocoder.dart';
 import '../map/map.dart';
 import '../sheet/sheet.dart';
 
-/// Read the map only after the camera settles. Retain the last viewport
-/// when the keyboard or expanded sheet completely covers the map.
+/// The map draws under system bars. Use the same sheet inset as the camera.
+Rect exploreMapArea(SheetView sheet) =>
+    sheet.mapInsets.deflateRect(Offset.zero & sheet.geometry.size);
+
+/// Read the map when Explore requests a refresh.
 Viewport? Function() exploreViewport(BuildContext context) {
   final map = context.getInheritedWidgetOfExactType<MapScope>()?.controller;
-  Viewport? previous;
   return () {
     if (!context.mounted || map == null) return null;
     if (map.camera == null) return null;
     final sheet = SheetScaffold.maybeViewOf(context);
     if (sheet == null) return null;
-    final covered =
-        EdgeInsets.only(top: sheet.geometry.padding.top) + sheet.obscured;
-    final area = covered.deflateRect(Offset.zero & sheet.geometry.size);
-    // A search can cover the whole map. Retain the last unobscured view.
-    if (area.isEmpty) return previous;
+    final area = exploreMapArea(sheet);
+    if (area.isEmpty) return null;
     final center = map.screenToLngLat(area.center);
     final corners = [
       area.topLeft,
@@ -29,12 +28,11 @@ Viewport? Function() exploreViewport(BuildContext context) {
       area.bottomRight,
     ].map(map.screenToLngLat).nonNulls.toList();
     if (center == null || corners.length != 4) return null;
-    // Same bounding rectangle as Search, including a rotated map or
-    // longitudes on either side of the date line.
+    // Sort around the center so a rotated view can cross the date line.
     double offset(double lon) => (lon - center.lng + 180) % 360;
     final lng = corners.map((p) => p.lng).toList()
       ..sort((a, b) => offset(a).compareTo(offset(b)));
-    return previous = (
+    return (
       west: lng.first,
       south: corners.map((p) => p.lat).reduce(math.min),
       east: lng.last,

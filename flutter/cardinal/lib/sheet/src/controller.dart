@@ -59,6 +59,14 @@ class SheetController extends ChangeNotifier
   /// Whether the sheet has been placed yet.
   bool get hasExtent => _extent != null;
 
+  double? _mapInsetFraction;
+
+  void _setMapInsetFraction(double? fraction) {
+    if (_mapInsetFraction == fraction) return;
+    _mapInsetFraction = fraction;
+    notifyListeners();
+  }
+
   /// The current page's anchors, lowest first.
   List<ResolvedAnchor> get anchors => _anchors;
   List<ResolvedAnchor> _anchors = const [];

@@ -32,11 +32,13 @@ typedef ExploreResults = ({List<Place> places, String? message});
 typedef ExploreResponse = ({rust.ExplorePlan? plan, ExploreResults? results});
 typedef ExploreChip = ({String label, String expression});
 
-/// One local request per change. No language model session or network lookup.
+/// Interpret text and rank suggestions on device. Only the selected filters
+/// and visible map bounds are needed by the online place lookup.
 class ExploreSource {
   ExploreSource({
     this.clock = DateTime.now,
     this.geocoder,
+    this.online,
     this.viewport,
     this.offlineMode,
     this.store,
@@ -44,6 +46,7 @@ class ExploreSource {
 
   final DateTime Function() clock;
   final OfflineGeocoder? geocoder;
+  final OnlineGeocoder? online;
   final Viewport? Function()? viewport;
   final OfflineMode? offlineMode;
   final Store? store;
@@ -129,12 +132,49 @@ class ExploreSource {
     return (plan: plan, results: (places: places, message: message));
   }
 
-  rust.ExploreQuery? translate(List<String> expressions) =>
-      rust.exploreQuery(chips: expressions);
+  Future<ExploreResults> onlinePlaces(
+    List<String> chips,
+    Completer<void> abort,
+  ) async {
+    final bounds = viewport?.call();
+    if (bounds == null) {
+      return (
+        places: const <Place>[],
+        message: 'Move or zoom the map to see places.',
+      );
+    }
+    final lang = PlatformDispatcher.instance.locale.languageCode;
+    final places = await online!
+        .explore(
+          chips: chips,
+          viewport: bounds,
+          lang: lang,
+          abort: abort.future,
+        )
+        .timeout(
+          const Duration(seconds: 15),
+          onTimeout: () {
+            if (!abort.isCompleted) abort.complete();
+            throw TimeoutException('Explore timed out');
+          },
+        );
+    final visible = places.where((place) {
+      final LngLat(:lon, :lat) = place.center;
+      return lat >= bounds.south &&
+          lat <= bounds.north &&
+          (bounds.west <= bounds.east
+              ? lon >= bounds.west && lon <= bounds.east
+              : lon >= bounds.west || lon <= bounds.east);
+    }).toList();
+    return (
+      places: visible,
+      message: visible.isEmpty ? 'No matching places in this area.' : null,
+    );
+  }
 }
 
-/// A plan is delivered atomically. A newer search always wins, even if an
-/// earlier viewport read takes longer. Suggestions never change selections.
+/// The last selection, viewport or mode wins. Online plans are usable before
+/// the request finishes. Offline plans and places share one index snapshot.
 class ExploreController extends ChangeNotifier {
   ExploreController(this.source) {
     _history = source.store?.settings
@@ -142,7 +182,7 @@ class ExploreController extends ChangeNotifier {
         .listen((enabled) {
           if (!enabled) {
             source._sessions.clear();
-            if (pending == null) rerank();
+            if (!_covered && pending == null) _rerank();
           }
         });
   }
@@ -151,19 +191,29 @@ class ExploreController extends ChangeNotifier {
   final ExploreSource source;
   final active = <ExploreChip>[];
   final suggestions = <ExploreChip>[];
-  rust.ExploreQuery? query;
+  // Reuse the plan's grouped expressions across pans. The visible chips,
+  // classifier inputs and undo history stay independent.
+  List<String> _requestChips = const [];
+  // Keep one request running through a long pan and one for the latest
+  // bounds. A stalled request never delays the next viewport.
+  final _requests = <Completer<void>>[];
   ExploreResults? results;
   String? message;
   String? pending;
   bool loading = false;
   bool canRetry = false;
-  int _generation = 0;
 
   bool get choosing => pending != null && !loading && suggestions.isNotEmpty;
 
   List<String> get _expressions => [for (final chip in active) chip.expression];
 
+  static const _maxFilters = 16;
+
   void add(ExploreChip chip) {
+    if (active.length >= _maxFilters ||
+        _expressions.contains(chip.expression)) {
+      return;
+    }
     active.add(chip);
     refresh();
   }
@@ -181,7 +231,7 @@ class ExploreController extends ChangeNotifier {
 
   @override
   void dispose() {
-    ++_generation;
+    _cancel();
     unawaited(_history?.cancel());
     super.dispose();
   }
@@ -190,21 +240,78 @@ class ExploreController extends ChangeNotifier {
     if (pending != null) refresh();
   }
 
-  /// Re-rank in place after a pan, without hiding stable suggestions while
-  /// the next tile snapshot loads or interrupting a submitted search.
-  void rerank() {
-    if (pending != null) return;
-    unawaited(_start(++_generation, null));
+  /// Stop work when the sheet is covered. Don't revive it from a history
+  /// change underneath a place card.
+  bool _covered = false;
+
+  void setCovered(bool covered) {
+    _covered = covered;
+    if (covered) _cancel();
+  }
+
+  void _cancel() {
+    for (final request in _requests) {
+      if (!request.isCompleted) request.complete();
+    }
+    _requests.clear();
+  }
+
+  void modeChanged() {
+    results = null;
+    if (_covered) {
+      suggestions.clear();
+      loading = true;
+      return;
+    }
+    if (pending != null && !loading) {
+      notifyListeners();
+      _rerank();
+    } else {
+      refresh(pending);
+    }
+  }
+
+  bool get _online =>
+      source.online != null && source.offlineMode?.value == false;
+
+  /// Online suggestions don't depend on the map. Skip re-reading history
+  /// and re-running the classifier on each pan once the plan is ready.
+  void viewportChanged() {
+    if (_covered) return;
+    if (_online &&
+        _requests.isNotEmpty &&
+        loading &&
+        (_requestChips.isEmpty || pending != null)) {
+      // The classifier will read the latest bounds when its plan is ready.
+      return;
+    }
+    if (pending != null && loading) {
+      refresh(pending);
+      return;
+    }
+    final reusePlan =
+        _online &&
+        _requestChips.isNotEmpty &&
+        (!loading || _requests.isNotEmpty);
+    unawaited(_start(null, placesOnly: reusePlan || pending != null));
+  }
+
+  /// Recompute suggestions without replacing an unresolved choice.
+  void _rerank() {
+    _cancel();
+    unawaited(_start(null, placesOnly: pending != null));
   }
 
   void refresh([String? search]) {
+    _cancel();
     canRetry = false;
-    results = null;
-    final generation = ++_generation;
+    if (search == null) {
+      results = null;
+      _requestChips = const [];
+    }
     pending = search;
     message = null;
     suggestions.clear();
-    query = active.isEmpty ? null : source.translate(_expressions);
     if (search != null && search.length > 240) {
       loading = false;
       message = 'Try a shorter search.';
@@ -213,34 +320,28 @@ class ExploreController extends ChangeNotifier {
     }
     loading = true;
     notifyListeners();
-    unawaited(_start(generation, search));
+    unawaited(_start(search));
   }
 
-  Future<void> _start(int generation, String? search) async {
-    try {
-      final response = await source.plan(_expressions, search);
-      final plan = response.plan;
-      if (generation != _generation) return;
-      final selected = plan?.selection;
-      if (search != null && selected != null) {
-        final expression = selected.expression;
-        if (_expressions.contains(expression)) {
-          message = 'That filter is already selected.';
-          return;
-        }
-        final next = source.translate([..._expressions, expression]);
-        if (next == null) {
-          message = 'Try describing the place another way.';
-          return;
-        }
-        active.add((label: selected.label, expression: expression));
-        query = next;
-        pending = null;
+  /// A classifier choice isn't a new constraint until the user accepts it.
+  bool _applyPlan(rust.ExplorePlan? plan) {
+    final selected = plan?.selection;
+    if (pending != null && selected != null) {
+      final expression = selected.expression;
+      if (_expressions.contains(expression)) {
+        message = 'That filter is already selected.';
+        return false;
       }
-      results = response.results;
-      message = null;
-      canRetry = false;
-      suggestions.clear();
+      if (active.length >= _maxFilters) {
+        message = 'Choose up to 16 filters.';
+        return false;
+      }
+      active.add((label: selected.label, expression: expression));
+      pending = null;
+      results = null;
+    }
+    suggestions.clear();
+    if (active.length < _maxFilters) {
       for (final option in plan?.choices ?? const <rust.ExploreChoice>[]) {
         final chip = (label: option.label, expression: option.expression);
         if (!active
@@ -253,22 +354,67 @@ class ExploreController extends ChangeNotifier {
           suggestions.add(chip);
         }
       }
-      if (suggestions.isEmpty && results == null) {
-        message = pending != null
-            ? 'Try describing the place another way.'
-            : active.isEmpty
+    }
+    if (pending != null && suggestions.isEmpty) {
+      message = 'Try describing the place another way.';
+    }
+    return pending == null;
+  }
+
+  Future<void> _start(String? search, {bool placesOnly = false}) async {
+    if (_requests.length == 2) {
+      final superseded = _requests.removeLast();
+      if (!superseded.isCompleted) superseded.complete();
+    }
+    final request = Completer<void>();
+    _requests.add(request);
+    try {
+      // Offline results and refinements always come from the same query.
+      final response = placesOnly && _online
+          ? null
+          : await source.plan(_expressions, search);
+      if (!_requests.contains(request)) return;
+      if (pending == null || !placesOnly) {
+        message = null;
+        canRetry = false;
+      }
+      if (!placesOnly && !_applyPlan(response?.plan)) return;
+      if (response != null) {
+        _requestChips = response.plan?.requestChips ?? const [];
+      }
+      if (active.isNotEmpty && _online) {
+        if (_requestChips.isEmpty) throw StateError('Missing Explore query');
+        if (loading && !placesOnly) notifyListeners();
+        if (!_requests.contains(request)) return;
+        final page = await source.onlinePlaces(_requestChips, request);
+        if (!_requests.contains(request)) return;
+        results = page;
+      } else {
+        results = response?.results;
+      }
+      if (!placesOnly && suggestions.isEmpty && results == null) {
+        message = active.isEmpty
             ? 'No suggestions here. Try a different area.'
             : 'No more suggestions. Try removing a filter.';
       }
     } catch (error) {
-      if (generation != _generation) return;
+      if (_requests.lastOrNull != request) {
+        _requests.remove(request);
+        return;
+      }
       canRetry = true;
-      results = null;
+      if (search == null || pending == null) results = null;
       message = source.offlineMode?.value == true
           ? 'Couldn’t search downloaded places. Please try again.'
+          : active.isNotEmpty && pending == null
+          ? 'Couldn’t load places. Please try again.'
           : 'Couldn’t load suggestions. Please try again.';
     } finally {
-      if (generation == _generation) {
+      final latest = _requests.lastOrNull == request;
+      if (_requests.remove(request)) {
+        // A newer response supersedes every earlier viewport, even if
+        // the HTTP client or offline index delivers it after cancellation.
+        if (latest) _cancel();
         loading = false;
         notifyListeners();
       }

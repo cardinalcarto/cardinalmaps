@@ -15,12 +15,11 @@ Future<String> exploreVocabulary() =>
 Future<List<String>> exploreHistoryKeys() =>
     RustLib.instance.api.crateApiExploreExploreHistoryKeys();
 
-/// Generate the developer preview after a change to the selected chips.
-/// Reparse each chip separately so a union can never bypass another chip.
+/// Translate the same grouped selection used by both place lookups.
 ExploreQuery? exploreQuery({required List<String> chips}) =>
     RustLib.instance.api.crateApiExploreExploreQuery(chips: chips);
 
-/// Interpret only the submitted text. Prior chips are always intersected.
+/// Interpret only the submitted text. Rank using the individual chips.
 /// With submitted text, a plan without a selection contains possible
 /// destinations to choose from. The submitted text stays editable in this case.
 Future<ExplorePlan?> explorePlan({
@@ -82,19 +81,27 @@ class ExploreContext {
 }
 
 class ExplorePlan {
+  /// Expressions sent to the online places API, in first selection order.
+  final List<String> requestChips;
   final ExploreChoice? selection;
   final List<ExploreChoice> choices;
 
-  const ExplorePlan({this.selection, required this.choices});
+  const ExplorePlan({
+    required this.requestChips,
+    this.selection,
+    required this.choices,
+  });
 
   @override
-  int get hashCode => selection.hashCode ^ choices.hashCode;
+  int get hashCode =>
+      requestChips.hashCode ^ selection.hashCode ^ choices.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ExplorePlan &&
           runtimeType == other.runtimeType &&
+          requestChips == other.requestChips &&
           selection == other.selection &&
           choices == other.choices;
 }

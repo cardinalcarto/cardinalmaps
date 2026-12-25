@@ -18,6 +18,7 @@ import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../user_agent.dart';
+import 'explore_layer.dart';
 import 'layers.dart';
 import 'map_drawing.dart';
 import 'map_fonts.dart';
@@ -276,11 +277,13 @@ class _CardinalMapState extends State<CardinalMap> {
   /// Whether offline mode is on, as last heard.
   bool _offline = false;
 
+  MapOverlays? _overlays;
+
   MapLayers _currentAppearance(MapLayers layers) => layers
-      .copyWith(dark: _dark, offline: _offline)
+      .copyWith(dark: _dark, offline: _offline, exploring: _overlays?.exploring)
       .forNavigation(_navigation?.mode);
 
-  void _navigationChanged() => _change(_currentAppearance);
+  void _appearanceChanged() => _change(_currentAppearance);
 
   OfflineMode? _offlineMode;
 
@@ -297,9 +300,12 @@ class _CardinalMapState extends State<CardinalMap> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final changes = context
-        .dependOnInheritedWidgetOfExactType<MapScope>()
-        ?.tileChanges;
+    final scope = context.dependOnInheritedWidgetOfExactType<MapScope>();
+    if (_overlays != scope?.overlays) {
+      _overlays?.removeListener(_appearanceChanged);
+      _overlays = scope?.overlays?..addListener(_appearanceChanged);
+    }
+    final changes = scope?.tileChanges;
     if (_tileChanges != changes) {
       _tileChanges?.removeListener(_reloadTiles);
       _tileChanges = changes?..addListener(_reloadTiles);
@@ -309,8 +315,8 @@ class _CardinalMapState extends State<CardinalMap> {
         .dependOnInheritedWidgetOfExactType<NavigationScope>()
         ?.controller;
     if (navigation != _navigation) {
-      _navigation?.removeListener(_navigationChanged);
-      _navigation = navigation?..addListener(_navigationChanged);
+      _navigation?.removeListener(_appearanceChanged);
+      _navigation = navigation?..addListener(_appearanceChanged);
     }
     _change(_currentAppearance);
     final sheet = SheetScaffold.controllerOf(context);
@@ -327,10 +333,11 @@ class _CardinalMapState extends State<CardinalMap> {
     _saveView();
     _retry?.cancel();
     _tileChanges?.removeListener(_reloadTiles);
+    _overlays?.removeListener(_appearanceChanged);
     _savedLayer?.dispose();
     _viewSaver?.cancel();
     _lifecycle.dispose();
-    _navigation?.removeListener(_navigationChanged);
+    _navigation?.removeListener(_appearanceChanged);
     _offlineMode?.removeListener(_offlineModeChanged);
     _sheet?.removeListener(_updatePadding);
     for (final watching in _watching) {
@@ -339,11 +346,11 @@ class _CardinalMapState extends State<CardinalMap> {
     super.dispose();
   }
 
-  /// The map's padding follows what the sheet and the status bar cover, so the camera
-  /// centers things in what's left of the map, though it's drawn behind them too.
+  /// Center the camera clear of the status bar and the sheet's map inset.
+  /// Explore keeps that inset fixed while the user scrolls through results.
   void _updatePadding() {
     if (!mounted) return;
-    final covered = SheetScaffold.viewOf(context).obscured;
+    final covered = SheetScaffold.viewOf(context).mapInsets;
     widget.controller.setPadding(
       EdgeInsets.only(top: MediaQuery.paddingOf(context).top) + covered,
     );
@@ -367,6 +374,14 @@ class _CardinalMapState extends State<CardinalMap> {
     final route = int.tryParse(callout?.properties[routeIndexProperty] ?? '');
     if (route != null) {
       routeTaps.add(route);
+      return;
+    }
+    if (_overlays?.explorePlaces case final places?) {
+      // Ignore fading basemap symbols and pins from superseded pages.
+      final place = exploreHit(features, places);
+      if (place == null) return;
+      await StoreScope.of(context).places.put(place);
+      if (mounted) openPlaceFromMap(GoRouter.of(context), place.id);
       return;
     }
     final saved = features.where((f) => f.source == savedSource).firstOrNull;

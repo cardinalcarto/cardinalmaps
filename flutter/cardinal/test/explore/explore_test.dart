@@ -1,12 +1,15 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:cardinal/explore/explore.dart';
 import 'package:cardinal/explore/explore_sheet.dart';
+import 'package:cardinal/explore/viewport.dart';
 import 'package:cardinal/home/navigation_bar.dart';
+import 'package:cardinal/map/explore_layer.dart';
+import 'package:cardinal/map/map.dart';
 import 'package:cardinal/place/place_page.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/place/opening_hours.dart';
+import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSearchTextField;
@@ -14,13 +17,20 @@ import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geocoder/geocoder.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart'
     show SearchBar, ActionChip, InputChip;
+import 'package:sparkle/sparkle.dart' show CameraState;
 
 import '../fakes/fake_app.dart';
 import '../fakes/fake_map.dart';
 
 class PannableMap extends FakeMap {
+  EdgeInsets padding = EdgeInsets.zero;
+
+  @override
+  void setPadding(EdgeInsets padding) => this.padding = padding;
+
   @override
   final ValueNotifier<int> cameraMoved = ValueNotifier(0);
 }
@@ -42,6 +52,7 @@ class FakeSource extends ExploreSource {
     String? label,
   }) => current.complete(
     ExplorePlan(
+      requestChips: requests.last.$1,
       selection: selection == null
           ? null
           : ExploreChoice(expression: selection, label: label!),
@@ -54,19 +65,34 @@ class FakeSource extends ExploreSource {
 
   void suggest(String label, String expression) =>
       finish([(label, expression)]);
+}
+
+class MapSource extends ExploreSource {
+  MapSource() : super(viewport: () => null);
+
+  int calls = 0;
 
   @override
-  ExploreQuery? translate(List<String> expressions) {
-    if (expressions.any(['invalid', 'UNSUPPORTED'].contains)) return null;
-    return ExploreQuery(
-      canonical: expressions
-          .map(
-            (expression) => expressions.length > 1 && expression.contains('|')
-                ? '($expression)'
-                : expression,
-          )
-          .join(' & '),
-      raw: jsonEncode({'all': expressions}),
+  Future<ExploreResponse> plan(List<String> selected, String? search) async {
+    calls++;
+    return (
+      plan: ExplorePlan(
+        requestChips: selected,
+        choices: const [ExploreChoice(label: 'Coffee', expression: 'coffee')],
+      ),
+      results: selected.isEmpty
+          ? null
+          : (
+              places: const [
+                Place(
+                  id: 'poi:1',
+                  kind: 'poi',
+                  name: 'Coffee House',
+                  center: LngLat(1, 1),
+                ),
+              ],
+              message: null,
+            ),
     );
   }
 }
@@ -132,9 +158,9 @@ void main() {
         final size = MediaQuery.sizeOf(context);
         final sheet = SheetScaffold.controllerOf(context);
         final range = sheet.ranges.single;
-        expect(range.lower, closeTo(size.height * .4, 1));
+        expect(range.lower, greaterThan(0));
         expect(range.upper, closeTo(size.height, 1));
-        sheet.animateTo(const SheetAnchor.fraction(.4));
+        sheet.animateTo(sheet.ranges.single.range.from);
         await tester.pumpAndSettle();
         expect(sheet.extent, closeTo(range.lower, 1));
         await tester.timedDragFrom(
@@ -212,7 +238,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(InputChip), findsNWidgets(2));
     expect(tester.widget<SearchBar>(field).controller!.text, isEmpty);
-    expect(find.text('open_now & climbing & sports_center'), findsOneWidget);
+    expect(find.text('Open now'), findsOneWidget);
+    expect(find.text('Climbing gym'), findsOneWidget);
     await tester.tap(find.text('Climbing gym'));
     await frame(tester);
     expect(source.requests.last.$1, ['open_now']);
@@ -325,45 +352,267 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Old viewport'), findsNothing);
       expect(find.text('Places in this area'), findsOneWidget);
+      final overlays = MapScope.overlaysOf(
+        tester.element(find.byType(ExploreSheet)),
+      );
+      List pins() => (map.geoJson[exploreSource] as Map)['features'] as List;
+      expect(pins().single['properties']['place'], place.id);
+      expect(overlays.shown, isFalse);
       await tester.tap(find.text('Coffee House'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(PlacePage, 'Coffee House'), findsOneWidget);
+      expect(pins(), isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Coffee'), findsOneWidget);
+      expect(pins().single['properties']['place'], place.id);
+      await tester.tap(find.text('Coffee'));
+      await frame(tester);
+      expect(overlays.shown, isTrue);
+      expect(pins(), isEmpty);
+      source.finish([]);
+      await tester.pumpAndSettle();
     },
   );
 
-  testWidgets('only offline refinements follow camera movements', (
+  for (final fromPin in [false, true]) {
+    testWidgets(
+      'X restores Explore after opening a ${fromPin ? "map pin over a collapsed sheet" : "list result"}',
+      (tester) async {
+        final source = OfflineSource();
+        final map = PannableMap();
+        await pumpExplore(
+          tester,
+          source,
+          map: map,
+          platform: TargetPlatform.android,
+        );
+        final context = tester.element(find.byType(ExploreSheet));
+        final router = GoRouter.of(context);
+        final sheet = SheetScaffold.controllerOf(context);
+        source.suggest('Coffee', 'coffee');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Coffee'));
+        await tester.pump();
+        source.finish([]);
+        await tester.pump();
+        const place = Place(
+          id: 'poi:101',
+          kind: 'poi',
+          name: 'Coffee House',
+          center: LngLat(-122.326, 47.613),
+          tags: {'amenity': 'cafe'},
+        );
+        source.searches.single.complete((places: [place], message: null));
+        await tester.pumpAndSettle();
+        if (fromPin) {
+          sheet.animateTo(const SheetAnchor.collapsed());
+          await tester.pumpAndSettle();
+          expect(sheet.isCollapsed, isTrue);
+          await StoreScope.of(context).places.put(place);
+          openPlaceFromMap(router, place.id);
+        } else {
+          sheet.animateTo(const SheetAnchor.full());
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Coffee House'));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(PlacePage), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(router.state.uri.path, '/explore');
+        expect(sheet.isCollapsed, isFalse);
+        expect(find.text('Coffee'), findsOneWidget);
+        expect(MapScope.overlaysOf(context).explorePlaces!.single.id, place.id);
+      },
+    );
+  }
+
+  for (final width in [390.0, 900.0]) {
+    testWidgets('Explore uses the map under system bars at width $width', (
+      tester,
+    ) async {
+      final map = FakeMap()
+        ..hasGround = true
+        ..cameraState = const CameraState(
+          lng: 0,
+          lat: 0,
+          zoom: 15,
+          bearing: 0,
+          pitch: 0,
+        );
+      final source = FakeSource();
+      await pumpExplore(
+        tester,
+        source,
+        map: map,
+        width: width,
+        platform: TargetPlatform.android,
+      );
+      source.finish([]);
+      final view = tester.view;
+      view.padding = view.viewPadding = const FakeViewPadding(
+        top: 96,
+        right: 32,
+        bottom: 48,
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(ExploreSheet));
+      final viewport = exploreViewport(context);
+      final sheet = SheetScaffold.controllerOf(context);
+      sheet.animateTo(sheet.ranges.single.range.from);
+      await tester.pumpAndSettle();
+      // FakeMap projects each screen pixel to a hundredth of a degree.
+      final height = view.physicalSize.height / view.devicePixelRatio;
+      final bar = tester.getRect(find.byType(AppNavigationBar));
+      final bounds = viewport()!;
+      expect(bounds.south, 0);
+      expect(bounds.east, width / 100);
+      if (bar.width == width) {
+        expect(bounds.west, 0);
+        expect(bounds.north, (height - sheet.extent) / 100);
+        sheet.animateTo(const SheetAnchor.full());
+        await tester.pumpAndSettle();
+        expect(viewport(), bounds);
+      } else {
+        // A docked sheet leaves the full height visible to its right.
+        expect(bounds.west, bar.right / 100);
+        expect(bounds.north, height / 100);
+      }
+      sheet.animateTo(const SheetAnchor.collapsed());
+      await tester.pumpAndSettle();
+      expect(viewport()!.west, 0);
+      expect(viewport()!.north, (bar.width == width ? bar.top : height) / 100);
+    });
+  }
+
+  testWidgets('raising Explore keeps the minimum inset, pins and query area', (
     tester,
   ) async {
-    final mode = OfflineMode.fixed(false);
-    addTearDown(mode.dispose);
+    final map = PannableMap()
+      ..hasGround = true
+      ..cameraState = const CameraState(
+        lng: 0,
+        lat: 0,
+        zoom: 15,
+        bearing: 0,
+        pitch: 0,
+      );
+    final source = MapSource();
+    await pumpFakeApp(
+      tester,
+      location: '/explore',
+      map: map,
+      platform: TargetPlatform.android,
+      exploreSource: source,
+      mapBody: CardinalMap(
+        controller: map,
+        prepare: (_, _, _) async => [],
+        render: (_) => const SizedBox.expand(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(ExploreSheet));
+    final sheet = SheetScaffold.controllerOf(context);
+    final range = sheet.ranges.single;
+    final viewport = exploreViewport(context);
+    sheet.animateTo(range.range.from);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
+    final minimum = viewport()!;
+    expect(map.padding.bottom, range.lower);
+    final calls = source.calls;
+
+    for (final fraction in [.5, 1.0, 0.0]) {
+      sheet.animateWithin(range.range, fraction);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(sheet.extent, closeTo(range.extentAt(fraction), 1));
+      expect(viewport(), minimum);
+      expect(map.padding.bottom, range.lower);
+      expect(source.calls, calls, reason: 'fraction $fraction');
+      expect(MapScope.overlaysOf(context).explorePlaces!.single.id, 'poi:1');
+      expect(find.text('Coffee'), findsOneWidget);
+    }
+    map.cameraMoved.value++;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(source.calls, calls + 1);
+    await tester.pumpAndSettle();
+
+    // The place card still moves the camera with its own height.
+    sheet.animateTo(const SheetAnchor.full());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coffee House'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlacePage), findsOneWidget);
+    expect(map.padding.bottom, sheet.extent);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(map.padding.bottom, range.lower);
+    expect(viewport(), minimum);
+  });
+
+  testWidgets('pans refresh during movement and once for the last position', (
+    tester,
+  ) async {
     final source = FakeSource();
     final map = PannableMap();
-    await pumpExplore(tester, source, map: map, offlineMode: mode);
-    source.suggest('Trailhead', 'trailhead');
+    await pumpExplore(tester, source, map: map);
+    source.suggest('Coffee', 'coffee');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Trailhead'));
-    await frame(tester);
-    source.suggest('No fee', 'free');
-    await tester.pumpAndSettle();
-    map.cameraMoved.value++;
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(source.requests, hasLength(2));
-    await mode.set(true);
-    await frame(tester);
-    expect(source.requests.last.$1, ['trailhead']);
-    expect(source.requests, hasLength(3));
-    source.finish([]);
-    await tester.pumpAndSettle();
-    await mode.set(false);
-    await frame(tester);
-    source.suggest('No fee', 'free');
-    await tester.pumpAndSettle();
-    expect(find.text('No fee'), findsOneWidget);
-    expect(source.requests.last.$1, ['trailhead']);
+    for (var tick = 1; tick <= 7; tick++) {
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(source.requests, hasLength(1 + tick ~/ 3));
+      if (tick % 3 == 0) {
+        source.suggest('Coffee', 'coffee');
+        await tester.pump();
+      }
+    }
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(source.requests, hasLength(4));
+    source.suggest('Coffee', 'coffee');
+    await tester.pump(const Duration(seconds: 1));
+    expect(source.requests, hasLength(4));
   });
 
   testWidgets(
-    'a settled camera refresh preserves selections and ignores stale results',
+    'online and offline places follow camera movements and mode changes',
+    (tester) async {
+      final mode = OfflineMode.fixed(false);
+      addTearDown(mode.dispose);
+      final source = FakeSource();
+      final map = PannableMap();
+      await pumpExplore(tester, source, map: map, offlineMode: mode);
+      source.suggest('Trailhead', 'trailhead');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Trailhead'));
+      await frame(tester);
+      source.suggest('No fee', 'free');
+      await tester.pumpAndSettle();
+      map.cameraMoved.value++;
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(source.requests, hasLength(3));
+      source.suggest('No fee', 'free');
+      await mode.set(true);
+      await frame(tester);
+      expect(source.requests.last.$1, ['trailhead']);
+      expect(source.requests, hasLength(4));
+      source.finish([]);
+      await tester.pumpAndSettle();
+      await mode.set(false);
+      await frame(tester);
+      source.suggest('No fee', 'free');
+      await tester.pumpAndSettle();
+      expect(find.text('No fee'), findsOneWidget);
+      expect(source.requests.last.$1, ['trailhead']);
+    },
+  );
+
+  testWidgets(
+    'a mid-pan refresh preserves selections and ignores stale results',
     (tester) async {
       final source = FakeSource();
       final map = PannableMap();
@@ -377,9 +626,9 @@ void main() {
       map.cameraMoved.value++;
       await tester.pump(const Duration(milliseconds: 200));
       map.cameraMoved.value++;
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 99));
       expect(source.requests, hasLength(2));
-      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 1));
       expect(source.requests, hasLength(3));
       expect(source.requests.last.$1, ['coffee']);
       expect(find.text('Wi-Fi'), findsOneWidget);
@@ -388,6 +637,7 @@ void main() {
       await frame(tester);
       old.complete(
         const ExplorePlan(
+          requestChips: [],
           choices: [ExploreChoice(label: 'Stale', expression: 'stale')],
         ),
       );
@@ -455,7 +705,7 @@ void main() {
       tester.widget<CupertinoSearchTextField>(field).controller!.text,
       'bouldering gym',
     );
-    expect(find.text('open_now'), findsOneWidget);
+    expect(find.text('Open now'), findsOneWidget);
     await tester.tap(find.text('Climbing gym'));
     await frame(tester);
     expect(source.requests.last.$1, ['open_now', 'climbing & sports_center']);
@@ -467,7 +717,8 @@ void main() {
     source.finish([]);
     await tester.pumpAndSettle();
     expect(find.text('Did you mean…'), findsNothing);
-    expect(find.text('open_now & climbing & sports_center'), findsOneWidget);
+    expect(find.text('Open now'), findsOneWidget);
+    expect(find.text('Climbing gym'), findsOneWidget);
   });
 
   testWidgets('a confident match shows its actual label and refinements', (
@@ -526,7 +777,7 @@ void main() {
     expect(find.text('Climbing gym'), findsNothing);
     expect(find.text('Did you mean…'), findsNothing);
     expect(find.text('Coffee'), findsOneWidget);
-    expect(find.text('open_now'), findsOneWidget);
+    expect(find.text('Open now'), findsOneWidget);
   });
 
   testWidgets('hours remain selected when a typed destination is added', (
@@ -540,7 +791,7 @@ void main() {
     ]);
     await frame(tester);
     expect(find.text('Open 24 hours'), findsOneWidget);
-    expect(find.text('No filters selected'), findsOneWidget);
+    expect(find.text('Airmail query'), findsNothing);
     await tester.tap(find.text('Open now'));
     await frame(tester);
     expect(source.requests.last.$1, ['open_now']);
@@ -550,7 +801,7 @@ void main() {
     source.finish([], selection: 'coffee', label: 'Coffee');
     await tester.pumpAndSettle();
     expect(find.text('Open now'), findsOneWidget);
-    expect(find.text('open_now & coffee'), findsOneWidget);
+    expect(find.text('Coffee'), findsOneWidget);
   });
 
   test(
@@ -616,7 +867,7 @@ void main() {
       await tester.tap(find.text('Museums'));
       await frame(tester);
       expect(source.requests.last.$1, ['museum']);
-      expect(find.text('{"all":["museum"]}'), findsOneWidget);
+      expect(find.text('Museums'), findsOneWidget);
       source.finish([
         ('Museums', 'museum'),
         ('Accessible', 'wheelchair_accessible'),
@@ -637,7 +888,7 @@ void main() {
       await tester.tap(find.text('Clear all'));
       await frame(tester);
       expect(source.requests.last.$1, isEmpty);
-      expect(find.text('No filters selected'), findsOneWidget);
+      expect(find.text('Airmail query'), findsNothing);
       expect(source.requests, hasLength(6));
       await tester.tap(
         find.descendant(
@@ -671,7 +922,7 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await frame(tester);
       expect(source.requests.last.$2, 'take-out');
-      expect(find.text('{"all":["wheelchair_accessible"]}'), findsOneWidget);
+      expect(find.text('Accessible'), findsOneWidget);
       source.finish(
         [('Open now', 'open_now')],
         selection: 'takeout',
@@ -681,17 +932,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(sheet.extent, closeTo(previousHeight, 1));
       expect(find.text('Takeout'), findsOneWidget);
-      expect(find.text('wheelchair_accessible & takeout'), findsOneWidget);
+      expect(find.text('Accessible'), findsOneWidget);
       expect(find.text('Open now'), findsOneWidget);
-      expect(
-        find.text('{"all":["wheelchair_accessible","takeout"]}'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Airmail query'));
-      await tester.pumpAndSettle();
-      expect(find.text('Copy'), findsOneWidget);
-      await tester.tap(find.text('Copy'));
-      await tester.pumpAndSettle();
+      expect(find.text('Airmail query'), findsNothing);
       await tester.tap(find.text('Takeout'));
       await frame(tester);
       expect(source.requests.last.$1, ['wheelchair_accessible']);
@@ -714,7 +957,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('something else'), findsOneWidget);
-      expect(find.text('No filters selected'), findsOneWidget);
+      expect(find.text('Airmail query'), findsNothing);
       await tester.enterText(field, 'coffee');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await frame(tester);
@@ -723,6 +966,7 @@ void main() {
       await frame(tester);
       old.complete(
         const ExplorePlan(
+          requestChips: [],
           selection: ExploreChoice(label: 'Coffee', expression: 'coffee'),
           choices: [],
         ),
@@ -730,7 +974,7 @@ void main() {
       source.finish([]);
       await frame(tester);
       expect(find.text('park'), findsOneWidget);
-      expect(find.text('No filters selected'), findsOneWidget);
+      expect(find.text('Airmail query'), findsNothing);
     },
   );
 

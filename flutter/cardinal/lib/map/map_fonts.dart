@@ -47,3 +47,18 @@ void registerMapFontLicenses() {
     }
   });
 }
+
+/// The first plain font list any of the style's [layers] uses, which it's sure to have.
+List<Object?> styleFont(List<Object?> layers) {
+  for (final layer in layers.cast<Map<String, Object?>>()) {
+    final layout = layer['layout'];
+    if (layout is! Map<String, Object?>) continue;
+    final font = layout['text-font'];
+    if (font is List<Object?> &&
+        font.isNotEmpty &&
+        font.every((f) => f is String && f.contains(' '))) {
+      return font;
+    }
+  }
+  return const ['Noto Sans Regular'];
+}

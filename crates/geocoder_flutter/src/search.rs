@@ -124,7 +124,14 @@ impl DeviceIndex {
         };
         Ok(Some((
             legacy,
-            self.index.explore(chips, bbox, prefs, hour, 10, legacy)?,
+            self.index.explore(
+                &crate::selection::grouped(chips),
+                bbox,
+                prefs,
+                hour,
+                10,
+                legacy,
+            )?,
         )))
     }
 

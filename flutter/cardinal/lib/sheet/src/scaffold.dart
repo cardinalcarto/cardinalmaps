@@ -350,7 +350,15 @@ class _SheetScaffoldState extends State<SheetScaffold>
   }
 
   void _setActive(_SheetEntry? entry) {
+    if (entry != null &&
+        entry != _active &&
+        entry.expandOnReturn &&
+        !_controller.arrivingCollapsed &&
+        entry.memory == const _AtAnchor(SheetAnchor.collapsed())) {
+      entry.memory = null;
+    }
     _active = entry;
+    _controller._setMapInsetFraction(entry?.mapInsetFraction);
     final geometry = _geometry;
     if (entry == null || geometry == null) return;
     _controller._setAnchors(

@@ -19,11 +19,10 @@ pub struct ExploreQuery {
     pub raw: String,
 }
 
-/// Generate the developer preview after a change to the selected chips.
-/// Reparse each chip separately so a union can never bypass another chip.
+/// Translate the same grouped selection used by both place lookups.
 #[frb(sync)]
 pub fn explore_query(chips: Vec<String>) -> Option<ExploreQuery> {
-    let mut queries = parse_chips(&chips)?;
+    let mut queries = crate::selection::grouped(&parse_chips(&chips)?);
     let query = match queries.len() {
         0 => return None,
         1 => queries.pop()?,
@@ -50,6 +49,8 @@ pub struct ExploreChoice {
 }
 
 pub struct ExplorePlan {
+    /// Expressions sent to the online places API, in first selection order.
+    pub request_chips: Vec<String>,
     pub selection: Option<ExploreChoice>,
     pub choices: Vec<ExploreChoice>,
 }
@@ -61,7 +62,7 @@ pub(super) fn parse_chips(inputs: &[String]) -> Option<Vec<explore::Query>> {
         .collect()
 }
 
-/// Interpret only the submitted text. Prior chips are always intersected.
+/// Interpret only the submitted text. Rank using the individual chips.
 /// With submitted text, a plan without a selection contains possible
 /// destinations to choose from. The submitted text stays editable in this case.
 pub fn explore_plan(
@@ -107,6 +108,7 @@ pub(super) fn prepare(
                 Prediction::Choices(options) => {
                     return Some((
                         ExplorePlan {
+                            request_chips: vec![],
                             selection: None,
                             choices: options
                                 .iter()
@@ -122,6 +124,10 @@ pub(super) fn prepare(
     };
     Some((
         ExplorePlan {
+            request_chips: crate::selection::grouped(&active)
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
             selection,
             choices: vec![],
         },

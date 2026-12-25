@@ -996,10 +996,12 @@ impl SseDecode for crate::api::explore::ExploreContext {
 impl SseDecode for crate::api::explore::ExplorePlan {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_requestChips = <Vec<String>>::sse_decode(deserializer);
         let mut var_selection =
             <Option<crate::api::explore::ExploreChoice>>::sse_decode(deserializer);
         let mut var_choices = <Vec<crate::api::explore::ExploreChoice>>::sse_decode(deserializer);
         return crate::api::explore::ExplorePlan {
+            request_chips: var_requestChips,
             selection: var_selection,
             choices: var_choices,
         };
@@ -1698,6 +1700,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::explore::ExploreContext>
 impl flutter_rust_bridge::IntoDart for crate::api::explore::ExplorePlan {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.request_chips.into_into_dart().into_dart(),
             self.selection.into_into_dart().into_dart(),
             self.choices.into_into_dart().into_dart(),
         ]
@@ -2144,6 +2147,7 @@ impl SseEncode for crate::api::explore::ExploreContext {
 impl SseEncode for crate::api::explore::ExplorePlan {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<String>>::sse_encode(self.request_chips, serializer);
         <Option<crate::api::explore::ExploreChoice>>::sse_encode(self.selection, serializer);
         <Vec<crate::api::explore::ExploreChoice>>::sse_encode(self.choices, serializer);
     }
