@@ -26,7 +26,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         creating = false
         AppEngine.markRestored()
-        AppEngine.voiceFilePicker?.activityCreated(this, savedInstanceState)
+        AppEngine.documentPicker?.activityCreated(this, savedInstanceState)
         // Not when recreated, whose intent was taken the first time.
         if (savedInstanceState == null) {
             takeOpen(intent)
@@ -95,7 +95,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        AppEngine.voiceFilePicker?.saveRequest(this, outState)
+        AppEngine.documentPicker?.saveRequest(this, outState)
     }
 
     override fun onDestroy() {
@@ -105,10 +105,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == VoiceFilePicker.REQUEST) {
-            AppEngine.voiceFilePicker?.picked(this, resultCode, data?.data)
-        } else {
-            super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            DocumentPicker.VOICE, DocumentPicker.SAVED_PLACES ->
+                AppEngine.documentPicker?.picked(this, requestCode, resultCode, data?.data)
+            else -> super.onActivityResult(requestCode, resultCode, data)
         }
     }
 
