@@ -242,7 +242,7 @@ void main() {
       expect(overlays.exploring, isFalse);
       final calls = source.calls;
       map.cameraMoved.value++;
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(seconds: 1));
       expect(source.calls, calls);
       await tab('Explore');
       expect(sheet.extent, closeTo(height, 1));
@@ -415,7 +415,7 @@ void main() {
       await frame(tester);
       expect(source.searches, hasLength(1));
       map.cameraMoved.value++;
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 1));
       source.finish([]);
       await frame(tester);
       expect(source.searches, hasLength(2));
@@ -605,7 +605,7 @@ void main() {
     await tester.pumpAndSettle();
     sheet.animateTo(range.range.from);
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(seconds: 1));
     final minimum = viewport()!;
     expect(map.padding.bottom, range.lower);
     final calls = source.calls;
@@ -613,7 +613,7 @@ void main() {
     for (final fraction in [.5, 1.0, 0.0]) {
       sheet.animateWithin(range.range, fraction);
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(seconds: 1));
       expect(sheet.extent, closeTo(range.extentAt(fraction), 1));
       expect(viewport(), minimum);
       expect(map.padding.bottom, range.lower);
@@ -622,7 +622,7 @@ void main() {
       expect(find.text('Coffee'), findsOneWidget);
     }
     map.cameraMoved.value++;
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(seconds: 1));
     expect(source.calls, calls + 1);
     await tester.pumpAndSettle();
 
@@ -639,7 +639,7 @@ void main() {
     expect(viewport(), minimum);
   });
 
-  testWidgets('pans refresh during movement and once for the last position', (
+  testWidgets('pans refresh once per second and once for the last position', (
     tester,
   ) async {
     final source = FakeSource();
@@ -647,16 +647,16 @@ void main() {
     await pumpExplore(tester, source, map: map);
     source.suggest('Coffee', 'coffee');
     await tester.pumpAndSettle();
-    for (var tick = 1; tick <= 7; tick++) {
+    for (var tick = 1; tick <= 21; tick++) {
       map.cameraMoved.value++;
       await tester.pump(const Duration(milliseconds: 100));
-      expect(source.requests, hasLength(1 + tick ~/ 3));
-      if (tick % 3 == 0) {
+      expect(source.requests, hasLength(1 + tick ~/ 10));
+      if (tick % 10 == 0) {
         source.suggest('Coffee', 'coffee');
         await tester.pump();
       }
     }
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 900));
     expect(source.requests, hasLength(4));
     source.suggest('Coffee', 'coffee');
     await tester.pump(const Duration(seconds: 1));
@@ -678,7 +678,7 @@ void main() {
       source.suggest('No fee', 'free');
       await tester.pumpAndSettle();
       map.cameraMoved.value++;
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 1));
       expect(source.requests, hasLength(3));
       source.suggest('No fee', 'free');
       await mode.set(true);
@@ -710,7 +710,7 @@ void main() {
       await frame(tester);
       await raiseExplore(tester);
       map.cameraMoved.value++;
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 900));
       map.cameraMoved.value++;
       await tester.pump(const Duration(milliseconds: 99));
       expect(source.requests, hasLength(2));

@@ -154,9 +154,9 @@ class _ExploreSheetState extends State<ExploreSheet> {
         !_filters.loading) {
       return;
     }
-    // Sample the latest bounds once per window, even during a long pan.
+    // Sample the latest bounds once per second, even during a long pan.
     if (_viewportTimer?.isActive ?? false) return;
-    _viewportTimer = Timer(const Duration(milliseconds: 300), () {
+    _viewportTimer = Timer(const Duration(seconds: 1), () {
       if (!_focus.hasFocus) _filters.viewportChanged();
     });
   }
