@@ -15,7 +15,8 @@ import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/theme.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoNavigationBar;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoIcons, CupertinoNavigationBar;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -519,6 +520,26 @@ void main() {
       expect(tester.getSize(find.byTooltip('Settings')), const Size(48, 48));
     });
 
+    testWidgets('the Android gear opens Settings even outside the disc', (
+      tester,
+    ) async {
+      await pumpFakeApp(tester, settingsButton: true);
+      final gear = find.descendant(
+        of: find.byTooltip('Settings'),
+        matching: find.byIcon(Icons.settings),
+      );
+      final button = tester.getRect(find.byTooltip('Settings'));
+      final center = tester.getCenter(gear);
+      expect(center.dx, greaterThan(button.center.dx));
+      expect(center.dy, greaterThan(button.center.dy));
+      // Tap the lower right of the gear, beyond the circular picture's edge.
+      final point = center + const Offset(5, 5);
+      expect((point - button.center).distance, greaterThan(button.width / 2));
+      await tester.tapAt(point);
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+    });
+
     testWidgets('opens Settings, full screen', (tester) async {
       await pumpFakeApp(tester, settingsButton: true);
       await tester.tap(find.byTooltip('Settings'));
@@ -564,6 +585,7 @@ void main() {
         platform: TargetPlatform.iOS,
       );
       expect(find.bySemanticsLabel('Settings'), findsOneWidget);
+      expect(find.byIcon(CupertinoIcons.gear_solid), findsOneWidget);
       expect(
         find.byType(Material).evaluate().where((e) {
           final m = e.widget as Material;

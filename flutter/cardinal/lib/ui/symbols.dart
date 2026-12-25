@@ -36,6 +36,7 @@ class AppSymbols {
   IconData get edit => _pick(CupertinoIcons.pencil, Icons.edit_outlined);
   IconData get check => _pick(CupertinoIcons.checkmark, Icons.check);
   IconData get search => _pick(CupertinoIcons.search, Icons.search);
+  IconData get settings => _pick(CupertinoIcons.gear_solid, Icons.settings);
   IconData get myLocation => _pick(CupertinoIcons.location, Icons.my_location);
 
   /// Back to following you while navigating: iOS's Current Location after a pan,

@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +6,7 @@ import '../map/map_control.dart';
 import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
 import '../ui/glass.dart';
+import '../ui/symbols.dart';
 import 'settings_page.dart';
 
 /// The app's picture in a circle at the top start corner of the map, opening Settings:
@@ -57,56 +57,62 @@ class SettingsButton extends StatelessWidget {
       ),
     );
     void open() => context.push(settingsLocation);
-    if (isCupertinoOf(context)) {
-      final colors = Theme.of(context).colorScheme;
+    final cupertino = isCupertinoOf(context);
+    final colors = Theme.of(context).colorScheme;
+    final button = Stack(
+      alignment: AlignmentDirectional.bottomEnd,
+      children: [
+        if (cupertino)
+          AppGlassLayer(
+            tintAmount: 0.8,
+            child: GlassSurface(
+              radius: size / 2,
+              floating: true,
+              child: SizedBox.square(dimension: size, child: picture),
+            ),
+          )
+        else
+          Material(
+            color: colors.surface,
+            shape: const CircleBorder(),
+            elevation: 6,
+            child: picture,
+          ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            shape: BoxShape.circle,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Icon(
+              AppSymbols.of(context).settings,
+              size: 17,
+              color: colors.onSurface,
+            ),
+          ),
+        ),
+        // Keep the full badge tappable beyond the circular Material's edge.
+        if (!cupertino)
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(customBorder: const CircleBorder(), onTap: open),
+            ),
+          ),
+      ],
+    );
+    if (cupertino) {
       return Semantics(
         label: 'Settings',
         button: true,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: open,
-          child: Stack(
-            alignment: AlignmentDirectional.bottomEnd,
-            children: [
-              AppGlassLayer(
-                tintAmount: 0.8,
-                child: GlassSurface(
-                  radius: size / 2,
-                  floating: true,
-                  child: SizedBox.square(dimension: size, child: picture),
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  shape: BoxShape.circle,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: Icon(
-                    CupertinoIcons.gear_solid,
-                    size: 17,
-                    color: colors.onSurface,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          child: button,
         ),
       );
     }
-    return Tooltip(
-      message: 'Settings',
-      child: Material(
-        color: Theme.of(context).colorScheme.surface,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        elevation: 6,
-        child: InkWell(
-          onTap: open,
-          child: SizedBox.square(dimension: size, child: picture),
-        ),
-      ),
-    );
+    return Tooltip(message: 'Settings', child: button);
   }
 }
