@@ -45,7 +45,7 @@ void main() {
   }) async {
     // Tall enough for every section.
     tester.view
-      ..physicalSize = const Size(400, 1400) * 2
+      ..physicalSize = const Size(400, 1800) * 2
       ..devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final router = GoRouter(

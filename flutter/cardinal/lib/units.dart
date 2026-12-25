@@ -1,4 +1,4 @@
-/// The units the app measures in, for directions and, later, the topo map.
+/// Distance and height units. Topographic contours have their own setting.
 library;
 
 import 'dart:ui' show Locale;
@@ -39,8 +39,7 @@ enum UnitSystem {
 /// metric but for miles on the road.
 const _imperialRegions = {'US', 'LR', 'MM', 'GB'};
 
-/// The units the app measures in. Not in the settings screen yet: it follows the device's
-/// region.
+/// The units the app measures in, following the device's region by default.
 final unitSystem = Setting.choice(
   'units',
   UnitSystem.values,

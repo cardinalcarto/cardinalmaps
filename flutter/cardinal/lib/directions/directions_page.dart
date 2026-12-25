@@ -598,8 +598,10 @@ class _DirectionsPageState extends State<DirectionsPage>
     }
   }
 
-  /// Walking, and getting to stops if no way has been chosen, follow the default.
   void _wheelchairChanged(bool wheelchair) {
+    // Only an actual switch to wheelchair resets a previous transit choice.
+    // The initial watch event must preserve choices made since that switch.
+    if (wheelchair && !_directions!.wheelchair) _rememberedAccess = null;
     _directions!
       ..setWheelchair(wheelchair)
       ..setTransitAccess(

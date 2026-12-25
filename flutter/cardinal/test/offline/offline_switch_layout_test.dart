@@ -3,8 +3,7 @@ import 'dart:ui' show SemanticsAction;
 
 import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/offline_mode.dart';
-import 'package:cardinal/offline/offline_mode_tile.dart';
-import 'package:cardinal/ui/adaptive.dart' show AppSwitch;
+import 'package:cardinal/ui/adaptive.dart' show AppSwitch, AppSwitchTile;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,13 +37,17 @@ void main() {
 
   const offline = 'Offline mode';
   const transit = 'Live transit in offline mode';
+  const wheelchair = 'Wheelchair routing';
+  const history = 'Save search history';
   const descriptions = {
+    wheelchair: 'Use for walking and transit by default.',
+    history: 'Keep recent searches on this device.',
     offline: "Use only what's downloaded",
     transit: 'Get arrivals online. Trips stay on this device.',
   };
 
   Finder control(String title) => find.descendant(
-    of: find.byType(title == offline ? OfflineModeTile : LiveTransitTile),
+    of: find.widgetWithText(AppSwitchTile, title),
     matching: find.byType(AppSwitch),
   );
 
@@ -63,7 +66,7 @@ void main() {
     final label = find.text(title);
     final description = descriptions[title]!;
     final toggle = control(title);
-    await reveal(tester, label);
+    await reveal(tester, find.widgetWithText(AppSwitchTile, title));
     for (final text in [title, description]) {
       final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
       expect(paragraph.didExceedMaxLines, isFalse, reason: text);
@@ -140,6 +143,16 @@ void main() {
             await tester.pumpAndSettle();
             expect(mode.value, isFalse);
             await check(tester, transit, scale, on: true, enabled: false);
+            if (route == '/settings') {
+              await reveal(tester, find.text('Distance units'));
+              await tester.tap(find.text('Distance units'));
+              await tester.pumpAndSettle();
+              await tester.tap(find.text('Metric'));
+              await tester.pumpAndSettle();
+              expect(find.text('Metric'), findsOneWidget);
+              await check(tester, wheelchair, scale, on: false, enabled: true);
+              await check(tester, history, scale, on: true, enabled: true);
+            }
           }, variant: TargetPlatformVariant.only(platform));
         }
       }
