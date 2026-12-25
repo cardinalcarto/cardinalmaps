@@ -8,7 +8,7 @@ import 'navigation.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `leg_congestion`, `maneuver_type`, `modifier`, `new`, `new`, `of_number`, `of_value`, `of`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `segments`, `slowdown`, `step_signs`, `to_log_json`, `valhalla_language`, `valhalla`
+// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `leg_congestion`, `maneuver_type`, `modifier`, `new`, `new`, `of_number`, `of_value`, `of`, `profile`, `request_through`, `route_details`, `runs`, `segments`, `slowdown`, `step_details`, `step_signs`, `to_log_json`, `valhalla_language`, `valhalla`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LoadedRoute`, `LoggedRoute`, `LoggedVersion`, `OsrmAdmin`, `OsrmAnnotation`, `OsrmAnswer`, `OsrmIntersection`, `OsrmLegDetails`, `OsrmLeg`, `OsrmManeuver`, `OsrmRoute`, `OsrmRun`, `OsrmStep`, `RouteDetails`, `StepDetails`, `StepSigns`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `from_log_json`
@@ -478,9 +478,8 @@ class DirectionsStep {
   /// How long this step takes, in seconds.
   final double duration;
 
-  /// What a driver calls the road this step is on: its route number if it has one
-  /// ("I-5 North", "SR 99"), else the street's name. None if the road has neither, or
-  /// the answer didn't say.
+  /// The route number on motorways and the street name on other roads.
+  /// Uses whichever is available if only one is given, or none if both are absent.
   final String? roadName;
 
   /// What its maneuver is, broadly: a turn, a merge, the arrival. None if the answer

@@ -39,32 +39,39 @@ impl RoadClasses {
     }
 }
 
-/// What a driver calls the road a step is on, from the step's `name` and `ref`: the
-/// street's name if it has one, else its route number, else nothing.
-///
-/// The street's name comes first because it's what people who drive a numbered street
-/// call it, and what its signs say; a motorway usually has only a number. Each of the two
-/// can list several, `; `-separated, and the first is taken.
+/// Prefer the route number on motorways and the street name elsewhere.
+/// Fall back to the other if the preferred field has no nonempty entry.
+/// Both fields can list several values separated by semicolons.
 ///
 /// Valhalla writes route numbers as OpenStreetMap tags them, so an Interstate is
 /// `I 5 North`, with the direction where the data has one. In the United States
 /// (`in_united_states`) that is written as it's signed and said, `I-5 North`. Other
 /// numbers are left as they are: a state route is `SR 99` whatever the state.
-pub(crate) fn road_name(name: &str, refs: Option<&str>, in_united_states: bool) -> Option<String> {
+pub(crate) fn road_name(
+    name: &str,
+    refs: Option<&str>,
+    classes: RoadClasses,
+    in_united_states: bool,
+) -> Option<String> {
     let first = |list: &str| {
         list.split(';')
             .map(str::trim)
             .find(|item| !item.is_empty())
             .map(str::to_owned)
     };
-    if let Some(name) = first(name) {
-        return Some(name);
+    let name = || first(name);
+    let number = || {
+        let number = refs.and_then(first)?;
+        Some(match interstate_number(&number) {
+            Some(rest) if in_united_states => format!("I-{rest}"),
+            _ => number,
+        })
+    };
+    if classes.motorway {
+        number().or_else(name)
+    } else {
+        name().or_else(number)
     }
-    let number = refs.and_then(first)?;
-    Some(match interstate_number(&number) {
-        Some(rest) if in_united_states => format!("I-{rest}"),
-        _ => number,
-    })
 }
 
 /// What follows `I ` in an Interstate's route number as OpenStreetMap tags it (`5 North`
@@ -1025,40 +1032,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_road_is_called_by_its_name_before_its_number() {
-        // A motorway has only a number.
-        assert_eq!(road_name("", Some("SR 99"), true).as_deref(), Some("SR 99"));
+    fn a_motorway_falls_back_to_its_name_without_a_route_number() {
+        for refs in [None, Some(" ; ")] {
+            assert_eq!(
+                road_name(" ; Seattle Freeway; Other", refs, MOTORWAY, true).as_deref(),
+                Some("Seattle Freeway")
+            );
+        }
+    }
+
+    #[test]
+    fn other_roads_prefer_the_street_name() {
         // A street with a number is still the street.
         assert_eq!(
-            road_name("Avinguda de Tarragona", Some("CG-1"), false).as_deref(),
+            road_name("Avinguda de Tarragona", Some("CG-1"), STREET, false).as_deref(),
             Some("Avinguda de Tarragona")
         );
         assert_eq!(
-            road_name("Rainier Avenue South", None, true).as_deref(),
+            road_name("Rainier Avenue South", None, STREET, true).as_deref(),
             Some("Rainier Avenue South")
         );
         // The first of several.
         assert_eq!(
-            road_name("Main Street; High Street", Some("US 2"), true).as_deref(),
+            road_name("Main Street; High Street", Some("US 2"), STREET, true).as_deref(),
             Some("Main Street")
         );
         assert_eq!(
-            road_name("", Some("US 2; SR 9"), true).as_deref(),
+            road_name("", Some("US 2; SR 9"), STREET, true).as_deref(),
             Some("US 2")
         );
         // An empty name is no name.
         assert_eq!(
-            road_name(" ; ", Some("SR 513"), true).as_deref(),
+            road_name(" ; ", Some("SR 513"), STREET, true).as_deref(),
             Some("SR 513")
         );
-        assert_eq!(road_name("", None, true), None);
-        assert_eq!(road_name("", Some(" ; "), false), None);
+        assert_eq!(road_name("", None, STREET, true), None);
+        assert_eq!(road_name("", Some(" ; "), STREET, false), None);
     }
 
     #[test]
     fn an_interstate_is_written_as_signed_in_the_united_states() {
-        let named =
-            |number: &str, in_united_states| road_name("", Some(number), in_united_states).unwrap();
+        let named = |number: &str, in_united_states| {
+            road_name("", Some(number), MOTORWAY, in_united_states).unwrap()
+        };
         assert_eq!(named("I 5 North", true), "I-5 North");
         assert_eq!(named("I 405", true), "I-405");
         assert_eq!(named("I 35E South; US 77", true), "I-35E South");
