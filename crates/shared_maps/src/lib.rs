@@ -1,14 +1,20 @@
 //! Collaborative maps. Each map owns an independent OpenMLS group.
 #![forbid(unsafe_code)]
 
-pub mod document;
-pub mod group;
-pub mod invite;
-pub mod lists;
-pub mod wire;
+mod client;
+mod document;
+mod group;
+mod invite;
+mod lists;
+mod replica;
+mod sync;
+mod vault;
+mod visibility;
+mod wire;
 
+pub use client::{Action, Client};
 pub use document::Place;
-pub use wire::{Mode, Reason, Role};
+pub use wire::{Mode, Reason, Request, Role};
 
 fn valid_hex(s: &str, n: usize) -> bool {
     s.len() == n

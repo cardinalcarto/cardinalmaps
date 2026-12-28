@@ -142,6 +142,20 @@ impl Edit {
             _ => (None, self),
         }
     }
+
+    /// The destination must still exist when publishing offline work.
+    /// A move *out* of a concurrently deleted subtree can still succeed.
+    pub fn destination(&self) -> Option<&str> {
+        let (parent, edit) = self.scoped();
+        match edit {
+            Self::Add(_) | Self::AddMany(_) => parent,
+            Self::Relocate { to, .. } => to.as_deref(),
+            Self::Lists(ListEdit::Create { parent, .. } | ListEdit::Move { parent, .. }) => {
+                parent.as_deref()
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -347,10 +361,26 @@ impl Document {
     /// Only called for an authenticated admin. Import in isolation so a
     /// malformed or incomplete delta cannot leave a half-applied document.
     pub fn apply(&mut self, delta: &[u8], author: &str, op: &str) -> Result<Change> {
+        self.merge(delta, author, op, None)
+    }
+
+    pub fn merge(
+        &mut self,
+        delta: &[u8],
+        author: &str,
+        op: &str,
+        destination: Option<&str>,
+    ) -> Result<Change> {
         let meta = LoroDoc::decode_import_blob_meta(delta, true)?;
         ensure!(meta.mode == EncodedBlobMode::Updates && meta.change_num <= 32);
         let doc = LoroDoc::from_snapshot(&self.0)?;
         let old = read(&doc)?;
+        if let Some(id) = destination {
+            ensure!(
+                old.lists.iter().any(|list| list.id == id),
+                "deleted destination"
+            );
+        }
         let titles = Lists::titles(&doc)?;
         // An element keeps its ID through a reorder or a move between lists.
         // A separate copy of the same POI must carry its own edit, even if

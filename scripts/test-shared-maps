@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise the delivery service with PostgreSQL and object storage fixtures."""
+"""Exercise real PostgreSQL, object storage fixtures and mobile clients locally."""
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 from tempfile import TemporaryDirectory
+import time
+from urllib.request import ProxyHandler, build_opener
 
 root = Path(__file__).resolve().parent.parent
 service = root / "delivery_service"
@@ -30,8 +34,57 @@ def postgres():
             run("pg_ctl", "-D", db, "stop")
 
 
+@contextmanager
+def delivery(env):
+    metadata = run("cargo", "metadata", "--format-version=1", "--no-deps",
+                   cwd=service, capture_output=True)
+    target = Path(json.loads(metadata.stdout)["target_directory"])
+    # The owner exists only in this disposable cluster. Exercise the same
+    # two startup modes and grants that a production deployment uses.
+    binary = target / "debug/delivery_service"
+    run(binary, "--migrations", "only", env=env, cwd=service)
+    url = env["DATABASE_URL"]
+    run("psql", "-Xq", url, "-v", "ON_ERROR_STOP=1", "-v", "runtime_role=deliveryruntime",
+        "-c", "CREATE ROLE deliveryruntime LOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+        "-f", "runtime-grants.sql", cwd=service)
+    serving = dict(env, DATABASE_URL=url.replace("deliverytest@", "deliveryruntime@", 1))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{sock.getsockname()[1]}"
+    process = subprocess.Popen(
+        [binary, "--migrations", "verify", "--postgres-only", "--bind", addr],
+        env=serving, cwd=service,
+    )
+    http = build_opener(ProxyHandler({}))
+    try:
+        for _ in range(100):
+            if process.poll() is not None:
+                raise RuntimeError("delivery server stopped")
+            try:
+                with http.open(f"http://{addr}/health", timeout=1) as reply:
+                    if reply.status == 200:
+                        break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise TimeoutError("delivery server failed to start")
+        yield addr
+    finally:
+        process.terminate()
+        process.wait(timeout=15)
+
+
 if __name__ == "__main__":
+    run("cargo", "build", "--locked", cwd=service)
     with postgres() as url:
         env = dict(os.environ, DATABASE_URL=url)
         run("cargo", "test", "--locked", "--", "--include-ignored",
             cwd=service, env=env)
+        with delivery(env) as addr:
+            clients = dict(os.environ, CARDINAL_DELIVERY_TEST_ADDR=addr)
+            # All scenarios share one service with eight request slots.
+            # Bound unrelated test cases without serializing the devices
+            # racing inside a case or changing the service's overload policy.
+            run("cargo", "test", "--locked", "-p", "shared_maps",
+                "--", "--include-ignored", "--test-threads=4", cwd=root / "crates",
+                env=clients)
