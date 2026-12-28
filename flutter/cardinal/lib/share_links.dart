@@ -10,17 +10,14 @@ import 'geocoder/address.dart';
 import 'geocoder/geocoder.dart';
 import 'offline/offline_mode.dart';
 import 'routes.dart';
+import 'shared_maps/common.dart';
+import 'shared_maps/link.dart';
+import 'shared_maps/maps_page.dart';
 import 'speech/shared_voice_page.dart';
 import 'speech/voice_share.dart';
 import 'store/store.dart';
 
 const _host = 'cardinal.place';
-
-// Airmail's poi:<u64> and wof:<u64>. Keep the digits as text, including on the web.
-final _number = RegExp(r'^[1-9][0-9]{0,19}$');
-bool _valid(String digits) =>
-    _number.hasMatch(digits) &&
-    (digits.length < 20 || digits.compareTo('18446744073709551615') <= 0);
 
 /// Share POIs and areas by ID and addresses by their displayed text and pin.
 /// Never include saved names, notes or the original search query.
@@ -46,7 +43,9 @@ Uri? sharePlaceLink(Place place) {
   };
   if (prefix == null || !place.id.startsWith('$prefix:')) return null;
   final digits = place.id.substring(prefix.length + 1);
-  return _valid(digits) ? Uri.https(_host, '/$prefix/$digits') : null;
+  return isPublicPlaceId(place.id)
+      ? Uri.https(_host, '/$prefix/$digits')
+      : null;
 }
 
 // Same wire format and limits as deploy/cardinal-place/public/address.js.
@@ -130,7 +129,7 @@ Future<Place> _validatedAddress(AddressLookup lookup, Geocoder geocoder) async {
 }
 
 /// Take public links before the router can treat their paths as internal routes.
-/// Only place IDs enter router state. Never persist a voice key.
+/// Only place IDs enter router state. Never persist a voice key or map link.
 class ShareLinkObserver with WidgetsBindingObserver {
   ShareLinkObserver(this.router);
 
@@ -165,6 +164,19 @@ class ShareLinkObserver with WidgetsBindingObserver {
     if (uri.authority == 'open.cardinal.place') uri = uri.replace(host: _host);
     if (uri.authority != _host) return true;
     final linkNumber = ++_link;
+    if (uri.path == '/map/join') {
+      final link = SharedMapLink.parse(uri);
+      _whenReady((navigator) {
+        unawaited(
+          openSharedSheetFromOutside(
+            navigator,
+            JoinMapPage(link: link),
+            stillWanted: () => _link == linkNumber,
+          ),
+        );
+      });
+      return true;
+    }
     if (uri.path.startsWith('/voice/')) {
       final link = VoiceLink.parse(uri);
       _whenReady((navigator) {
@@ -203,7 +215,7 @@ class ShareLinkObserver with WidgetsBindingObserver {
       return true;
     }
     if (uri.path.split('/') case ['', final prefix, final digits]
-        when (prefix == 'poi' || prefix == 'wof') && _valid(digits)) {
+        when isPublicPlaceId('$prefix:$digits')) {
       _whenReady((_) => openPlaceFromMap(router, '$prefix:$digits'));
     }
     return true;

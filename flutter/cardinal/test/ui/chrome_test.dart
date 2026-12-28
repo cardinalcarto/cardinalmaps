@@ -33,7 +33,7 @@ void main() {
       tester,
     ) async {
       await pumpFakeApp(tester, platform: _ios);
-      for (final label in ['Saved', 'Search', 'Transit', 'Offline']) {
+      for (final label in ['My Maps', 'Search', 'Transit', 'Offline']) {
         expect(
           find.descendant(
             of: find.byType(AppNavigationBar),
@@ -67,9 +67,9 @@ void main() {
           matching: find.byType(FractionallySizedBox),
         );
         final start = tester.getCenter(_tab('Search')).dx;
-        final end = tester.getCenter(_tab('Saved')).dx;
+        final end = tester.getCenter(_tab('My Maps')).dx;
         expect(tester.getCenter(lens).dx, closeTo(start, 0.1));
-        await tester.tap(_tab('Saved'));
+        await tester.tap(_tab('My Maps'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 80));
         expect(
@@ -87,12 +87,12 @@ void main() {
       final semantics = tester.ensureSemantics();
       final router = await pumpFakeApp(tester, platform: _ios);
       expect(_selected(tester, 'Search'), isTrue);
-      expect(_selected(tester, 'Saved'), isFalse);
+      expect(_selected(tester, 'My Maps'), isFalse);
 
-      await tester.tap(_tab('Saved'));
+      await tester.tap(_tab('My Maps'));
       await tester.pumpAndSettle();
       expect(router.state.uri.path, '/saved');
-      expect(_selected(tester, 'Saved'), isTrue);
+      expect(_selected(tester, 'My Maps'), isTrue);
       expect(_selected(tester, 'Search'), isFalse);
       semantics.dispose();
     });
@@ -130,9 +130,8 @@ void main() {
       // At 40% the sheet already tints the glass behind the title.
       expect(find.byKey(sheetGlassKey), findsOneWidget);
       expect(tester.widget<ColoredBox>(header).color.a, 0);
-      SheetScaffold.controllerOf(
-        tester.element(find.text('Saved places').first),
-      ).animateTo(const SheetAnchor.full());
+      SheetScaffold.controllerOf(tester.element(find.text('My Maps').first))
+          .animateTo(const SheetAnchor.full());
       await tester.pumpAndSettle();
       // At full height the header covers rows that scroll under it.
       expect(find.byKey(sheetGlassKey), findsNothing);
@@ -185,11 +184,10 @@ void main() {
 
       showSheetMessage(context, 'Saved');
       await tester.pumpAndSettle();
-      expect(find.text('Saved'), findsWidgets);
+      expect(find.text('Saved'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      // Only the tab's label is left.
-      expect(find.text('Saved'), findsOneWidget);
+      expect(find.text('Saved'), findsNothing);
     });
 
     testWidgets('a new one takes the place of the last', (tester) async {

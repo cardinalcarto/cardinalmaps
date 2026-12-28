@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart' show privacyPolicyUrl;
 import '../offline/offline_mode.dart';
+import '../shared_maps/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
@@ -140,7 +141,7 @@ Future<bool> moderateVoice(
   } else if (await showAppDialog<bool>(
         context: context,
         title: 'Block creator?',
-        message: 'This stops other links from this creator opening on this device. Installed voices can be deleted separately.',
+        message: 'This blocks new voice and map links from this creator and hides their shared map contributions on this device. They can still read maps you share. Installed voices can be deleted separately.',
         actions: const [
           AppDialogAction(label: 'Cancel', value: false),
           AppDialogAction(label: 'Block creator', value: true),
@@ -193,6 +194,15 @@ final _lastVoiceNotice = Setting<String>(
   decode: (value) => value is String ? value : '',
 );
 
+// A toast means "announced", not "read". Leave the badge until the user
+// has actually seen the newest notice in the inbox.
+final _lastReadNotice = Setting<String>(
+  'speech.lastReadNotice',
+  '',
+  encode: (value) => value,
+  decode: (value) => value is String ? value : '',
+);
+
 String _marker(VoiceNotice notice) =>
     '${notice.date.microsecondsSinceEpoch}/${notice.kind}/${notice.id ?? ''}';
 
@@ -225,6 +235,8 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
   bool _checking = false;
   _SharedLinksPageState? _openPage;
   String? _seen;
+  String? _read;
+  final _notices = ValueNotifier<({VoiceInbox inbox, bool unread})?>(null);
 
   @override
   void initState() {
@@ -262,6 +274,28 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
     }
   }
 
+  void _showInbox(VoiceInbox inbox) {
+    final latest = inbox.notices.firstOrNull;
+    _notices.value = latest == null
+        ? null
+        : (inbox: inbox, unread: _marker(latest) != _read);
+  }
+
+  Future<void> _markRead(VoiceInbox inbox) async {
+    final latest = inbox.notices.firstOrNull;
+    final marker = latest == null ? null : _marker(latest);
+    final changed = marker != null && marker != _read;
+    if (changed) _read = marker;
+    _showInbox(inbox);
+    if (!changed) return;
+    unawaited(_remember(inbox));
+    try {
+      await widget.settings.set(_lastReadNotice, marker);
+    } on Object {
+      // The badge still clears for this session.
+    }
+  }
+
   bool get _canShow => _active && !widget.onTrip(context);
 
   Future<void> _check() async {
@@ -271,6 +305,7 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
     try {
       if (!await widget.service.hasIdentity() || !_active) return;
       _seen ??= await widget.settings.get(_lastVoiceNotice);
+      _read ??= await widget.settings.get(_lastReadNotice);
       if (!_canShow || _openPage?._busy == true) return;
       inbox = await widget.service.inbox();
     } on Object {
@@ -283,6 +318,7 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
   }
 
   void _present(VoiceInbox inbox) {
+    _showInbox(inbox);
     final latest = inbox.notices.firstOrNull;
     if (latest == null || _marker(latest) == _seen) return;
     final nav = widget.navigator.currentState;
@@ -293,6 +329,7 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
       page._updateNotices(inbox);
     } else {
       final title = switch (latest.kind) {
+        'map-warning' => 'Shared map warning',
         'warn' => 'Voice sharing warning',
         'ban' => 'Voice sharing suspended',
         'unban' => 'Voice sharing restored',
@@ -310,16 +347,22 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
           if (!_canShow || !nav.mounted || _openPage != null) {
             return;
           }
-          unawaited(
-            nav.push(
-              MaterialPageRoute<void>(
-                builder: (_) => SharedLinksPage(
-                  service: widget.service,
-                  initialInbox: inbox,
-                ),
-              ),
-            ),
+          final page = SharedLinksPage(
+            service: widget.service,
+            initialInbox: inbox,
+            noticesOnly: latest.kind == 'map-warning',
           );
+          if (page.noticesOnly) {
+            unawaited(
+              openSharedSheetFromOutside(
+                nav,
+                page,
+                stillWanted: () => _canShow && _openPage == null,
+              ),
+            );
+          } else {
+            unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => page)));
+          }
         },
       );
     }
@@ -331,6 +374,7 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
     _timer?.cancel();
     _offline?.removeListener(_schedule);
     _lifecycle.dispose();
+    _notices.dispose();
     super.dispose();
   }
 
@@ -338,10 +382,60 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
   Widget build(BuildContext context) => widget.child;
 }
 
+/// Reuse the signed foreground inbox, without starting another poll or
+/// creating an identity just because someone opens Shared maps.
+class ModerationNoticesTile extends StatelessWidget {
+  const ModerationNoticesTile({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final alerts = context.findAncestorStateOfType<_VoiceNoticeAlertsState>();
+    if (alerts == null) return const SizedBox.shrink();
+    return ValueListenableBuilder(
+      valueListenable: alerts._notices,
+      builder: (context, state, _) {
+        if (state == null) return const SizedBox.shrink();
+        return ListTile(
+          leading: Badge(
+            backgroundColor: Colors.red,
+            smallSize: 10,
+            isLabelVisible: state.unread,
+            child: const Icon(Icons.inbox_outlined),
+          ),
+          title: Text(
+            'Moderation notices',
+            semanticsLabel: state.unread
+                ? 'Moderation notices, unread'
+                : 'Moderation notices',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openScreen<void>(
+            context,
+            SharedLinksPage(
+              service: alerts.widget.service,
+              initialInbox: state.inbox,
+              noticesOnly: true,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class SharedLinksPage extends StatefulWidget {
-  const SharedLinksPage({super.key, this.service, this.initialInbox});
+  const SharedLinksPage({
+    super.key,
+    this.service,
+    this.initialInbox,
+    this.noticesOnly = false,
+  });
   final VoiceInbox? initialInbox;
   final VoiceSharing? service;
+
+  /// Maps share the installation inbox. Voice deletion handles and expiry
+  /// dates are only relevant from the voice management screen.
+  final bool noticesOnly;
 
   @override
   State<SharedLinksPage> createState() => _SharedLinksPageState();
@@ -362,6 +456,7 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
     _alerts = context.findAncestorStateOfType<_VoiceNoticeAlertsState>();
     _alerts?._openPage = this;
     _inbox = widget.initialInbox;
+    if (_inbox case final inbox?) _onDisplay(inbox);
     _refresh(localOnly: _inbox != null);
   }
 
@@ -371,8 +466,19 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
     super.dispose();
   }
 
+  void _onDisplay(VoiceInbox inbox) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _inbox == inbox &&
+          ModalRoute.isCurrentOf(context) == true) {
+        unawaited(_alerts?._markRead(inbox));
+      }
+    });
+  }
+
   void _updateNotices(VoiceInbox inbox) {
     setState(() => _inbox = inbox);
+    _onDisplay(inbox);
   }
 
   Future<void> _refresh({List<String>? delete, bool localOnly = false}) async {
@@ -392,7 +498,7 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
         } finally {
           _links = await _service.links();
         }
-      } else {
+      } else if (!widget.noticesOnly) {
         _links = await _service.links();
       }
       if (!localOnly && await _service.hasIdentity()) {
@@ -400,13 +506,15 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
           throw const SharingError('Turn off offline mode to check notices.');
         }
         _inbox = await _service.inbox();
-        if (mounted) unawaited(_alerts?._remember(_inbox!));
+        if (mounted) _onDisplay(_inbox!);
       }
     } on Object catch (error) {
       _error = error is SharingError
           ? error.message
           : delete != null && _selected.isNotEmpty
           ? 'Some links couldn’t be deleted. Try again.'
+          : widget.noticesOnly
+          ? 'Couldn’t refresh notices. Try again.'
           : 'Couldn’t refresh links and notices. Try again.';
     } finally {
       _selected.retainAll(_links.map((item) => item.id));
@@ -443,104 +551,112 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
   @override
   Widget build(BuildContext context) {
     final all = _selected.length == _links.length;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('My shared links'),
-        actions: [
-          IconButton(
-            onPressed: _busy ? null : () => _refresh(),
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
+    final refresh = IconButton(
+      onPressed: _busy ? null : () => _refresh(),
+      tooltip: 'Refresh',
+      icon: const Icon(Icons.refresh),
+    );
+    final entries = <Widget>[
+      if (_busy) const LinearProgressIndicator(),
+      if (_error case final message?) Text(message),
+      if (!widget.noticesOnly)
+        Text(
+          'Moderation notices',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      if (_inbox?.banned ?? false)
+        const Text(
+          'Voice sharing is suspended for this installation. Contact us to appeal.',
+        ),
+      if (!_busy && _error == null && (_inbox?.notices.isEmpty ?? true))
+        const Text('No notices'),
+      for (final notice in _inbox?.notices ?? <VoiceNotice>[])
+        ListTile(
+          title: Text(notice.message),
+          subtitle: Text(
+            [
+              switch (notice.kind) {
+                'map-warning' => 'Shared map warning',
+                'suspended' => 'Under review',
+                'dismiss' => 'Report dismissed',
+                'remove' => 'Link removed',
+                'warn' => 'Warning',
+                'ban' => 'Sharing suspended',
+                'unban' => 'Sharing restored',
+                _ => 'Update',
+              },
+              if (notice.id case final id?) id.substring(0, 8),
+              _date(notice.date),
+            ].join(' · '),
           ),
-        ],
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_busy) const LinearProgressIndicator(),
-            if (_error case final message?) Text(message),
-            Text(
-              'Moderation notices',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (_inbox?.banned ?? false)
-              const Text(
-                'Voice sharing is suspended for this installation. Contact us to appeal.',
-              ),
-            if (!_busy && _error == null && (_inbox?.notices.isEmpty ?? true))
-              const Text('No notices'),
-            for (final notice in _inbox?.notices ?? <VoiceNotice>[])
-              ListTile(
-                title: Text(notice.message),
-                subtitle: Text(
-                  [
-                    switch (notice.kind) {
-                      'suspended' => 'Under review',
-                      'dismiss' => 'Report dismissed',
-                      'remove' => 'Link removed',
-                      'warn' => 'Warning',
-                      'ban' => 'Sharing suspended',
-                      'unban' => 'Sharing restored',
-                      _ => 'Update',
-                    },
-                    if (notice.id case final id?) id.substring(0, 8),
-                    _date(notice.date),
-                  ].join(' · '),
-                ),
-              ),
-            const VoiceContact(),
-            const Divider(),
-            Text(
-              'Links created here',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const Text(
-              'Links expire after 7 days. Delete them here to end sharing sooner. Deleting a voice from your phone keeps its links active.',
-            ),
-            if (_links.isNotEmpty)
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() {
-                            if (all) {
-                              _selected.clear();
-                            } else {
-                              _selected.addAll(_links.map((l) => l.id));
-                            }
-                          }),
-                    child: Text(all ? 'Deselect all' : 'Select all'),
-                  ),
-                  TextButton(
-                    onPressed: _busy || _selected.isEmpty ? null : _delete,
-                    child: Text('Delete selected (${_selected.length})'),
-                  ),
-                ],
-              ),
-            for (final link in _links)
-              CheckboxListTile(
-                title: Text(link.name),
-                subtitle: Text(
-                  '${link.id.substring(0, 8)} · ${_date(link.date)}',
-                ),
-                value: _selected.contains(link.id),
-                onChanged: _busy
+        ),
+      const VoiceContact(),
+      if (!widget.noticesOnly) ...[
+        const Divider(),
+        Text(
+          'Links created here',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const Text(
+          'Links expire after 7 days. Delete them here to end sharing sooner. Deleting a voice from your phone keeps its links active.',
+        ),
+        if (_links.isNotEmpty)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              TextButton(
+                onPressed: _busy
                     ? null
-                    : (checked) => setState(() {
-                        if (checked == true) {
-                          _selected.add(link.id);
+                    : () => setState(() {
+                        if (all) {
+                          _selected.clear();
                         } else {
-                          _selected.remove(link.id);
+                          _selected.addAll(_links.map((l) => l.id));
                         }
                       }),
+                child: Text(all ? 'Deselect all' : 'Select all'),
               ),
-            if (!_busy && _links.isEmpty)
-              const Text('No shared links on this device.'),
-          ],
-        ),
+              TextButton(
+                onPressed: _busy || _selected.isEmpty ? null : _delete,
+                child: Text('Delete selected (${_selected.length})'),
+              ),
+            ],
+          ),
+        for (final link in _links)
+          CheckboxListTile(
+            title: Text(link.name),
+            subtitle: Text('${link.id.substring(0, 8)} · ${_date(link.date)}'),
+            value: _selected.contains(link.id),
+            onChanged: _busy
+                ? null
+                : (checked) => setState(() {
+                    if (checked == true) {
+                      _selected.add(link.id);
+                    } else {
+                      _selected.remove(link.id);
+                    }
+                  }),
+          ),
+        if (!_busy && _links.isEmpty)
+          const Text('No shared links on this device.'),
+      ],
+    ];
+    if (widget.noticesOnly) {
+      return SharedSheet(
+        title: 'Moderation notices',
+        actions: [refresh],
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.all(16),
+            sliver: SliverList.list(children: entries),
+          ),
+        ],
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('My shared links'), actions: [refresh]),
+      body: SafeArea(
+        child: ListView(padding: const EdgeInsets.all(16), children: entries),
       ),
     );
   }

@@ -17,7 +17,7 @@ export function onIOS(browser) {
 }
 
 // A fallback can target a specific installation, but an untrusted URL must
-// never choose an arbitrary package to receive a private voice fragment.
+// never choose an arbitrary package to receive a private sharing fragment.
 const packages = new Map([
   ["play", "com.cardinalcarto.cardinal"],
   ["direct", "com.cardinalcarto.cardinal.direct"],
@@ -27,7 +27,11 @@ const packages = new Map([
 export function appLink(url, android, build = url.searchParams.get("app")) {
   const path = url.pathname;
   let hash = "";
-  if (/^\/voice\/[0-9a-f]{32}$/.test(path)) {
+  if (path === "/map/join") {
+    // Version 1, request access only, exactly 130 bytes of canonical base64url.
+    if (!/^#AQ[A-D][\w-]{170}[AQgw]$/.test(url.hash)) return null;
+    hash = url.hash;
+  } else if (/^\/voice\/[0-9a-f]{32}$/.test(path)) {
     const voice = voiceFragment(url.hash);
     if (!voice) return null;
     hash = "#" + voice.key;
@@ -59,7 +63,7 @@ export function handoffUrl(href, canonical) {
 
 if (typeof document !== "undefined") {
   // A second link to the same ID may differ only in its key or label.
-  if (location.pathname.startsWith("/voice/")) {
+  if (location.pathname.startsWith("/voice/") || location.pathname === "/map/join") {
     window.addEventListener("hashchange", () => location.reload());
   }
   const url = handoffUrl(location.href, document.querySelector('link[rel="canonical"]')?.href);

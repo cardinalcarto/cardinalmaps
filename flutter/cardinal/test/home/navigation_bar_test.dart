@@ -33,7 +33,7 @@ double _barTop(WidgetTester tester) =>
 Finder _tab(String tooltip) => find.byTooltip(tooltip);
 
 const _tooltips = [
-  'Saved places',
+  'My Maps',
   'Explore',
   'Search',
   'Nearby transit',
@@ -111,7 +111,13 @@ void main() {
     final xs = [for (final tip in _tooltips) tester.getCenter(_tab(tip)).dx];
     expect(xs, orderedEquals([...xs]..sort()));
     expect(_tab('Nearby places'), findsNothing);
-    for (final label in ['Saved', 'Explore', 'Search', 'Transit', 'Offline']) {
+    for (final label in [
+      'My Maps',
+      'Explore',
+      'Search',
+      'Transit',
+      'Offline',
+    ]) {
       expect(
         find.descendant(
           of: find.byType(AppNavigationBar),
@@ -168,7 +174,7 @@ void main() {
     tester,
   ) async {
     await pumpFakeApp(tester, store: _store());
-    await tester.tap(_tab('Saved places'));
+    await tester.tap(_tab('My Maps'));
     await tester.pumpAndSettle();
     final sheet = SheetScaffold.controllerOf(
       tester.element(find.byType(SavedPage)),
@@ -274,7 +280,7 @@ void main() {
   });
 
   for (final (tab, location, page) in [
-    ('Saved places', '/saved', SavedPage),
+    ('My Maps', '/saved', SavedPage),
     ('Offline maps', '/offline', OfflinePage),
   ]) {
     testWidgets('$tab, pulled down out of sight, leaves for Search, collapsed; '
@@ -313,7 +319,7 @@ void main() {
   });
 
   for (final source in ['Search', 'Nearby transit', 'Offline maps']) {
-    testWidgets('collapsed $source opens Saved places on the first tap', (
+    testWidgets('collapsed $source opens My Maps on the first tap', (
       tester,
     ) async {
       final router = await pumpFakeApp(tester, store: _store());
@@ -322,13 +328,13 @@ void main() {
         await tester.pumpAndSettle();
       }
       await _collapse(tester);
-      await tester.tap(_tab('Saved places'));
+      await tester.tap(_tab('My Maps'));
       await tester.pumpAndSettle();
       expect(router.state.uri.path, '/saved');
       expect(find.byType(SavedPage), findsOneWidget);
       expect(_sheet(tester).isCollapsed, isFalse);
       expect(_sheet(tester).extent, appScreen.height * 0.4);
-      expect(_selected(tester), ['Saved places']);
+      expect(_selected(tester), ['My Maps']);
     });
   }
 
@@ -501,7 +507,7 @@ void main() {
     );
     expect(label('Nearby'), findsNothing);
     expect(
-      tester.getCenter(label('Saved')).dx,
+      tester.getCenter(label('My Maps')).dx,
       lessThan(tester.getCenter(label('Explore')).dx),
     );
     expect(
@@ -513,8 +519,14 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$scale×');
-      heights[scale] = tester.getSize(label('Saved')).height;
-      for (final text in ['Saved', 'Explore', 'Search', 'Transit', 'Offline']) {
+      heights[scale] = tester.getSize(label('My Maps')).height;
+      for (final text in [
+        'My Maps',
+        'Explore',
+        'Search',
+        'Transit',
+        'Offline',
+      ]) {
         // Within its tab, under its icon.
         final tab = tester.getRect(
           find.ancestor(of: label(text), matching: find.byType(Column)).first,

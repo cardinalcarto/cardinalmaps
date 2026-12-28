@@ -35,7 +35,11 @@ class SharedMapLink {
         (uri.authority != 'cardinal.place' &&
             uri.authority != 'open.cardinal.place') ||
         uri.path != '/map/join' ||
-        uri.hasQuery ||
+        // A browser that could not hand off to the app returns to the
+        // invitation with one of these exact Worker fallback markers.
+        (uri.hasQuery &&
+            (uri.authority != 'cardinal.place' ||
+                !const {'open=1', 'app=test&open=1'}.contains(uri.query))) ||
         uri.fragment.length != 174) {
       return null;
     }

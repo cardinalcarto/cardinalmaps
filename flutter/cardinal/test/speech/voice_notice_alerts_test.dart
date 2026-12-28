@@ -1,15 +1,20 @@
 import 'dart:async';
 
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/routes.dart';
+import 'package:cardinal/shared_maps/sheet.dart';
+import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/speech/voice_moderation.dart';
 import 'package:cardinal/speech/voice_share.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Service implements VoiceSharing {
   bool identity = true;
   int fetches = 0;
+  int linkReads = 0;
   bool fail = false;
   Completer<void>? pending;
   VoiceInbox result = _warning(1);
@@ -26,7 +31,10 @@ class _Service implements VoiceSharing {
   }
 
   @override
-  Future<List<SharedLink>> links() async => [];
+  Future<List<SharedLink>> links() async {
+    linkReads++;
+    return [];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -53,6 +61,33 @@ class _App {
 
   Future<void> launch(WidgetTester tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final router = GoRouter(
+      navigatorKey: navigator,
+      initialLocation: '/notices-test',
+      routes: [
+        ShellRoute(
+          builder: (_, _, child) => Scaffold(
+            body: SheetScaffold(body: const SizedBox.expand(), sheet: child),
+          ),
+          routes: [
+            GoRoute(
+              path: '/notices-test',
+              pageBuilder: (_, state) => SheetPage<void>(
+                key: state.pageKey,
+                child: SheetContent(
+                  anchors: const [SheetAnchor.full()],
+                  slivers: const [
+                    SliverToBoxAdapter(child: ModerationNoticesTile()),
+                  ],
+                ),
+              ),
+            ),
+            ...sheetRoutes(),
+          ],
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
     await tester.pumpWidget(
       OfflineModeScope(
         mode: mode,
@@ -61,10 +96,7 @@ class _App {
           service: service,
           settings: settings,
           onTrip: (_) => onTrip,
-          child: MaterialApp(
-            navigatorKey: navigator,
-            home: const Scaffold(body: Text('Map')),
-          ),
+          child: MaterialApp.router(routerConfig: router),
         ),
       ),
     );
@@ -78,6 +110,89 @@ Future<void> closeApp(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'the inbox appears for real notices and stays unread until opened',
+    (tester) async {
+      final app = _App();
+      final title = find.text('Moderation notices');
+      bool unread() => tester.widget<Badge>(find.byType(Badge)).isLabelVisible;
+      app.service.result = (banned: false, notices: []);
+      await app.launch(tester);
+      expect(title, findsNothing);
+
+      app.service.result = _warning(1);
+      await tester.pump(const Duration(hours: 1));
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(unread(), isTrue);
+      expect(
+        tester.widget<Badge>(find.byType(Badge)).backgroundColor,
+        Colors.red,
+      );
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(find.text('View'), findsNothing);
+      expect(unread(), isTrue);
+      await closeApp(tester);
+      await app.launch(tester);
+      expect(unread(), isTrue);
+      expect(find.text('View'), findsNothing);
+
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(find.text('Private message 1'), findsOneWidget);
+      expect(app.service.fetches, 3);
+      expect(app.service.linkReads, 0);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(unread(), isFalse);
+      await closeApp(tester);
+      await app.launch(tester);
+      expect(unread(), isFalse);
+
+      app.service.result = _warning(2);
+      await tester.pump(const Duration(hours: 1));
+      await tester.pumpAndSettle();
+      expect(unread(), isTrue);
+      app.service.result = (banned: false, notices: []);
+      await tester.pump(const Duration(hours: 1));
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+      await closeApp(tester);
+    },
+  );
+
+  testWidgets(
+    'map warnings open the inbox without voice-link expiry or deletion',
+    (tester) async {
+      final app = _App();
+      app.service.result = (
+        banned: false,
+        notices: [
+          (
+            id: 'a' * 32,
+            kind: 'map-warning',
+            message: 'Private moderation message',
+            date: DateTime.utc(2026, 1, 1),
+          ),
+        ],
+      );
+      await app.launch(tester);
+      expect(find.text('Shared map warning'), findsOneWidget);
+      expect(find.text('Private moderation message'), findsNothing);
+      await tester.tap(find.text('View'));
+      await tester.pumpAndSettle();
+      expect(find.text('Moderation notices'), findsOneWidget);
+      expect(find.byType(SharedSheet), findsOneWidget);
+      expect(find.text('Private moderation message'), findsOneWidget);
+      expect(find.textContaining('Links expire'), findsNothing);
+      expect(find.text('My shared links'), findsNothing);
+      expect(app.service.linkReads, 0);
+      await closeApp(tester);
+    },
+  );
+
   testWidgets(
     'warning is private until View, refreshes in place and stays seen after restart',
     (tester) async {

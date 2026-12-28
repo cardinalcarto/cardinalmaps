@@ -66,6 +66,8 @@ import 'premium/revenuecat.dart';
 import 'premium/sideload.dart';
 import 'routes.dart';
 import 'share_links.dart';
+import 'shared_maps/controller.dart';
+import 'sharing/installation.dart';
 import 'speech/navigation_voice_page.dart';
 import 'speech/pocket_speaker.dart';
 import 'speech/speech_licenses.dart';
@@ -128,6 +130,13 @@ void main() {
   final offlineMode = OfflineMode(store.settings);
   Future<String> supportFolder(String name) async =>
       '${(await getApplicationSupportDirectory()).path}/$name';
+  final sharedMaps = SharedMaps(
+    folder: SharingInstallation.mapFolder,
+    installation: SharingInstallation.instance,
+    offline: offlineMode,
+    server: deliveryUrl,
+  );
+  unawaited(sharedMaps.start());
   final traffic = releasesUrl.isEmpty
       ? null
       : HistoricalTraffic(
@@ -434,8 +443,11 @@ void main() {
                                 service: VoiceSharing.instance,
                                 settings: store.settings,
                                 onTrip: tripUnderWay,
-                                child: GlassPreferences(
-                                  child: MainApp(router: router),
+                                child: SharedMapsScope(
+                                  maps: sharedMaps,
+                                  child: GlassPreferences(
+                                    child: MainApp(router: router),
+                                  ),
                                 ),
                               ),
                             ),

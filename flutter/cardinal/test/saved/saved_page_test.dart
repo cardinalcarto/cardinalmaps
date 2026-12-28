@@ -115,7 +115,7 @@ void main() {
       expect(sheet.extent, appScreen.height * 0.4);
       // A little way up, it stays where it was released.
       await tester.timedDrag(
-        text('Saved places').first,
+        text('My Maps').first,
         const Offset(0, -100),
         const Duration(seconds: 2),
       );
@@ -129,13 +129,13 @@ void main() {
         const SheetRange(SheetAnchor.fraction(0.4), SheetAnchor.full()),
       );
       // ...most of the way, it's full...
-      await tester.drag(text('Saved places').first, const Offset(0, -600));
+      await tester.drag(text('My Maps').first, const Offset(0, -600));
       await tester.pumpAndSettle();
       expect(sheet.extent, appScreen.height);
       // ...and from 40%, most of the way down, it collapses.
       sheet.animateTo(const SheetAnchor.fraction(0.4));
       await tester.pumpAndSettle();
-      await tester.drag(text('Saved places').first, const Offset(0, 250));
+      await tester.drag(text('My Maps').first, const Offset(0, 250));
       await tester.pumpAndSettle();
       expect(sheet.isCollapsed, isTrue);
     });

@@ -38,6 +38,7 @@ import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/settings/settings_button.dart';
 import 'package:cardinal/share_links.dart';
+import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/store/store.dart';
@@ -151,6 +152,7 @@ Future<GoRouter> pumpFakeApp(
   bool attribution = false,
   Entitlements? entitlements,
   OfflineMode? offlineMode,
+  SharedMaps? sharedMaps,
   Wikimedia? wikimedia,
   GoController? go,
   Brightness brightness = Brightness.light,
@@ -283,21 +285,25 @@ Future<GoRouter> pumpFakeApp(
                         source: nearby ?? FakeNearbySource(),
                         clock: clock ?? DateTime.now,
                         vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
-                        child: _withWikimedia(
-                          wikimedia,
-                          MaterialApp.router(
-                            debugShowCheckedModeBanner: false,
-                            // The app's theme for [platform], or the test's default theme.
-                            theme:
-                                platform == null &&
-                                    brightness == Brightness.light
-                                ? null
-                                : appTheme(brightness, platform: platform),
-                            routerConfig: router,
-                            // The app's strings, as `main.dart` gives them.
-                            localizationsDelegates:
-                                AppLocalizations.localizationsDelegates,
-                            supportedLocales: AppLocalizations.supportedLocales,
+                        child: _withSharedMaps(
+                          sharedMaps,
+                          _withWikimedia(
+                            wikimedia,
+                            MaterialApp.router(
+                              debugShowCheckedModeBanner: false,
+                              // The app's theme for [platform], or the test's default theme.
+                              theme:
+                                  platform == null &&
+                                      brightness == Brightness.light
+                                  ? null
+                                  : appTheme(brightness, platform: platform),
+                              routerConfig: router,
+                              // The app's strings, as `main.dart` gives them.
+                              localizationsDelegates:
+                                  AppLocalizations.localizationsDelegates,
+                              supportedLocales:
+                                  AppLocalizations.supportedLocales,
+                            ),
                           ),
                         ),
                       ),
@@ -320,3 +326,6 @@ Future<GoRouter> pumpFakeApp(
 Widget _withWikimedia(Wikimedia? wikimedia, Widget child) => wikimedia == null
     ? child
     : WikimediaScope(wikimedia: wikimedia, child: child);
+
+Widget _withSharedMaps(SharedMaps? maps, Widget child) =>
+    maps == null ? child : SharedMapsScope(maps: maps, child: child);

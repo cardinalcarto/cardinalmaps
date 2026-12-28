@@ -39,6 +39,8 @@ void main() {
         text,
         text.replaceAll('\n', ''),
         text.replaceAll('\n', '\r\n'),
+        url.replace(query: 'open=1').toString(),
+        url.replace(query: 'app=test&open=1').toString(),
       ]) {
         expect(SharedMapLink.fromPaste(message)?.fragment, url.fragment);
       }
@@ -65,6 +67,9 @@ void main() {
       url.replace(port: 8443),
       url.replace(path: '/map/join/'),
       url.replace(query: 'key=x'),
+      url.replace(query: 'open=1&key=x'),
+      url.replace(query: 'open=1&open=1'),
+      url.replace(host: 'open.cardinal.place', query: 'open=1'),
       url.replace(fragment: fragment(2, 0)),
       url.replace(fragment: fragment(1, 1)),
       url.replace(fragment: fragment(1, 2)),

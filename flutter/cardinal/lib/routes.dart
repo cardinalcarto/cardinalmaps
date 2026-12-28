@@ -33,6 +33,10 @@ import 'saved/saved_page.dart';
 import 'search/search_sheet.dart';
 import 'settings/settings_button.dart';
 import 'settings/settings_page.dart';
+import 'shared_maps/access_page.dart';
+import 'shared_maps/map_page.dart';
+import 'shared_maps/maps_page.dart';
+import 'shared_maps/sheet.dart';
 import 'sheet/sheet.dart';
 import 'speech/clone_voice_page.dart';
 import 'speech/navigation_voice_page.dart';
@@ -345,6 +349,43 @@ List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
     path: '/saved',
     pageBuilder: (context, state) => _page(state, const SavedPage()),
     routes: [
+      GoRoute(
+        path: 'shared',
+        pageBuilder: (context, state) => _page(state, const SharedMapsPage()),
+        routes: [
+          GoRoute(
+            path: 'map/:mapId',
+            pageBuilder: (context, state) => _page(
+              state,
+              SharedScreen(SharedMapPage(id: state.pathParameters['mapId']!)),
+            ),
+            routes: [
+              GoRoute(
+                path: 'list/:sharedListId',
+                pageBuilder: (context, state) => _page(
+                  state,
+                  SharedScreen(
+                    SharedMapPage(
+                      id: state.pathParameters['mapId']!,
+                      listId: state.pathParameters['sharedListId']!,
+                    ),
+                  ),
+                ),
+              ),
+              GoRoute(
+                path: 'people',
+                pageBuilder: (context, state) => _page(
+                  state,
+                  SharedScreen(
+                    MapAccessPage(id: state.pathParameters['mapId']!),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          sharedActionRoute,
+        ],
+      ),
       GoRoute(
         path: ':listId',
         pageBuilder: (context, state) => _page(

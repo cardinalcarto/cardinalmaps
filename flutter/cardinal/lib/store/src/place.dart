@@ -168,6 +168,15 @@ class OsmElement {
   String toString() => 'OsmElement(${type.name}/$id v$version)';
 }
 
+/// A public Airmail POI or administrative area. Keep unsigned 64-bit IDs
+/// as text. Other place IDs can refer to private records on this device.
+final _publicPlace = RegExp(r'^(?:poi|wof):([1-9][0-9]{0,19})$');
+bool isPublicPlaceId(String id) {
+  final digits = _publicPlace.firstMatch(id)?[1];
+  return digits != null &&
+      (digits.length < 20 || digits.compareTo('18446744073709551615') <= 0);
+}
+
 /// A place with its own screen, including a dropped pin.
 ///
 /// What's known about a place depends on where it came from: a map pin knows its center,

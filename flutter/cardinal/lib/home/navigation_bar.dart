@@ -62,8 +62,8 @@ typedef _Tab = ({IconData icon, String label, String tooltip, String location});
 List<_Tab> _tabsOf(BuildContext context) => [
   (
     icon: AppIcons.saved,
-    label: 'Saved',
-    tooltip: 'Saved places',
+    label: 'My Maps',
+    tooltip: 'My Maps',
     location: '/saved',
   ),
   if (Theme.of(context).platform == TargetPlatform.iOS ||
