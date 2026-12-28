@@ -5254,6 +5254,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharing_identity"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "ml-dsa",
+ "sha2",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5491,11 +5501,10 @@ dependencies = [
 name = "speech_flutter"
 version = "0.1.0"
 dependencies = [
- "ed25519-dalek",
  "flutter_rust_bridge",
  "hound",
- "ml-dsa",
  "sha2",
+ "sharing_identity",
  "speech",
  "tempfile",
 ]

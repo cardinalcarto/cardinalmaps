@@ -1,0 +1,12 @@
+[package]
+name = "sharing_identity"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Cardinal's installation identity for shared voices and maps."
+
+[dependencies]
+ed25519-dalek = "3.0.0"
+hex = "0.4"
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = "0.11"

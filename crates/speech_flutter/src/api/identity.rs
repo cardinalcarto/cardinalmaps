@@ -1,26 +1,16 @@
 //! A voice-sharing key has independent 32-byte seeds for each signature.
 //! Bind both public keys into both transcripts to prevent key substitution.
-use ed25519_dalek::SigningKey as EdKey;
-use ml_dsa::{Keypair, MlDsa65, Seed, Signer, SigningKey};
+use sharing_identity::Identity;
 
 /// Returns (Ed25519 || ML-DSA-65) public keys and signatures, in that order.
 pub fn sign_voice_request(seed: Vec<u8>, request: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>), String> {
-    if seed.len() != 64 {
-        return Err("Invalid voice identity".into());
-    }
-    let ed = EdKey::from_bytes(seed[..32].try_into().unwrap());
-    let ml = SigningKey::<MlDsa65>::from_seed(&Seed::try_from(&seed[32..]).unwrap());
-    let mut public = ed.verifying_key().to_bytes().to_vec();
-    public.extend_from_slice(&ml.verifying_key().encode());
-    let message = [
-        b"cardinal.place/voice/auth/v1\0".as_slice(),
-        &public,
-        &request,
-    ]
-    .concat();
-    let mut signatures = ed.sign(&message).to_bytes().to_vec();
-    signatures.extend_from_slice(&ml.sign(&message).encode());
-    Ok((public, signatures))
+    let identity = Identity::from_seed(
+        seed.as_slice()
+            .try_into()
+            .map_err(|_| "Invalid voice identity")?,
+    );
+    let signatures = identity.sign(b"cardinal.place/voice/auth/v1\0", &request);
+    Ok((identity.public().to_vec(), signatures))
 }
 
 #[cfg(test)]

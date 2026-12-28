@@ -5,9 +5,9 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:speech/speech.dart' as native;
 
+import '../sharing/installation.dart';
 import '../user_agent.dart';
 
 const _host = 'cardinal.place';
@@ -128,12 +128,12 @@ class VoiceSharing {
     required this.directory,
     required this.sign,
     required this.identifiedOnly,
-  });
+    SharingInstallation? installation,
+  }) : installation = installation ?? SharingInstallation(directory);
 
   static final instance = VoiceSharing(
-    directory: () async => Directory(
-      '${(await getApplicationSupportDirectory()).path}/voice-sharing',
-    ),
+    directory: SharingInstallation.instance.directory,
+    installation: SharingInstallation.instance,
     identifiedOnly: Platform.isIOS,
     sign: (seed, request) async {
       await native.initSpeech();
@@ -142,32 +142,14 @@ class VoiceSharing {
   );
   final Future<Directory> Function() directory;
   final VoiceSigner sign;
+  final SharingInstallation installation;
   final bool identifiedOnly;
 
   final _random = Random.secure();
   Uint8List _bytes(int size) =>
       Uint8List.fromList(List.generate(size, (_) => _random.nextInt(256)));
 
-  Future<Uint8List>? _loading;
-
-  Future<Uint8List> _identity() async {
-    final dir = await directory();
-    await dir.create(recursive: true);
-    final file = File('${dir.path}/identity');
-    if (!await file.exists()) {
-      final temp = await File('${file.path}.part')
-          .writeAsBytes(_bytes(64), flush: true);
-      await temp.rename(file.path);
-    }
-    final seed = await file.readAsBytes();
-    if (seed.length != 64) {
-      throw const SharingError('Couldn’t read the voice sharing identity.');
-    }
-    return seed;
-  }
-
-  Future<bool> hasIdentity() async =>
-      File('${(await directory()).path}/identity').exists();
+  Future<bool> hasIdentity() => installation.hasModerationInbox();
 
   Future<({Uint8List bytes, String? creator})> _post(
     String suffix,
@@ -175,12 +157,11 @@ class VoiceSharing {
     int expected,
   ) async {
     final path = '/api/voices$suffix';
-    final pending = _loading ??= _identity();
     late Uint8List seed;
     try {
-      seed = await pending;
-    } finally {
-      if (identical(_loading, pending)) _loading = null;
+      seed = await installation.seed();
+    } on FormatException {
+      throw const SharingError('Couldn’t read the voice sharing identity.');
     }
     final time = ByteData(8)
       ..setUint64(0, DateTime.now().millisecondsSinceEpoch);
@@ -192,6 +173,7 @@ class VoiceSharing {
     final request = http.Request('POST', Uri.https(_host, path))
       ..headers['Content-Type'] = 'application/octet-stream'
       ..bodyBytes = [...public, ...signatures, ...body];
+    await installation.enableModerationInbox();
     return _send(request, expected);
   }
 
@@ -311,14 +293,12 @@ class VoiceSharing {
         'This older link has no creator identity. You can still report it.',
       );
     }
-    await File('${(await directory()).path}/blocked-$creator')
-        .create(recursive: true);
+    await installation.block(creator);
     link._forget();
   }
 
   Future<void> checkBlocked(String? creator) async {
-    if (creator != null &&
-        await File('${(await directory()).path}/blocked-$creator').exists()) {
+    if (creator != null && await installation.isBlocked(creator)) {
       throw const SharingError('You blocked this creator.');
     }
   }

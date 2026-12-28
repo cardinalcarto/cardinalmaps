@@ -9,8 +9,7 @@ description = "On-device text to speech for the app: the speech crate's engine, 
 crate-type = ["cdylib", "staticlib", "lib"]
 
 [dependencies]
-ed25519-dalek = "3.0.0"
-ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+sharing_identity = { path = "../sharing_identity" }
 flutter_rust_bridge = "=2.13.0"
 speech = { version = "0.1.0", path = "../speech" }
 

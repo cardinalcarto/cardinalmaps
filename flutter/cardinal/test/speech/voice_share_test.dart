@@ -109,6 +109,28 @@ void main() {
     },
   );
 
+  test('a local key alone never enables moderation inbox polling', () async {
+    final seed = await service.installation.seed();
+    expect(await service.installation.hasIdentity(), isTrue);
+    expect(await build().hasIdentity(), isFalse);
+
+    final link = VoiceLink.parse(Uri.parse('$base/voice/$id#${'A' * 43}'))!;
+    await http.runWithClient(
+      () => Future.wait([
+        service.report(link, 'consent'),
+        service.report(link, 'consent'),
+      ]),
+      () => MockClient((_) async => http.Response('', 204)),
+    );
+    expect(await build().hasIdentity(), isTrue);
+    expect(await build().installation.seed(), seed);
+  });
+
+  test('pre-map voice reporters still get inbox checks', () async {
+    await File('${dir.path}/identity').writeAsBytes(List.filled(64, 42));
+    expect(await service.hasIdentity(), isTrue);
+  });
+
   test('signed report carries key and reason in body only', () async {
     final link = VoiceLink.parse(Uri.parse('$base/voice/$id#${'A' * 43}'))!;
     await http.runWithClient(
