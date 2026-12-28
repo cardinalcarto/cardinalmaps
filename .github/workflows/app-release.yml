@@ -77,6 +77,10 @@ jobs:
             abis=$(unzip -Z1 "$1" | sed -nE 's@^([^/]+/)?lib/([^/]+)/[^/]+\.so$@\2@p' | sort -u | paste -sd, -)
             echo "$1 contains $abis (expected $2)"
             test "$abis" = "$2"
+            local maps
+            maps=$(unzip -Z1 "$1" | sed -nE 's@^([^/]+/)?lib/([^/]+)/libshared_maps_flutter\.so$@\2@p' | sort -u | paste -sd, -)
+            echo "$1 contains shared maps for $maps (expected $2)"
+            test "$maps" = "$2"
           }
           check_abis build/app/outputs/bundle/playRelease/*.aab arm64-v8a,x86_64
           check_abis build/app/outputs/flutter-apk/app-sideload-release.apk arm64-v8a

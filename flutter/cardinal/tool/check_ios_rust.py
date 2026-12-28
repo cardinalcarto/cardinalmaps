@@ -64,7 +64,7 @@ def main():
         if "Payload/Runner.app/Frameworks/sqlite3.framework/sqlite3" in ipa.namelist():
             print("Dart still bundles sqlite3.framework")
             failed = True
-        for plugin in ("geocoder", "routing", "sparkle", "speech"):
+        for plugin in ("geocoder", "routing", "shared_maps", "sparkle", "speech"):
             name = f"{plugin}_flutter"
             binary = Path(directory) / name
             member = f"Payload/Runner.app/Frameworks/{name}.framework/{name}"

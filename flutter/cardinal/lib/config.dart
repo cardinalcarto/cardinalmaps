@@ -1,6 +1,11 @@
 /// Where the app's servers are, from `--dart-define`s (see `dart_defines.example.json`).
 library;
 
+/// Shared map delivery. Without a service only debug builds allow local
+/// drafts. Each map must opt in before those drafts can sync. A link can
+/// never change the destination.
+const deliveryUrl = String.fromEnvironment('CARDINAL_DELIVERY_URL');
+
 /// The tile server for the `openmaptiles` source. With [releasesUrl], it's a PMTiles
 /// accelerator serving every map release (`deploy/pmtiles-accelerator/`), and the map
 /// reads `<url>/<release>/planet.json` for the release the app pinned. Without, it's a

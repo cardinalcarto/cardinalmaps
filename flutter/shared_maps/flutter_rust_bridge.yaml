@@ -1,0 +1,4 @@
+rust_input: crate::api
+type_64bit_int: true
+rust_root: ../../crates/shared_maps_flutter/
+dart_output: lib/src/rust

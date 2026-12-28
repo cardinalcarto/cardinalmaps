@@ -46,6 +46,8 @@ dependencies:
   routing:
     path: ../routing
   share_plus: ^13.3.1
+  shared_maps:
+    path: ../shared_maps
   sparkle:
     path: ../sparkle
   speech:

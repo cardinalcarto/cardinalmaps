@@ -14,6 +14,7 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
+  FLUTTER_VERSION: '3.47.9'
 
 jobs:
   rust:
@@ -34,12 +35,18 @@ jobs:
         with:
           workspaces: ${{ matrix.workspace }}
       - run: scripts/check "${{ matrix.workspace }}"
+      - uses: subosito/flutter-action@v2
+        if: matrix.workspace == 'delivery_service'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
       - name: Exercise the delivery service and shared map clients
         if: matrix.workspace == 'delivery_service'
         run: |
           sudo apt-get install -y postgresql
           export PATH="$(pg_config --bindir):$PATH"
-          scripts/test-shared-maps
+          scripts/test-shared-maps --flutter
 
   flutter:
     runs-on: ubuntu-latest
@@ -53,7 +60,7 @@ jobs:
           workspaces: crates
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.9'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
       - run: scripts/check flutter

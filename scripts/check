@@ -15,7 +15,7 @@ check() (
             cargo test --locked --workspace
             ;;
         flutter:format)
-            for package in geocoder routing sparkle speech cardinal; do
+            for package in geocoder routing shared_maps sparkle speech cardinal; do
                 (
                     cd "flutter/$package"
                     # Dart format reads the package language version from this setup.
@@ -28,8 +28,8 @@ check() (
             ;;
         flutter:test)
             # The bridge tests load these host libraries directly.
-            (cd crates && cargo build --locked --release -p geocoder_flutter -p routing_flutter -p speech_flutter)
-            for package in geocoder routing sparkle speech cardinal; do
+            (cd crates && cargo build --locked --release -p geocoder_flutter -p routing_flutter -p shared_maps_flutter -p speech_flutter)
+            for package in geocoder routing shared_maps sparkle speech cardinal; do
                 (
                     cd "flutter/$package"
                     flutter pub get
