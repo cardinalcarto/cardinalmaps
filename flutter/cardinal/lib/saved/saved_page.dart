@@ -21,7 +21,6 @@ import 'package:share_plus/share_plus.dart';
 import '../routes.dart';
 import '../shared_maps/controller.dart';
 import '../shared_maps/maps_page.dart';
-import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/glass.dart';
@@ -33,10 +32,9 @@ import 'saved_names.dart';
 
 /// Saved: one list's nested lists and places, the top level if [listId] is null.
 ///
-/// Browsing, or selecting the page's items, a mode of the page itself. The sheet stays
-/// at the height it's at, either way, and can't be collapsed while selecting. Pulled
-/// down out of sight, a list or the lists, it leaves for home, collapsed there too
-/// ([goHomeCollapsed]).
+/// The sheet keeps its height when selecting as long as the header and
+/// controls fit, and can't be collapsed while selecting. Pulling the sheet
+/// out of sight while browsing goes home collapsed ([goHomeCollapsed]).
 ///
 /// Both platforms:
 ///
@@ -96,7 +94,7 @@ class SavedPage extends StatefulWidget {
 }
 
 class _SavedPageState extends State<SavedPage> {
-  /// Space for the action bar, over the end of the rows while editing.
+  /// Minimum height of the iOS toolbar while selecting.
   static const _actionBarHeight = 56.0;
 
   StreamSubscription<SavedTree>? _watch;
@@ -452,99 +450,83 @@ class _SavedPageState extends State<SavedPage> {
       canPop: widget.listId != null && !_editing,
       onPopInvokedWithResult: _onPop,
       child: SlidableAutoCloseBehavior(
-        child: Stack(
-          children: [
-            MyMapsSheet(
-              // On iOS the selection's toolbar takes the bar's place.
-              showsBottomBar: !(_editing && cupertino),
-              // Not while selecting: on iOS the bar that would bring it back is away.
-              collapsible: !_editing,
-              header: _editing
-                  ? _EditingHeader(
-                      count: selection.length,
-                      allSelected:
-                          _items.isNotEmpty &&
-                          selection.length == _items.length,
-                      onSelectAll: () => setState(() {
-                        _selected
-                          ..clear()
-                          ..addAll(_items.map((item) => item.key));
-                      }),
-                      onClear: () => setState(_selected.clear),
-                      onDone: _stopEditing,
-                      actions: actions,
-                      onEdit: selection.length == 1
-                          ? () => _editDetails(selection.single)
-                          : null,
-                    )
-                  : _BrowsingHeader(
-                      title: widget.listId == null
-                          ? 'My Maps'
-                          : tree?.list(widget.listId!)?.name ?? '',
-                      crumbs: widget.listId == null
-                          ? const []
-                          : [
-                              'Saved',
-                              ...?tree
-                                  ?.ancestors(widget.listId!)
-                                  .map((list) => list.name),
-                            ],
-                      onCrumb: _goUp,
-                      onBack: widget.listId == null ? null : () => _goUp(1),
-                      moreButton: _moreButton,
-                      onExport: widget.listId == null && _items.isNotEmpty
-                          ? _export
-                          : null,
-                      onNewList: _newList,
-                      onSelect: _items.isEmpty ? null : _select,
+        child: MyMapsSheet(
+          // On iOS the selection toolbar replaces the tab bar. Include it
+          // in the sheet's minimum so the header stays clear of it.
+          showsBottomBar: !(_editing && cupertino),
+          footer: _editing && cupertino
+              ? SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: _actionBarHeight,
+                      ),
+                      child: _Toolbar(actions: actions),
                     ),
-              slivers: [
-                if (!_editing &&
-                    widget.listId == null &&
-                    SharedMapsScope.maybeRead(context) != null)
-                  SharedMapsEntry(hasSavedItems: _items.isNotEmpty),
-                if (tree != null && _items.isEmpty)
-                  const SliverToBoxAdapter(child: _Empty()),
-                SliverReorderableList(
-                  itemCount: _lists.length,
-                  onReorderItem: _reorderLists,
-                  proxyDecorator: _lifted,
-                  itemBuilder: (context, index) => _row(_lists[index], index),
-                ),
-                SliverReorderableList(
-                  itemCount: _places.length,
-                  onReorderItem: _reorderPlaces,
-                  proxyDecorator: _lifted,
-                  itemBuilder: (context, index) => _row(_places[index], index),
-                ),
-                if (_editing && cupertino)
-                  const SliverToBoxAdapter(
-                    child: SizedBox(height: _actionBarHeight + 16),
                   ),
-              ],
-            ),
-            // Android's actions are along the top, in the selection's header; iOS's
-            // along the bottom of the screen, where the bar was, however high the
-            // sheet is.
-            if (_editing && cupertino)
-              SheetBuilder(
-                builder: (context, sheet, child) => Stack(
-                  children: [
-                    PositionedDirectional(
-                      start: 8,
-                      end: 8,
-                      top:
-                          sheet.geometry.contentHeight(sheet.extent) -
-                          sheet.geometry.padding.bottom -
-                          8 -
-                          _actionBarHeight,
-                      height: _actionBarHeight,
-                      child: child!,
-                    ),
-                  ],
+                )
+              : null,
+          // Not while selecting: on iOS the bar that would bring it back is away.
+          collapsible: !_editing,
+          header: _editing
+              ? _EditingHeader(
+                  count: selection.length,
+                  allSelected:
+                      _items.isNotEmpty && selection.length == _items.length,
+                  onSelectAll: () => setState(() {
+                    _selected
+                      ..clear()
+                      ..addAll(_items.map((item) => item.key));
+                  }),
+                  onClear: () => setState(_selected.clear),
+                  onDone: _stopEditing,
+                  actions: actions,
+                  onEdit: selection.length == 1
+                      ? () => _editDetails(selection.single)
+                      : null,
+                )
+              : _BrowsingHeader(
+                  title: widget.listId == null
+                      ? 'My Maps'
+                      : tree?.list(widget.listId!)?.name ?? '',
+                  crumbs: widget.listId == null
+                      ? const []
+                      : [
+                          'Saved',
+                          ...?tree
+                              ?.ancestors(widget.listId!)
+                              .map((list) => list.name),
+                        ],
+                  onCrumb: _goUp,
+                  onBack: widget.listId == null ? null : () => _goUp(1),
+                  moreButton: _moreButton,
+                  onExport: widget.listId == null && _items.isNotEmpty
+                      ? _export
+                      : null,
+                  onNewList: _newList,
+                  onSelect: _items.isEmpty ? null : _select,
                 ),
-                child: _Toolbar(actions: actions),
-              ),
+          slivers: [
+            if (!_editing &&
+                widget.listId == null &&
+                SharedMapsScope.maybeRead(context) != null)
+              SharedMapsEntry(hasSavedItems: _items.isNotEmpty),
+            if (tree != null && _items.isEmpty)
+              const SliverToBoxAdapter(child: _Empty()),
+            SliverReorderableList(
+              itemCount: _lists.length,
+              onReorderItem: _reorderLists,
+              proxyDecorator: _lifted,
+              itemBuilder: (context, index) => _row(_lists[index], index),
+            ),
+            SliverReorderableList(
+              itemCount: _places.length,
+              onReorderItem: _reorderPlaces,
+              proxyDecorator: _lifted,
+              itemBuilder: (context, index) => _row(_places[index], index),
+            ),
           ],
         ),
       ),
@@ -984,35 +966,57 @@ class _EditingHeader extends StatelessWidget {
   );
 
   /// iOS's, as Files has it: Select All, the count, and Done.
-  Widget _cupertino(BuildContext context) => SizedBox(
-    height: 64,
+  Widget _cupertino(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 64),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            onPressed: allSelected ? onClear : onSelectAll,
-            child: Text(allSelected ? 'Deselect All' : 'Select All'),
-          ),
-          Expanded(
-            child: Text(
-              _title,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-          CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            onPressed: onDone,
-            child: const Text(
-              'Done',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // Let the selection count take its own line when the actions
+          // need the width. Keep Done in reach at larger text sizes.
+          final stacked =
+              box.maxWidth < MediaQuery.textScalerOf(context).scale(16) * 22;
+          final count = Text(
+            _title,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleMedium,
+          );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      onPressed: allSelected ? onClear : onSelectAll,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          allSelected ? 'Deselect All' : 'Select All',
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (!stacked) Flexible(child: count),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    onPressed: onDone,
+                    child: const Text(
+                      'Done',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              if (stacked) count,
+            ],
+          );
+        },
       ),
     ),
   );
@@ -1272,6 +1276,7 @@ class _Toolbar extends StatelessWidget {
               : null,
         ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(icon, size: 20),

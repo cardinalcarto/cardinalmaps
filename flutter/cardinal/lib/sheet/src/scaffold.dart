@@ -289,16 +289,28 @@ class _SheetScaffoldState extends State<SheetScaffold>
           under.memory = leaving;
         }
       }
-      // A page that keeps the sheet's height rests where it does now, if it can.
-      // A replacement (such as switching tabs) opens even from a collapsed sheet.
-      for (final entry in [top, ?under]) {
-        if (leaving != null &&
-            entry.keepsHeight &&
-            !(under == null &&
-                leaving is _AtAnchor &&
-                leaving.anchor is _CollapsedAnchor) &&
-            leaving.isAmong(entry.anchors, entry.freeRanges)) {
-          entry.memory = leaving;
+      // Keep height on pushes and pops. Replacing a tab starts at its own
+      // opening height, even when the previous tab shares its anchors.
+      if (under != null && leaving != null) {
+        for (final entry in [top, under]) {
+          if (!entry.keepsHeight) continue;
+          final compatible = leaving.isAmong(entry.anchors, entry.freeRanges);
+          // Preserve a drag in pixels. Even identical ranges can have
+          // different measured headers. On Back, a lower stop can also
+          // fit the previous page. A taller form that opened at its own
+          // minimum should still return to the shorter page underneath.
+          if (top.keepsHeight &&
+              under.keepsHeight &&
+              (leaving is _InRange ||
+                  (!compatible &&
+                      controller.extent < (entry.restingExtent ?? 0)))) {
+            final position = controller._positionIn(entry.ranges);
+            if (position != null) {
+              entry.memory = position;
+              continue;
+            }
+          }
+          if (compatible) entry.memory = leaving;
         }
       }
       top.memory ??= top.resting;
@@ -358,7 +370,7 @@ class _SheetScaffoldState extends State<SheetScaffold>
       entry.memory = null;
     }
     _active = entry;
-    _controller._setMapInsetFraction(entry?.mapInsetFraction);
+    _controller._setMapInsetExtent(entry?.mapInsetExtent);
     final geometry = _geometry;
     if (entry == null || geometry == null) return;
     _controller._setAnchors(

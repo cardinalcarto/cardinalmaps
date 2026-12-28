@@ -89,7 +89,7 @@ void main() {
         platform: platform,
         location: '/saved',
       );
-      await screenshot(tester, 'saved-$os-1-browsing-40');
+      await screenshot(tester, 'saved-$os-1-browsing-30');
       _sheet(tester).animateTo(const SheetAnchor.full());
       await screenshot(tester, 'saved-$os-2-browsing-full');
       await tester.tap(find.text('Food'));
@@ -112,7 +112,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Food'));
       }
-      await screenshot(tester, 'saved-$os-4-selecting-40');
+      await screenshot(tester, 'saved-$os-4-selecting-30');
     });
   }
 

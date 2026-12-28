@@ -90,11 +90,16 @@ void main() {
     headsigns = HeadsignStore.inMemory();
   });
 
-  Future<void> open(WidgetTester tester, {TargetPlatform? platform}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    TargetPlatform? platform,
+    Size size = appScreen,
+  }) async {
     final places = FakePlaceStore();
     await pumpFakeApp(
       tester,
       location: '/transit',
+      size: size,
       platform: platform,
       store: Store.withoutDatabase(
         places: places,
@@ -348,6 +353,12 @@ void main() {
       });
     }
 
+    // The page dots can sit behind the navigation bar at the tab minimum.
+    Future<void> revealRow(WidgetTester tester) async {
+      await tester.drag(find.text('Nearby transit'), const Offset(0, -120));
+      await tester.pumpAndSettle();
+    }
+
     Future<void> swipe(WidgetTester tester, String id) async {
       await tester.fling(_row(id), const Offset(-300, 0), 1000);
       await tester.pumpAndSettle();
@@ -572,6 +583,7 @@ void main() {
         testWidgets(name, (tester) async {
           await open(tester);
           await answer(tester, [u44()]);
+          await revealRow(tester);
           expect(shows(tester, '44', 'Ballard'), isTrue);
 
           await swipeFrom(tester, start(tester));
@@ -585,12 +597,13 @@ void main() {
         'too', (tester) async {
       await open(tester);
       await answer(tester, [u44()]);
-      await tester.tap(
-        find.descendant(
-          of: _row('44'),
-          matching: find.byKey(const ValueKey('dots')),
-        ),
+      await revealRow(tester);
+      // The indicator ignores pointers so the row underneath handles the tap.
+      final dots = find.descendant(
+        of: _row('44'),
+        matching: find.byKey(const ValueKey('dots')),
       );
+      await tester.tapAt(tester.getCenter(dots));
       await tester.pumpAndSettle();
       expect(find.byType(RouteDetailPage), findsOneWidget);
     });
@@ -820,8 +833,7 @@ void main() {
   });
 
   group('sheet', () {
-    /// 40% of [appScreen]'s height: the lower anchor.
-    const lower = 320.0;
+    final lower = appScreen.height * .3;
 
     SheetController sheet(WidgetTester tester) => SheetScaffold.controllerOf(
       tester.element(find.byType(NearbyTransitPage)),
@@ -831,7 +843,7 @@ void main() {
       for (final a in sheet(tester).anchors) a.extent,
     ];
 
-    /// The free range's ends: from 40% to the end of the content, either way round.
+    /// The free range starts at the tab minimum and ends at the last row.
     List<double> range(WidgetTester tester) {
       final range = sheet(tester).ranges.single;
       return [range.lower, range.upper];
@@ -847,7 +859,7 @@ void main() {
       for (var i = 0; i < n; i++) _route('${100 + i}'),
     ];
 
-    testWidgets('a long list opens at 40% and goes up to the full screen', (
+    testWidgets('a long list opens at 30% and goes up to the full screen', (
       tester,
     ) async {
       await open(tester);
@@ -870,7 +882,7 @@ void main() {
       expect(sheet(tester).extent, appScreen.height);
     });
 
-    testWidgets('rests at 40% or else collapsed, never between', (
+    testWidgets('rests at 30% or else collapsed, never between', (
       tester,
     ) async {
       await open(tester);
@@ -890,14 +902,16 @@ void main() {
       await answer(tester, routes(3));
       expect(anchors(tester), [0, lower]);
       final [low, high] = range(tester);
-      // Three rows and the navigation bar end a little above 40%.
       expect(low, lower);
-      expect(high, greaterThan(lower));
-      expect(high, lessThan(lower + appBarHeight + 24));
+      expect(high, inExclusiveRange(lower, appScreen.height));
       expect(sheet(tester).extent, lower);
 
       await drag(tester, -600);
       expect(sheet(tester).extent, high);
+      expect(
+        tester.getBottomLeft(_row('102')).dy,
+        closeTo(appScreen.height - appNavigationBar - appBarHeight - 16, 1),
+      );
     });
 
     testWidgets(
@@ -925,31 +939,25 @@ void main() {
       },
     );
 
-    testWidgets(
-      'with only a message, the content ends below 40%, which is the top',
-      (tester) async {
-        await open(tester);
-        expect(find.text('Finding departures near you…'), findsOneWidget);
-        // The library can't take the lower of 40% and the content's end: the end
-        // becomes the free range's lower end, and 40%, past the content, its top.
-        expect(anchors(tester), [0, lower]);
-        final [end, top] = range(tester);
-        expect(end, lessThan(lower));
-        expect(top, lower);
-        expect(sheet(tester).extent, lower);
+    testWidgets('a short message cannot pull the minimum below 30%', (
+      tester,
+    ) async {
+      const screen = Size(400, 1000);
+      final minimum = screen.height * .3;
+      await open(tester, size: screen);
+      expect(find.text('Finding departures near you…'), findsOneWidget);
+      expect(anchors(tester), [0, minimum]);
+      expect(range(tester), [minimum, minimum]);
+      expect(sheet(tester).extent, minimum);
+      await drag(tester, -100);
+      expect(sheet(tester).extent, minimum);
+      await drag(tester, 80);
+      expect(sheet(tester).extent, minimum);
+      await drag(tester, 260);
+      expect(sheet(tester).isCollapsed, isTrue);
+    });
 
-        await drag(tester, -600);
-        expect(sheet(tester).extent, lower);
-        // Let go just below the content's end, it springs back up to it...
-        await drag(tester, lower - end + 20);
-        expect(sheet(tester).extent, end);
-        // ...and nearer the bottom, it collapses.
-        await drag(tester, end - 20);
-        expect(sheet(tester).isCollapsed, isTrue);
-      },
-    );
-
-    testWidgets('rows arriving at 40% leave the sheet there', (tester) async {
+    testWidgets('rows arriving at 30% leave the sheet there', (tester) async {
       await open(tester);
       final extents = <double>[];
       final controller = sheet(tester);

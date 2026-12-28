@@ -153,22 +153,22 @@ enum _Note {
 }
 
 class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
-  /// The end of the page's content, which the sheet never goes past.
+  /// The end of the list or its placeholder.
   static const _content = #nearbyTransitContent;
 
-  /// Where the sheet opens and the lowest it rests: 40% of the screen.
-  ///
-  /// Content shorter than that ends below it, and then the end of the content is the
-  /// lower anchor and this the upper one: the sheet can't say "whichever is lower".
-  static const _lower = SheetAnchor.fraction(0.4);
-
-  /// The highest the sheet goes: the end of the content, or the full screen if that
-  /// comes first.
-  static const _upper = SheetAnchor.section(_content);
+  /// Stop at the last row, keeping even a short message at the tab minimum.
+  static const _upper = SheetAnchor.section(
+    _content,
+    minimumFraction: tabSheetFraction,
+  );
 
   /// Between the two, the sheet rests wherever it's let go, with no anchor at the top
   /// to spring to, and a fling up carries on into scrolling the routes.
-  static const _range = SheetRange(_lower, _upper, carriesIntoScroll: true);
+  static const _range = SheetRange(
+    tabSheetMinimum,
+    _upper,
+    carriesIntoScroll: true,
+  );
 
   NearbyTransitController? _controller;
   late LocationSource _location;
@@ -397,10 +397,12 @@ class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
     return SheetContent(
       showsBottomBar: true,
       collapsible: true,
-      anchors: const [_lower],
+      anchors: const [tabSheetMinimum],
       freeRanges: const [_range],
       slivers: [
-        const SliverToBoxAdapter(child: _Header()),
+        const SliverToBoxAdapter(
+          child: SheetSection(id: tabSheetHeader, child: _Header()),
+        ),
         if (rows.routes.isEmpty)
           SliverToBoxAdapter(child: _Placeholder(_note))
         else
