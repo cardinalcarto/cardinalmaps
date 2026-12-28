@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [airmail, crates, geocoder, poi_service, topo_pipeline, trace_ingest, wof_service, valinor]
+        workspace: [airmail, crates, delivery_service, geocoder, poi_service, topo_pipeline, trace_ingest, wof_service, valinor]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,6 +34,12 @@ jobs:
         with:
           workspaces: ${{ matrix.workspace }}
       - run: scripts/check "${{ matrix.workspace }}"
+      - name: Exercise the delivery service with disposable PostgreSQL
+        if: matrix.workspace == 'delivery_service'
+        run: |
+          sudo apt-get install -y postgresql
+          export PATH="$(pg_config --bindir):$PATH"
+          scripts/test-shared-maps
 
   flutter:
     runs-on: ubuntu-latest

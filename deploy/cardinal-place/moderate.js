@@ -6,24 +6,80 @@ import { decryptVoice } from "./public/voice-format.js";
 import { fingerprint } from "./identity.js";
 
 const usage = `node moderate.js list
-node moderate.js show VOICE
+node moderate.js show VOICE|map:CASE
+node moderate.js dismiss map:CASE
+node moderate.js warn map:CASE "message to member"
 node moderate.js listen VOICE NEW.wav
 node moderate.js dismiss|remove|ban VOICE "message to publisher"
 node moderate.js warn|unban CREATOR "message to publisher"`;
 
-async function list(store) {
-  const query = new URLSearchParams({ "list-type": "2", prefix: "voices/reports/" });
+async function list(store, maps) {
+  const prefix = maps ? "voices/map-reports/" : "voices/reports/";
+  const query = new URLSearchParams({ "list-type": "2", prefix });
   for (;;) {
     const result = await store.request("?" + query);
     if (!result.ok) throw Error("Cannot list reports");
     const xml = await result.text();
     // Our keys consist exclusively of the fixed prefix and lowercase hex.
-    for (const [, id] of xml.matchAll(/<Key>voices\/reports\/([0-9a-f]{32})<\/Key>/g)) console.log(id);
+    for (const [, entry] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
+      if (maps && /<Size>0<\/Size>/.test(entry)) continue;
+      const key = entry.match(/<Key>(voices\/(?:map-)?reports\/)([0-9a-f]{32})<\/Key>/);
+      if (key?.[1] === prefix) console.log(maps ? "map:" + key[2] : key[2]);
+    }
     if (!xml.includes("<IsTruncated>true</IsTruncated>")) return;
     const token = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)?.[1];
     if (!token) throw Error("Missing continuation token");
     query.set("continuation-token", token.replaceAll("&amp;", "&"));
   }
+}
+
+// Whole-map cases use the creation operation for correlation. No member
+// is a warning target. Only the reporter can supply an explanation.
+function validMapTarget(data) {
+  if (data.target === "map") {
+    if (!Object.hasOwn(data, "details")) return Object.keys(data).length === 7;
+    return Object.keys(data).length === 8 && typeof data.details === "string" &&
+      data.details.trim() !== "" && Buffer.byteLength(data.details) <= 4096 &&
+      !/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(data.details);
+  }
+  return Object.keys(data).length === 7 && typeof data.subject === "string" && creatorId.test(data.subject);
+}
+
+// No preview, suspension or deletion of the underlying map is possible here.
+async function mapCase(store, op, id, message) {
+  if (!voiceId.test(id) || !["show", "warn", "dismiss"].includes(op) ||
+      (op !== "warn" && message !== undefined)) throw Error(usage);
+  const path = "map-reports/" + id;
+  // 4 KiB of UTF-8 plus JSON escaping and fixed fields.
+  const object = await store.get(path, 10 * 1024);
+  if (!object?.tag) throw Error("No versioned map case for this ID");
+  if (!object.bytes.length) throw Error("Map case already closed");
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(object.bytes));
+  } catch {
+    // SyntaxError can contain fragments of the input.
+    throw Error("Invalid map case");
+  }
+  if (data?.kind !== "map" || data.id !== id || !validMapTarget(data) ||
+      typeof data.op !== "string" || !voiceId.test(data.op) ||
+      typeof data.reporter !== "string" || !creatorId.test(data.reporter) ||
+      !["consent", "impersonation", "offensive", "other"].includes(data.reason) ||
+      !Number.isSafeInteger(data.at) || data.at <= 0 || data.at > 8640000000000000) {
+    throw Error("Invalid map case");
+  }
+  if (op === "show") {
+    console.log(JSON.stringify({ ...data, at: new Date(data.at).toISOString() }, null, 2));
+    return;
+  }
+  if (op === "warn") {
+    if (data.target === "map") throw Error("A whole-map report has no member to warn.");
+    await store.notify(data.subject, "map-warning", id, message);
+  }
+  // The outbox may still be retrying a successful PUT whose reply was
+  // lost. Leave an empty object so a create-only retry cannot reopen
+  // the case or restore the reporter's explanation.
+  if (!await store.put(path, new Uint8Array(), object.tag)) throw Error("Map case changed, retry");
 }
 
 function wav(pcm) {
@@ -57,12 +113,18 @@ async function listen(report, path) {
 }
 
 export async function moderate(store, [op, id, message, ...extra]) {
-  if (op === "list" && !id) return list(store);
   if (extra.length) throw Error(usage);
+  if (op === "list" && !id) {
+    await list(store, false);
+    return list(store, true);
+  }
+  const map = id?.startsWith("map:");
   if (op === "listen") {
     if (!message?.endsWith(".wav")) throw Error(usage);
-  } else if (op !== "show" && (!message?.trim() || Buffer.byteLength(JSON.stringify(message)) > 402 ||
+  } else if (op !== "show" && !(map && op === "dismiss") &&
+      (!message?.trim() || Buffer.byteLength(JSON.stringify(message)) > 402 ||
       /[\x00-\x1f\x7f]/.test(message))) throw Error(usage);
+  if (map) return mapCase(store, op, id.slice(4), message);
   if (["warn", "unban"].includes(op) && creatorId.test(id)) return store.notify(id, op, null, message);
   if (!voiceId.test(id)) throw Error(usage);
   const path = "reports/" + id;

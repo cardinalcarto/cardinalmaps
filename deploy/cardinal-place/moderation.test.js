@@ -20,6 +20,15 @@ function storage(t) {
     assert.equal(req.redirect, "manual");
     assert.equal(req.headers.has("cookie"), false);
     assert.equal(req.headers.has("origin"), false);
+    const url = new URL(req.url);
+    if (url.searchParams.get("list-type") === "2") {
+      const prefix = url.searchParams.get("prefix");
+      assert.ok(["voices/reports/", "voices/map-reports/"].includes(prefix));
+      const entries = [...data.entries()].filter(([key]) => ("voices/" + key).startsWith(prefix));
+      return new Response("<ListBucketResult>" + entries.map(([key, item]) =>
+        `<Contents><Key>voices/${key}</Key><Size>${item.value.length}</Size></Contents>`).join("") +
+        "<IsTruncated>false</IsTruncated></ListBucketResult>");
+    }
     assert.ok(req.url.startsWith("https://t3.storage.dev/test/voices/"));
     const key = new URL(req.url).pathname.slice("/test/voices/".length);
     const old = data.get(key);
@@ -71,6 +80,131 @@ async function upload(payload, seed) {
   assert.equal(result.status, 201);
   return (await result.json()).id;
 }
+
+test("shared map cases reuse the moderation inbox and never suspend or delete content", async t => {
+  const data = storage(t);
+  const { payload, key } = await voice();
+  const id = await upload(payload);
+  const subject = (await get(id)).headers.get("x-voice-creator");
+  const record = {
+    kind: "map", id, op: "3".repeat(32), reporter: "4".repeat(64), subject,
+    reason: "impersonation", at: Date.now(),
+  };
+  const path = "map-reports/" + id;
+  const typed = "map:" + id;
+  // Use the same hex ID as a real voice to catch any namespace mistakes.
+  await store.put(path, JSON.stringify(record));
+  assert.equal((await get(id)).status, 200);
+  assert.deepEqual((await actions(1)).actions, []);
+  const print = t.mock.method(console, "log", () => {});
+  await moderate(store, ["list"]);
+  assert.equal(print.mock.calls[0].arguments[0], typed);
+  await moderate(store, ["show", typed]);
+  assert.deepEqual(JSON.parse(print.mock.calls[1].arguments[0]),
+    { ...record, at: new Date(record.at).toISOString() });
+  for (const args of [["listen", "test.wav"], ["ban", "Ban"], ["remove", "Remove"], ["warn", ""]]) {
+    await assert.rejects(moderate(store, [args[0], typed, args[1]]));
+  }
+  await moderate(store, ["dismiss", typed]);
+  assert.equal(data.get(path).value.length, 0);
+  // The service can retry an upload after a lost acknowledgement.
+  assert.equal(await store.put(path, JSON.stringify(record)), false);
+  const count = print.mock.calls.length;
+  await moderate(store, ["list"]);
+  assert.equal(print.mock.calls.length, count);
+  await assert.rejects(moderate(store, ["show", typed]), /closed/);
+  assert.deepEqual((await actions(1)).actions, []);
+  const warnId = "6".repeat(32);
+  const warnPath = "map-reports/" + warnId;
+  const warn = ["warn", "map:" + warnId, "Warning"];
+  await store.put(warnPath, JSON.stringify({ ...record, id: warnId }));
+  const put = store.put.bind(store);
+  const failClose = t.mock.method(store, "put", (key, bytes, tag) =>
+    put(key, bytes, key === warnPath ? "stale" : tag));
+  await assert.rejects(moderate(store, warn), /changed/);
+  failClose.mock.restore();
+  await moderate(store, warn);
+  assert.equal(data.get(warnPath).value.length, 0);
+  const inbox = await actions(1);
+  assert.equal(inbox.banned, false);
+  assert.equal(inbox.actions.length, 1);
+  assert.equal(inbox.actions[0].kind, "map-warning");
+  assert.equal(inbox.actions[0].message, "Warning");
+  assert.equal(JSON.stringify(inbox).includes(record.reporter), false);
+  assert.equal((await get(id)).status, 200);
+  assert.equal((await report(id, key)).status, 204);
+  const open = "7".repeat(32);
+  await store.put("map-reports/" + open, JSON.stringify({ ...record, id: open }));
+  await moderate(store, ["list"]);
+  assert.deepEqual(print.mock.calls.slice(-2).map(call => call.arguments[0]), [id, "map:" + open]);
+  await moderate(store, ["dismiss", "map:" + open]);
+  assert.ok(data.has("reports/" + id));
+  print.mock.restore();
+});
+
+test("a whole-map case only reveals volunteered text on explicit review, with no member to warn", async t => {
+  const data = storage(t);
+  const id = "1".repeat(32);
+  const record = {
+    kind: "map", target: "map", id, op: "2".repeat(32), reporter: "4".repeat(64),
+    reason: "other", at: Date.now(),
+  };
+  const path = "map-reports/" + id;
+  const typed = "map:" + id;
+  const print = t.mock.method(console, "log", () => {});
+  for (const item of [record, { ...record, details: "This was uninvited.\n" + "🌻".repeat(900) }]) {
+    await store.put(path, JSON.stringify(item));
+    await moderate(store, ["list"]);
+    assert.equal(print.mock.calls.at(-1).arguments[0], typed);
+    await moderate(store, ["show", typed]);
+    assert.deepEqual(JSON.parse(print.mock.calls.at(-1).arguments[0]),
+      { ...item, at: new Date(item.at).toISOString() });
+    await assert.rejects(moderate(store, ["warn", typed, "Warning"]), /no member to warn/);
+    assert.ok(data.has(path));
+    assert.equal(data.size, 1);
+    await moderate(store, ["dismiss", typed]);
+    assert.equal(data.get(path).value.length, 0);
+    assert.equal(await store.put(path, JSON.stringify(item)), false);
+    data.clear(); // Reuse the same fixture ID for the next independent case.
+  }
+  const count = print.mock.calls.length;
+  for (const bad of [
+    { subject: "5".repeat(64) }, { details: null }, { details: "" }, { details: "a".repeat(4097) },
+    { details: "untrusted\u202etext" }, { details: "\x1b[31m" }, { key: "private" },
+    { body: "content" }, { details: "valid", subject: "5".repeat(64) },
+  ]) {
+    await store.put(path, JSON.stringify({ ...record, ...bad }));
+    await assert.rejects(moderate(store, ["show", typed]), /Invalid map case/);
+    await assert.rejects(moderate(store, ["warn", typed, "Warning"]), /Invalid map case/);
+    assert.equal(data.size, 1);
+    await store.delete(path);
+  }
+  assert.equal(print.mock.calls.length, count);
+});
+
+test("a malformed map case cannot disclose extra fields or target an arbitrary inbox", async t => {
+  const data = storage(t);
+  const id = "3".repeat(32);
+  const record = {
+    kind: "map", id, op: "2".repeat(32), reporter: "4".repeat(64), subject: "5".repeat(64),
+    reason: "other", at: Date.now(),
+  };
+  const print = t.mock.method(console, "log", () => {});
+  for (const bad of [
+    { key: "private" }, { details: "private" }, { map: id }, { kind: "voice" },
+    { reason: "private" }, { subject: [record.subject] }, { id: "1".repeat(32) },
+    { at: -1 }, { op: "../other" },
+  ]) {
+    const path = "map-reports/" + id;
+    await store.put(path, JSON.stringify({ ...record, ...bad }));
+    await assert.rejects(moderate(store, ["show", "map:" + id]), /Invalid map case/);
+    await assert.rejects(moderate(store, ["warn", "map:" + id, "Warning"]), /Invalid map case/);
+    assert.equal(data.size, 1);
+    await store.delete(path);
+  }
+  assert.equal(print.mock.calls.length, 0);
+  print.mock.restore();
+});
 
 test("signed reports suspend, dismiss restores, ban disables other links, notices are private", async t => {
   storage(t);
