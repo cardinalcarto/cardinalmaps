@@ -12,8 +12,11 @@ class FakePlaceStore implements PlaceStore {
   Place? cached(String id) => _places[id];
 
   @override
-  Future<Place> put(Place place) async {
+  Future<Place> put(Place place, {bool Function(Place)? replaceIf}) async {
     final stored = _places[place.id];
+    if (stored != null && replaceIf != null && !replaceIf(stored)) {
+      return stored;
+    }
     final merged = stored == null ? place : stored.merge(place);
     _places[place.id] = merged;
     _changes.add(place.id);

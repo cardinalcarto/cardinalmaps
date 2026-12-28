@@ -59,10 +59,10 @@ class _Places extends FakePlaceStore {
   Completer<void>? writing;
 
   @override
-  Future<Place> put(Place place) async {
+  Future<Place> put(Place place, {bool Function(Place)? replaceIf}) async {
     chosen.add(place);
     await writing?.future;
-    return super.put(place);
+    return super.put(place, replaceIf: replaceIf);
   }
 }
 

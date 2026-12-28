@@ -36,6 +36,7 @@ import 'settings/settings_page.dart';
 import 'shared_maps/access_page.dart';
 import 'shared_maps/map_page.dart';
 import 'shared_maps/maps_page.dart';
+import 'shared_maps/open_place.dart';
 import 'shared_maps/sheet.dart';
 import 'sheet/sheet.dart';
 import 'speech/clone_voice_page.dart';
@@ -137,7 +138,9 @@ String routeDetailLocation({
 /// Shows the place with [id], tapped on the map. It takes the place of a place card
 /// already open, so that going back leaves the map's places all at once. During
 /// turn-by-turn navigation, place taps are ignored rather than replacing navigation.
-void openPlaceFromMap(GoRouter router, String id) {
+/// Selecting a [shared] copy opens at its usual glance, even if the same
+/// POI was already open from a different list.
+void openPlaceFromMap(GoRouter router, String id, {SharedPlaceSource? shared}) {
   final location = placeLocation(id);
   // Of the page on top: a pushed page isn't in the router's configuration's URI.
   final uri = router.state.uri;
@@ -146,11 +149,11 @@ void openPlaceFromMap(GoRouter router, String id) {
     return;
   }
   final current = uri.toString();
-  if (current == location) return;
+  if (current == location && shared == null) return;
   if (current.startsWith('/place/')) {
-    router.pushReplacement(location);
+    router.pushReplacement(location, extra: shared);
   } else {
-    router.push(location);
+    router.push(location, extra: shared);
   }
 }
 
@@ -260,8 +263,16 @@ List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
     routes: [
       GoRoute(
         path: 'place/:id',
-        pageBuilder: (context, state) =>
-            _page(state, PlacePage(id: state.pathParameters['id']!)),
+        pageBuilder: (context, state) => _page(
+          state,
+          PlacePage(
+            id: state.pathParameters['id']!,
+            shared: switch (state.extra) {
+              final SharedPlaceSource source => source,
+              _ => null,
+            },
+          ),
+        ),
         routes: [
           GoRoute(
             path: 'tags',

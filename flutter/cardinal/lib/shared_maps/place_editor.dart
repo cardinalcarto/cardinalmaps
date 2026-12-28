@@ -9,6 +9,7 @@ import '../store/store.dart';
 import 'common.dart';
 import 'controller.dart';
 import 'forms.dart';
+import 'list_picker.dart';
 import 'lists.dart';
 import 'model.dart';
 
@@ -34,7 +35,8 @@ Future<bool> addPlace(
   String? listId,
 }) async {
   final id = sharedPlaceId(place);
-  if (map.place(id, list: listId) != null) {
+  final current = SharedMapsScope.maybeRead(context)?.find(map.id);
+  if (current?.place(id, list: listId) != null) {
     message(context, 'This place is already in this list.');
     return false;
   }
@@ -137,6 +139,56 @@ class SavedPlacePicker extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// From an ordinary place card, choose a writable shared map.
+class AddToMap extends StatelessWidget {
+  const AddToMap({super.key, required this.place});
+  final Place place;
+  @override
+  Widget build(BuildContext context) {
+    final choices = SharedMapsScope.of(context).maps.where((m) => m.canEdit);
+    return SharedSheet(
+      title: 'Add to shared map',
+      slivers: [
+        SliverList.list(
+          children: [
+            if (choices.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Create or join a map as an editor in My Maps.'),
+              ),
+            for (final map in choices)
+              MapHeading(
+                map,
+                subtitle: mapSummary(map),
+                onTap: () async {
+                  String? listId;
+                  if (map.lists.isNotEmpty) {
+                    final selection = await chooseSharedList(
+                      context,
+                      map,
+                      placeId: place.id,
+                    );
+                    if (selection == null || !context.mounted) return;
+                    listId = selection.id;
+                  }
+                  if (await addPlace(
+                        context,
+                        map,
+                        place: place,
+                        listId: listId,
+                      ) &&
+                      context.mounted) {
+                    finishSharedSheet(context, true);
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 Future<void> editSharedPlace(

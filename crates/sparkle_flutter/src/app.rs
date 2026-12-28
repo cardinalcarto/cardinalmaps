@@ -1757,6 +1757,37 @@ mod tests {
     }
 
     #[test]
+    fn a_point_subject_tracks_the_sheet_while_a_tilted_flight_is_in_progress() {
+        let mut v = view();
+        v.camera.set_pitch(60.0);
+        v.set_padding(Padding {
+            top: 48.0,
+            ..sheet(600.0)
+        });
+        let (lon, lat) = (-123.42, 41.17);
+        v.set_subject(
+            [lon, lat, lon, lat],
+            16.0,
+            0.0,
+            Padding::default(),
+            None,
+            None,
+        );
+        for bottom in [480.0, 210.0, 90.0] {
+            assert!(v.motion.flying());
+            v.set_padding(Padding {
+                top: 48.0,
+                ..sheet(bottom)
+            });
+        }
+        settle(&mut v);
+        let [x, y, zoom, _, pitch] = v.camera();
+        assert!((x - lon).abs() < 1e-6 && (y - lat).abs() < 1e-6, "{x} {y}");
+        assert!((zoom - 16.0).abs() < 1e-6);
+        assert_eq!(pitch, 60.0);
+    }
+
+    #[test]
     fn tilted_or_not_a_subject_shows_in_the_middle_of_the_padding() {
         for pitch in [0.0, 60.0] {
             let mut v = view();

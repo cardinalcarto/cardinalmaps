@@ -15,6 +15,8 @@ import '../premium/premium_badge.dart';
 import '../premium/purchases.dart';
 import '../store/store.dart';
 import '../saved/saved_layers_sheet.dart';
+import '../shared_maps/controller.dart';
+import '../shared_maps/visibility.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
 import 'explore_layer.dart';
@@ -24,6 +26,7 @@ import 'map_control.dart';
 import 'route_layer.dart';
 import 'saved_layer.dart';
 import 'selection.dart';
+import 'shared_layer.dart';
 
 /// The map's style.
 ///
@@ -223,6 +226,9 @@ Future<Map<String, Object?>> styleFor(MapLayers layers) async {
       layer['layout'] = {...?layout, 'visibility': 'none'};
     }
   }
+  // Different IDs can still overlap, for example a private pin copied to
+  // a shared map. Keep the user's Saved marker and label on top.
+  addSharedLayers(style);
   addSavedLayers(style, dark: dark);
   addExploreLayers(style, dark: dark);
   addAreaLayers(style);
@@ -264,8 +270,8 @@ Future<void> showLayerPicker(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    // iOS's grouped sheet grows to its rows.
-    isScrollControlled: isCupertinoOf(context),
+    isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) =>
         LayerPicker(settings: store.settings, saved: store.saved),
   );
@@ -357,7 +363,7 @@ class _LayerPickerState extends State<LayerPicker> {
 
   /// iOS's version: grouped rows, a checkmark on the chosen style, the topo settings as
   /// rows of their own, and Done in the bar at the top.
-  Widget _cupertino(BuildContext context, MapLayers layers) {
+  Widget _cupertino(BuildContext context, MapLayers layers, int? sharedCount) {
     final accent = Theme.of(context).colorScheme.primary;
     Widget? tick(bool on) =>
         on ? Icon(CupertinoIcons.checkmark, color: accent) : null;
@@ -430,26 +436,21 @@ class _LayerPickerState extends State<LayerPicker> {
               return AppListSection(
                 header: 'Layers',
                 children: [
-                  AppListTile(
-                    leading: Icon(CupertinoIcons.star, color: accent),
-                    title: const Text('Saved places'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          count == 0 ? 'Off' : '$count on',
-                          style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const CupertinoListTileChevron(),
-                      ],
-                    ),
-                    onTap: () => showSavedLayersSheet(context),
+                  _cupertinoLayer(
+                    context,
+                    CupertinoIcons.star,
+                    'Saved places',
+                    count,
+                    () => showSavedLayersSheet(context),
                   ),
+                  if (sharedCount != null)
+                    _cupertinoLayer(
+                      context,
+                      CupertinoIcons.person_2,
+                      'Shared maps',
+                      sharedCount,
+                      () => showSharedLayersSheet(context),
+                    ),
                 ],
               );
             },
@@ -478,11 +479,64 @@ class _LayerPickerState extends State<LayerPicker> {
     );
   }
 
+  Widget _cupertinoLayer(
+    BuildContext context,
+    IconData icon,
+    String label,
+    int count,
+    VoidCallback onTap,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return AppListTile(
+      leading: Icon(icon, color: colors.primary),
+      title: Text(label),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            count == 0 ? 'Off' : '$count on',
+            style: TextStyle(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(width: 6),
+          const CupertinoListTileChevron(),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
+
+  Widget _layer(
+    BuildContext context,
+    IconData icon,
+    String label,
+    int count,
+    VoidCallback onTap,
+  ) => _StyleRow(
+    icon: icon,
+    label: label,
+    selected: false,
+    onTap: onTap,
+    settings: [
+      Text(
+        count == 0 ? 'Off' : '$count on',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const Icon(Icons.chevron_right),
+    ],
+  );
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      SingleChildScrollView(child: _picker(context));
+
+  Widget _picker(BuildContext context) {
     final layers = _layers;
+    final maps = SharedMapsScope.maybeOf(context);
+    final sharedCount = maps != null && maps.enabled
+        ? shownSharedMarkers(maps.maps).length
+        : null;
     if (layers != null && isCupertinoOf(context)) {
-      return _cupertino(context, layers);
+      return _cupertino(context, layers, sharedCount);
     }
     final shown = layers == null ? null : _shown(context, layers).shownStyle;
     final satelliteBlocked = _satelliteBlocked(context);
@@ -491,9 +545,10 @@ class _LayerPickerState extends State<LayerPicker> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: layers == null
             // As tall as the picker, so the sheet doesn't grow when the rows arrive.
-            ? const SizedBox(
+            ? SizedBox(
                 height:
                     2 * _titleHeight +
+                    (sharedCount == null ? 0 : _StyleRow.height + 8) +
                     4 * _StyleRow.height +
                     2 * 8 +
                     _sectionGap,
@@ -586,21 +641,25 @@ class _LayerPickerState extends State<LayerPicker> {
                     stream: _savedTree,
                     builder: (context, snapshot) {
                       final count = snapshot.data?.shownPlaces.length ?? 0;
-                      return _StyleRow(
-                        icon: Icons.star_border,
-                        label: 'Saved places',
-                        selected: false,
-                        onTap: () => showSavedLayersSheet(context),
-                        settings: [
-                          Text(
-                            count == 0 ? 'Off' : '$count on',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const Icon(Icons.chevron_right),
-                        ],
+                      return _layer(
+                        context,
+                        Icons.star_border,
+                        'Saved places',
+                        count,
+                        () => showSavedLayersSheet(context),
                       );
                     },
                   ),
+                  if (sharedCount != null) ...[
+                    const SizedBox(height: 8),
+                    _layer(
+                      context,
+                      Icons.group_outlined,
+                      'Shared maps',
+                      sharedCount,
+                      () => showSharedLayersSheet(context),
+                    ),
+                  ],
                 ],
               ),
       ),

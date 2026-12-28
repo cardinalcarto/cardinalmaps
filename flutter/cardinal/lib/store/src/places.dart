@@ -26,10 +26,16 @@ class PlaceStore {
 
   /// Stores what's known about a place, merged with what's stored (see [Place.merge]),
   /// and returns the result.
-  Future<Place> put(Place place) async {
+  /// [replaceIf] runs inside the transaction so a late placeholder cannot
+  /// overwrite coordinates from a richer result that arrived first.
+  Future<Place> put(Place place, {bool Function(Place)? replaceIf}) async {
     final merged = await _db.transaction(() async {
       final stored = await _select(place.id).getSingleOrNull();
-      final merged = stored == null ? place : placeFromRow(stored).merge(place);
+      final previous = stored == null ? null : placeFromRow(stored);
+      if (previous != null && replaceIf != null && !replaceIf(previous)) {
+        return previous;
+      }
+      final merged = previous?.merge(place) ?? place;
       final now = _now();
       await _db.into(_db.places).insertOnConflictUpdate(_toRow(merged, now));
       return merged;

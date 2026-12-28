@@ -16,6 +16,8 @@ import '../saved/saved_dialogs.dart';
 import '../saved/saved_feedback.dart';
 import '../saved/saved_names.dart';
 import '../routes.dart';
+import '../shared_maps/controller.dart';
+import '../shared_maps/open_place.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../transit/nearby_page.dart' show NearbyTransitScope;
@@ -30,6 +32,7 @@ import 'place_departures.dart';
 import 'place_glance.dart';
 import 'place_links.dart';
 import 'place_sections.dart';
+import 'place_social.dart';
 import 'stop_match.dart';
 import 'wikimedia.dart';
 
@@ -63,7 +66,7 @@ import 'wikimedia.dart';
 /// | none was needed or it failed) |                     | footer                    |
 ///
 /// A place needs its fuller copy if it's a POI whose OSM element isn't known
-/// ([Place.osm]): what the geocoder sends always says it, a tile never does.
+/// ([Place.osm]) or a shared area with only a public ID and center.
 ///
 /// As the card opens, a place tagged `wikidata` or `wikipedia` is looked up on
 /// Wikimedia ([WikimediaScope]), once, for the card's About section and its facts
@@ -86,9 +89,10 @@ import 'wikimedia.dart';
 /// `place_departures.dart`), matched from the place once it's settled, so its numbers
 /// are known: the skeleton until then. Tapping one opens its route from the stop.
 class PlacePage extends StatefulWidget {
-  const PlacePage({super.key, required this.id});
+  const PlacePage({super.key, required this.id, this.shared});
 
   final String id;
+  final SharedPlaceSource? shared;
 
   static const _end = #placeEnd;
 
@@ -113,6 +117,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   );
 
   Place? _place;
+  final _selection = Object();
+  List<SharedCopy> _shared = const [];
+  Place? _seeding;
 
   /// The place as the card first had it, which the glance is drawn from.
   Place? _first;
@@ -177,13 +184,25 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark != _dark) {
       _dark = dark;
-      if (_place != null && !_covered) showSelection(_map, _place, dark: dark);
+      if (_place != null && !_covered) {
+        showSelection(_map, _place, dark: dark, owner: _selection);
+      }
     }
+    _shared = sharedCopies(
+      SharedMapsScope.maybeOf(context),
+      widget.id,
+      widget.shared,
+    );
     if (_watch == null) {
       final places = StoreScope.of(context).places;
-      _place = places.cached(widget.id);
+      final cached = places.cached(widget.id);
+      if (!_seedShared(cached)) _place = cached;
       _watch = places.watch(widget.id).listen(_changed);
       if (_place != null) _arrive();
+    } else {
+      // The local maps may finish opening after a restored route has
+      // already missed in both Drift and the offline index.
+      _seedShared(_place);
     }
     _watchUnits ??= StoreScope.of(context).settings
         .watch(unitSystem)
@@ -219,21 +238,64 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     _watchUnits?.cancel();
     _route?.removeListener(_routeMoved);
     _departures?.dispose();
-    clearSelection(_map, widget.id);
+    clearSelection(_map, _selection);
     super.dispose();
   }
 
   void _changed(Place? place) {
+    if (_seedShared(place)) return;
     if (place == null) {
       _fetch();
       return;
     }
     if (place == _place && !_missing) return;
+    // Follow a corrected pin only while the map still tracks our seed.
+    // Panning by hand, leaving, or opening directions releases it.
+    final previous = _place;
+    if (previous != null &&
+        isSharedFallback(previous) &&
+        previous.center != place.center &&
+        !_covered &&
+        !_leaving &&
+        _map.hasSubject) {
+      _focused = false;
+    }
     setState(() {
       _place = place;
       _missing = false;
     });
     _arrive();
+  }
+
+  // Keep selection, the name in the glance and Directions on the same
+  // copy. Only the frontmost card can refresh a coordinate-only seed.
+  bool _seedShared(Place? existing) {
+    if (_covered ||
+        _leaving ||
+        _shared.isEmpty ||
+        (existing != null && !isSharedFallback(existing))) {
+      return false;
+    }
+    final point = sharedFallback(_shared, widget.id);
+    if (point == null || point.center == existing?.center) return false;
+    if (_seeding != point) {
+      _seeding = point;
+      unawaited(_writeShared(point));
+    }
+    return true;
+  }
+
+  Future<void> _writeShared(Place point) async {
+    try {
+      await StoreScope.of(context).places
+          .put(point, replaceIf: isSharedFallback);
+    } on Object {
+      if (mounted && _place == null && _seeding == point) {
+        setState(() => _missing = true);
+      }
+    } finally {
+      if (_seeding == point) _seeding = null;
+    }
   }
 
   /// The place is in, or changed: the first time, it's what the glance shows, and if
@@ -344,10 +406,12 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     });
   }
 
-  /// Whether [place] is a POI as a map tile has it, without what only the geocoder
-  /// knows: its OSM element, and the tags tiles leave out.
+  /// Whether the geocoder can add detail to a map pin or shared area.
   bool _needsFillingIn(Place place) =>
-      place.kind == 'poi' &&
+      (place.kind == 'poi' ||
+          (place.kind == 'admin' &&
+              place.name == null &&
+              isPublicPlaceId(place.id))) &&
       place.osm == null &&
       !isLocalPlaceId(place.id) &&
       pointOfPlaceId(place.id) == null;
@@ -402,7 +466,11 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     }
     _covered = false;
     final place = _place;
-    showSelection(_map, place, dark: _dark);
+    if (_seedShared(place)) {
+      _focused = false;
+      return;
+    }
+    showSelection(_map, place, dark: _dark, owner: _selection);
     if (place != null) {
       focusPlace(_map, place, flat: NavigationScope.of(context).screen.shown);
     }
@@ -411,9 +479,8 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// Fetch the place from the geocoder, once, into the store.
   Future<void> _fetch() async {
     if (_fetched) return;
+    final places = StoreScope.of(context).places;
     _fetched = true;
-    final store = StoreScope.of(context);
-    final places = store.places;
     // No geocoder has a place known only by where it is, but its ID says where.
     if (droppedPinFromId(widget.id) case final pin?) {
       await places.put(pin);
@@ -421,6 +488,10 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     }
     if (pointOfPlaceId(widget.id) case final point?) {
       await places.put(pointPlace(point));
+      return;
+    }
+    if (isSharedPoint(widget.id)) {
+      setState(() => _missing = true);
       return;
     }
     final geocoders = GeocoderScope.of(context);
@@ -449,7 +520,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     // mark a place that may no longer be the destination.
     if (_covered) return;
     final place = _place;
-    showSelection(_map, place, dark: _dark);
+    showSelection(_map, place, dark: _dark, owner: _selection);
     if (place == null || _focused) return;
     _focused = true;
     focusPlace(_map, place);
@@ -610,7 +681,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   @override
   Widget build(BuildContext context) {
     final place = _place;
-    final first = _first;
+    final maps = SharedMapsScope.maybeRead(context);
+    final copies = _shared;
+    final first = sharedGlance(_first, place, copies);
     final now = DirectionsScope.of(context).clock();
     // A pin with no readable hours may acquire them later. Keep that
     // disclosure in the details so the actions don't move under a finger.
@@ -651,6 +724,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
                 : PlaceSections(
                     place: place,
                     hours: inGlance ? null : hours,
+                    social: socialSection(maps, place, copies, first?.name),
                     now: now,
                     units: _units.onDevice,
                     settled: _settled,

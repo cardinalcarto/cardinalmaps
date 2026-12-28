@@ -537,6 +537,10 @@ void main() {
         var t = await tree();
         final inFood = t.placesIn(food).single;
         final inBars = t.placesIn(bars).single;
+        await saved.edit(inBars, name: 'Our spot');
+        expect((await tree()).shownPlaces.single.customName, 'Our spot');
+        await saved.setShown(inBars, false);
+        expect((await tree()).shownPlaces.single.customName, isNull);
         await saved.edit(inBars, name: '', emoji: '🍺');
         await saved.setShown(inFood, true);
         await saved.setShown(inBars, false);

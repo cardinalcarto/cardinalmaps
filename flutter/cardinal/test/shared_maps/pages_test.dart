@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/routes.dart';
 import 'package:cardinal/shared_maps/common.dart';
 import 'package:cardinal/shared_maps/map_page.dart';
 import 'package:cardinal/shared_maps/maps_page.dart';
 import 'package:cardinal/shared_maps/model.dart';
 import 'package:cardinal/shared_maps/place_editor.dart';
+import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -387,6 +390,19 @@ void main() {
       expect(find.text(unverified), findsNothing);
       expect(find.byTooltip('Report map'), findsNothing);
       expect(find.byTooltip('Shared place options'), findsOneWidget);
+      await tap(tester, find.text('Redwoods'));
+      final sheet = SheetScaffold.controllerOf(
+        tester.element(find.byType(PlacePage)),
+      );
+      expect(sheet.extent, sheet.anchors.last.extent);
+      expect(sheet.isAtMax, isFalse);
+      sheet.animateTo(PlacePage.endAnchor);
+      await tester.pumpAndSettle();
+      expect(find.text('Social'), findsOneWidget);
+      expect(find.text(unverified), findsNothing);
+      expect(find.textContaining(them.substring(0, 12)), findsNothing);
+      expect(find.text('Sunny Turtle'), findsOneWidget);
+      expect(find.text('Secret picnic spot'), findsOneWidget);
       await tap(tester, find.byTooltip('Shared place options'));
       expect(find.textContaining('Report'), findsOneWidget);
       await tap(tester, find.text('Report'));
@@ -754,6 +770,27 @@ void main() {
       });
     },
   );
+
+  testWidgets('copy from place card requires review before adding', (
+    tester,
+  ) async {
+    final store = fakeStore();
+    await store.places.put(poi);
+    await pumpFakeApp(
+      tester,
+      sharedMaps: maps,
+      store: store,
+      location: placeLocation(poi.id),
+    );
+    await tester.drag(find.text('Cafe').first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Add to shared map'));
+    expect(find.byTooltip('Report map'), findsNothing);
+    await tap(tester, find.text('Forest walk'));
+    expect(maps.actions, isEmpty);
+    await tap(tester, find.text('Cancel'));
+    expect(maps.actions, isEmpty);
+  });
 
   testWidgets(
     'review invitation before joining. Link never enters the router',

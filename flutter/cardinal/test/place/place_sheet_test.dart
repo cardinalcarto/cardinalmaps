@@ -210,8 +210,8 @@ void main() {
             lessThanOrEqualTo(appScreen.height - appNavigationBar),
           );
           expect(
-            tester.getRect(find.text('Cards only')).top,
-            greaterThanOrEqualTo(appScreen.height),
+            tester.getRect(find.byKey(const ValueKey('heads-up'))).top,
+            tester.getRect(row).bottom,
           );
           final button = find.bySemanticsLabel(RegExp('Opening hours'));
           final node = tester.getSemantics(button);
