@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="voice-sharing"/>
+        <exclude domain="file" path="shared-maps"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="voice-sharing"/>
+        <exclude domain="file" path="shared-maps"/>
+    </device-transfer>
+    <cross-platform-transfer platform="ios">
+        <exclude domain="file" path="voice-sharing"/>
+        <exclude domain="file" path="shared-maps"/>
+    </cross-platform-transfer>
+</data-extraction-rules>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Restoring a copy of the installation identity and MLS sender state
+     would let two devices act as the same group member. -->
+<full-backup-content>
+    <exclude domain="file" path="voice-sharing"/>
+    <exclude domain="file" path="shared-maps"/>
+</full-backup-content>

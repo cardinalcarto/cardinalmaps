@@ -50,6 +50,32 @@ import UIKit
 
   private func register(with engine: FlutterEngine) {
     GeneratedPluginRegistrant.register(with: engine)
+    // The installation identity and MLS ratchets cannot be cloned onto
+    // another device. Mark the parent directories so atomically replacing
+    // individual state files does not reset their backup policy.
+    let sharing = FlutterMethodChannel(
+      name: "cardinal/sharing", binaryMessenger: engine.binaryMessenger)
+    sharing.setMethodCallHandler { call, result in
+      guard call.method == "directory", let name = call.arguments as? String,
+        name == "voice-sharing" || name == "shared-maps"
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      do {
+        let files = FileManager.default
+        let support = try files.url(
+          for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var folder = support.appendingPathComponent(name, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        result(folder.path)
+      } catch {
+        result(FlutterError(code: "storage", message: "Sharing storage unavailable", details: nil))
+      }
+    }
     let transparency = FlutterEventChannel(
       name: "cardinal/display/reduceTransparency", binaryMessenger: engine.binaryMessenger)
     transparency.setStreamHandler(ReduceTransparency())
