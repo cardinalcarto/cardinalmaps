@@ -6,6 +6,8 @@ PODS:
     - Flutter
   - routing (0.0.1):
     - Flutter
+  - shared_maps (0.0.1):
+    - Flutter
   - sparkle (0.0.1):
     - Flutter
   - speech (0.0.1):
@@ -16,6 +18,7 @@ DEPENDENCIES:
   - flutter_tts (from `.symlinks/plugins/flutter_tts/ios`)
   - geocoder (from `.symlinks/plugins/geocoder/ios`)
   - routing (from `.symlinks/plugins/routing/ios`)
+  - shared_maps (from `.symlinks/plugins/shared_maps/ios`)
   - sparkle (from `.symlinks/plugins/sparkle/ios`)
   - speech (from `.symlinks/plugins/speech/ios`)
 
@@ -28,6 +31,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/geocoder/ios"
   routing:
     :path: ".symlinks/plugins/routing/ios"
+  shared_maps:
+    :path: ".symlinks/plugins/shared_maps/ios"
   sparkle:
     :path: ".symlinks/plugins/sparkle/ios"
   speech:
@@ -38,6 +43,7 @@ SPEC CHECKSUMS:
   flutter_tts: 35ac3c7d42412733e795ea96ad2d7e05d0a75113
   geocoder: 5fda5998699c6b013604dae468aa519fcc26ae87
   routing: 599f963bfe081a84525b6ca92dea9107eff6d06d
+  shared_maps: eb46f3a40e92be7285e834eb7dfae5e0aeb0d990
   sparkle: 12edbbfbaab903bf81ee96a839a05df657fbaf46
   speech: e9b3750cc2162188e8d8654143eae1e441a5e44a
 

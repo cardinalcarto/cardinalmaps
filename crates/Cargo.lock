@@ -6911,6 +6911,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared_maps_flutter"
+version = "0.1.0"
+dependencies = [
+ "flutter_rust_bridge",
+ "serde_json",
+ "shared_maps",
+ "zeroize",
+]
+
+[[package]]
 name = "sharing_identity"
 version = "0.1.0"
 dependencies = [

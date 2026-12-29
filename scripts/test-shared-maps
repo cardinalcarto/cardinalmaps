@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real PostgreSQL, object storage fixtures and mobile clients locally."""
 
+import argparse
 from contextlib import contextmanager
 import json
 import os
@@ -75,7 +76,15 @@ def delivery(env):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--flutter", action="store_true",
+                        help="Exercise the Flutter controllers and native bridge too")
+    options = parser.parse_args()
     run("cargo", "build", "--locked", cwd=service)
+    if options.flutter:
+        # The host plugin loads its release library from crates/target.
+        run("cargo", "build", "--locked", "--release", "--target-dir", "target",
+            "-p", "shared_maps_flutter", cwd=root / "crates")
     with postgres() as url:
         env = dict(os.environ, DATABASE_URL=url)
         run("cargo", "test", "--locked", "--", "--include-ignored",
@@ -88,3 +97,7 @@ if __name__ == "__main__":
             run("cargo", "test", "--locked", "-p", "shared_maps",
                 "--", "--include-ignored", "--test-threads=4", cwd=root / "crates",
                 env=clients)
+            if options.flutter:
+                run("flutter", "test", "--reporter", "expanded",
+                    "test_rust/shared_maps_delivery_test.dart",
+                    cwd=root / "flutter" / "cardinal", env=clients)

@@ -14,6 +14,7 @@ list(APPEND FLUTTER_FFI_PLUGIN_LIST
   geocoder
   jni
   routing
+  shared_maps
   sparkle
   speech
 )
