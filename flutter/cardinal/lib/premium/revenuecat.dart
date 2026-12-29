@@ -146,46 +146,98 @@ class RevenueCatPurchases implements PurchasesService {
     final offering = (await Purchases.getOfferings()).current;
     final package = offering?.monthly;
     if (package == null) return null;
+    final product = package.storeProduct;
+    if (store == PremiumStore.googlePlay) return _playOffer(package);
     return PremiumOffer(
-      price: package.storeProduct.priceString,
-      trial: await _trial(package.storeProduct),
+      price: product.priceString,
+      trial: await _appStoreTrial(product),
       handle: package,
     );
   });
 
-  /// The free trial [product] offers this customer, if any. Google Play's default
-  /// option already leaves out offers the customer isn't eligible for; the App Store's
-  /// introductory offer has to be asked about.
-  Future<TrialPeriod?> _trial(StoreProduct product) async {
-    switch (store) {
-      case PremiumStore.googlePlay:
-        final free = product.defaultOption?.freePhase?.billingPeriod;
-        return free == null ? null : _period(free.value, free.unit);
-      case PremiumStore.appStore:
-        final intro = product.introductoryPrice;
-        if (intro == null || intro.price != 0) return null;
-        final eligibility =
-            await Purchases.checkTrialOrIntroductoryPriceEligibility([
-              product.identifier,
-            ]);
-        if (eligibility[product.identifier]?.status !=
-            IntroEligibilityStatus.introEligibilityStatusEligible) {
-          return null;
-        }
-        return _period(
-          intro.periodNumberOfUnits * intro.cycles,
-          intro.periodUnit,
-        );
-      case PremiumStore.webBilling:
-        return null;
+  /// Buying the package applies RevenueCat's default option for this customer.
+  /// Use its phases to describe the purchase. A product without option details
+  /// (including the Test Store) still has a price and can still be purchased.
+  static PremiumOffer _playOffer(Package package) {
+    final product = package.storeProduct;
+    final option = product.defaultOption;
+    final phases = option?.pricingPhases ?? const <PricingPhase>[];
+    // A partial list ending in a trial or a discount has no renewal price.
+    // Use the product price for renewal and keep the introductory terms.
+    final last = phases.lastOrNull;
+    final hasBase =
+        last != null &&
+        (last.recurrenceMode == RecurrenceMode.infiniteRecurring ||
+            option?.isPrepaid == true ||
+            last == option?.fullPricePhase);
+    final base = option?.fullPricePhase ?? (hasBase ? last : null);
+    final period =
+        BillingPeriod.tryParse(base?.billingPeriod?.iso8601) ??
+        BillingPeriod.tryParse(option?.billingPeriod?.iso8601) ??
+        BillingPeriod.tryParse(product.subscriptionPeriod) ??
+        const BillingPeriod(1, BillingUnit.month);
+    final installments = option?.installmentsInfo;
+    BillingPeriod? trial;
+    final intros = <IntroductoryCharge>[];
+    // Play returns the introductory phases in order, then the regular price.
+    final introductory = phases.isEmpty
+        ? [?option?.freePhase, ?option?.introPhase]
+        : hasBase
+        ? phases.take(phases.length - 1)
+        : phases;
+    for (final phase in introductory) {
+      final interval =
+          BillingPeriod.tryParse(phase.billingPeriod?.iso8601) ?? period;
+      final cycles = switch (phase.billingCycleCount) {
+        final n? when n > 0 => n,
+        _ => 1,
+      };
+      if (phase.price.amountMicros == 0) {
+        trial = interval.times(cycles);
+      } else {
+        intros.add((
+          price: phase.price.formatted,
+          period: interval,
+          cycles: cycles,
+        ));
+      }
     }
+    final price = base?.price.formatted;
+    return PremiumOffer(
+      price: price == null || price.isEmpty ? product.priceString : price,
+      period: period,
+      trial: trial,
+      introductoryPrices: intros,
+      prepaid: option?.isPrepaid ?? false,
+      installments: installments == null
+          ? null
+          : (
+              initial: installments.commitmentPaymentsCount,
+              renewal: installments.renewalCommitmentPaymentsCount,
+            ),
+      handle: package,
+    );
   }
 
-  static TrialPeriod? _period(int count, PeriodUnit unit) => switch (unit) {
-    PeriodUnit.day => TrialPeriod(count, TrialUnit.day),
-    PeriodUnit.week => TrialPeriod(count, TrialUnit.week),
-    PeriodUnit.month => TrialPeriod(count, TrialUnit.month),
-    PeriodUnit.year => TrialPeriod(count, TrialUnit.year),
+  Future<BillingPeriod?> _appStoreTrial(StoreProduct product) async {
+    final intro = product.introductoryPrice;
+    if (intro == null || intro.price != 0) return null;
+    final eligibility =
+        await Purchases.checkTrialOrIntroductoryPriceEligibility([
+          product.identifier,
+        ]);
+    if (eligibility[product.identifier]?.status !=
+        IntroEligibilityStatus.introEligibilityStatusEligible) {
+      return null;
+    }
+    return _period(intro.periodNumberOfUnits * intro.cycles, intro.periodUnit);
+  }
+
+  static BillingPeriod? _period(int count, PeriodUnit unit) => switch (unit) {
+    PeriodUnit.day => BillingPeriod(count, BillingUnit.day),
+    PeriodUnit.week => BillingPeriod(count, BillingUnit.week),
+    PeriodUnit.month => BillingPeriod(count, BillingUnit.month),
+    PeriodUnit.year => BillingPeriod(count, BillingUnit.year),
     PeriodUnit.unknown => null,
   };
 

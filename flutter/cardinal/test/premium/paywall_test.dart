@@ -351,13 +351,41 @@ void main() {
       // App Store guideline 3.1.2.
       expect(find.text('Privacy policy'), findsOneWidget);
       expect(find.text('Terms of service'), findsOneWidget);
+      expect(find.text('Basic maps and navigation are free.'), findsOneWidget);
+      final terms = find.textContaining(
+        'Billed automatically each month after the trial',
+      );
+      expect(terms.hitTestable(), findsOneWidget);
       expect(
-        find.text(
-          'Renews monthly until you cancel. Cancel anytime in Google Play.',
-        ),
+        find.textContaining('before the trial ends to avoid a charge'),
         findsOneWidget,
       );
+      expect(
+        tester.getBottomLeft(terms).dy,
+        lessThan(tester.getTopLeft(find.text('Start free trial')).dy),
+      );
     });
+
+    testWidgets(
+      'Play can be dismissed without a trial or purchase on a small phone',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final service = FakePurchases();
+        final closed = await pumpSheet(tester, await fakeEntitlements(service));
+        expect(
+          find.textContaining('before the trial ends').hitTestable(),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(find.byType(PaywallSheet), findsNothing);
+        expect(await closed, isFalse);
+        expect(service.purchases, isEmpty);
+        expect(service.restores, 0);
+      },
+    );
 
     testWidgets('without a trial, it says Subscribe', (tester) async {
       await pumpSheet(
@@ -367,6 +395,13 @@ void main() {
         ),
       );
       expect(find.text(r'$4.99/month.'), findsOneWidget);
+      expect(find.textContaining('trial'), findsNothing);
+      expect(
+        find.text(
+          'Renews automatically each month. Cancel anytime in Google Play.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Subscribe'), findsOneWidget);
     });
 
@@ -422,7 +457,7 @@ void main() {
       final before = tester.getRect(button);
       service.failOffer();
       await tester.pumpAndSettle();
-      expect(find.text("Couldn't reach the store."), findsOneWidget);
+      expect(find.text("Couldn't load a monthly offer."), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
       expect(tester.getRect(button), before);
 
@@ -431,6 +466,22 @@ void main() {
       service.answerOffer(fakeOffer);
       await tester.pumpAndSettle();
       expect(find.text('Start free trial'), findsOneWidget);
+    });
+
+    testWidgets('a missing package leaves restore available without checkout', (
+      tester,
+    ) async {
+      final service = FakePurchases(offering: null);
+      await pumpSheet(tester, await fakeEntitlements(service));
+      expect(find.text('Subscribe'), findsNothing);
+      expect(find.text('Start free trial'), findsNothing);
+      await tester.tap(find.text('Restore purchases'));
+      await tester.pump();
+      expect(service.restores, 1);
+      expect(service.purchases, isEmpty);
+      service.restoreFinds(const PremiumInfo(active: true));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsNothing);
     });
 
     testWidgets('restore finding nothing says so', (tester) async {
