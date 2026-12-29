@@ -460,7 +460,10 @@ NavigationController fakeNavigationController({
   FakeSpeaker? speaker,
   SettingsStore? settings,
   SharedFixes? fixes,
+  NavigationLocationSource Function(NavigableRoute) simulate =
+      SimulatedLocationSource.new,
 }) => NavigationController(
+  simulate: simulate,
   routes: routes ?? FakeRoutes(),
   location: fixes ?? SharedFixes(location ?? FakeNavigationLocation()),
   speaker: speaker ?? FakeSpeaker(),

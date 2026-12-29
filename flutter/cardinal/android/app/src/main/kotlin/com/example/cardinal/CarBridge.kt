@@ -39,6 +39,7 @@ object CarBridge {
     private var screenReady = false
     private var connected = false
     private var visible = false
+    private var autoDrive = false
     private var files: Context? = null
 
     private var map: Map<*, *>? = null
@@ -141,7 +142,16 @@ object CarBridge {
 
     // The session can start and stop showing its map before Dart has
     // installed a channel handler. Send the current state at hello.
-    private fun sessionState() = mapOf("visible" to visible)
+    private fun sessionState() = mapOf("visible" to visible, "autoDrive" to autoDrive)
+
+    /** Android Auto's review mode applies only to drives begun in this session. */
+    fun enableAutoDrive() {
+        // The library can replay AUTO_DRIVE as the screen registers its
+        // callback, even before setConnected(true).
+        if (autoDrive) return
+        autoDrive = true
+        if (connected && phoneReady) phone?.invokeMethod("autoDrive", null)
+    }
 
     fun setVisible(shown: Boolean) {
         visible = shown
@@ -153,6 +163,7 @@ object CarBridge {
         this.connected = connected
         if (!connected) {
             visible = false
+            autoDrive = false
             // What's kept is of a trip the car no longer shows; a car that connects
             // again is sent it all anew.
             map = null

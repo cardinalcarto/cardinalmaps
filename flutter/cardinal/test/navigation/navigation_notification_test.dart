@@ -26,6 +26,7 @@ class Harness {
     : settings = settings ?? SettingsStore.inMemory() {
     fixes = SharedFixes(location);
     controller = fakeNavigationController(
+      simulate: (_) => FakeNavigationLocation(),
       fixes: fixes,
       sessions: sessions,
       routes: routes,
@@ -117,6 +118,20 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('what it says', () {
+    test('test drive projects guidance without starting background GPS', () {
+      run((async, h) {
+        h.controller.autoDriveEnabled = true;
+        h.start(async);
+        expect(h.fixes.background.value, isFalse);
+        expect(h.last?.toMap()['testDrive'], isTrue);
+        expect(h.last?.turnByTurn, isTrue);
+        expect(h.last?.end, words.navigationEndTestDrive);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        expect(h.notifier.hidden, 1);
+      });
+    });
+
     test('nothing shows with no trip', () {
       run((async, h) {
         expect(h.notifier.shown, isEmpty);

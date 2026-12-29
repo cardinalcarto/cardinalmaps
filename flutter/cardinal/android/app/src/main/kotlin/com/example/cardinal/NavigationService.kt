@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -21,6 +22,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.graphics.drawable.IconCompat
+
+private const val NOTIFICATION_ID = 7300
+private const val TEST_DRIVE_ID = 7301
+private const val ACTION_END = "com.cardinalcarto.cardinal.navigation.END"
 
 /**
  * The foreground service that keeps navigation going with the screen off, and its
@@ -64,6 +69,7 @@ class NavigationService : Service() {
         /** The End action's label. */
         val end: String,
         val turnByTurn: Boolean,
+        val testDrive: Boolean,
         /** The header's short line. */
         val subText: String? = null,
         /** A line under [text] when expanded, where it isn't a Live Update. */
@@ -91,6 +97,7 @@ class NavigationService : Service() {
                 channel = map["channel"] as? String ?: "",
                 end = map["end"] as? String ?: "",
                 turnByTurn = map["turnByTurn"] == true,
+                testDrive = map["testDrive"] == true,
                 subText = map["subText"] as? String,
                 detail = map["detail"] as? String,
                 chip = map["chip"] as? String,
@@ -132,15 +139,9 @@ class NavigationService : Service() {
 
     companion object {
         private const val TAG = "CardinalNavigation"
-        private const val NOTIFICATION_ID = 7300
-        private const val CHANNEL_ID = "navigation"
-        private const val ACTION_END = "com.cardinalcarto.cardinal.navigation.END"
 
         /** The extra on the intent that opens the app, saying what to open past it. */
         const val EXTRA_OPEN = "com.cardinalcarto.cardinal.navigation.OPEN"
-
-        /** [EXTRA_OPEN] for turn-by-turn for go mode's leg on the streets. */
-        private const val OPEN_DIRECTIONS = "directions"
 
         /** Called on End; null while no engine is there to hear it. */
         var onEnd: (() -> Unit)? = null
@@ -152,10 +153,19 @@ class NavigationService : Service() {
             get() = notice != null
         private var running: NavigationService? = null
         private var starting = false
+        private var testDrive: NavigationNotification? = null
 
-        /** Shows [notice], starting the service if it isn't running. */
+        /** Only real trips need the location service and partial wake lock. */
         fun show(context: Context, notice: Notice) {
+            val previous = this.notice
+            if (previous != null && previous.testDrive != notice.testDrive) hide(context)
             this.notice = notice
+            if (notice.testDrive) {
+                val notification = testDrive ?: NavigationNotification(context.applicationContext)
+                testDrive = notification
+                notification.post(TEST_DRIVE_ID, notice)
+                return
+            }
             val service = running
             if (service != null) {
                 service.post()
@@ -175,6 +185,10 @@ class NavigationService : Service() {
         /** Stops the service, and takes the notification away. */
         fun hide(context: Context) {
             notice = null
+            if (testDrive != null) {
+                context.getSystemService(NotificationManager::class.java).cancel(TEST_DRIVE_ID)
+                testDrive = null
+            }
             if (running != null || starting) {
                 context.stopService(Intent(context, NavigationService::class.java))
             }
@@ -186,24 +200,26 @@ class NavigationService : Service() {
 
         /** Posts the notification again, as after the permission to was given. */
         fun repost() {
+            notice?.let { testDrive?.post(TEST_DRIVE_ID, it) }
             running?.post()
         }
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private val glyphs = mutableMapOf<Triple<Glyph, Int, Int>, Bitmap>()
+    private val notification by lazy { NavigationNotification(this) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_END) {
             val end = onEnd
-            if (end != null) end() else stopSelf()
+            end?.invoke()
+            if (end == null || notice?.testDrive == true) stopSelf(startId)
             return START_NOT_STICKY
         }
         starting = false
         val notice = notice
-        if (notice == null) {
+        if (notice == null || notice.testDrive) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -211,7 +227,7 @@ class NavigationService : Service() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                build(notice),
+                notification.build(notice),
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                 } else {
@@ -247,7 +263,20 @@ class NavigationService : Service() {
     }
 
     private fun post() {
-        val notice = notice ?: return
+        notice?.let { notification.post(NOTIFICATION_ID, it) }
+    }
+}
+
+/** Real and simulated guidance share the same phone and Android Auto presentation. */
+private class NavigationNotification(context: Context) : ContextWrapper(context) {
+    private companion object {
+        const val CHANNEL_ID = "navigation"
+        const val OPEN_DIRECTIONS = "directions"
+    }
+
+    private val glyphs = mutableMapOf<Triple<Glyph, Int, Int>, Bitmap>()
+
+    fun post(id: Int, notice: NavigationService.Notice) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -255,10 +284,10 @@ class NavigationService : Service() {
             return
         }
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, build(notice))
+            .notify(id, build(notice))
     }
 
-    private fun build(notice: Notice): Notification {
+    fun build(notice: NavigationService.Notice): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             // Quiet: speech says what's coming, through its own audio, and go mode's
             // alerts have their own channel. Created each time, which only renames it, to
@@ -356,7 +385,7 @@ class NavigationService : Service() {
             NotificationManagerCompat.from(this).canPostPromotedNotifications()
 
     /** [progress] as Android 16's bar: one segment in the route's color, and its points. */
-    private fun progressStyle(progress: Progress): NotificationCompat.ProgressStyle {
+    private fun progressStyle(progress: NavigationService.Progress): NotificationCompat.ProgressStyle {
         val color = NoticeArt.color(progress.color)
         val size = largeIcon()
         val ink = NoticeArt.ink(this)

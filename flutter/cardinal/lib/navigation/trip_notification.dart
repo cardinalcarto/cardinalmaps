@@ -46,7 +46,8 @@ bool appInFront() =>
 /// turn-by-turn trip, or go mode from Go until it ends. Turn-by-turn ending inside go
 /// mode, for a transfer, leaves the service running for go mode. With no more fixes,
 /// the service finishes as soon as any final arrival announcement does. Free drive
-/// for a car takes fixes without it.
+/// for a car takes fixes without it. An Android Auto test drive posts an
+/// ordinary notification instead, as the simulated drive needs no GPS.
 ///
 /// ## What it says
 ///
@@ -166,7 +167,9 @@ class TripNotification {
   void _changed() {
     _ticking();
     _showAlerts();
-    final notice = fixes.background.value ? _notice() : null;
+    final simulating =
+        controller.testDrive && controller.state != NavigationState.arrived;
+    final notice = fixes.background.value || simulating ? _notice() : null;
     if (notice == _shown) return;
     final first = _shown == null;
     _shown = notice;

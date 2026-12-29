@@ -95,6 +95,10 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
     init {
         navigation.setNavigationManagerCallback(
             object : NavigationManagerCallback {
+                override fun onAutoDriveEnabled() {
+                    CarBridge.enableAutoDrive()
+                }
+
                 override fun onStopNavigation() {
                     // The car has already taken navigation away: there's nothing to end
                     // with it, only the trip.

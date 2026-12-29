@@ -61,7 +61,9 @@ Map<String, Object?>? carTripOf(
     CarKeys.mode: controller.mode?.name,
     CarKeys.route: route,
     CarKeys.muted: controller.muted,
-    CarKeys.end: words.navigationEnd,
+    CarKeys.end: controller.testDrive
+        ? words.navigationEndTestDrive
+        : words.navigationEnd,
     CarKeys.destination: controller.destinationName,
     if (end != null) CarKeys.to: {CarKeys.lat: end.lat, CarKeys.lng: end.lng},
     if (instruction == null) ...{

@@ -235,6 +235,8 @@ class CarLink {
       case 'visible':
         _visible = arguments == true;
         _updateFreeDrive();
+      case 'autoDrive':
+        if (_connected) controller.autoDriveEnabled = true;
       case 'disconnected':
         _disconnect();
         _updateArrival();
@@ -283,6 +285,8 @@ class CarLink {
     if (_connected) return;
     _connected = true;
     _visible = session is! Map || session['visible'] == true;
+    controller.autoDriveEnabled =
+        session is Map && session['autoDrive'] == true;
     _route = null;
     _sent = null;
     unawaited(_sendMap());
@@ -306,6 +310,8 @@ class CarLink {
     if (!_connected) return;
     _connected = false;
     destinations?.stop();
+    controller.autoDriveEnabled = false;
+    if (controller.testDrive) unawaited(controller.end());
     _updateFreeDrive();
   }
 

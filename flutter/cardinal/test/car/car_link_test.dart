@@ -95,12 +95,17 @@ class Harness {
   final offlineMode = OfflineMode.fixed(false);
   final tileChanges = ValueNotifier<int>(0);
   final location = FakeNavigationLocation();
+  final simulated = FakeNavigationLocation();
   final sessions = FakeSessions();
   final matcher = FakeRoadMatcher();
   final routes = FakeRoutes();
   final speaker = FakeSpeaker();
   final recents = RecentSearchStore.inMemory(SettingsStore.inMemory());
   late final NavigationController controller = fakeNavigationController(
+    simulate: (route) {
+      expect(route, same(this.route.navigable));
+      return simulated;
+    },
     location: location,
     sessions: sessions,
     matcher: matcher,
@@ -175,6 +180,51 @@ void run(
 }
 
 void main() {
+  test('a cold Android Auto test drive ends with its session', () {
+    run((async, h) {
+      h.start(async);
+      expect(h.controller.testDrive, isTrue);
+      expect(h.location.listening, isFalse);
+      expect(h.simulated.activities, [LocationActivity.driving]);
+      expect(
+        (h.channel.of('trip').last as Map)['end'],
+        words.navigationEndTestDrive,
+      );
+      h.simulated.send(fakeFix(42.5, 1.52));
+      async.flushMicrotasks();
+      expect(h.sessions.sessions, hasLength(1));
+      h.car(async, 'disconnected');
+      expect(h.controller.state, NavigationState.idle);
+      expect(h.simulated.listening, isFalse);
+      h.car(async, 'connected', {'visible': true});
+      h.start(async);
+      expect(h.controller.testDrive, isFalse);
+      expect(h.location.listening, isTrue);
+    }, connected: {'visible': true, 'autoDrive': true});
+  });
+
+  test('auto drive affects the next drive, never an existing trip', () {
+    run((async, h) {
+      h.start(async);
+      h.car(async, 'autoDrive');
+      expect(h.controller.testDrive, isFalse);
+      expect(h.location.listening, isTrue);
+      h.car(async, 'end');
+      h.start(async);
+      expect(h.controller.testDrive, isTrue);
+      expect(h.simulated.listening, isTrue);
+      h.car(async, 'end');
+      h.controller.start(
+        route: h.route,
+        mode: TravelMode.walking,
+        wheelchair: false,
+      );
+      async.flushMicrotasks();
+      expect(h.controller.testDrive, isFalse);
+      expect(h.location.listening, isTrue);
+    }, connected: true);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('nothing is sent with no car connected', () {

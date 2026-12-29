@@ -39,6 +39,7 @@ class NavigationNotice {
     this.open,
     this.directions,
     this.turnByTurn = false,
+    this.testDrive = false,
   });
 
   /// The first line: the distance to the maneuver, or what the status card says; go
@@ -97,6 +98,9 @@ class NavigationNotice {
   /// app is visible. Transit status and the arrival screen aren't guidance.
   final bool turnByTurn;
 
+  /// Simulated Android Auto guidance needs an ordinary notification only.
+  final bool testDrive;
+
   Map<String, Object?> toMap() => {
     'title': title,
     'text': text,
@@ -114,6 +118,7 @@ class NavigationNotice {
     'open': open,
     'directions': directions,
     'turnByTurn': turnByTurn,
+    'testDrive': testDrive,
   };
 
   @override
@@ -132,6 +137,7 @@ class NavigationNotice {
       other.progress == progress &&
       other.open == open &&
       other.turnByTurn == turnByTurn &&
+      other.testDrive == testDrive &&
       other.directions == directions;
 
   @override
@@ -150,6 +156,7 @@ class NavigationNotice {
     open,
     directions,
     turnByTurn,
+    testDrive,
   );
 
   @override
@@ -371,7 +378,10 @@ NavigationNotice? navigationNoticeOf(
         text: text,
         glyph: glyph,
         channel: words.navigationNotificationChannel,
-        end: words.navigationNotificationEnd,
+        end: controller.testDrive
+            ? words.navigationEndTestDrive
+            : words.navigationNotificationEnd,
+        testDrive: controller.testDrive,
         turnByTurn: controller.state != NavigationState.arrived,
       );
 

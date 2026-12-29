@@ -140,8 +140,7 @@ void main() {
     await RustLib.init(externalLibrary: ExternalLibrary.open(library()));
   });
 
-  test('a simulated trip arrives on matched positions, saying each '
-      'announcement once', () async {
+  Future<(OfflineRouter, DirectionsRoute)> drive() async {
     final router = await OfflineRouter.open(tileSets: [tiles]);
     final adapter = DirectionsAdapter.valhalla(
       endpointUrl: 'offline:route',
@@ -157,6 +156,43 @@ void main() {
     );
     final response = await router.route(body: request.body);
     final route = (await adapter.parse(body: response.body)).first;
+    return (router, route);
+  }
+
+  test('Android Auto drives the route to arrival without GPS', () async {
+    final (router, route) = await drive();
+    final gps = FakeNavigationLocation();
+    var clock = DateTime.utc(2026, 11, 14);
+    final controller = NavigationController(
+      routes: FakeRoutes(),
+      location: SharedFixes(gps),
+      simulate: (route) => SimulatedLocationSource(
+        route,
+        interval: const Duration(milliseconds: 10),
+        now: () => clock = clock.add(const Duration(seconds: 1)),
+      ),
+      speaker: FakeSpeaker(),
+      screen: FakeScreenWake(),
+      settings: SettingsStore.inMemory(),
+      matcher: RouterRoadMatcher(router),
+    )..autoDriveEnabled = true;
+    addTearDown(controller.dispose);
+    final arrived = Completer<void>();
+    controller.addListener(() {
+      if (controller.state == NavigationState.arrived && !arrived.isCompleted) {
+        arrived.complete();
+      }
+    });
+    controller.start(route: route, mode: TravelMode.driving, wheelchair: false);
+    await arrived.future.timeout(const Duration(seconds: 40));
+    expect(gps.activities, isEmpty);
+    expect(controller.testDrive, isTrue);
+    await controller.end();
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('a simulated trip arrives on matched positions, saying each '
+      'announcement once', () async {
+    final (router, route) = await drive();
     final expected = [
       for (final step in route.navigable.steps())
         for (final spoken in step.spokenInstructions) spoken.text,

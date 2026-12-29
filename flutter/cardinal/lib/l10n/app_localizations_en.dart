@@ -115,6 +115,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navigationNotificationEnd => 'End';
 
   @override
+  String get navigationEndTestDrive => 'End test drive';
+
+  @override
   String get navigationNotificationChannel => 'Navigation';
 
   @override

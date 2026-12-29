@@ -138,6 +138,10 @@
   "@navigationNotificationEnd": {
     "description": "The action on the Android notification shown while navigating that ends turn-by-turn navigation."
   },
+  "navigationEndTestDrive": "End test drive",
+  "@navigationEndTestDrive": {
+    "description": "End action during an Android Auto simulated drive, on the car screen and notification."
+  },
   "navigationNotificationChannel": "Navigation",
   "@navigationNotificationChannel": {
     "description": "The name of the Android notification channel for the notification shown while navigating, as the system's notification settings list it."
