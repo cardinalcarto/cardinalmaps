@@ -559,17 +559,16 @@ abstract class GoPlanner {
 ///
 /// ## Fixes
 ///
-/// Fixes are [SharedFixes], taken from [start] to [end]: go mode and turn-by-turn both
-/// need them during a transfer. They're taken with the screen off too
-/// ([SharedFixes.background]), so on Android go mode holds the foreground service from
-/// Go until the trip ends, whatever turn-by-turn does meanwhile. They're asked for as
-/// the [activity] the state needs:
+/// Go mode and turn-by-turn both need [SharedFixes] during a transfer. Go mode
+/// holds its own subscription with the screen off ([SharedFixes.background])
+/// until End or arrival and the end of any missed-stop check. Each state
+/// requests the appropriate [activity].
 ///
 /// | State | Activity |
 /// |---|---|
 /// | [GoState.waitingToLeave], [GoState.transferring] | the street leg's mode ([leg]): [LocationActivity.cycling] on a bicycle, [LocationActivity.walking] on foot or by wheelchair, or with no street leg |
 /// | [GoState.waiting], [GoState.riding] | [LocationActivity.transit] |
-/// | [GoState.arrived] | as for the journey's last leg: its street leg's mode, or [LocationActivity.walking] off a ride |
+/// | [GoState.arrived] | only while checking for a missed stop, as for the journey's last leg |
 ///
 /// When the state changes the activity, the fixes are taken again for the new one, as
 /// the change is made: nothing the trip holds is lost or done twice, and no fix is
@@ -1845,6 +1844,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
       GoState.idle => null,
       GoState.transferring || GoState.waitingToLeave => onStreets(_leg),
       GoState.waiting || GoState.riding => LocationActivity.transit,
+      // A rider can still be on the vehicle after an inferred alighting.
+      // Once that watch ends, the arrival screen alone needs no fixes.
+      GoState.arrived when _watching == null => null,
       GoState.arrived => onStreets(
         legs == null || legs.isEmpty ? null : legs.length - 1,
       ),

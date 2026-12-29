@@ -34,9 +34,11 @@ import io.flutter.plugin.common.MethodChannel
  */
 object CarBridge {
     private var phone: MethodChannel? = null
+    private var phoneReady = false
     private var screen: MethodChannel? = null
     private var screenReady = false
     private var connected = false
+    private var visible = false
     private var files: Context? = null
 
     private var map: Map<*, *>? = null
@@ -73,7 +75,10 @@ object CarBridge {
         val channel = MethodChannel(messenger, "cardinal/car")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "hello" -> result.success(connected)
+                "hello" -> {
+                    phoneReady = true
+                    result.success(if (connected) sessionState() else false)
+                }
                 "map" -> {
                     map = call.arguments as? Map<*, *>
                     sendMap()
@@ -124,6 +129,7 @@ object CarBridge {
     fun detachPhone() {
         phone?.setMethodCallHandler(null)
         phone = null
+        phoneReady = false
         route = null
         here = null
         if (screenReady) screen?.invokeMethod("here", null)
@@ -133,10 +139,20 @@ object CarBridge {
         if (directions != null) setDirections(null)
     }
 
+    // The session can start and stop showing its map before Dart has
+    // installed a channel handler. Send the current state at hello.
+    private fun sessionState() = mapOf("visible" to visible)
+
+    fun setVisible(shown: Boolean) {
+        visible = shown
+        if (connected && phoneReady) phone?.invokeMethod("visible", shown)
+    }
+
     /** A car connected or went: the phone's engine starts or stops sending. */
     fun setConnected(connected: Boolean) {
         this.connected = connected
         if (!connected) {
+            visible = false
             // What's kept is of a trip the car no longer shows; a car that connects
             // again is sent it all anew.
             map = null
@@ -146,7 +162,9 @@ object CarBridge {
             places = null
             directions = null
         }
-        phone?.invokeMethod(if (connected) "connected" else "disconnected", null)
+        if (!phoneReady) return
+        if (connected) phone?.invokeMethod("connected", sessionState())
+        else phone?.invokeMethod("disconnected", null)
     }
 
     /**

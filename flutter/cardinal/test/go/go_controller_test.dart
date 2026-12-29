@@ -1295,6 +1295,8 @@ void main() {
         h.controller.gotOff();
         expect(h.state, GoState.arrived);
         expect(h.controller.arrivedAt, at(5, 3));
+        expect(h.controller.activity, isNull);
+        expect(h.listening, isFalse);
       });
     });
 

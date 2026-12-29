@@ -154,7 +154,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
 
     private fun show(trip: Map<*, *>?) {
         this.trip = trip
-        if (trip == null) {
+        if (trip == null || trip["state"] == "arrived") {
             overview = false
             stopping = false
             end()

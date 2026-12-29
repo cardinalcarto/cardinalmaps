@@ -629,12 +629,14 @@ void main() {
         expect(shown.chip, 'in 5 min');
         expect(shown.end, 'End trip');
         expect(shown.open, NavigationNotice.openGo);
+        expect(shown.turnByTurn, isTrue);
 
         unawaited(h.navigation.end());
         async.flushMicrotasks();
         expect(h.notifier.hidden, 0);
         expect(h.fixes.background.value, isTrue);
         expect(h.last, h.notice);
+        expect(h.last!.turnByTurn, isFalse);
         expect(h.last!.title, '40 leaves in 5 min');
 
         unawaited(h.go.end());

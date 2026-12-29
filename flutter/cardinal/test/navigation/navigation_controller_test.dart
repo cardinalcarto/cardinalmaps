@@ -192,12 +192,11 @@ void main() {
         h.session.next = fakeUpdate(status: TripStatus.complete);
         h.fix(async);
         expect(h.state, NavigationState.arrived);
-        // Never ends by itself: still arrived, still listening, long after.
+        // Keep the arrival screen without holding GPS or keeping the screen on.
         async.elapse(const Duration(hours: 1));
-        h.fix(async);
         expect(h.state, NavigationState.arrived);
-        expect(h.location.listening, isTrue);
-        expect(h.screen.on, isTrue);
+        expect(h.location.listening, isFalse);
+        expect(h.screen.on, isFalse);
       });
     });
 
@@ -1243,10 +1242,10 @@ void main() {
           h.fix(async, fakeFix(42.51, 1.53, timestampMs: 3000));
           expect(h.state, NavigationState.arrived);
           expect(recorder.recording, isFalse);
-          h.fix(async, fakeFix(42.52, 1.54, timestampMs: 4000));
+          expect(h.location.listening, isFalse);
           expect(
             h.controller.lastFixAt,
-            DateTime.fromMillisecondsSinceEpoch(4000),
+            DateTime.fromMillisecondsSinceEpoch(3000),
           );
 
           unawaited(h.controller.end());

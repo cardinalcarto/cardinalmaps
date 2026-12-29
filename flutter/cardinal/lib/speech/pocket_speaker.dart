@@ -657,6 +657,13 @@ class PocketSpeaker
     unawaited(_work());
   }
 
+  /// Wait for the last instruction, including any system voice fallback,
+  /// before a background trip lets go of the engine playing it.
+  Future<void> get idle async {
+    await _batch.idle;
+    await _platformIdle();
+  }
+
   @override
   void playRerouting() {
     _queue.add(_Announcement.rerouting(_stops));

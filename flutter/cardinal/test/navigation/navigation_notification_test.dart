@@ -22,7 +22,7 @@ import '../fakes/fake_routes.dart';
 final words = lookupAppLocalizations(const Locale('en'));
 
 class Harness {
-  Harness({SettingsStore? settings})
+  Harness({SettingsStore? settings, Future<void> Function()? speechIdle})
     : settings = settings ?? SettingsStore.inMemory() {
     fixes = SharedFixes(location);
     controller = fakeNavigationController(
@@ -37,10 +37,13 @@ class Harness {
       notifier: notifier,
       settings: this.settings,
       words: () => words,
+      foreground: () => foreground,
+      speechIdle: speechIdle,
     )..start();
   }
 
   final SettingsStore settings;
+  bool foreground = true;
   final location = FakeNavigationLocation();
   final sessions = FakeSessions();
   final routes = FakeRoutes();
@@ -204,6 +207,9 @@ void main() {
         h.fix(async);
         h.fix(async, fakeUpdate(status: TripStatus.complete));
         expect(h.controller.state, NavigationState.arrived);
+        expect(h.last?.toMap()['turnByTurn'], isFalse);
+        expect(h.location.listening, isFalse);
+        expect(h.notifier.showing, isFalse);
         expect(h.last?.title, words.navigationArrived);
         expect(h.last?.text, 'Pike Place Market');
         expect(
@@ -223,6 +229,7 @@ void main() {
         h.start(async);
         h.fix(async);
         expect(h.last?.title, '500 m');
+        expect(h.last?.toMap()['turnByTurn'], isTrue);
         final before = h.notifier.shown.length;
         // 520 and 480 m round to 500 m, as shown: nothing new.
         h.fix(async, turn(520));
@@ -269,6 +276,31 @@ void main() {
     });
   });
 
+  for (final restart in [false, true]) {
+    test('arrival releases GPS before speech finishes (restart: $restart)', () {
+      FakeAsync().run((async) {
+        final speech = Completer<void>();
+        final h = Harness(speechIdle: () => speech.future);
+        h.start(async);
+        h.fix(async);
+        h.fix(async, fakeUpdate(status: TripStatus.complete));
+        expect(h.location.listening, isFalse);
+        expect(h.notifier.showing, isTrue);
+        if (restart) {
+          unawaited(h.controller.end());
+          h.start(async);
+        }
+        speech.complete();
+        async.flushMicrotasks();
+        expect(h.notifier.showing, restart);
+        expect(h.location.listening, restart);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        h.notification.dispose();
+      });
+    });
+  }
+
   group('End', () {
     test("the notification's End ends the trip", () {
       run((async, h) {
@@ -296,6 +328,19 @@ void main() {
   });
 
   group('permission', () {
+    test('a car-only start leaves the request for a trip on the phone', () {
+      run((async, h) {
+        h.foreground = false;
+        h.start(async);
+        expect(h.notifier.asked, 0);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        h.foreground = true;
+        h.start(async);
+        expect(h.notifier.asked, 1);
+      });
+    });
+
     test('asked for as the first trip starts, and never again', () {
       run((async, h) {
         expect(h.notifier.asked, 0);

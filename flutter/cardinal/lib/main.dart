@@ -331,6 +331,7 @@ void main() {
       controller: navigation,
       fixes: fixes,
       go: go,
+      speechIdle: () => pocketSpeaker!.idle,
       notifier: AndroidNavigationNotifier(),
       settings: store.settings,
     )..start();

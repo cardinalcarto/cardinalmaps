@@ -147,8 +147,9 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// service failed, [locationProblem] says why, until a fix comes again ([resumeLocation]
 /// starts them again once it's fixed, for everyone taking them).
 ///
-/// [end], from any state, goes to idle and stops the trip's fixes, speech, and keeping
-/// the screen on. Fixes are [SharedFixes], taken with the screen off too
+/// Arrival releases the trip's fixes and screen lock while the final instruction
+/// plays. [end], from any state, goes to idle and stops speech too.
+/// Fixes are [SharedFixes], taken with the screen off too
 /// ([SharedFixes.background]), so others taking them, such as go mode, keep getting
 /// them, and the service that keeps them coming with the screen off runs on while go
 /// mode holds it.
@@ -667,8 +668,7 @@ class NavigationController extends ChangeNotifier {
         _setState(NavigationState.onRoute);
         _apply(session.current());
       case NavigationState.arrived:
-        // The trip is over; the fix only keeps [lastFixAt] fresh.
-        notifyListeners();
+        return;
       case NavigationState.onRoute ||
           NavigationState.offRoute ||
           NavigationState.rerouting:
@@ -774,8 +774,7 @@ class NavigationController extends ChangeNotifier {
     // After the state moves, so the update that takes you off the route is held to the
     // off-route rule, and the one that brings you back on is spoken.
     _speak(update);
-    // Keep the arrival announcement, then stop all capture even if the arrival
-    // screen stays open and keeps receiving fixes.
+    // Keep the arrival announcement in the recording.
     if (_state == NavigationState.arrived) {
       _recording?.command(SessionCommand.end);
       _recording?.end();
@@ -910,6 +909,10 @@ class NavigationController extends ChangeNotifier {
 
   void _arrive() {
     _setState(NavigationState.arrived);
+    _pending = null;
+    unawaited(_fixes?.cancel());
+    _fixes = null;
+    unawaited(_screen.release());
     _hold?.cancel();
     _hold = null;
     _waitingToReroute = false;
@@ -1061,7 +1064,7 @@ class NavigationController extends ChangeNotifier {
     return Future.wait([
       if (fixes != null) fixes.cancel(),
       _speaker.stop(),
-      _screen.release(),
+      if (fixes != null) _screen.release(),
     ]);
   }
 
