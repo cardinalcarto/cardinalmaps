@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,19 +13,18 @@ const styleCredits =
     '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap '
     'contributors</a>';
 
-/// The credits' text as shown.
-String shownCredits(WidgetTester tester) => tester
+/// The map's credits, including the links as rendered.
+InlineSpan shownCredits(WidgetTester tester) => tester
     .widget<RichText>(
       find.byWidgetPredicate(
         (w) => w is RichText && w.text.toPlainText().contains('OpenMapTiles'),
       ),
     )
-    .text
-    .toPlainText();
+    .text;
 
 void main() {
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('${platform.name}: ODOT is credited after the style, linked', (
+    testWidgets('${platform.name}: the map links only the style credits', (
       tester,
     ) async {
       final map = FakeMap()..attributions.value = [styleCredits];
@@ -34,26 +34,32 @@ void main() {
         attribution: true,
         platform: platform,
       );
+      final credits = shownCredits(tester);
       expect(
-        shownCredits(tester),
+        credits.toPlainText(),
         'Map style © Headway authors © OpenMapTiles © OpenStreetMap '
-        'contributors · Traffic data courtesy of ODOT',
+        'contributors',
       );
-      TextSpan? odot;
-      tester
-          .widget<RichText>(
-            find.byWidgetPredicate(
-              (w) => w is RichText && w.text.toPlainText().contains('ODOT'),
-            ),
-          )
-          .text
-          .visitChildren((s) {
-            if (s is TextSpan && s.text == 'Traffic data courtesy of ODOT') {
-              odot = s;
-            }
-            return true;
-          });
-      expect(odot!.recognizer, isA<TapGestureRecognizer>());
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          opened.add(call.arguments['url'] as String);
+          return true;
+        },
+      );
+      credits.visitChildren((span) {
+        if (span case TextSpan(recognizer: final TapGestureRecognizer tap)) {
+          tap.onTap!();
+        }
+        return true;
+      });
+      await tester.pump();
+      expect(opened, [
+        'https://github.com/headwaymaps/headway',
+        'https://openmaptiles.org/',
+        'https://www.openstreetmap.org/copyright',
+      ]);
     });
   }
 
@@ -67,7 +73,7 @@ void main() {
       platform: TargetPlatform.iOS,
       size: const Size(466, 678),
     );
-    final credits = find.textContaining('ODOT', findRichText: true);
+    final credits = find.textContaining('OpenMapTiles', findRichText: true);
     final search = find.byType(EditableText);
     expect(
       tester.getBottomLeft(credits).dy,
@@ -85,6 +91,7 @@ void main() {
 
   testWidgets('without style credits, nothing is shown', (tester) async {
     await pumpFakeApp(tester, attribution: true);
-    expect(find.textContaining('ODOT', findRichText: true), findsNothing);
+    expect(find.bySemanticsLabel('Show map credits'), findsNothing);
+    expect(find.bySemanticsLabel('Hide map credits'), findsNothing);
   });
 }
