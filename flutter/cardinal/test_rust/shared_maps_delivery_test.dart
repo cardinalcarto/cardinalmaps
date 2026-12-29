@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/shared_maps/common.dart';
 import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/delivery.dart';
@@ -18,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
+import '../test/fakes/fake_purchases.dart';
 import '../test/shared_maps/fake_maps.dart' show FakeShare, pumpSharedPage, tap;
 
 final address = Platform.environment['CARDINAL_DELIVERY_TEST_ADDR'];
@@ -34,7 +36,7 @@ class _Loopback extends HttpOverrides {
   }
 }
 
-Future<SharedMaps> _device({bool offline = false}) async {
+Future<SharedMaps> _device({bool offline = false, FakePurchases? store}) async {
   final server = Uri.parse('http://$address');
   if (!InternetAddress(server.host).isLoopback) {
     throw StateError('Local fixture required');
@@ -46,6 +48,7 @@ Future<SharedMaps> _device({bool offline = false}) async {
       () async => Directory('${dir.path}/voices'),
     ),
     offline: OfflineMode.fixed(offline),
+    entitlements: await fakeEntitlements(store),
     server: server.toString(),
     delivery: _Loopback().open,
     pollInterval: const Duration(minutes: 10),
@@ -53,6 +56,7 @@ Future<SharedMaps> _device({bool offline = false}) async {
   addTearDown(() async {
     app.dispose();
     app.offline.dispose();
+    app.entitlements.dispose();
     app.installation.dispose();
     await dir.delete(recursive: true);
   });
@@ -93,11 +97,17 @@ void main() {
       expect(b.find(id)!.joiningName, '🐢 Bob');
       expect(request.op, b.find(id)!.requestId);
       expect(a.showNameWarning, isTrue);
-      await a.act(id, {
+      final approve = {
         'action': 'approve',
         'request': request.op,
         'role': 'admin',
-      });
+      };
+      await expectLater(a.act(id, approve), throwsA(SharedMapLimit.grantAdmin));
+      expect(a.find(id)!.requests.single.op, request.op);
+      expect(a.showNameWarning, isTrue);
+      a.entitlements.apply(const PremiumInfo(active: true));
+      await a.act(id, approve);
+      a.entitlements.apply(const PremiumInfo(active: false));
       await a.sync();
       await b.sync();
       expect(a.showNameWarning, isFalse);
@@ -310,11 +320,19 @@ void main() {
       await b.sync();
       expect(b.hasError(map), isFalse);
       expect(b.find(map)!.pending, 0);
-      await a.act(map, {
+      final promote = {
         'action': 'set_role',
         'target': b.identity,
         'role': 'admin',
-      });
+      };
+      await expectLater(
+        a.act(map, promote),
+        throwsA(SharedMapLimit.grantAdmin),
+      );
+      expect(a.find(map)!.member(b.identity!)!.role, MapRole.viewer);
+      a.entitlements.apply(const PremiumInfo(active: true));
+      await a.act(map, promote);
+      a.entitlements.apply(const PremiumInfo(active: false));
       await a.sync();
       await b.sync();
       expect(b.find(map)!.role, MapRole.admin);
@@ -381,6 +399,7 @@ void main() {
     'an invited editor can delete a map for everyone from the sheet offline',
     (tester) async {
       final owner = await _device();
+      owner.entitlements.apply(const PremiumInfo(active: true));
       final editor = await _device();
       final id = await owner.act('', {
         'action': 'create',
@@ -490,7 +509,8 @@ void main() {
   testWidgets(
     'a pasted invitation needs consent before sharing a saved POI',
     (tester) async {
-      final a = await _device(offline: true);
+      final purchases = FakePurchases();
+      final a = await _device(offline: true, store: purchases);
       final b = await _device(offline: true);
 
       const townHall = Place(
@@ -567,7 +587,27 @@ void main() {
       await tap(tester, find.text('People and sharing'));
       await tap(tester, find.text('Review'));
       await tap(tester, find.text('Approve as Editor'));
+      await until(() => find.text('Upgrade').evaluate().isNotEmpty);
+      expect(
+        find.textContaining('Editor access requires Cardinal Premium'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Start a free trial'), findsOneWidget);
+      await tap(tester, find.text('Cancel'));
+      expect(a.showNameWarning, isTrue);
+      expect(a.maps.single.requests, hasLength(1));
+      expect(a.maps.single.pending, 0);
+      expect(purchases.offers, 0);
+      await tap(tester, find.text('Review'));
+      await tap(tester, find.text('Approve as Editor'));
+      await until(() => find.text('Upgrade').evaluate().isNotEmpty);
+      await tap(tester, find.text('Upgrade'));
+      await tester.tap(find.text('Restore purchases'));
+      await tester.pump();
+      purchases.restoreFinds(const PremiumInfo(active: true));
       await until(() => a.maps.single.pending == 1);
+      expect(a.showNameWarning, isFalse);
+      expect(a.maps.single.requests, isEmpty);
       await sync(a);
       await sync(b);
       await open(b);

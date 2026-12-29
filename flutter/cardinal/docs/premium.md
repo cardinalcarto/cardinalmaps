@@ -93,6 +93,7 @@ buttons in place. Longer text wraps and the sheet scrolls when needed.
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Navigation voice page: a voice of mine, and Clone a voice | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses the voice (or opens Clone a voice) | no badge (slot kept); tap chooses the voice (or opens Clone a voice) |
 | Navigation voice page: deleting a voice of mine | allowed | allowed | allowed | allowed |
+| Shared maps, granting Editor access or editing beyond 10 places | explains limit, Upgrade opens unavailable paywall | waits up to 2 seconds for first answer before prompting | explains limit, Upgrade opens paywall | allowed |
 | English guidance with a voice of mine chosen and speech downloaded (`PocketSpeaker`) | Alba, the default; the setting and the voice's files are kept | Alba until the answer, then as the answer says | Alba, as `unavailable` | the voice; a change mid-trip takes effect at once |
 | Guidance in another language | System voice | System voice | System voice | System voice |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
@@ -101,6 +102,24 @@ buttons in place. Longer text wraps and the sheet scrolls when needed.
 
 The badge fades in and out (150 ms) in a slot of fixed size beside the label, so rows
 never reflow when the answer arrives.
+
+### Shared maps
+
+Only the person approving or promoting an Editor needs Premium for that
+grant. Existing Editors can keep collaborating for free on maps of up to 10
+places. Viewer access, removing or demoting members, declining requests,
+resetting a link, leaving and deleting a map stay free at any size.
+
+The native client counts places after applying an edit locally, before saving
+it. The count includes pending edits and places hidden by blocking. A copy in
+another list counts separately. A bulk copy skips duplicates in its destination.
+Deleting a single place is always free. Deleting a list is free if the map
+will have at most 10 places left. Sync, visibility and reporting stay free.
+
+The app offers **Cancel** and **Upgrade**. A successful purchase or restore
+while the prompt is open retries the same action once with its original
+revision checks. Closing checkout or losing the app process leaves the action
+unsaved. Changes already queued can still sync after Premium expires.
 
 ### The Satellite row
 

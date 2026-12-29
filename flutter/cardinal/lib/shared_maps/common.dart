@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../premium/entitlements.dart';
+import '../premium/paywall.dart';
+import '../premium/purchases.dart';
 import '../saved/saved_feedback.dart';
 import 'controller.dart';
 import 'model.dart';
@@ -17,6 +20,17 @@ String requestCode(String request) =>
 Future<String?> perform(BuildContext context, String id, Fields action) async {
   final maps = SharedMapsScope.maybeRead(context)!;
   try {
+    try {
+      return await maps.act(id, action);
+    } on SharedMapLimit catch (limit) {
+      if (!context.mounted ||
+          !await _upgrade(context, limit) ||
+          !context.mounted) {
+        return null;
+      }
+    }
+    // Sync can continue during checkout. Retry once with the original
+    // request or revision so a stale edit still fails normally.
     return await maps.act(id, action);
   } on Object {
     if (context.mounted) {
@@ -27,6 +41,35 @@ Future<String?> perform(BuildContext context, String id, Fields action) async {
     }
     return null;
   }
+}
+
+Future<bool> _upgrade(BuildContext context, SharedMapLimit limit) async {
+  final entitlements = PremiumScope.read(context);
+  await entitlements.settled();
+  if (entitlements.allows(PremiumFeature.sharedMaps)) return true;
+  if (!context.mounted) return false;
+  final (title, detail) = switch (limit) {
+    SharedMapLimit.grantAdmin => (
+      'Give Editor access',
+      'Giving someone Editor access requires Cardinal Premium. '
+          'Viewer access is free.',
+    ),
+    SharedMapLimit.places => (
+      'Edit a larger map',
+      'Editing a shared map with more than $freeSharedMapPlaces places '
+          'requires Cardinal Premium. You can still delete places for free.',
+    ),
+  };
+  if (!await confirm(
+        context,
+        title,
+        '$detail\n\nStart a free trial if you’re eligible.',
+        'Upgrade',
+      ) ||
+      !context.mounted) {
+    return false;
+  }
+  return unlockPremium(context, PremiumFeature.sharedMaps);
 }
 
 Future<bool> confirm(

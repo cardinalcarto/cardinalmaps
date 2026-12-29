@@ -134,6 +134,7 @@ void main() {
     folder: SharingInstallation.mapFolder,
     installation: SharingInstallation.instance,
     offline: offlineMode,
+    entitlements: entitlements,
     server: deliveryUrl,
   );
   unawaited(sharedMaps.start());

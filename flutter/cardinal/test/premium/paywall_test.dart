@@ -642,6 +642,7 @@ void main() {
           PremiumFeature.nearbyElsewhere,
           PremiumFeature.offlineHistoricalTraffic,
           PremiumFeature.userVoices,
+          PremiumFeature.sharedMaps,
         ]);
         expect(PremiumFeature.offlineHistoricalTraffic.online, isFalse);
         for (final feature in PremiumFeature.values) {

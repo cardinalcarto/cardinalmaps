@@ -20,7 +20,7 @@ void main() {
       }),
     );
     await first.act(
-      map: map,
+      map: map!,
       action: jsonEncode({
         'action': 'add',
         'place': {

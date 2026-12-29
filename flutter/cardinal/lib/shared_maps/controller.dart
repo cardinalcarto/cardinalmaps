@@ -7,6 +7,8 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_maps/shared_maps.dart';
 
 import '../offline/offline_mode.dart';
+import '../premium/entitlements.dart';
+import '../premium/purchases.dart';
 import '../sharing/installation.dart';
 import 'delivery.dart';
 import 'link.dart';
@@ -14,6 +16,8 @@ import 'model.dart';
 import 'profile.dart';
 
 typedef OpenMaps = Future<NativeMaps> Function(String path, List<int> seed);
+
+enum SharedMapLimit implements Exception { grantAdmin, places }
 
 Future<NativeMaps> _open(String path, List<int> seed) async {
   await initSharedMaps();
@@ -27,6 +31,7 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
     required this.folder,
     required this.installation,
     required this.offline,
+    required this.entitlements,
     required String server,
     OpenMaps open = _open,
     this.delivery = MapDelivery.new,
@@ -38,6 +43,7 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
   final Future<String> Function() folder;
   final SharingInstallation installation;
   final OfflineMode offline;
+  final Entitlements entitlements;
   final OpenMaps _openNative;
   final MapDelivery Function(Uri) delivery;
   final Uri? _base;
@@ -403,6 +409,14 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
       if (action['action'] == 'discard_draft' && _connected.contains(map)) {
         throw StateError('Sync was enabled');
       }
+      // Only the person granting access needs Premium. Existing admins
+      // can still collaborate on a small map after a subscription lapses.
+      final premium = entitlements.allows(PremiumFeature.sharedMaps);
+      if (!premium &&
+          (action['action'] == 'approve' || action['action'] == 'set_role') &&
+          action['role'] == MapRole.admin.name) {
+        throw SharedMapLimit.grantAdmin;
+      }
       // Local work must stay local even if the user switches back to an
       // earlier service. Clear the old consent before saving the work.
       if (action['action'] == 'join') {
@@ -425,7 +439,9 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
       final id = await client.act(
         map: map,
         action: jsonEncode({...action, if (creating) 'name': _profile.encoded}),
+        placeLimit: premium ? null : freeSharedMapPlaces,
       );
+      if (id == null) throw SharedMapLimit.places;
       if (!_accepted &&
           action['action'] == 'approve' &&
           (find(map)?.requests.any(

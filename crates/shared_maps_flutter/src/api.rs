@@ -2,7 +2,7 @@
 //! transports opaque signed requests and receives filtered views. Never pass
 //! a parser or library error (which can include user text) through the bridge.
 use flutter_rust_bridge::frb;
-use shared_maps::{Client, Request};
+use shared_maps::{Client, PlaceLimitExceeded, Request};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -55,11 +55,23 @@ impl NativeMaps {
             .map_err(|_| "Cannot update blocked people".into())
     }
 
-    pub fn act(&mut self, map: String, action: String) -> Result<String, String> {
+    /// Returns the resulting ID, or null if the edit was refused because
+    /// it would exceed the optional local place limit.
+    pub fn act(
+        &mut self,
+        map: String,
+        action: String,
+        place_limit: Option<u32>,
+    ) -> Result<Option<String>, String> {
         let action = serde_json::from_str(&action).map_err(|_| "Invalid map action")?;
-        self.inner
-            .act(&map, action)
-            .map_err(|_| "Could not change this map".into())
+        match self
+            .inner
+            .act_with_place_limit(&map, action, place_limit.map(|n| n as usize))
+        {
+            Ok(id) => Ok(Some(id)),
+            Err(e) if e.is::<PlaceLimitExceeded>() => Ok(None),
+            Err(_) => Err("Could not change this map".into()),
+        }
     }
 
     /// JSON map of changed IDs to filtered views, or null for forgotten maps.

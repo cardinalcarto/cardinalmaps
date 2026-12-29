@@ -11,7 +11,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NativeMaps>>
 abstract class NativeMaps implements RustOpaqueInterface {
-  Future<String> act({required String map, required String action});
+  /// Returns the resulting ID, or null if the edit was refused because
+  /// it would exceed the optional local place limit.
+  Future<String?> act({
+    required String map,
+    required String action,
+    int? placeLimit,
+  });
 
   Future<Outgoing?> begin({required String map});
 

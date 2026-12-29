@@ -1,4 +1,6 @@
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/model.dart';
 import 'package:cardinal/shared_maps/profile.dart';
@@ -35,6 +37,7 @@ Future<void> pumpSharedPage(
   await pumpFakeApp(
     tester,
     sharedMaps: maps,
+    entitlements: maps.entitlements,
     store: store,
     location: location,
     size: size,
@@ -160,13 +163,14 @@ SharedMap demoMap({
 });
 
 class FakeMaps extends SharedMaps {
-  FakeMaps(this.entries)
+  FakeMaps(this.entries, {Entitlements? entitlements})
     : super(
         folder: () => throw StateError('not using disk'),
         installation: SharingInstallation(
           () => throw StateError('not using disk'),
         ),
         offline: OfflineMode.fixed(false),
+        entitlements: entitlements ?? Entitlements(const NoPurchases()),
         server: 'https://test.invalid',
       );
   List<SharedMap> entries;

@@ -25,8 +25,9 @@ the service including a loopback S3 fixture, applies migrations as the owner,
 and starts delivery with the [restricted serving role](../delivery_service/README.md#separate-migration-and-serving-roles).
 It exercises real Rust clients and Flutter controllers through the native
 bridge. A screen test also creates a map, shares it through a test share sheet,
-requests access from a second installation, approves it as an Editor, adds a
-saved place and reports the whole map from the first. Another test queues
+requests access from a second installation, cancels the upgrade prompt,
+restores Premium using a test store and approves the request as an Editor.
+It adds a saved place and reports the whole map from the first. Another test queues
 deletion on the invited editor's device while offline, then reconnects and
 checks both devices. The script shuts down the service and cluster when it
 finishes. Omit `--flutter` for the Rust-only run. Widget tests are in
@@ -63,6 +64,11 @@ or to `cardinal-screenshots` in the system's temporary directory.
    Use `adb -s SERIAL reverse` and `flutter run -d SERIAL` when multiple
    devices are connected. Two different suffixes on one device also give
    independent installations. Never copy the app's data directory.
+
+   The command above runs without a store. You can approve a Viewer and
+   check the upgrade prompt for Editor access. To edit from both devices,
+   configure [Premium](../flutter/cardinal/docs/premium.md) on A and use
+   a test entitlement. B can receive Editor access without a subscription.
 3. On A open **My Maps → Shared maps → New map**. Use **+** to choose
    **Add saved place** or **Add saved list**. You can also choose **Add to
    shared map** from a place sheet. Review the name and add an optional
@@ -88,7 +94,8 @@ or to `cardinal-screenshots` in the system's temporary directory.
    [cardinal.place Worker](../deploy/cardinal-place/worker.js) also supports
    opening the URL in the app. Opening it does not submit a request.
 5. On B, select **Request access**. On A, open **People and sharing → Review**
-   and **Approve as Editor**. Any editor can approve or decline. Compare the
+   and **Approve as Editor** with Premium or **Approve as Viewer** for free.
+   Any editor can decline. Compare the
    request code with the applicant if needed. Both devices show the submitted
    code, name and avatar. Profile changes take effect on admission. Only the
    reviewer sees the name warning, until the first approval with a profile.
@@ -117,6 +124,12 @@ Every editor has the same power, including over the creator. Keep at least one
 editor. Promote another member before leaving as the last editor. **Leave
 map** affects only your membership. **Delete map** permanently ends sharing
 for everyone when the deletion syncs.
+
+Cardinal checks [Premium](../flutter/cardinal/docs/premium.md) on the device
+granting Editor access or editing a map that will have more than 10 places.
+Each copy in a different list counts separately. Everyone can still sync
+and view the map. Editors can always delete individual places, demote or
+remove members, decline requests, reset the link or delete the whole map.
 
 A link only lets someone request access.
 **Reset link** replaces the URL and clears pending requests in one transaction.

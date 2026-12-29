@@ -18,8 +18,21 @@ use serde_json::{Value, json};
 use sharing_identity::Identity;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    fmt,
     path::Path,
 };
+
+/// A local edit would exceed the caller's place limit. Nothing was queued.
+#[derive(Debug)]
+pub struct PlaceLimitExceeded;
+
+impl fmt::Display for PlaceLimitExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("shared map place limit exceeded")
+    }
+}
+
+impl std::error::Error for PlaceLimitExceeded {}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -649,6 +662,17 @@ impl Client {
     }
 
     pub fn act(&mut self, map: &str, action: Action) -> Result<String> {
+        self.act_with_place_limit(map, action, None)
+    }
+
+    /// Limit new local edits only. Receiving and replaying queued edits must
+    /// work even if the caller's entitlement has since changed.
+    pub fn act_with_place_limit(
+        &mut self,
+        map: &str,
+        action: Action,
+        place_limit: Option<usize>,
+    ) -> Result<String> {
         match action {
             Action::Create { title, name } => {
                 let id = new_id()?;
@@ -745,7 +769,7 @@ impl Client {
                     return Ok(id.into());
                 }
                 let op = new_id()?;
-                if let Some(command) = self.command(map, &mut record, &op, action)? {
+                if let Some(command) = self.command(map, &mut record, &op, action, place_limit)? {
                     if let Command::Link { invite, .. } = &command {
                         result = invite.clone();
                     } else if matches!(
@@ -771,6 +795,7 @@ impl Client {
         record: &mut Record,
         op: &str,
         action: Action,
+        place_limit: Option<usize>,
     ) -> Result<Option<Command>> {
         let p = &record.active()?.shared.policy;
         let me = p.members.get(&self.who).context("unknown member")?;
@@ -966,10 +991,17 @@ impl Client {
         };
         let (parent, change) = edit.scoped();
         let copying = matches!(change, Edit::AddMany(_));
-        if !copying && !record.visibility.is_custom() {
+        // Allow individual deletions until a large map is back under the
+        // limit. For every other edit count the actual projected copies,
+        // including hidden authors, before saving the delta or visibility.
+        let limit = place_limit.filter(|_| !matches!(change, Edit::Delete(_)));
+        if limit.is_none() && !copying && !record.visibility.is_custom() {
             return Ok(Some(Command::Edit { edit, delta }));
         }
         let after = doc.contents()?;
+        if limit.is_some_and(|max| after.places.len() > max) {
+            bail!(PlaceLimitExceeded);
+        }
         if let Some(before) = before {
             record.visibility.follow(&before, &after, &self.blocked);
         }
@@ -1324,6 +1356,66 @@ mod tests {
             assert!(client.act(&map, serde_json::from_value(action)?).is_err());
         }
         assert_eq!(client.view(&map)?, fresh);
+        Ok(())
+    }
+
+    #[test]
+    fn place_limit_counts_hidden_places_and_pending_copies_before_queuing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut client = Client::open(dir.path(), &[1; 64])?;
+        let map = client.act(
+            "",
+            Action::Create {
+                title: "Weekend".into(),
+                name: String::new(),
+            },
+        )?;
+        let place = |id: &str| Place {
+            id: id.into(),
+            name: "Park".into(),
+            lat: 1.0,
+            lon: 2.0,
+            note: String::new(),
+            emoji: String::new(),
+        };
+        let author = "b".repeat(64);
+        let mut record: Record = client.vault.read(&map)?;
+        let doc = &mut record.replica.as_mut().unwrap().shared.doc;
+        doc.edit(&Edit::Add(place("hidden")), &author, &new_id()?)?;
+        client.vault.write(&map, &record)?;
+        client.set_blocked(vec![author])?;
+
+        let copy = |list| Action::AddMany {
+            list,
+            places: vec![place("hidden"), place("second"), place("second")],
+        };
+        // The hidden duplicate and the repeat in this batch are skipped.
+        client.act_with_place_limit(&map, copy(None), Some(2))?;
+        let list = client.act_with_place_limit(
+            &map,
+            Action::CreateList {
+                name: "Saturday".into(),
+                parent: None,
+            },
+            Some(2),
+        )?;
+        let before = client.view(&map)?;
+        assert_eq!(before["places"].as_array().unwrap().len(), 1);
+        client.take_updates()?;
+        for action in [
+            Action::Add {
+                list: None,
+                place: place("third"),
+            },
+            copy(Some(list)),
+        ] {
+            let err = client
+                .act_with_place_limit(&map, action, Some(2))
+                .unwrap_err();
+            assert!(err.is::<PlaceLimitExceeded>());
+            assert_eq!(client.view(&map)?, before);
+            assert!(client.take_updates()?.is_empty());
+        }
         Ok(())
     }
 
