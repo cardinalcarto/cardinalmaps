@@ -231,6 +231,7 @@ class FakeMaps extends SharedMaps {
   @override
   void dispose() {
     super.dispose();
+    entitlements.dispose();
     installation.dispose();
     offline.dispose();
   }

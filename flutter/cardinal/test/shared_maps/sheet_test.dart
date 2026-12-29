@@ -3,10 +3,13 @@ import 'dart:convert';
 
 import 'package:cardinal/home/navigation_bar.dart';
 import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/saved/saved_page.dart';
 import 'package:cardinal/settings/settings_page.dart';
 import 'package:cardinal/shared_maps/access_page.dart';
+import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/link.dart';
 import 'package:cardinal/shared_maps/map_page.dart';
 import 'package:cardinal/shared_maps/maps_page.dart';
@@ -20,6 +23,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fakes/fake_app.dart';
+import '../fakes/fake_purchases.dart';
 import '../screenshots/render.dart' show loadRenderFonts;
 import 'fake_maps.dart';
 
@@ -33,6 +37,19 @@ class _RetryEdit extends FakeMaps {
     if (!failed) {
       failed = true;
       throw StateError('write failed');
+    }
+    return super.act(map, action);
+  }
+}
+
+class _LargeMap extends FakeMaps {
+  _LargeMap(Entitlements entitlements)
+    : super([demoMap()], entitlements: entitlements);
+
+  @override
+  Future<String> act(String map, Map<String, dynamic> action) async {
+    if (!entitlements.allows(PremiumFeature.sharedMaps)) {
+      throw SharedMapLimit.places;
     }
     return super.act(map, action);
   }
@@ -319,6 +336,42 @@ void main() {
       'note': 'Try the weekend menu',
       'emoji': '🌲',
     });
+  });
+
+  testWidgets('a cancelled upgrade keeps the note and a trial saves it once', (
+    tester,
+  ) async {
+    final store = FakePurchases();
+    final large = _LargeMap(await fakeEntitlements(store));
+    addTearDown(large.dispose);
+    await pumpSharedPage(tester, large, location: sharedMapLocation(mapId));
+    await tap(tester, find.byTooltip('Shared place options'));
+    await tap(tester, find.text('Edit place'));
+    final field = find.byType(TextField).last;
+    await tester.enterText(field, 'Try the weekend menu');
+    await tap(tester, find.text('Save'));
+    expect(find.textContaining('more than 10 places'), findsOneWidget);
+    expect(find.textContaining('Start a free trial'), findsOneWidget);
+    await tap(tester, find.text('Upgrade'));
+    expect(find.text(PremiumFeature.sharedMaps.pitch), findsOneWidget);
+    await _back(tester);
+    expect(large.actions, isEmpty);
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'Try the weekend menu',
+    );
+    expect(tester.widget<TextField>(field).readOnly, isFalse);
+    await tester.enterText(field, 'Go on Sundays');
+    await tap(tester, find.text('Save'));
+    await tap(tester, find.text('Upgrade'));
+    await tester.tap(find.text('Start free trial'));
+    await tester.pump();
+    expect(large.actions, isEmpty);
+    store.purchaseSucceeds();
+    await tester.pumpAndSettle();
+    expect(large.actions.single['expected_op'], itemOp);
+    expect(large.actions.single['place']['note'], 'Go on Sundays');
+    expect(find.byType(SharedMapPage), findsOneWidget);
   });
 
   testWidgets('a changed or removed copy keeps an unsaved note selectable', (

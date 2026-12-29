@@ -201,6 +201,96 @@ void main() {
         : false,
   );
   test(
+    'edits accepted offline still sync above ten and after Premium expires',
+    () async {
+      final a = await _device();
+      final b = await _device();
+      final id = await a.act('', {'action': 'create', 'title': 'Road trip'});
+      final link = SharedMapLink.parse(await a.invitation(id))!;
+      final join = {'action': 'join', 'fragment': link.fragment};
+      await b.act('', join);
+      await b.sync();
+      await a.sync();
+      a.entitlements.apply(const PremiumInfo(active: true));
+      await a.act(id, {
+        'action': 'approve',
+        'request': b.find(id)!.requestId,
+        'role': 'admin',
+      });
+      await a.sync();
+      await b.sync();
+      a.entitlements.apply(const PremiumInfo(active: false));
+
+      // Each device is under the free limit until the two batches merge.
+      for (final (app, city) in [(a, 'Salem'), (b, 'Eugene')]) {
+        await app.offline.set(true);
+        await app.act(id, {
+          'action': 'add_many',
+          'places': List.generate(
+            6,
+            (i) => {
+              'id': '$city-$i',
+              'name': '$city $i',
+              'lat': 44.0,
+              'lon': -123.0,
+              'emoji': '',
+              'note': '',
+            },
+          ),
+        });
+      }
+      await a.offline.set(false);
+      await a.sync();
+      await b.offline.set(false);
+      await b.sync();
+      await a.sync();
+      const rename = {'action': 'rename', 'title': 'Willamette Valley'};
+      for (final app in [a, b]) {
+        expect(app.find(id)!.places, hasLength(12));
+        expect(app.find(id)!.pending, 0);
+        await expectLater(app.act(id, rename), throwsA(SharedMapLimit.places));
+      }
+
+      await b.offline.set(true);
+      b.entitlements.apply(const PremiumInfo(active: true));
+      await b.act(id, rename);
+      b.entitlements.apply(const PremiumInfo(active: false));
+      await b.offline.set(false);
+      await b.sync();
+      await a.sync();
+      expect(a.find(id)!.title!.text, 'Willamette Valley');
+      expect(b.find(id)!.pending, 0);
+
+      // Access controls remain available even when neither editor pays.
+      final applicant = await _device();
+      await applicant.act('', join);
+      await applicant.sync();
+      await a.sync();
+      await a.act(id, {
+        'action': 'decline',
+        'request': applicant.find(id)!.requestId,
+      });
+      await a.sync();
+      await applicant.sync();
+      expect(applicant.find(id)!.status, MapStatus.declined);
+      await a.act(id, {'action': 'reset_link', 'invite': a.find(id)!.link!.id});
+      expect((await a.invitation(id))!.fragment, isNot(link.fragment));
+      await a.act(id, {
+        'action': 'set_role',
+        'target': b.identity,
+        'role': 'viewer',
+      });
+      await a.sync();
+      await b.sync();
+      expect(b.find(id)!.role, MapRole.viewer);
+      await a.act(id, {'action': 'remove', 'target': b.identity});
+      await a.sync();
+      await b.sync();
+      expect(b.find(id)!.status, MapStatus.removed);
+    },
+    skip: address == null ? 'Requires the loopback delivery fixture.' : false,
+  );
+  test(
     'blocking offline cancels an approval and a new join can wait for removal',
     () async {
       final owner = await _device();
