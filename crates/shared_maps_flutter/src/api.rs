@@ -2,13 +2,19 @@
 //! transports opaque signed requests and receives filtered views. Never pass
 //! a parser or library error (which can include user text) through the bridge.
 use flutter_rust_bridge::frb;
-use shared_maps::{Client, PlaceLimitExceeded, Request};
+use shared_maps::{ActionLimit, ActionOptions, Client, Request};
 use std::path::Path;
 use zeroize::Zeroizing;
 
 #[frb(opaque)]
 pub struct NativeMaps {
     inner: Client,
+}
+
+pub enum MapActionError {
+    Invalid,
+    GrantAdmin,
+    Places,
 }
 
 pub struct Outgoing {
@@ -55,23 +61,25 @@ impl NativeMaps {
             .map_err(|_| "Cannot update blocked people".into())
     }
 
-    /// Returns the resulting ID, or null if the edit was refused because
-    /// it would exceed the optional local place limit.
     pub fn act(
         &mut self,
         map: String,
         action: String,
-        place_limit: Option<u32>,
-    ) -> Result<Option<String>, String> {
-        let action = serde_json::from_str(&action).map_err(|_| "Invalid map action")?;
-        match self
-            .inner
-            .act_with_place_limit(&map, action, place_limit.map(|n| n as usize))
-        {
-            Ok(id) => Ok(Some(id)),
-            Err(e) if e.is::<PlaceLimitExceeded>() => Ok(None),
-            Err(_) => Err("Could not change this map".into()),
-        }
+        free_place_limit: Option<u32>,
+        local_only: bool,
+    ) -> Result<String, MapActionError> {
+        let action = serde_json::from_str(&action).map_err(|_| MapActionError::Invalid)?;
+        let options = ActionOptions {
+            free_place_limit: free_place_limit.map(|n| n as usize),
+            local_only,
+        };
+        self.inner
+            .act_with_options(&map, action, options)
+            .map_err(|e| match e.downcast_ref() {
+                Some(ActionLimit::GrantAdmin) => MapActionError::GrantAdmin,
+                Some(ActionLimit::Places) => MapActionError::Places,
+                None => MapActionError::Invalid,
+            })
     }
 
     /// JSON map of changed IDs to filtered views, or null for forgotten maps.

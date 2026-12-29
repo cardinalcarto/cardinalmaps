@@ -79,11 +79,12 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<String?> crateApiNativeMapsAct({
+  Future<String> crateApiNativeMapsAct({
     required NativeMaps that,
     required String map,
     required String action,
-    int? placeLimit,
+    int? freePlaceLimit,
+    required bool localOnly,
   });
 
   Future<Outgoing?> crateApiNativeMapsBegin({
@@ -149,11 +150,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<String?> crateApiNativeMapsAct({
+  Future<String> crateApiNativeMapsAct({
     required NativeMaps that,
     required String map,
     required String action,
-    int? placeLimit,
+    int? freePlaceLimit,
+    required bool localOnly,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -165,7 +167,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(map, serializer);
           sse_encode_String(action, serializer);
-          sse_encode_opt_box_autoadd_u_32(placeLimit, serializer);
+          sse_encode_opt_box_autoadd_u_32(freePlaceLimit, serializer);
+          sse_encode_bool(localOnly, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -174,11 +177,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_opt_String,
-          decodeErrorData: sse_decode_String,
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_map_action_error,
         ),
         constMeta: kCrateApiNativeMapsActConstMeta,
-        argValues: [that, map, action, placeLimit],
+        argValues: [that, map, action, freePlaceLimit, localOnly],
         apiImpl: this,
       ),
     );
@@ -186,7 +189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiNativeMapsActConstMeta => const TaskConstMeta(
     debugName: "NativeMaps_act",
-    argNames: ["that", "map", "action", "placeLimit"],
+    argNames: ["that", "map", "action", "freePlaceLimit", "localOnly"],
   );
 
   @override
@@ -624,6 +627,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
@@ -642,9 +651,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  String? dco_decode_opt_String(dynamic raw) {
+  MapActionError dco_decode_map_action_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_String(raw);
+    return MapActionError.values[raw as int];
   }
 
   @protected
@@ -785,6 +794,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -811,14 +826,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  String? sse_decode_opt_String(SseDeserializer deserializer) {
+  MapActionError sse_decode_map_action_error(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_String(deserializer));
-    } else {
-      return null;
-    }
+    var inner = sse_decode_i_32(deserializer);
+    return MapActionError.values[inner];
   }
 
   @protected
@@ -886,12 +897,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
-  }
-
-  @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
   }
 
   @protected
@@ -974,6 +979,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -1005,13 +1016,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+  void sse_encode_map_action_error(
+    MapActionError self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_String(self, serializer);
-    }
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -1082,12 +1092,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
   }
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
-  }
 }
 
 @sealed
@@ -1109,17 +1113,17 @@ class NativeMapsImpl extends RustOpaque implements NativeMaps {
         RustLib.instance.api.rust_arc_decrement_strong_count_NativeMapsPtr,
   );
 
-  /// Returns the resulting ID, or null if the edit was refused because
-  /// it would exceed the optional local place limit.
-  Future<String?> act({
+  Future<String> act({
     required String map,
     required String action,
-    int? placeLimit,
+    int? freePlaceLimit,
+    required bool localOnly,
   }) => RustLib.instance.api.crateApiNativeMapsAct(
     that: this,
     map: map,
     action: action,
-    placeLimit: placeLimit,
+    freePlaceLimit: freePlaceLimit,
+    localOnly: localOnly,
   );
 
   Future<Outgoing?> begin({required String map}) =>

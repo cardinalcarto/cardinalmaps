@@ -15,9 +15,9 @@ import 'link.dart';
 import 'model.dart';
 import 'profile.dart';
 
-typedef OpenMaps = Future<NativeMaps> Function(String path, List<int> seed);
+export 'package:shared_maps/shared_maps.dart' show MapActionError;
 
-enum SharedMapLimit implements Exception { grantAdmin, places }
+typedef OpenMaps = Future<NativeMaps> Function(String path, List<int> seed);
 
 Future<NativeMaps> _open(String path, List<int> seed) async {
   await initSharedMaps();
@@ -317,6 +317,8 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
     for (final id in changed) {
       await client.act(
         map: id,
+        // Prior delivery consent was already cleared before saveProfile.
+        localOnly: false,
         action: jsonEncode({'action': 'profile', 'name': next.encoded}),
       );
     }
@@ -409,16 +411,6 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
       if (action['action'] == 'discard_draft' && _connected.contains(map)) {
         throw StateError('Sync was enabled');
       }
-      // Only the person granting access needs Premium. Existing admins
-      // can still collaborate on a small map after a subscription lapses.
-      final premium = entitlements.allows(PremiumFeature.sharedMaps);
-      if (!premium &&
-          (action['action'] == 'approve' || action['action'] == 'set_role') &&
-          action['role'] == MapRole.admin.name) {
-        throw SharedMapLimit.grantAdmin;
-      }
-      // Local work must stay local even if the user switches back to an
-      // earlier service. Clear the old consent before saving the work.
       if (action['action'] == 'join') {
         final link = SharedMapLink.parse(SharedMapLink.url(action['fragment']));
         if (link == null || find(link.map)?.openBeforeJoining == true) {
@@ -427,8 +419,6 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
         // A new membership can reuse the ID of a dismissed map. A crash
         // before _connect must not leave its request bound to an old URL.
         await _clearBinding(link.map);
-      } else if (!_connected.contains(map) && find(map) != null) {
-        await _clearBinding(map);
       }
       if (action['action'] == 'profile') {
         throw ArgumentError('Use updateProfile to change all maps together');
@@ -436,12 +426,16 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
       final creating =
           action['action'] == 'create' || action['action'] == 'join';
       if (creating && !_profileSaved) await _applyProfile(_profile, {});
+      // Native validates the current request or edit before applying the
+      // plan limits and clearing any earlier delivery consent for local work.
       final id = await client.act(
         map: map,
         action: jsonEncode({...action, if (creating) 'name': _profile.encoded}),
-        placeLimit: premium ? null : freeSharedMapPlaces,
+        freePlaceLimit: entitlements.allows(PremiumFeature.sharedMaps)
+            ? null
+            : freeSharedMapPlaces,
+        localOnly: !_connected.contains(map),
       );
-      if (id == null) throw SharedMapLimit.places;
       if (!_accepted &&
           action['action'] == 'approve' &&
           (find(map)?.requests.any(

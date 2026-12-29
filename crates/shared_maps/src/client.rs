@@ -22,17 +22,31 @@ use std::{
     path::Path,
 };
 
-/// A local edit would exceed the caller's place limit. Nothing was queued.
-#[derive(Debug)]
-pub struct PlaceLimitExceeded;
+/// Restrictions for a single local action, never persisted or sent to peers.
+#[derive(Clone, Copy, Default)]
+pub struct ActionOptions {
+    /// A free user has a place limit and cannot grant admin access.
+    pub free_place_limit: Option<usize>,
+    /// Revoke any previous delivery consent before saving local work.
+    pub local_only: bool,
+}
 
-impl fmt::Display for PlaceLimitExceeded {
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActionLimit {
+    GrantAdmin,
+    Places,
+}
+
+impl fmt::Display for ActionLimit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("shared map place limit exceeded")
+        f.write_str(match self {
+            Self::GrantAdmin => "granting admin access requires Premium",
+            Self::Places => "shared map place limit exceeded",
+        })
     }
 }
 
-impl std::error::Error for PlaceLimitExceeded {}
+impl std::error::Error for ActionLimit {}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -662,16 +676,16 @@ impl Client {
     }
 
     pub fn act(&mut self, map: &str, action: Action) -> Result<String> {
-        self.act_with_place_limit(map, action, None)
+        self.act_with_options(map, action, ActionOptions::default())
     }
 
     /// Limit new local edits only. Receiving and replaying queued edits must
     /// work even if the caller's entitlement has since changed.
-    pub fn act_with_place_limit(
+    pub fn act_with_options(
         &mut self,
         map: &str,
         action: Action,
-        place_limit: Option<usize>,
+        options: ActionOptions,
     ) -> Result<String> {
         match action {
             Action::Create { title, name } => {
@@ -769,7 +783,25 @@ impl Client {
                     return Ok(id.into());
                 }
                 let op = new_id()?;
-                if let Some(command) = self.command(map, &mut record, &op, action, place_limit)? {
+                if let Some(command) =
+                    self.command(map, &mut record, &op, action, options.free_place_limit)?
+                {
+                    // Validate membership, the pending request and any revision
+                    // first. A stale promotion must not send anyone to checkout.
+                    if options.free_place_limit.is_some()
+                        && matches!(
+                            command,
+                            Command::Admit {
+                                role: Role::Admin,
+                                ..
+                            } | Command::Role {
+                                role: Role::Admin,
+                                ..
+                            }
+                        )
+                    {
+                        bail!(ActionLimit::GrantAdmin);
+                    }
                     if let Command::Link { invite, .. } = &command {
                         result = invite.clone();
                     } else if matches!(
@@ -784,6 +816,11 @@ impl Client {
                     record.jobs.push_back(Job { op, command });
                 }
             }
+        }
+        // A rejected edit must leave the earlier service's consent intact.
+        // An accepted local edit must lose it before the new outbox is durable.
+        if options.local_only {
+            self.vault.clear_delivery(map)?;
         }
         self.vault.write(map, &record)?;
         Ok(result)
@@ -1000,7 +1037,7 @@ impl Client {
         }
         let after = doc.contents()?;
         if limit.is_some_and(|max| after.places.len() > max) {
-            bail!(PlaceLimitExceeded);
+            bail!(ActionLimit::Places);
         }
         if let Some(before) = before {
             record.visibility.follow(&before, &after, &self.blocked);
@@ -1390,14 +1427,18 @@ mod tests {
             places: vec![place("hidden"), place("second"), place("second")],
         };
         // The hidden duplicate and the repeat in this batch are skipped.
-        client.act_with_place_limit(&map, copy(None), Some(2))?;
-        let list = client.act_with_place_limit(
+        let free = ActionOptions {
+            free_place_limit: Some(2),
+            local_only: false,
+        };
+        client.act_with_options(&map, copy(None), free)?;
+        let list = client.act_with_options(
             &map,
             Action::CreateList {
                 name: "Saturday".into(),
                 parent: None,
             },
-            Some(2),
+            free,
         )?;
         let before = client.view(&map)?;
         assert_eq!(before["places"].as_array().unwrap().len(), 1);
@@ -1409,10 +1450,8 @@ mod tests {
             },
             copy(Some(list)),
         ] {
-            let err = client
-                .act_with_place_limit(&map, action, Some(2))
-                .unwrap_err();
-            assert!(err.is::<PlaceLimitExceeded>());
+            let err = client.act_with_options(&map, action, free).unwrap_err();
+            assert_eq!(err.downcast_ref(), Some(&ActionLimit::Places));
             assert_eq!(client.view(&map)?, before);
             assert!(client.take_updates()?.is_empty());
         }

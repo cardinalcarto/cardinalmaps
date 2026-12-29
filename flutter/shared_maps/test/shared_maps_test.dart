@@ -13,6 +13,7 @@ void main() {
     final first = await NativeMaps.open(path: dir.path, seed: seed);
     final map = await first.act(
       map: '',
+      localOnly: true,
       action: jsonEncode({
         'action': 'create',
         'title': 'Long weekend',
@@ -20,7 +21,8 @@ void main() {
       }),
     );
     await first.act(
-      map: map!,
+      map: map,
+      localOnly: true,
       action: jsonEncode({
         'action': 'add',
         'place': {

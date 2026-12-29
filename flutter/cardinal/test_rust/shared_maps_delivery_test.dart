@@ -102,7 +102,7 @@ void main() {
         'request': request.op,
         'role': 'admin',
       };
-      await expectLater(a.act(id, approve), throwsA(SharedMapLimit.grantAdmin));
+      await expectLater(a.act(id, approve), throwsA(MapActionError.grantAdmin));
       expect(a.find(id)!.requests.single.op, request.op);
       expect(a.showNameWarning, isTrue);
       a.entitlements.apply(const PremiumInfo(active: true));
@@ -248,7 +248,7 @@ void main() {
       for (final app in [a, b]) {
         expect(app.find(id)!.places, hasLength(12));
         expect(app.find(id)!.pending, 0);
-        await expectLater(app.act(id, rename), throwsA(SharedMapLimit.places));
+        await expectLater(app.act(id, rename), throwsA(MapActionError.places));
       }
 
       await b.offline.set(true);
@@ -414,10 +414,15 @@ void main() {
         'action': 'set_role',
         'target': b.identity,
         'role': 'admin',
+        'expected_op': a.find(map)!.member(b.identity!)!.op,
       };
       await expectLater(
+        a.act(map, {...promote, 'expected_op': '0' * 32}),
+        throwsA(MapActionError.invalid),
+      );
+      await expectLater(
         a.act(map, promote),
-        throwsA(SharedMapLimit.grantAdmin),
+        throwsA(MapActionError.grantAdmin),
       );
       expect(a.find(map)!.member(b.identity!)!.role, MapRole.viewer);
       a.entitlements.apply(const PremiumInfo(active: true));
@@ -426,6 +431,7 @@ void main() {
       await a.sync();
       await b.sync();
       expect(b.find(map)!.role, MapRole.admin);
+      await expectLater(a.act(map, promote), throwsA(MapActionError.invalid));
 
       // Edit the same public place in different lists on two devices.
       await a.offline.set(true);

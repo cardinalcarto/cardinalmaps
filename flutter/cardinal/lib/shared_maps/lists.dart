@@ -99,19 +99,19 @@ class SharedListMenu extends StatelessWidget {
   }
 
   Future<void> _delete(BuildContext context) async {
-    if (!await confirm(
-          context,
-          'Delete this list?',
-          'This deletes the list, all lists inside it and their places and notes for everyone. Copies elsewhere will stay.',
-          'Delete list',
-        ) ||
-        !context.mounted) {
-      return;
-    }
+    Future<bool> confirmDeletion() => confirm(
+      context,
+      'Delete this list?',
+      'This deletes the list, all lists inside it and their places and notes for everyone. Copies elsewhere will stay.',
+      'Delete list',
+    );
+    if (!await confirmDeletion() || !context.mounted) return;
+    // A checkout can take long enough for another editor to move an
+    // entire subtree into this list. Never replay a destructive decision.
     final saved = await perform(context, map.id, {
       'action': 'delete_list',
       'id': list.id,
-    });
+    }, confirmRetry: confirmDeletion);
     if (saved != null && context.mounted) {
       finishSharedSheet(context);
     }

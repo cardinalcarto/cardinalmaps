@@ -12,7 +12,7 @@ mod vault;
 mod visibility;
 mod wire;
 
-pub use client::{Action, Client, PlaceLimitExceeded};
+pub use client::{Action, ActionLimit, ActionOptions, Client};
 pub use document::Place;
 pub use wire::{Mode, Reason, Request, Role};
 

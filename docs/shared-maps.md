@@ -95,8 +95,8 @@ or to `cardinal-screenshots` in the system's temporary directory.
    opening the URL in the app. Opening it does not submit a request.
 5. On B, select **Request access**. On A, open **People and sharing → Review**
    and **Approve as Editor** with Premium or **Approve as Viewer** for free.
-   Any editor can decline. Compare the
-   request code with the applicant if needed. Both devices show the submitted
+   Any editor can decline. Compare the request code with the applicant if
+   needed. Both devices show the submitted
    code, name and avatar. Profile changes take effect on admission. Only the
    reviewer sees the name warning, until the first approval with a profile.
    Use **Sync now** on A, then B, to skip the 20-second foreground poll.

@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../premium/entitlements.dart';
 import '../premium/paywall.dart';
 import '../premium/purchases.dart';
 import '../saved/saved_feedback.dart';
@@ -17,20 +16,29 @@ void message(BuildContext context, String text) =>
 String requestCode(String request) =>
     '${request.substring(0, 4)} ${request.substring(4, 8)}'.toUpperCase();
 
-Future<String?> perform(BuildContext context, String id, Fields action) async {
+Future<String?> perform(
+  BuildContext context,
+  String id,
+  Fields action, {
+  Future<bool> Function()? confirmRetry,
+}) async {
   final maps = SharedMapsScope.maybeRead(context)!;
   try {
     try {
       return await maps.act(id, action);
-    } on SharedMapLimit catch (limit) {
-      if (!context.mounted ||
-          !await _upgrade(context, limit) ||
-          !context.mounted) {
-        return null;
+    } on MapActionError catch (limit) {
+      if (limit == MapActionError.invalid) rethrow;
+      await maps.entitlements.settled();
+      if (!context.mounted) return null;
+      if (!maps.entitlements.allows(PremiumFeature.sharedMaps)) {
+        if (!await _upgrade(context, maps, id, action, limit)) return null;
+        if (!context.mounted) return null;
+        if (confirmRetry != null && !await confirmRetry()) return null;
       }
     }
     // Sync can continue during checkout. Retry once with the original
     // request or revision so a stale edit still fails normally.
+    if (!context.mounted) return null;
     return await maps.act(id, action);
   } on Object {
     if (context.mounted) {
@@ -43,30 +51,45 @@ Future<String?> perform(BuildContext context, String id, Fields action) async {
   }
 }
 
-Future<bool> _upgrade(BuildContext context, SharedMapLimit limit) async {
-  final entitlements = PremiumScope.read(context);
-  await entitlements.settled();
-  if (entitlements.allows(PremiumFeature.sharedMaps)) return true;
-  if (!context.mounted) return false;
-  final (title, detail) = switch (limit) {
-    SharedMapLimit.grantAdmin => (
-      'Give Editor access',
-      'Giving someone Editor access requires Cardinal Premium. '
-          'Viewer access is free.',
-    ),
-    SharedMapLimit.places => (
-      'Edit a larger map',
-      'Editing a shared map with more than $freeSharedMapPlaces places '
-          'requires Cardinal Premium. You can still delete places for free.',
-    ),
-  };
+// The native client checks this at save time. While the upgrade dialog is
+// open, a sync can also retire the request or replace the target member.
+bool _grantAvailable(SharedMap? map, Fields action) {
+  if (map == null || !map.canManage) return false;
+  if (action['action'] == 'approve') {
+    return map.requests.any((r) => r.op == action['request']);
+  }
+  final member = map.member(action['target']);
+  return member != null &&
+      !member.blocked &&
+      !member.leaving &&
+      member.role == MapRole.viewer &&
+      member.op == action['expected_op'];
+}
+
+Future<bool> _upgrade(
+  BuildContext context,
+  SharedMaps maps,
+  String id,
+  Fields action,
+  MapActionError limit,
+) async {
+  final grant = limit == MapActionError.grantAdmin;
+  final detail = grant
+      ? 'Giving someone Editor access requires Cardinal Premium. '
+            'Viewer access is free.'
+      : 'Editing a shared map with more than $freeSharedMapPlaces places '
+            'requires Cardinal Premium. You can still delete places for free.';
   if (!await confirm(
         context,
-        title,
+        grant ? 'Give Editor access' : 'Edit a larger map',
         '$detail\n\nStart a free trial if you’re eligible.',
         'Upgrade',
       ) ||
       !context.mounted) {
+    return false;
+  }
+  if (grant && !_grantAvailable(maps.find(id), action)) {
+    message(context, 'Access changed. Review who can edit this map.');
     return false;
   }
   return unlockPremium(context, PremiumFeature.sharedMaps);

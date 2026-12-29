@@ -120,7 +120,7 @@ void main() {
       Future<String> edit(Fields action) => app.act(id, action);
       Future<void> limited(Fields action) async {
         final before = app.find(id)!;
-        await expectLater(edit(action), throwsA(SharedMapLimit.places));
+        await expectLater(edit(action), throwsA(MapActionError.places));
         expect(app.find(id), same(before));
       }
 
@@ -231,6 +231,7 @@ void main() {
       for (final alias in aliases) {
         await native.act(
           map: '',
+          localOnly: true,
           action: jsonEncode({...create, 'name': alias}),
         );
       }
@@ -351,6 +352,43 @@ void main() {
   );
 
   for (final server in ['', 'https://example.test/other']) {
+    test(
+      'a refused edit at "$server" preserves previous delivery consent',
+      () async {
+        final initial = client();
+        final id = await initial.act('', create);
+        entitlements.apply(const PremiumInfo(active: true));
+        await initial.act(id, {
+          'action': 'add_many',
+          'places': List.generate(
+            11,
+            (i) => {
+              'id': 'poi:$i',
+              'name': 'Park $i',
+              'lat': 45.5,
+              'lon': -122.6,
+              'emoji': '',
+              'note': '',
+            },
+          ),
+        });
+        initial.dispose();
+        entitlements.apply(const PremiumInfo(active: false));
+        final local = client(server: server);
+        await expectLater(
+          local.act(id, {'action': 'rename', 'title': 'Declined'}),
+          throwsA(MapActionError.places),
+        );
+        local.dispose();
+        final restored = client();
+        addTearDown(restored.dispose);
+        await restored.start();
+        expect(restored.needsConnection(id), isFalse);
+        expect(restored.find(id)!.title!.text, create['title']);
+        expect(restored.find(id)!.pending, 1);
+      },
+    );
+
     test('local edits at "$server" revoke prior delivery consent', () async {
       final initial = client();
       final id = await initial.act('', create);

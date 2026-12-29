@@ -117,9 +117,11 @@ Deleting a single place is always free. Deleting a list is free if the map
 will have at most 10 places left. Sync, visibility and reporting stay free.
 
 The app offers **Cancel** and **Upgrade**. A successful purchase or restore
-while the prompt is open retries the same action once with its original
-revision checks. Closing checkout or losing the app process leaves the action
-unsaved. Changes already queued can still sync after Premium expires.
+while the paywall is open retries the same action once with its original
+revision checks. List deletion asks for confirmation again because another
+editor could have moved new content into the list during checkout. Closing
+checkout or losing the app process leaves the action unsaved. Changes already
+queued can still sync after Premium expires.
 
 ### The Satellite row
 

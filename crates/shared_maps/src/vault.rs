@@ -147,6 +147,16 @@ impl Vault {
         Ok(())
     }
 
+    /// The app records its last approved delivery URL next to the map.
+    pub fn clear_delivery(&self, id: &str) -> Result<()> {
+        ensure!(valid_hex(id, 32));
+        match fs::remove_file(self.path.join(format!("{id}.delivery"))) {
+            Ok(()) => self.sync_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub fn forget(&mut self, id: &str) -> Result<()> {
         fs::remove_file(self.path(id)?)?;
         self.changed.remove(id);
