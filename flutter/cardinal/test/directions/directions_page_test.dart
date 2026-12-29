@@ -223,6 +223,58 @@ void main() {
     });
   }
 
+  for (final (choice, accept, chosen) in [
+    ('accept location', true, false),
+    ('decline location', false, false),
+    ('keep a supplied start', true, true),
+  ]) {
+    testWidgets('first launch into directions, $choice', (tester) async {
+      const start = Place(
+        id: 'poi:2',
+        name: 'Station',
+        kind: 'poi',
+        center: LngLat(1, 3.9),
+      );
+      if (chosen) await store.places.put(start);
+      final location = FakeLocation(
+        permission: LocationPermission.denied,
+        granted: LocationPermission.whileInUse,
+        now: here,
+      );
+      await pumpFakeApp(
+        tester,
+        store: store,
+        routes: routes,
+        transit: transit,
+        map: map,
+        offerWelcome: true,
+        locationButton: true,
+        locationSource: location,
+        location: directionsLocation(
+          destination.id,
+          from: chosen ? start.id : null,
+          mode: TravelMode.driving,
+        ),
+      );
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      expect(location.asked, 0);
+      if (!chosen) expect(routes.asked, isEmpty);
+      await tester.tap(find.text(accept ? 'Yes' : 'No'));
+      await tester.pumpAndSettle();
+      if (!accept) {
+        expect(location.asked, 0);
+        expect(routes.asked, isEmpty);
+        expect(find.text('My Location'), findsNothing);
+      } else {
+        expect(location.asked, 1);
+        final route = asked(TravelMode.driving).single;
+        expect(route.from, chosen ? start.center : LngLat(here.lng, here.lat));
+        expect(route.to, destination.center);
+      }
+    });
+  }
+
   testWidgets(
     'an external transit request waits before using its supplied start',
     (tester) async {
