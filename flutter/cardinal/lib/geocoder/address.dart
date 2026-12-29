@@ -60,6 +60,9 @@ String placeTitle(Place place) {
   if (_kindTitle(place) case final kind?) return kind;
   final lines = addressLines(place);
   if (lines.isNotEmpty) return lines.first;
+  if (place.kind == pointPlaceKind) {
+    return '${place.center.lat}, ${place.center.lon}';
+  }
   // A POI of no kind the app knows, unnamed and with no address: never its ID.
   return place.kind == 'poi' ? 'Unnamed place' : place.id;
 }

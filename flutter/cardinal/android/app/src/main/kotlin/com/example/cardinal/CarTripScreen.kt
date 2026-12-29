@@ -105,6 +105,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
                     NavLog.i(TAG, "The car said to stop navigating")
                     navigating = false
                     stopping = true
+                    screenManager.popToRoot()
                     CarBridge.endTrip()
                 }
             },
@@ -113,10 +114,24 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
             if (trip != null) chosen = null
             // A trip started from a list of places, or on the phone while one was open:
             // back here to show it. (Nothing to pop at the root.)
-            if (trip != null) screenManager.popToRoot()
+            // Keep choices open over continuing guidance. The old trip
+            // ends before the replacement starts.
+            if (trip != null && this.trip == null) screenManager.popToRoot()
             show(trip)
         }
         CarBridge.onPlaces.add(placesChanged)
+        CarBridge.onFinding = { message ->
+            screenManager.popToRoot()
+            chosen = null
+            invalidate()
+            CarToast.makeText(carContext, message, CarToast.LENGTH_SHORT).show()
+        }
+        CarBridge.onChooseDestination = { choices, answer ->
+            screenManager.popToRoot()
+            screenManager.pushForResult(DestinationChoiceScreen(carContext, choices)) { result ->
+                answer(result as? Int)
+            }
+        }
         CarBridge.onConfirmDirections = { words, answer ->
             // Saved lists can already be at the screen limit.
             screenManager.popToRoot()
@@ -147,6 +162,8 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         CarBridge.onTrip = null
         CarBridge.onPlaces.remove(placesChanged)
         CarBridge.onDirections = null
+        CarBridge.onFinding = null
+        CarBridge.onChooseDestination = null
         CarBridge.onConfirmDirections = null
         end()
         try {
@@ -452,12 +469,38 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
     }
 }
 
+/** Select one of the requested destinations. Back keeps the current trip. */
+private class DestinationChoiceScreen(carContext: CarContext, private val choices: Map<*, *>) :
+    Screen(carContext) {
+    @Suppress("DEPRECATION") // API 2 hosts predate Header.
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+        val places = choices["places"] as List<*>
+        places.take(carListLimit(carContext)).forEachIndexed { index, place ->
+            val entry = place as Map<*, *>
+            val row = Row.Builder().setTitle(entry["name"] as String)
+                .setOnClickListener {
+                    setResult(index)
+                    finish()
+                }
+            (entry["detail"] as? String)?.takeIf { it.isNotBlank() }?.let(row::addText)
+            list.addItem(row.build())
+        }
+        return ListTemplate.Builder()
+            .setTitle(choices["title"] as String)
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
+    }
+}
+
 /** Back dismisses the screen without approving the request. */
 private class ConfirmDirectionsScreen(carContext: CarContext, private val words: Map<*, *>) :
     Screen(carContext) {
+    @Suppress("DEPRECATION") // A navigation intent can arrive on an API 2 host.
     override fun onGetTemplate(): Template =
         MessageTemplate.Builder(words["status"] as String)
-            .setHeader(Header.Builder().setStartHeaderAction(Action.BACK).build())
+            .setHeaderAction(Action.BACK)
             .addAction(action("cancel", false))
             .addAction(action("proceed", true))
             .build()

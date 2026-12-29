@@ -519,5 +519,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get carSavedPlaces => 'Saved places';
 
   @override
+  String get carUnsupportedDirections =>
+      'Can\'t use those directions. Ask for a single driving destination.';
+
+  @override
+  String get carDestinationNotFound => 'Couldn\'t find that place';
+
+  @override
+  String get carReplaceDestination => 'Replace destination?';
+
+  @override
+  String get carAllowLocation =>
+      'When safely parked, allow location for Cardinal on your phone.';
+
+  @override
+  String get carEnableLocation =>
+      'When safely parked, turn on location on your phone.';
+
+  @override
+  String get carFindingRoute => 'Finding a route…';
+
+  @override
   String get carDirectionsFailed => 'Couldn\'t find a route';
 }

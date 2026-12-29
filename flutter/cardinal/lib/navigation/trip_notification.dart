@@ -167,6 +167,14 @@ class TripNotification {
   void _changed() {
     _ticking();
     _showAlerts();
+    // During a replacement, End and Start happen in the same turn. Wait
+    // for SharedFixes to release the last background listener before
+    // stopping its service, which may be unable to restart on a locked phone.
+    if (fixes.background.value &&
+        controller.state == NavigationState.idle &&
+        !_going) {
+      return;
+    }
     final simulating =
         controller.testDrive && controller.state != NavigationState.arrived;
     final notice = fixes.background.value || simulating ? _notice() : null;

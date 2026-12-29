@@ -380,6 +380,7 @@ class NavigationController extends ChangeNotifier {
 
   /// Which trip this is: each [start] and [end] moves it on, so that work for an earlier
   /// trip that finishes late is dropped.
+  int get tripId => _trip;
   int _trip = 0;
   // A replacement keeps the session but supersedes unfinished road matches.
   int _routeRevision = 0;

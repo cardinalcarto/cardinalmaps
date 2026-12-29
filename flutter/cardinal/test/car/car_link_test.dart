@@ -28,6 +28,7 @@ class FakeCarChannel implements CarChannel {
   /// Whether a car was connected before the phone's engine asked.
   Object connected = false;
   final confirmation = Completer<bool>();
+  final selection = Completer<int?>();
   final sent = <(String, Object?)>[];
   void Function(String method, Object? arguments)? call;
 
@@ -36,6 +37,7 @@ class FakeCarChannel implements CarChannel {
     if (method == 'hello') return connected as T;
     sent.add((method, arguments));
     if (method == 'confirmDirections') return await confirmation.future as T;
+    if (method == 'chooseDestination') return await selection.future as T?;
     return null;
   }
 
@@ -73,10 +75,13 @@ class Harness {
         saved: FakeSavedStore(FakePlaceStore()),
         recents: recents,
         routes: routes,
-        location: FakeLocation(
-          now: const Fix(lng: 1.52, lat: 42.5, accuracy: 5),
-        ),
+        location: origin,
         words: () => words,
+        search: (query, focus, abort) async {
+          searches.add((query, focus));
+          return matches;
+        },
+        onTripStarted: () => started++,
       ),
       settings: SettingsStore.inMemory(),
       tiles: () async =>
@@ -91,6 +96,12 @@ class Harness {
   }
 
   final channel = FakeCarChannel();
+  final origin = FakeLocation(
+    now: const Fix(lng: 1.52, lat: 42.5, accuracy: 5),
+  );
+  final searches = <(String, LngLat)>[];
+  final matches = <Place>[];
+  int started = 0;
   bool phoneShown = false;
   final offlineMode = OfflineMode.fixed(false);
   final tileChanges = ValueNotifier<int>(0);
@@ -226,6 +237,133 @@ void main() {
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'a cold navigation intent drives from here without searching a point',
+    () {
+      run((async, h) {
+        final asked = h.routes.asked.single;
+        expect(asked.from, const LngLat(1.52, 42.5));
+        expect(asked.to, const LngLat(1.53, 42.51));
+        expect(h.searches, isEmpty);
+        expect(h.channel.of('chooseDestination'), isEmpty);
+        asked.answer.complete([h.route]);
+        async.flushMicrotasks();
+        expect(h.controller.state, NavigationState.acquiring);
+        expect(h.started, 1);
+      }, connected: {'visible': true, 'navigate': 'geo:42.51,1.53'});
+    },
+  );
+
+  test('a warm Assistant request offers matches and routes the chosen one', () {
+    run((async, h) {
+      h.matches.addAll([
+        pointPlace(const LngLat(1.55, 42.53), name: 'Market'),
+        pointPlace(const LngLat(1.53, 42.51), name: 'Market Square'),
+      ]);
+      h.car(async, 'navigate', 'geo:42.5,1.52?q=Public+market');
+      expect(h.searches, [('Public market', const LngLat(1.52, 42.5))]);
+      final choices = h.channel.of('chooseDestination').single as Map;
+      expect(choices['title'], words.carDestinations);
+      expect((choices['places'] as List).last['name'], 'Market Square');
+      expect(h.routes.asked, isEmpty);
+      h.origin.now = const Fix(lng: 1.522, lat: 42.505, accuracy: 5);
+      h.channel.selection.complete(1);
+      async.flushMicrotasks();
+      final asked = h.routes.asked.single;
+      expect(asked.from, const LngLat(1.522, 42.505));
+      expect(asked.to, const LngLat(1.53, 42.51));
+      asked.answer.complete([h.route]);
+      async.flushMicrotasks();
+      expect(h.controller.destinationName, 'Market Square');
+    }, connected: true);
+  });
+
+  for (final result in ['back', 'failure', 'success', 'host stop']) {
+    test('replacing a destination during guidance with $result', () {
+      run((async, h) {
+        h.start(async);
+        final original = h.controller.tripId;
+        h.car(async, 'navigate', 'geo:0,0?q=42.51,1.53(Library)');
+        final choices = h.channel.of('chooseDestination').single as Map;
+        expect(choices['title'], words.carReplaceDestination);
+        expect(h.routes.asked, isEmpty);
+        expect(h.controller.tripId, original);
+        h.channel.selection.complete(result == 'back' ? null : 0);
+        async.flushMicrotasks();
+        if (result != 'back') {
+          expect(h.controller.tripId, original);
+          final asked = h.routes.asked.single;
+          if (result == 'host stop') {
+            h.car(async, 'end');
+            expect(asked.abort, completes);
+          }
+          asked.answer.complete(result == 'failure' ? [] : [h.route]);
+          async.flushMicrotasks();
+        }
+        if (result == 'host stop') {
+          expect(h.controller.state, NavigationState.idle);
+        } else if (result == 'success') {
+          expect(h.controller.tripId, isNot(original));
+          expect(h.controller.destinationName, 'Library');
+        } else {
+          expect(h.controller.tripId, original);
+          expect(h.controller.state, NavigationState.acquiring);
+        }
+      }, connected: true);
+    });
+  }
+
+  test('a newer request and disconnect both cancel outstanding directions', () {
+    run((async, h) {
+      h.car(async, 'navigate', 'geo:42.51,1.53');
+      final previous = h.routes.asked.single;
+      h.car(async, 'navigate', 'geo:42.53,1.55');
+      final next = h.routes.asked.last;
+      expect(previous.abort, completes);
+      previous.answer.complete([h.route]);
+      async.flushMicrotasks();
+      expect(h.controller.state, NavigationState.idle);
+      h.car(async, 'disconnected');
+      expect(next.abort, completes);
+      next.answer.complete([h.route]);
+      async.flushMicrotasks();
+      expect(h.controller.state, NavigationState.idle);
+      expect(h.started, 0);
+    }, connected: true);
+  });
+
+  test('unsupported or unresolvable requests explain why without driving', () {
+    run((async, h) {
+      h.car(async, 'navigate', 'geo:0,0?q=Park&mode=w');
+      expect(
+        (h.channel.of('directions').last as Map)['status'],
+        words.carUnsupportedDirections,
+      );
+      h.car(async, 'navigate', 'geo:0,0?q=Unknown');
+      expect(
+        (h.channel.of('directions').last as Map)['status'],
+        words.carDestinationNotFound,
+      );
+      expect(h.routes.asked, isEmpty);
+    }, connected: true);
+  });
+
+  test('a route that takes too long is cancelled and cannot start later', () {
+    run((async, h) {
+      h.car(async, 'navigate', 'geo:42.51,1.53');
+      final asked = h.routes.asked.single;
+      async.elapse(const Duration(seconds: 10));
+      expect(asked.abort, completes);
+      expect(
+        (h.channel.of('directions').last as Map)['status'],
+        words.carDirectionsFailed,
+      );
+      asked.answer.complete([h.route]);
+      async.flushMicrotasks();
+      expect(h.controller.state, NavigationState.idle);
+    }, connected: true);
+  });
 
   test('nothing is sent with no car connected', () {
     run((async, h) {

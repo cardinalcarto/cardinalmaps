@@ -40,6 +40,61 @@ class _PendingGeocoder extends FakeGeocoder {
 }
 
 void main() {
+  group('Android navigation intents', () {
+    DirectionsRequest? parse(String url) =>
+        MapRequest.fromAndroidNavigation(url);
+
+    test('the query is the destination even when the origin is present', () {
+      expect(
+        parse('geo:1.1,2.2?q=Coffee+%26+Tea&mode=w&intent=navigation'),
+        const DirectionsRequest(
+          to: RequestedPlace.query('Coffee & Tea'),
+          mode: TravelMode.walking,
+        ),
+      );
+      expect(
+        MapRequest.fromMessage({
+          'type': 'navigate',
+          'url': 'geo:42.55,1.51?entry=assistant',
+        }),
+        const DirectionsRequest(
+          to: RequestedPlace.point(LngLat(1.51, 42.55)),
+          mode: TravelMode.driving,
+        ),
+      );
+      expect(
+        parse('geo:0,0?q=42.55,1.51(Office)&mode=b'),
+        const DirectionsRequest(
+          to: RequestedPlace.point(LngLat(1.51, 42.55), name: 'Office'),
+          mode: TravelMode.cycling,
+        ),
+      );
+      expect(parse('geo:0,0?q=Station&mode=r')?.mode, TravelMode.transit);
+    });
+
+    test('bad coordinates and unsupported constraints never start a drive', () {
+      for (final uri in [
+        'https://example.org/',
+        'geo:NaN,1',
+        'geo:3,Infinity',
+        'geo:90.1,0',
+        'geo:0,181',
+        'geo:0,0?q=91,1',
+        'geo:0,0?q=0,181(Office)',
+        'geo:2,3;crs=moon',
+        'geo:0,0?q=',
+        'geo:0,0?q=A&q=B',
+        'geo:0,0?q=%ff',
+        'geo:0,0?q=Test%0aTrip',
+        'geo:0,0?q=Park&mode=x',
+        'geo:0,0?q=Park&avoid=tf',
+        'geo:0,0?q=Park&intent=add_a_stop',
+      ]) {
+        expect(parse(uri), isNull, reason: uri);
+      }
+    });
+  });
+
   group('geo-navigation URLs', () {
     MapRequest? parse(String url) =>
         MapRequest.fromGeoNavigation(Uri.parse(url));
@@ -284,6 +339,7 @@ void main() {
       WidgetTester tester, {
       bool offlineMode = false,
       FakeGeocoder? geocoder,
+      bool Function()? tripInProgress,
     }) async {
       router = GoRouter(
         routes: [
@@ -317,12 +373,64 @@ void main() {
         online: online,
         offlineMode: OfflineMode.fixed(offlineMode),
         location: FakeLocation(permission: LocationPermission.denied),
+        tripInProgress: tripInProgress,
         endTrip: () async => tripsEnded++,
       );
       await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     }
 
     String location() => router.state.uri.toString();
+
+    testWidgets(
+      'cold Android handoff takes the last request and stays offline',
+      (tester) async {
+        await start(tester, offlineMode: true, tripInProgress: () => false);
+        offline.results = [_poi('poi:1', 1, 2)];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(requests.channel, (call) async {
+          expect(call.method, 'ready');
+          return [
+            {'type': 'navigate', 'url': 'geo:0,0?q=Earlier'},
+            {'type': 'navigate', 'url': 'geo:1,2?q=Coffee+shop'},
+          ];
+        });
+        addTearDown(() => requests.channel.setMethodCallHandler(null));
+        await requests.start();
+        await tester.pumpAndSettle();
+        expect(offline.asked, ['Coffee shop']);
+        expect(online.asked, isEmpty);
+        expect(
+          location(),
+          directionsLocation('poi:1', mode: TravelMode.driving),
+        );
+        expect(tripsEnded, 0);
+      },
+    );
+
+    testWidgets(
+      'Android cannot end a trip started while looking up directions',
+      (tester) async {
+        final geocoder = _PendingGeocoder();
+        var active = false;
+        await start(tester, geocoder: geocoder, tripInProgress: () => active);
+        final first = requests.open(
+          MapRequest.fromAndroidNavigation('geo:0,0?q=Park'),
+        );
+        await tester.pump();
+        active = true;
+        geocoder.answer.complete([_poi('poi:1', 1, 2)]);
+        await first;
+        await requests.open(
+          MapRequest.fromAndroidNavigation('geo:0,0?q=Another'),
+        );
+        expect(geocoder.asked, ['Park']);
+        expect(tripsEnded, 0);
+        expect(location(), '/');
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      },
+    );
 
     testWidgets('Maps can request cycling from My Location to a point', (
       tester,

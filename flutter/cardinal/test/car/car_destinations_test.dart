@@ -276,9 +276,9 @@ void main() {
     for (final (setUp, status) in [
       (
         (FakeLocation l) => l.permission = LocationPermission.denied,
-        words.navigationLocationDenied,
+        words.carAllowLocation,
       ),
-      ((FakeLocation l) => l.enabled = false, words.navigationLocationOff),
+      ((FakeLocation l) => l.enabled = false, words.carEnableLocation),
       ((FakeLocation l) => l.now = null, words.navigationLocationFailed),
     ]) {
       run((async, h) {

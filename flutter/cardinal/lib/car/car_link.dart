@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:routing/routing.dart';
 
+import '../geocoder/address.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/lookup.dart';
 import '../map/map.dart' show MapTiles;
@@ -249,12 +250,44 @@ class CarLink {
         unawaited(
           destinations?.go(arguments, confirmLongTrip: _confirmLongTrip),
         );
+      case 'navigate':
+        _navigate(arguments);
       case 'end':
         debugPrint('car: asked to end the trip (${controller.state.name})');
+        destinations?.cancel();
         unawaited(controller.end());
       case 'setMuted':
         if (arguments case final bool muted) controller.setMuted(muted);
     }
+  }
+
+  void _navigate(Object? uri) {
+    if (!_connected) return;
+    unawaited(
+      destinations?.navigate(
+        uri,
+        choose: _chooseDestination,
+        confirmLongTrip: _confirmLongTrip,
+      ),
+    );
+  }
+
+  Future<int?> _chooseDestination(List<Place> places, bool replacing) {
+    final words = _words();
+    return _quietly(
+      () => _channel.invoke<int>('chooseDestination', {
+        CarKeys.title: replacing
+            ? words.carReplaceDestination
+            : words.carDestinations,
+        CarKeys.places: [
+          for (final place in places)
+            {
+              CarKeys.name: placeTitle(place),
+              CarKeys.detail: placeSubtitle(place),
+            },
+        ],
+      }),
+    );
   }
 
   Future<bool?> _confirmLongTrip() {
@@ -295,6 +328,7 @@ class CarLink {
       (method, arguments) =>
           unawaited(_quietly(() => _channel.invoke<void>(method, arguments))),
     );
+    if (session case {'navigate': final String uri}) _navigate(uri);
     if (freeDrive) _sendHere();
   }
 

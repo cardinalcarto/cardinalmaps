@@ -118,6 +118,19 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('what it says', () {
+    test('replacing a drive without a gap keeps the location service', () {
+      run((async, h) {
+        h.start(async);
+        unawaited(h.controller.end());
+        h.start(async);
+        expect(h.fixes.background.value, isTrue);
+        expect(h.notifier.hidden, 0);
+        unawaited(h.controller.end());
+        async.flushMicrotasks();
+        expect(h.notifier.hidden, 1);
+      });
+    });
+
     test('test drive projects guidance without starting background GPS', () {
       run((async, h) {
         h.controller.autoDriveEnabled = true;

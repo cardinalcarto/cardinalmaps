@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPage;
 import 'package:flutter/services.dart' show appFlavor;
 import 'package:go_router/go_router.dart';
@@ -22,6 +24,7 @@ import 'map/buttons.dart';
 import 'map/map.dart';
 import 'map/map_drawing.dart';
 import 'map/overlays.dart';
+import 'navigation/navigation_controller.dart';
 import 'navigation/navigation_page.dart';
 import 'offline/download_page.dart';
 import 'offline/offline_page.dart';
@@ -110,6 +113,25 @@ String tripDetailsLocation(String id) => '${directionsLocation(id)}/trip';
 /// The location of the navigation screen, over directions to the place with [id].
 String navigationLocation(String id) => '${directionsLocation(id)}/navigate';
 
+/// A car-started trip has no directions page underneath. Keep End available
+/// on the phone after disconnect, even if notifications were declined.
+const carNavigationLocation = '/navigate';
+
+void showCarNavigation(GoRouter router, NavigationController controller) {
+  final trip = controller.tripId;
+  // The car can start the engine before the phone has drawn a single frame.
+  WidgetsBinding.instance
+    ..addPostFrameCallback((_) {
+      if (controller.tripId != trip ||
+          controller.state == NavigationState.idle) {
+        return;
+      }
+      if (router.state.uri.path == carNavigationLocation) return;
+      unawaited(router.push(carNavigationLocation));
+    })
+    ..scheduleFrame();
+}
+
 /// The location of go mode's screen. It stands on its own, not under directions, as
 /// it's opened from anywhere go mode runs; opened while go mode is idle, as when the
 /// app restores it, it goes back at once.
@@ -154,7 +176,9 @@ void openPlaceFromMap(GoRouter router, String id, {SharedPlaceSource? shared}) {
   // Of the page on top: a pushed page isn't in the router's configuration's URI.
   final uri = router.state.uri;
   if (uri.pathSegments
-      case ['place', _, 'directions', 'navigate'] || ['go', 'navigate']) {
+      case ['place', _, 'directions', 'navigate'] ||
+          ['go', 'navigate'] ||
+          ['navigate']) {
     return;
   }
   final current = uri.toString();
@@ -275,6 +299,9 @@ List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
         pageBuilder: (context, state) => _page(
           state,
           PlacePage(
+            // GoRouter reuses the route across external requests. The
+            // place subscriptions belong to one particular destination.
+            key: ValueKey(state.pathParameters['id']),
             id: state.pathParameters['id']!,
             shared: switch (state.extra) {
               final SharedPlaceSource source => source,
@@ -299,6 +326,10 @@ List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
               state,
               HidesMapOverlays(
                 child: DirectionsPage(
+                  key: ValueKey((
+                    state.pathParameters['id'],
+                    state.uri.queryParameters['from'],
+                  )),
                   to: state.pathParameters['id']!,
                   from: state.uri.queryParameters['from'],
                   mode: _modeOf(state),
@@ -352,6 +383,11 @@ List<RouteBase> sheetRoutes({ExploreSource? exploreSource}) => [
         ],
       ),
     ],
+  ),
+  GoRoute(
+    path: carNavigationLocation,
+    pageBuilder: (context, state) =>
+        _page(state, const HidesMapOverlays(child: NavigationPage())),
   ),
   GoRoute(
     path: goLocation,

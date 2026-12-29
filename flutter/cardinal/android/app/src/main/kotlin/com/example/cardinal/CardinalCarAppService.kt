@@ -58,7 +58,12 @@ class CarSession : Session(), DefaultLifecycleObserver {
         // here if the phone's screen hasn't started it.
         AppEngine.carConnected(carContext)
         CarBridge.setConnected(true)
+        onNewIntent(intent)
         return screen
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        intent.navigationUri()?.let(CarBridge::navigate)
     }
 
     override fun onStart(owner: LifecycleOwner) {

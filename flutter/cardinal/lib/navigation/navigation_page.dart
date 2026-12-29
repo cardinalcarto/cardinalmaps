@@ -54,6 +54,7 @@ import 'trip_progress.dart';
 /// | directions to a place | after arriving | home, the sheet down out of sight ([goHomeCollapsed]) |
 /// | directions to a place | before arriving | the place's card, past directions |
 /// | go mode's screen | any time | back to go mode's screen, whose trip goes on |
+/// | from the car | any time | back to what was on the phone |
 class NavigationPage extends StatefulWidget {
   const NavigationPage({super.key});
 
@@ -118,7 +119,7 @@ class _NavigationPageState extends State<NavigationPage> {
   void _leave() {
     final place = GoRouterState.of(context).pathParameters['id'];
     if (place == null) {
-      // Over go mode's screen.
+      // Over go mode's screen, or opened from the car.
       context.canPop() ? context.pop() : context.go('/');
     } else if (_arrived) {
       goHomeCollapsed(context);

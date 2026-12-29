@@ -658,6 +658,30 @@
   "@carSavedPlaces": {
     "description": "On a car's screen (Android Auto), the first row of the Destinations panel, which opens the list of your saved places, and that list's title."
   },
+  "carUnsupportedDirections": "Can't use those directions. Ask for a single driving destination.",
+  "@carUnsupportedDirections": {
+    "description": "When a car navigation request includes an unsupported mode, stop, or avoidance."
+  },
+  "carDestinationNotFound": "Couldn't find that place",
+  "@carDestinationNotFound": {
+    "description": "The car could not resolve a requested destination."
+  },
+  "carReplaceDestination": "Replace destination?",
+  "@carReplaceDestination": {
+    "description": "Title when selecting a new destination during an active trip."
+  },
+  "carAllowLocation": "When safely parked, allow location for Cardinal on your phone.",
+  "@carAllowLocation": {
+    "description": "On the car when Cardinal doesn't have permission to get location."
+  },
+  "carEnableLocation": "When safely parked, turn on location on your phone.",
+  "@carEnableLocation": {
+    "description": "On the car when the phone's location services are disabled."
+  },
+  "carFindingRoute": "Finding a route…",
+  "@carFindingRoute": {
+    "description": "Brief feedback once a navigation request is received."
+  },
   "carDirectionsFailed": "Couldn't find a route",
   "@carDirectionsFailed": {
     "description": "On a car's screen (Android Auto), where the next maneuver goes, after you chose a place from Destinations and directions there couldn't be found, for a reason other than there being no route or no offline area."

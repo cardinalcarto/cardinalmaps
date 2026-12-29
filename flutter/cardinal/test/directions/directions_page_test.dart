@@ -259,6 +259,39 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a second external request replaces the route and its place card',
+    (tester) async {
+      const library = Place(
+        id: 'poi:2',
+        name: 'Library',
+        kind: 'poi',
+        center: LngLat(1.2, 3.4),
+      );
+      await store.places.put(library);
+      final router = await pumpFakeApp(
+        tester,
+        store: store,
+        routes: routes,
+        transit: transit,
+        map: map,
+        locationSource: FakeLocation(now: here),
+        location: directionsLocation(destination.id, mode: TravelMode.driving),
+      );
+      await tester.pumpAndSettle();
+      expect(routes.asked.last.to, destination.center);
+      router.go(directionsLocation(library.id, mode: TravelMode.walking));
+      await tester.pumpAndSettle();
+      expect(shownMode(tester), TravelMode.walking);
+      expect(routes.asked.last.to, library.center);
+      expect(find.text('Library'), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Library'), findsOneWidget);
+      expect(find.text(destination.name!), findsNothing);
+    },
+  );
+
   testWidgets('changing an endpoint to a distant place waits again', (
     tester,
   ) async {
