@@ -106,13 +106,13 @@ void main() {
       expect(router.state.uri.path, '/saved');
     });
 
-    testWidgets('opens at 40%, floats up to full, and can collapse', (
+    testWidgets('opens at 30%, floats up to full, and can collapse', (
       tester,
     ) async {
       await place('poi:1', name: 'Cafe');
       await open(tester);
       final sheet = sheetOf(tester);
-      expect(sheet.extent, appScreen.height * 0.4);
+      expect(sheet.extent, appScreen.height * 0.3);
       // A little way up, it stays where it was released.
       await tester.timedDrag(
         text('My Maps').first,
@@ -121,19 +121,19 @@ void main() {
       );
       final released = sheet.extent;
       await tester.pumpAndSettle();
-      expect(sheet.extent, greaterThan(appScreen.height * 0.4));
+      expect(sheet.extent, greaterThan(appScreen.height * 0.3));
       expect(sheet.extent, lessThan(appScreen.height));
       expect(sheet.extent, moreOrLessEquals(released, epsilon: 5));
       expect(
         sheet.restingIn,
-        const SheetRange(SheetAnchor.fraction(0.4), SheetAnchor.full()),
+        const SheetRange(tabSheetMinimum, SheetAnchor.full()),
       );
       // ...most of the way, it's full...
       await tester.drag(text('My Maps').first, const Offset(0, -600));
       await tester.pumpAndSettle();
       expect(sheet.extent, appScreen.height);
-      // ...and from 40%, most of the way down, it collapses.
-      sheet.animateTo(const SheetAnchor.fraction(0.4));
+      // ...and from 30%, most of the way down, it collapses.
+      sheet.animateTo(tabSheetMinimum);
       await tester.pumpAndSettle();
       await tester.drag(text('My Maps').first, const Offset(0, 250));
       await tester.pumpAndSettle();
@@ -155,12 +155,12 @@ void main() {
         findsOneWidget,
       );
       expect(sheet.extent, appScreen.height);
-      sheet.animateTo(const SheetAnchor.fraction(0.4));
+      sheet.animateTo(tabSheetMinimum);
       await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(text('Trips'), findsOneWidget);
-      expect(sheet.extent, appScreen.height * 0.4);
+      expect(sheet.extent, appScreen.height * 0.3);
     });
 
     testWidgets('back from the top level goes to search', (tester) async {
@@ -309,7 +309,7 @@ void main() {
       await startEditing(tester);
       expect(sheetOf(tester).extent, before);
       await tapAndSettle(tester, text('Cafe'));
-      // The selection's actions show at 40%, along the top.
+      // The selection's actions show at 30%, along the top.
       expect(buttonEnabled(tester, 'Move'), isTrue);
     });
 
@@ -911,6 +911,75 @@ void main() {
       expect(barShown(tester), isTrue);
     });
 
+    testWidgets(
+      'a taller list header preserves the dragged height in landscape',
+      (tester) async {
+        await store.saved.createList('Trips');
+        await pumpFakeApp(
+          tester,
+          store: store,
+          location: '/saved',
+          size: const Size(568, 350),
+          platform: TargetPlatform.iOS,
+        );
+        final sheet = sheetOf(tester);
+        sheet.animateWithin(sheet.ranges.single.range, .65);
+        await tester.pumpAndSettle();
+        final height = sheet.extent;
+        await tapAndSettle(tester, text('Trips').hitTestable());
+        expect(sheet.extent, closeTo(height, .01));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(height, .01));
+      },
+    );
+
+    testWidgets('selection controls fit on a narrow phone with large text', (
+      tester,
+    ) async {
+      await place('poi:1', name: 'Cafe');
+      await pumpFakeApp(
+        tester,
+        store: store,
+        location: '/saved',
+        size: const Size(320, 640),
+        platform: TargetPlatform.iOS,
+      );
+      await moreMenu(tester, 'Select');
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tapAndSettle(tester, text('Select All').hitTestable());
+      expect(tester.takeException(), isNull);
+      expect(text('Deselect All').hitTestable(), findsOneWidget);
+      expect(text('Move').hitTestable(), findsOneWidget);
+      await tapAndSettle(tester, text('Done').hitTestable());
+      expect(barShown(tester), isTrue);
+    });
+
+    testWidgets('the selection toolbar leaves Done clear in landscape', (
+      tester,
+    ) async {
+      await place('poi:1', name: 'Cafe');
+      await pumpFakeApp(
+        tester,
+        store: store,
+        location: '/saved',
+        size: const Size(680, 380),
+        platform: TargetPlatform.iOS,
+      );
+      await moreMenu(tester, 'Select');
+      final done = text('Done');
+      final move = find.widgetWithText(TextButton, 'Move');
+      expect(
+        tester.getBottomLeft(done).dy,
+        lessThan(tester.getTopLeft(move).dy),
+      );
+      await tapAndSettle(tester, done);
+      expect(barShown(tester), isTrue);
+    });
+
     testWidgets('⋯ makes a new list here', (tester) async {
       await openIos(tester);
       await moreMenu(tester, 'New List');
@@ -1102,6 +1171,7 @@ void main() {
         await tapAndSettle(tester, text('Save'));
         router.go('/saved');
         await tester.pumpAndSettle();
+        await expand(tester);
         expect(text('47.620500, -122.349300'), findsOneWidget);
         await tapAndSettle(tester, text('Meeting spot'));
         expect(router.state.uri.toString(), placeLocation(pin.id));

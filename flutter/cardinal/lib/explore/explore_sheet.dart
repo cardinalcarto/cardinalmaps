@@ -15,6 +15,7 @@ import '../geocoder/offline_geocoder.dart';
 import '../map/map.dart';
 import '../map/overlays.dart';
 import '../offline/offline_mode.dart';
+import '../routes.dart' show tabSheetHeader, tabSheetMinimum;
 import '../search/search_sheet.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
@@ -44,10 +45,8 @@ class ExploreSheet extends StatefulWidget {
 }
 
 class _ExploreSheetState extends State<ExploreSheet> {
-  static const _minimumFraction = .3;
-  static const _lower = SheetAnchor.fraction(_minimumFraction);
   static const _upper = SheetAnchor.full();
-  static const _range = SheetRange(_lower, _upper);
+  static const _range = SheetRange(tabSheetMinimum, _upper);
 
   final _text = TextEditingController();
   final _focus = FocusNode();
@@ -330,17 +329,20 @@ class _ExploreSheetState extends State<ExploreSheet> {
           showsBottomBar: true,
           collapsible: true,
           expandOnReturn: true,
-          mapInsetFraction: _minimumFraction,
-          anchors: const [_lower, _upper],
+          mapInsetAnchor: tabSheetMinimum,
+          anchors: const [tabSheetMinimum, _upper],
           freeRanges: const [_range],
           slivers: [
             PinnedHeaderSliver(
               child: SheetBuilder(
                 builder: (_, sheet, child) =>
                     ColoredBox(color: sheet.surfaceColor, child: child),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: _searchField(context),
+                child: SheetSection(
+                  id: tabSheetHeader,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: _searchField(context),
+                  ),
                 ),
               ),
             ),

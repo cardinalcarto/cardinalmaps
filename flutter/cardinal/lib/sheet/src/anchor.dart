@@ -16,8 +16,14 @@ sealed class SheetAnchor {
   /// If the content holds a slot ([SheetContent.held]) that starts at or below the
   /// section's end, the sheet rests that slot's height further up: the slot's child is
   /// held above the footer there, under the section.
-  const factory SheetAnchor.section(Object id, {double? gravity}) =
-      _SectionAnchor;
+  ///
+  /// [minimumFraction] keeps the anchor at least as high as the corresponding
+  /// [SheetAnchor.fraction] when the content is short.
+  const factory SheetAnchor.section(
+    Object id, {
+    double? minimumFraction,
+    double? gravity,
+  }) = _SectionAnchor;
 
   /// Rests with none of the content showing: only the handle, the child of the held
   /// slot if there is one ([SheetContent.held]), and the footer
@@ -60,9 +66,10 @@ double _extentShowingTo(double y, SheetGeometry geometry, _Span? held) {
 }
 
 final class _SectionAnchor extends SheetAnchor {
-  const _SectionAnchor(this.id, {super.gravity});
+  const _SectionAnchor(this.id, {this.minimumFraction, super.gravity});
 
   final Object id;
+  final double? minimumFraction;
 
   @override
   double? _resolve(
@@ -71,15 +78,23 @@ final class _SectionAnchor extends SheetAnchor {
     _Span? held,
   ) {
     final span = sections[id];
-    return span == null ? null : _extentShowingTo(span.end, geometry, held);
+    if (span == null) return null;
+    final extent = _extentShowingTo(span.end, geometry, held);
+    final minimum = minimumFraction;
+    return minimum == null
+        ? extent
+        : math.max(extent, geometry.extentAtFraction(minimum));
   }
 
   @override
   bool operator ==(Object other) =>
-      other is _SectionAnchor && other.id == id && other.gravity == gravity;
+      other is _SectionAnchor &&
+      other.id == id &&
+      other.minimumFraction == minimumFraction &&
+      other.gravity == gravity;
 
   @override
-  int get hashCode => Object.hash(_SectionAnchor, id, gravity);
+  int get hashCode => Object.hash(_SectionAnchor, id, minimumFraction, gravity);
 
   @override
   String toString() => 'SheetAnchor.section($id)';

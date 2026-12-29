@@ -26,18 +26,14 @@ class SheetContent extends StatefulWidget {
     this.onCollapsed,
     this.keepsHeight = false,
     this.expandOnReturn = false,
-    this.mapInsetFraction,
+    this.mapInsetAnchor,
     this.scrollId,
     this.footer,
     this.held,
     this.holdDuration = const Duration(milliseconds: 200),
     this.holdCurve = Curves.easeOut,
     required this.slivers,
-  }) : assert(anchors.length > 0),
-       assert(
-         mapInsetFraction == null ||
-             (mapInsetFraction >= 0 && mapInsetFraction <= 1),
-       );
+  }) : assert(anchors.length > 0);
 
   /// Where the sheet can rest, in any order.
   final List<SheetAnchor> anchors;
@@ -86,19 +82,19 @@ class SheetContent extends StatefulWidget {
   /// it's gone. Not when the page arrives collapsed. Only for a [collapsible] page.
   final VoidCallback? onCollapsed;
 
-  /// Whether the sheet stays where it rests when this page comes in, pushed or gone
-  /// back to, if this page has that anchor (or range) too. Otherwise, as for any page,
-  /// it moves to the [initialAnchor] of a page pushed, and back to where it was left
-  /// on a page gone back to.
+  /// Keep the current anchor on pushes and pops if this page has it too.
+  /// Pages that both keep height also preserve a position within overlapping
+  /// free ranges. Replacing a page, as when switching tabs, uses its own
+  /// [position] or [initialAnchor].
   final bool keepsHeight;
 
   /// Return to the initial height if another page covered this one while
   /// collapsed. A visible sheet still returns to the height it was left at.
   final bool expandOnReturn;
 
-  /// Keep the map framed at this fraction of the available height while
-  /// the sheet is open. Controls still follow the actual sheet edge.
-  final double? mapInsetFraction;
+  /// Frame the map as if the sheet rested at this anchor with the keyboard
+  /// hidden. Controls still follow the actual sheet edge.
+  final SheetAnchor? mapInsetAnchor;
 
   /// Which content [slivers] are, for a page that shows different content in turn
   /// (a list, then one of its items). When it changes, the content scrolls to where
@@ -180,7 +176,7 @@ class _SheetContentState extends State<SheetContent>
 
   /// [SheetScaffold]'s geometry, as this page sees it.
   SheetGeometry _geometry(_SheetScope scope) => widget.showsBottomBar
-      ? scope.geometry.withBottomBar(scope.bottomBarHeight)
+      ? scope.geometry.withInsets(bottomBar: scope.bottomBarHeight)
       : scope.geometry;
 
   @override
@@ -224,7 +220,7 @@ class _SheetContentState extends State<SheetContent>
       ..draggable = widget.draggable
       ..keepsHeight = widget.keepsHeight
       ..expandOnReturn = widget.expandOnReturn
-      ..mapInsetFraction = widget.mapInsetFraction;
+      ..mapInsetAnchor = widget.mapInsetAnchor;
     _scaffold!._scheduleUpdate();
   }
 
@@ -255,7 +251,7 @@ class _SheetContentState extends State<SheetContent>
       ..draggable = widget.draggable
       ..keepsHeight = widget.keepsHeight
       ..expandOnReturn = widget.expandOnReturn
-      ..mapInsetFraction = widget.mapInsetFraction;
+      ..mapInsetAnchor = widget.mapInsetAnchor;
     _entry.holds
       ..duration = widget.holdDuration
       ..curve = widget.holdCurve
@@ -383,8 +379,9 @@ class _SheetEntry extends ChangeNotifier {
   double footerHeight = 0;
 
   /// [SheetScaffold]'s geometry as the page sees it.
-  SheetGeometry? get geometry =>
-      footerHeight == 0 ? baseGeometry : baseGeometry?.withFooter(footerHeight);
+  SheetGeometry? get geometry => footerHeight == 0
+      ? baseGeometry
+      : baseGeometry?.withInsets(footer: footerHeight);
 
   SheetPhysics physics = const SheetPhysics();
   List<SheetAnchor> anchors = const [];
@@ -396,7 +393,18 @@ class _SheetEntry extends ChangeNotifier {
   bool draggable = true;
   bool keepsHeight = false;
   bool expandOnReturn = false;
-  double? mapInsetFraction;
+  SheetAnchor? mapInsetAnchor;
+
+  double? get mapInsetExtent {
+    final anchor = mapInsetAnchor;
+    final window = geometry;
+    if (anchor == null || window == null) return null;
+    return anchor._resolve(
+      window.keyboard == 0 ? window : window.withInsets(keyboard: 0),
+      spans,
+      _heldSpan,
+    );
+  }
 
   /// What the bottom bar's [_SheetScaffoldState._barShown] is on this page.
   double get _barValue => showsBottomBar ? 1 : 0;
@@ -880,15 +888,13 @@ class SheetView {
   /// Insets shared by the map camera and queries for the area it shows.
   /// The keyboard can lift the sheet without changing the map's framing.
   EdgeInsets get mapInsets {
-    final fraction = controller._mapInsetFraction;
-    if (fraction == null ||
+    final inset = controller._mapInsetExtent;
+    if (inset == null ||
         extent <= 0 ||
         geometry.placement == SheetPlacement.docked) {
       return obscured;
     }
-    return geometry.obscured(
-      math.max(geometry.maxExtent * fraction, bottomBarCover),
-    );
+    return geometry.obscured(math.max(inset, bottomBarCover));
   }
 
   /// How much of the section [id] shows above the bottom inset, from 0 (none of it) to

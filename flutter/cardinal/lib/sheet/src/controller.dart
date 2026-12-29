@@ -59,11 +59,11 @@ class SheetController extends ChangeNotifier
   /// Whether the sheet has been placed yet.
   bool get hasExtent => _extent != null;
 
-  double? _mapInsetFraction;
+  double? _mapInsetExtent;
 
-  void _setMapInsetFraction(double? fraction) {
-    if (_mapInsetFraction == fraction) return;
-    _mapInsetFraction = fraction;
+  void _setMapInsetExtent(double? extent) {
+    if (_mapInsetExtent == extent) return;
+    _mapInsetExtent = extent;
     notifyListeners();
   }
 
@@ -924,6 +924,14 @@ class SheetController extends ChangeNotifier
     _restOn(rest, extent);
   }
 
+  /// Keep the current height if it falls within one of this page's ranges.
+  _InRange? _positionIn(List<ResolvedRange> ranges) {
+    final range = ranges.firstWhereOrNull((r) => r.contains(extent));
+    return range == null
+        ? null
+        : _InRange(range.range, range.fractionOf(extent));
+  }
+
   /// Where the sheet would rest among a page's [anchors] and [ranges] from where it is
   /// now: within a range it's in, or else at the nearest anchor. For remembering where a
   /// page was left.
@@ -931,8 +939,8 @@ class SheetController extends ChangeNotifier
     if (anchors.isEmpty) return null;
     final nearest = anchors[_physics.target(anchors, extent, 0)];
     if ((nearest.extent - extent).abs() >= _epsilon) {
-      final range = ranges.firstWhereOrNull((r) => r.contains(extent));
-      if (range != null) return _InRange(range.range, range.fractionOf(extent));
+      final position = _positionIn(ranges);
+      if (position != null) return position;
     }
     return _AtAnchor(nearest.anchor);
   }

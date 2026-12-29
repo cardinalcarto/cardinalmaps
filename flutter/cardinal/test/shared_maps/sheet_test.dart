@@ -141,8 +141,8 @@ void main() {
       final sheet = SheetScaffold.controllerOf(
         tester.element(find.byType(SavedPage)),
       );
-      final peek = sheet.extent;
-      expect(peek, appScreen.height * .4);
+      expect(sheet.extent, appScreen.height * .3);
+      final peek = appScreen.height * .4;
       Future<void> open(String name, String location, double extent) async {
         final row = find.text(name).hitTestable();
         expect(row, findsOneWidget);
@@ -205,6 +205,18 @@ void main() {
       expect(find.byType(SavedPage), findsOneWidget);
       expect(sheet.extent, closeTo(height, .01));
       await open('Shared maps', sharedMapsLocation, height);
+      // Returning exactly at the other page's minimum also preserves the
+      // dragged height, even if we left My Maps fully expanded.
+      sheet.animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      await _back(tester);
+      expect(sheet.extent, appScreen.height);
+      await open('Shared maps', sharedMapsLocation, appScreen.height);
+      sheet.animateTo(const SheetAnchor.fraction(.4));
+      await tester.pumpAndSettle();
+      await _back(tester);
+      expect(sheet.extent, closeTo(peek, .01));
+      await open('Shared maps', sharedMapsLocation, peek);
       sheet.animateTo(const SheetAnchor.fraction(.4));
       await tester.pumpAndSettle();
       await _collapse(tester, sheet);

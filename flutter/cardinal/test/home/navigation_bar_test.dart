@@ -4,6 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'package:cardinal/home/navigation_bar.dart';
+import 'package:cardinal/map/buttons.dart';
+import 'package:cardinal/map/compass.dart';
+import 'package:cardinal/map/layers.dart';
+import 'package:cardinal/map/location.dart';
 import 'package:cardinal/offline/offline_page.dart';
 import 'package:cardinal/transit/nearby_page.dart';
 import 'package:cardinal/place/place_page.dart';
@@ -14,8 +18,11 @@ import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sparkle/sparkle.dart' show CameraState;
 
+import '../explore/explore_test.dart' show MapSource;
 import '../fakes/fake_app.dart';
+import '../fakes/fake_map.dart';
 
 Store _store() {
   final store = fakeStore();
@@ -66,14 +73,22 @@ bool _filled(WidgetTester tester, String tip) {
 SheetController _sheet(WidgetTester tester) =>
     SheetScaffold.controllerOf(tester.element(find.byType(AppNavigationBar)));
 
+Rect _handle(WidgetTester tester) {
+  final view = SheetScaffold.viewOf(
+    tester.element(find.byType(AppNavigationBar)),
+  );
+  final geometry = view.geometry;
+  return Rect.fromLTWH(
+    geometry.left,
+    geometry.size.height - view.extent,
+    geometry.width,
+    geometry.handleHeight,
+  );
+}
+
 /// Flings the sheet down from its handle, hard enough to collapse it.
 Future<void> _flingDown(WidgetTester tester) async {
-  final sheet = _sheet(tester);
-  await tester.flingFrom(
-    Offset(appScreen.width / 2, appScreen.height - sheet.extent + 12),
-    const Offset(0, 60),
-    3000,
-  );
+  await tester.flingFrom(_handle(tester).center, const Offset(0, 60), 3000);
 }
 
 Future<void> _collapse(WidgetTester tester) async {
@@ -168,6 +183,128 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SearchBar), findsOneWidget);
     expect(find.byType(OfflinePage), findsNothing);
+  });
+
+  testWidgets('Explore, My Maps and Nearby transit open at the same height', (
+    tester,
+  ) async {
+    await pumpFakeApp(tester, store: _store(), exploreSource: MapSource());
+    for (final tab in ['Explore', 'My Maps', 'Nearby transit']) {
+      await tester.tap(_tab(tab));
+      await tester.pumpAndSettle();
+      final sheet = _sheet(tester);
+      expect(sheet.extent, appScreen.height * .3, reason: tab);
+      expect(sheet.ranges.single.lower, sheet.extent, reason: tab);
+      if (tab != 'Nearby transit') {
+        sheet.animateWithin(sheet.ranges.single.range, .5);
+        await tester.pumpAndSettle();
+        expect(sheet.extent, closeTo(appScreen.height * .65, 1));
+      }
+    }
+  });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'short bottom sheets leave the map controls usable on $platform',
+      (tester) async {
+        const size = Size(568, 320);
+        await pumpFakeApp(
+          tester,
+          size: size,
+          store: _store(),
+          platform: platform,
+          map: FakeMap()
+            ..cameraState = CameraState(
+              lng: 0,
+              lat: 0,
+              zoom: 12,
+              bearing: 45,
+              pitch: 0,
+            ),
+          mapButtons: true,
+          settingsButton: true,
+          exploreSource: MapSource(),
+        );
+        final inset = FakeViewPadding(
+          top: 24 * tester.view.devicePixelRatio,
+          bottom: appNavigationBar * tester.view.devicePixelRatio,
+        );
+        tester.view.padding = tester.view.viewPadding = inset;
+        await tester.pumpAndSettle();
+        final ios = platform == TargetPlatform.iOS;
+        for (final tab in ['Explore', 'My Maps', 'Nearby transit']) {
+          await tester.tap(
+            ios
+                ? find.descendant(
+                    of: find.byType(AppNavigationBar),
+                    matching: find.text(
+                      tab == 'Nearby transit' ? 'Transit' : tab,
+                    ),
+                  )
+                : _tab(tab),
+          );
+          await tester.pumpAndSettle();
+          final view = SheetScaffold.viewOf(
+            tester.element(find.byType(AppNavigationBar)),
+          );
+          expect(view.geometry.placement, SheetPlacement.bottom);
+          expect(mapControlsOpacity(view), 1, reason: tab);
+          for (final control in [
+            find.byType(CompassButton),
+            find.byType(LayerButton),
+            find.byType(MyLocationButton),
+            if (ios)
+              find.bySemanticsLabel('Settings')
+            else
+              find.byTooltip('Settings'),
+          ]) {
+            expect(control.hitTestable(), findsOneWidget, reason: tab);
+            expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(24));
+            expect(
+              tester.getBottomLeft(control).dy,
+              lessThan(_handle(tester).top),
+            );
+          }
+          if (tab != 'Nearby transit') {
+            view.controller.animateTo(const SheetAnchor.full());
+            await tester.pumpAndSettle();
+            expect(mapControlsOpacity(view), 0);
+            expect(find.byType(LayerButton).hitTestable(), findsNothing);
+          }
+        }
+      },
+    );
+  }
+
+  testWidgets('a short landscape window fits each header above the tab bar', (
+    tester,
+  ) async {
+    const size = Size(680, 380);
+    await pumpFakeApp(
+      tester,
+      size: size,
+      store: _store(),
+      exploreSource: MapSource(),
+    );
+    for (final tab in ['Explore', 'My Maps', 'Nearby transit']) {
+      await tester.tap(_tab(tab));
+      await tester.pumpAndSettle();
+      final sheet = _sheet(tester);
+      final bar = tester.getRect(find.byType(AppNavigationBar));
+      final handle = _handle(tester);
+      expect(sheet.ranges.single.lower, sheet.extent, reason: tab);
+      final header = tester.getRect(
+        find.byWidgetPredicate(
+          (w) => w is SheetSection && w.id == tabSheetHeader,
+        ),
+      );
+      expect(header.top, closeTo(handle.bottom, 1), reason: tab);
+      expect(header.bottom, closeTo(bar.top, 1), reason: tab);
+      await tester.tapAt(handle.center);
+      await tester.pumpAndSettle();
+      expect(_selected(tester), [tab]);
+      expect(sheet.isAtMax, isTrue);
+    }
   });
 
   testWidgets('switching pages replaces the page, with the sheet in between', (
@@ -333,7 +470,7 @@ void main() {
       expect(router.state.uri.path, '/saved');
       expect(find.byType(SavedPage), findsOneWidget);
       expect(_sheet(tester).isCollapsed, isFalse);
-      expect(_sheet(tester).extent, appScreen.height * 0.4);
+      expect(_sheet(tester).extent, appScreen.height * 0.3);
       expect(_selected(tester), ['My Maps']);
     });
   }
@@ -402,12 +539,9 @@ void main() {
     await pumpFakeApp(tester, store: _store());
     final sheet = _sheet(tester);
     final peek = sheet.extent;
-    final handle = Offset(appScreen.width / 2, appScreen.height - peek + 12);
+    final handle = _handle(tester).center;
     // Let go a little way down, it snaps back to the nearest...
-    await tester.drag(
-      find.bySemanticsLabel('Resize sheet'),
-      const Offset(0, 50),
-    );
+    await tester.dragFrom(handle, const Offset(0, 50));
     await tester.pumpAndSettle();
     expect(sheet.extent, peek);
     // ...and a soft fling down settles on the next one down.
@@ -486,9 +620,8 @@ void main() {
     await pumpFakeApp(tester, store: _store());
     await tester.tap(_tab('Nearby transit'));
     await tester.pumpAndSettle();
-    final handle = find.bySemanticsLabel('Resize sheet');
     for (var i = 0; i < 4; i++) {
-      await tester.tap(handle);
+      await tester.tapAt(_handle(tester).center);
       await tester.pumpAndSettle();
       expect(_sheet(tester).extent, greaterThan(0));
     }

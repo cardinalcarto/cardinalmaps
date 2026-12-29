@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../routes.dart' show goHomeCollapsed;
+import '../routes.dart' show goHomeCollapsed, tabSheetHeader, tabSheetMinimum;
 import '../sheet/sheet.dart';
 
 /// Keep the same height when browsing private lists and shared maps. Dragging
@@ -11,7 +11,7 @@ class MyMapsSheet extends StatelessWidget {
     required this.header,
     required this.slivers,
     this.footer,
-    this.minimum = const SheetAnchor.fraction(.4),
+    this.minimum = tabSheetMinimum,
     this.showsBottomBar = true,
     this.collapsible = true,
   });
@@ -46,7 +46,7 @@ class MyMapsSheet extends StatelessWidget {
               child: child,
             );
           },
-          child: header,
+          child: SheetSection(id: tabSheetHeader, child: header),
         ),
       ),
       ...slivers,

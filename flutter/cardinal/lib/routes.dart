@@ -49,6 +49,15 @@ import 'ui/adaptive.dart';
 import 'ui/glass.dart';
 import 'ui/startup_offers.dart';
 
+/// Explore, My Maps and Nearby transit open at 30%, or just high enough
+/// to fit their header above the tab bar in a short window.
+const tabSheetHeader = #tabSheetHeader;
+const tabSheetFraction = .3;
+const tabSheetMinimum = SheetAnchor.section(
+  tabSheetHeader,
+  minimumFraction: tabSheetFraction,
+);
+
 /// Tells the sheet's pages when a page covers them and when it closes again, so the
 /// page under it can be as it was: see `SearchSheet`.
 final sheetPages = RouteObserver<PageRoute<Object?>>();

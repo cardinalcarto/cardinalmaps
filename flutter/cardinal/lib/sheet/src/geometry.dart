@@ -87,30 +87,19 @@ class SheetGeometry {
   double get footerPadding =>
       bottomBar > 0 ? 0 : math.max(0, padding.bottom - keyboard);
 
-  /// This geometry for a page that shows a bottom bar [height] tall.
-  SheetGeometry withBottomBar(double height) => SheetGeometry(
+  /// The same window with a different bar, footer or keyboard.
+  SheetGeometry withInsets({
+    double? bottomBar,
+    double? footer,
+    double? keyboard,
+  }) => SheetGeometry(
     size: size,
     padding: padding,
     placement: placement,
     insetSurface: insetSurface,
-    keyboard: keyboard,
-    bottomBar: height,
-    footer: footer,
-    handleHeight: handleHeight,
-    cornerRadius: cornerRadius,
-    dockedWidth: dockedWidth,
-    margin: margin,
-  );
-
-  /// This geometry for a page whose footer is [height] tall.
-  SheetGeometry withFooter(double height) => SheetGeometry(
-    size: size,
-    padding: padding,
-    placement: placement,
-    insetSurface: insetSurface,
-    keyboard: keyboard,
-    bottomBar: bottomBar,
-    footer: height,
+    keyboard: keyboard ?? this.keyboard,
+    bottomBar: bottomBar ?? this.bottomBar,
+    footer: footer ?? this.footer,
     handleHeight: handleHeight,
     cornerRadius: cornerRadius,
     dockedWidth: dockedWidth,

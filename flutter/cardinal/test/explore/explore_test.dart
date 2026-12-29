@@ -606,8 +606,12 @@ void main() {
     );
   }
 
-  for (final width in [390.0, 900.0]) {
-    testWidgets('Explore uses the map under system bars at width $width', (
+  for (final (width, height) in [
+    (390.0, 844.0),
+    (390.0, 568.0),
+    (900.0, 844.0),
+  ]) {
+    testWidgets('Explore uses the map under system bars at $width × $height', (
       tester,
     ) async {
       final map = FakeMap()
@@ -629,6 +633,7 @@ void main() {
       );
       source.finish([]);
       final view = tester.view;
+      view.physicalSize = Size(width, height) * view.devicePixelRatio;
       view.padding = view.viewPadding = const FakeViewPadding(
         top: 96,
         right: 32,
@@ -641,17 +646,22 @@ void main() {
       sheet.animateTo(sheet.ranges.single.range.from);
       await tester.pumpAndSettle();
       // FakeMap projects each screen pixel to a hundredth of a degree.
-      final height = view.physicalSize.height / view.devicePixelRatio;
       final bar = tester.getRect(find.byType(AppNavigationBar));
       final bounds = viewport()!;
       expect(bounds.south, 0);
       expect(bounds.east, width / 100);
       if (bar.width == width) {
         expect(bounds.west, 0);
+        if (height == 568) expect(sheet.extent, greaterThan(height * .3));
         expect(bounds.north, (height - sheet.extent) / 100);
         sheet.animateTo(const SheetAnchor.full());
         await tester.pumpAndSettle();
         expect(viewport(), bounds);
+        view.viewInsets = const FakeViewPadding(bottom: 450);
+        await tester.pumpAndSettle();
+        expect(viewport(), bounds);
+        view.resetViewInsets();
+        await tester.pumpAndSettle();
       } else {
         // A docked sheet leaves the full height visible to its right.
         expect(bounds.west, bar.right / 100);

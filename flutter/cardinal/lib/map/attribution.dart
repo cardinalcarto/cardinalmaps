@@ -7,7 +7,6 @@ import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
 import 'buttons.dart';
 import 'map.dart';
-import 'map_control.dart';
 
 /// The map's credits (see [SparkleAttribution]), in the bottom start corner, riding the
 /// top of the sheet across from [MapButtons] and fading as they do. Its links open in
@@ -24,8 +23,7 @@ class MapAttribution extends StatelessWidget {
     final padding = MediaQuery.paddingOf(context);
     final scheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context);
-    // Clear of the buttons at the end: a floating action button, or iOS's capsule.
-    final buttons = isCupertinoOf(context) ? MapControl.size : 56.0;
+    final cupertino = isCupertinoOf(context);
     return SheetBuilder(
       child: SparkleAttribution(
         controller: MapScope.of(context),
@@ -38,6 +36,7 @@ class MapAttribution extends StatelessWidget {
       ),
       builder: (context, sheet, child) {
         final docked = sheet.geometry.placement == SheetPlacement.docked;
+        final buttons = mapButtonsWidth(sheet, cupertino: cupertino);
         return Stack(
           children: [
             PositionedDirectional(
