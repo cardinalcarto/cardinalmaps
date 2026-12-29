@@ -798,7 +798,7 @@ abstract class AppLocalizations {
   /// On the car when Cardinal doesn't have permission to get location.
   ///
   /// In en, this message translates to:
-  /// **'When safely parked, allow location for Cardinal on your phone.'**
+  /// **'When safely parked, allow precise location for Cardinal on your phone.'**
   String get carAllowLocation;
 
   /// On the car when the phone's location services are disabled.

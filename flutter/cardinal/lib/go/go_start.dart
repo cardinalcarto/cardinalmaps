@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show NavLocation;
 
 import '../directions/connections.dart';
+import '../directions/guidance_location.dart';
 import '../directions/transit_plan.dart';
 import '../map/map_cover.dart';
 import '../routes.dart';
@@ -42,6 +43,9 @@ Future<bool> startGo(
   NavLocation? at,
 }) async {
   final go = GoScope.of(context).controller;
+  if (go.state == GoState.idle || !go.follows(chain.journey)) {
+    if (!await readyForGuidance(context) || !context.mounted) return false;
+  }
   if (go.state != GoState.idle) {
     if (!go.follows(chain.journey)) {
       if (!await confirmEndTrip(context) || !context.mounted) return false;

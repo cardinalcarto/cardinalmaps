@@ -81,9 +81,14 @@ class NavigationFixes(private val context: Context) :
 
     override fun onCancel(arguments: Any?) {
         if (sink == null) return
-        LocationManagerCompat.removeUpdates(manager, this)
         sink = null
         provider = null
+        try {
+            LocationManagerCompat.removeUpdates(manager, this)
+        } catch (e: SecurityException) {
+            // Permission may have been revoked since onListen.
+            NavLog.w(TAG, "Lost location permission while stopping updates", e)
+        }
     }
 
     private fun hasPermission() =

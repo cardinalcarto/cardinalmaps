@@ -29,6 +29,35 @@ const seattle = Fix(lng: -122.3321, lat: 47.6062, accuracy: 25);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('Android bounds ordinary location requests without a fix', (
+    tester,
+  ) async {
+    const channel = MethodChannel('flutter.baseflow.com/geolocator');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final pending = Completer<Object?>();
+    var asked = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'getCurrentPosition') return null;
+      asked = true;
+      return pending.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var finished = false;
+    unawaited(
+      const GeolocatorSource().current().then((fix) {
+        expectSync(fix, isNull);
+        finished = true;
+      }),
+    );
+    await tester.pump();
+    expect(asked, isTrue);
+    expect(finished, isFalse);
+    await tester.pump(LocationSource.recentFixTimeout);
+    expect(finished, isTrue);
+    pending.complete();
+    await tester.pump();
+  });
+
   test(
     'recent-only location never falls back to a stale platform fix',
     () async {

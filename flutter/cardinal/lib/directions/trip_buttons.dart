@@ -14,22 +14,34 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../geocoder/address.dart';
+import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_scope.dart';
 import '../routes.dart';
 import '../ui/adaptive.dart';
 import 'directions.dart';
+import 'guidance_location.dart';
+import 'route_source.dart';
 
 /// Starts navigating the route selected in [directions] to the place with [to], and
 /// opens the navigation screen over the page of [context]. Does nothing with no route
 /// selected.
-void startNavigation(
+Future<void> startNavigation(
   BuildContext context,
   Directions directions, {
   required String to,
-}) {
+}) async {
   final route = directions.selectedRoute;
   if (route == null) return;
-  NavigationScope.of(context).controller.start(
+  final controller = NavigationScope.of(context).controller;
+  final testDrive =
+      controller.autoDriveEnabled && directions.mode == TravelMode.driving;
+  if (!testDrive && !await readyForGuidance(context)) return;
+  if (!context.mounted ||
+      !identical(route, directions.selectedRoute) ||
+      controller.state != NavigationState.idle) {
+    return;
+  }
+  controller.start(
     route: route,
     mode: directions.mode,
     wheelchair: directions.wheelchair,

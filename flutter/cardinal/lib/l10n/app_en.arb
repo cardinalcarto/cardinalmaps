@@ -670,7 +670,7 @@
   "@carReplaceDestination": {
     "description": "Title when selecting a new destination during an active trip."
   },
-  "carAllowLocation": "When safely parked, allow location for Cardinal on your phone.",
+  "carAllowLocation": "When safely parked, allow precise location for Cardinal on your phone.",
   "@carAllowLocation": {
     "description": "On the car when Cardinal doesn't have permission to get location."
   },
