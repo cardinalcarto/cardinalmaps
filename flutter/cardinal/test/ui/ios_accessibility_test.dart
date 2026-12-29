@@ -146,7 +146,7 @@ void main() {
           .hasAction(SemanticsAction.tap),
       isTrue,
     );
-    _button(tester, 'Saved', activate: true);
+    _button(tester, 'My Maps', activate: true);
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/saved');
     _button(tester, 'More options');

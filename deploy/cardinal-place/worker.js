@@ -39,12 +39,13 @@ const apple = {
   applinks: {
     details: [{
       appIDs: ["7P2GL6KX8U.com.cardinalcarto.cardinal"],
-      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/pin/*" }, { "/": "/voice/*" }],
+      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/pin/*" }, { "/": "/voice/*" }, { "/": "/map/join" }],
     }],
   },
 };
 
-function page(status, { title, description, subtitle, map, details, voice, path }) {
+function page(status, { title, description, subtitle, map, details, voice, path, invitation }) {
+  const handoff = voice || map || invitation;
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
@@ -58,16 +59,16 @@ function page(status, { title, description, subtitle, map, details, voice, path 
   <script defer src="/vendor/maplibre-gl-csp.js"></script>
   <script type="module" src="/map.js"></script>` : ""}
   ${voice ? '<script type="module" src="/voice.js"></script>' : ""}
-  ${voice || map ? '<script type="module" src="/app-link.js"></script>' : ""}
+  ${handoff ? '<script type="module" src="/app-link.js"></script>' : ""}
   <link rel="stylesheet" href="/page.css">
 </head>
 <body>
   <main${voice ? ' class="voice"' : ""}>
     <header>
       <img src="/vendor/icon.png" alt="" width="40" height="40">Cardinal Maps
-      ${voice || map ? '<a id="open-app" hidden>Open in app</a>' : ""}
+      ${handoff ? '<a id="open-app" hidden>Open in app</a>' : ""}
     </header>
-    ${voice || map ? `<p id="open-help" hidden>Didn’t open? Install or update Cardinal Maps, then try again.</p>
+    ${handoff ? `<p id="open-help" hidden>Didn’t open? Install or update Cardinal Maps, then try again.</p>
     <div id="android-builds" hidden>
       <p>Already installed? Choose where you got Cardinal Maps.</p>
       <a id="open-play">Google Play</a>
@@ -125,7 +126,10 @@ function page(status, { title, description, subtitle, map, details, voice, path 
       "Content-Type": "text/html; charset=utf-8",
       "Referrer-Policy": "no-referrer",
       "X-Robots-Tag": "noindex",
-      "Content-Security-Policy": voice
+      ...(invitation ? { "Cache-Control": "no-store" } : {}),
+      "Content-Security-Policy": invitation
+        ? "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        : voice
         ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
         : "default-src 'self'; connect-src 'self' https://tiles.cardinalmaps.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
     },
@@ -147,7 +151,7 @@ export default {
     if (url.hostname === "open.cardinal.place") {
       if (url.pathname === "/.well-known/apple-app-site-association") return Response.json(apple);
       if (/^\/(?:voice\/[0-9a-f]{32}|(?:poi|wof)\/[1-9]\d{0,19})$/.test(url.pathname) ||
-          sharedAddress(url.pathname) || sharedPin(url.pathname)) {
+          url.pathname === "/map/join" || sharedAddress(url.pathname) || sharedPin(url.pathname)) {
         return Response.redirect("https://cardinal.place" + url.pathname + "?open=1", 302);
       }
       return new Response(null, { status: 404 });
@@ -161,6 +165,11 @@ export default {
     switch (url.pathname) {
       case "/.well-known/apple-app-site-association":
         return Response.json(apple);
+      case "/map/join":
+        return page(200, {
+          invitation: true, path: "/map/join", title: "Shared map invitation",
+          description: "Open Cardinal Maps to request access. An editor will review your request.",
+        });
       case "/voice-model/model.gguf":
       case "/voice-model/tokenizer.json":
         return modelFile(url.pathname.split("/").pop());

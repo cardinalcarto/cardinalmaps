@@ -271,7 +271,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tab('Saved');
+      await tab('My Maps');
       expect(overlays.exploring, isFalse);
       final calls = source.calls;
       map.cameraMoved.value++;
@@ -1103,7 +1103,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(AppNavigationBar),
-          matching: find.text('Saved'),
+          matching: find.text('My Maps'),
         ),
       );
       await tester.pumpAndSettle();

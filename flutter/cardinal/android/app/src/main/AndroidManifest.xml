@@ -73,6 +73,7 @@
                 <data android:pathPrefix="/address/"/>
                 <data android:pathPrefix="/pin/"/>
                 <data android:pathPrefix="/voice/"/>
+                <data android:path="/map/join"/>
             </intent-filter>
         </activity>
         <!-- Keeps turn-by-turn and go mode going with the screen off, and shows their

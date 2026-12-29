@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 /// app started with.
 const _seed = Colors.blueGrey;
 
+/// Native color fonts for profile pictures and place markers.
+const emojiFontFallback = ['Apple Color Emoji', 'Noto Color Emoji'];
+
 /// Whether [platform] gets the iOS look: Cupertino controls, iOS type and colors.
 bool isCupertino(TargetPlatform platform) =>
     platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;

@@ -33,10 +33,12 @@ import 'package:cardinal/search/search_sheet.dart';
 import 'package:cardinal/place/place_page.dart';
 import 'package:cardinal/settings/accessibility.dart';
 import 'package:cardinal/settings/settings_page.dart' show settingsLocation;
+import 'package:cardinal/shared_maps/maps_page.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/units.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -654,6 +656,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(navigation.state, NavigationState.idle);
       openPlaceFromMap(router, destination.id);
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), placeLocation(destination.id));
+    });
+
+    testWidgets('an invitation waits for navigation to finish externally', (
+      tester,
+    ) async {
+      await start(tester);
+      final router = GoRouter.of(tester.element(find.byType(TripProgressPill)));
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/navigation',
+        SystemChannels.navigation.codec.encodeMethodCall(
+          MethodCall('pushRouteInformation', {
+            'location': 'https://cardinal.place/map/join#AQ${'A' * 172}',
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(
+        router.state.uri.toString(),
+        '${directionsLocation(destination.id)}/navigate',
+      );
+      expect(find.byType(JoinMapPage), findsNothing);
+      unawaited(navigation.end());
+      await tester.pumpAndSettle();
+      expect(find.byType(JoinMapPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(router.state.uri.toString(), placeLocation(destination.id));
     });

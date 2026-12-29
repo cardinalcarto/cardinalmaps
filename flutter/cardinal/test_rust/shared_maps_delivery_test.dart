@@ -3,14 +3,22 @@
 import 'dart:io';
 
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/shared_maps/common.dart';
 import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/delivery.dart';
 import 'package:cardinal/shared_maps/link.dart';
 import 'package:cardinal/shared_maps/model.dart';
 import 'package:cardinal/shared_maps/profile.dart';
 import 'package:cardinal/sharing/installation.dart';
+import 'package:cardinal/store/store.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/io_client.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
+
+import '../test/shared_maps/fake_maps.dart' show FakeShare, pumpSharedPage, tap;
 
 final address = Platform.environment['CARDINAL_DELIVERY_TEST_ADDR'];
 
@@ -368,5 +376,274 @@ void main() {
       expect(b.find(map)!.places, hasLength(2));
     },
     skip: address == null ? 'Requires the loopback delivery fixture.' : false,
+  );
+  testWidgets(
+    'an invited editor can delete a map for everyone from the sheet offline',
+    (tester) async {
+      final owner = await _device();
+      final editor = await _device();
+      final id = await owner.act('', {
+        'action': 'create',
+        'title': 'Day hikes',
+      });
+      final link = SharedMapLink.parse(await owner.invitation(id))!;
+      await editor.act('', {'action': 'join', 'fragment': link.fragment});
+      await editor.sync();
+      await owner.sync();
+      await owner.act(id, {
+        'action': 'approve',
+        'request': editor.find(id)!.requestId,
+        'role': 'admin',
+      });
+      await owner.sync();
+      await editor.sync();
+      final binding = File('${await editor.folder()}/$id.delivery');
+      expect(await binding.exists(), isTrue);
+      expect(editor.find(id)!.canClose, isTrue);
+      await editor.offline.set(true);
+      await pumpSharedPage(tester, editor);
+      await tap(tester, find.text('Day hikes'));
+      await tap(tester, find.byTooltip('Map options'));
+      await tap(tester, find.text('Delete map'));
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete map'));
+      expect(editor.find(id)!.status, MapStatus.deleting);
+      expect(find.text('Waiting to delete'), findsOneWidget);
+      expect(find.byTooltip('Share map'), findsNothing);
+      await owner.sync();
+      expect(owner.find(id)!.joined, isTrue);
+      await editor.offline.set(false);
+      await editor.sync();
+      await tester.pumpAndSettle();
+      expect(editor.hasError(id), isFalse);
+      expect(editor.find(id), isNull);
+      expect(await binding.exists(), isFalse);
+      expect(find.text('Day hikes'), findsNothing);
+      await owner.sync();
+      expect(owner.find(id)!.status, MapStatus.removed);
+      expect(owner.find(id)!.members, isEmpty);
+      expect(owner.find(id)!.title, isNull);
+      await pumpSharedPage(tester, owner);
+      expect(find.text('Plan a trip together'), findsOneWidget);
+      expect(find.text('Day hikes'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    skip: address == null,
+  );
+  testWidgets(
+    'both installations see the same submitted profile and code before approval',
+    (tester) async {
+      final owner = await _device();
+      final applicant = await _device();
+      const submitted = MapProfile('Mossy Turtle', '🐢');
+      await applicant.updateProfile(submitted);
+      final id = await owner.act('', {
+        'action': 'create',
+        'title': 'Riverside',
+      });
+      final invitation = SharedMapLink.parse(await owner.invitation(id))!;
+      await applicant.act('', {
+        'action': 'join',
+        'fragment': invitation.fragment,
+      });
+      await applicant.sync(id);
+      await owner.sync(id);
+      final code = requestCode(applicant.find(id)!.requestId!);
+
+      await pumpSharedPage(tester, applicant, location: sharedMapLocation(id));
+      await applicant.updateProfile(const MapProfile('Willow', '🍃'));
+      await tester.pumpAndSettle();
+      for (final label in [submitted.name, submitted.emoji, code]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.text(unverified), findsNothing);
+
+      await pumpSharedPage(
+        tester,
+        owner,
+        location: '${sharedMapLocation(id)}/people',
+      );
+      expect(find.text(unverified), findsNothing);
+      await tap(tester, find.text('Review'));
+      for (final label in [submitted.name, submitted.emoji, code, unverified]) {
+        expect(
+          find.descendant(
+            of: find.byType(SimpleDialog),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+      }
+      await tap(tester, find.text('Approve as Viewer'));
+      await owner.sync(id);
+      await applicant.sync(id);
+      await owner.sync(id);
+      await tester.pumpAndSettle();
+      expect(applicant.find(id)!.role, MapRole.viewer);
+      expect(find.text('Willow'), findsOneWidget);
+      expect(find.text(submitted.name), findsNothing);
+      expect(owner.showNameWarning, isFalse);
+      expect(applicant.showNameWarning, isTrue);
+    },
+    skip: address == null,
+  );
+
+  testWidgets(
+    'a pasted invitation needs consent before sharing a saved POI',
+    (tester) async {
+      final a = await _device(offline: true);
+      final b = await _device(offline: true);
+
+      const townHall = Place(
+        id: 'poi:9223372036854775811',
+        kind: 'poi',
+        name: 'Town hall',
+        center: LngLat(-122.2, 47.5),
+      );
+      final store = Store(CardinalDatabase(NativeDatabase.memory()));
+      addTearDown(store.close);
+      await store.places.put(townHall);
+      await store.saved.savePlace(townHall.id);
+
+      Future<void> open(SharedMaps app) =>
+          pumpSharedPage(tester, app, store: store);
+
+      // Local actions complete on a native thread, independently of frames.
+      Future<void> until(bool Function() ready) async {
+        const interval = Duration(milliseconds: 15);
+        final watch = Stopwatch()..start();
+        while (!ready() && watch.elapsed < const Duration(seconds: 10)) {
+          await tester.pump(interval);
+        }
+        expect(ready(), isTrue);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> sync(SharedMaps app) async {
+        await app.offline.set(false);
+        await app.sync();
+        await app.offline.set(true);
+        await tester.pumpAndSettle();
+        expect(app.hasError(app.maps.single.id), isFalse);
+      }
+
+      await open(a);
+      await tap(tester, find.text('New map'));
+      await tester.enterText(find.byType(TextField).first, 'Saturday');
+      await tap(tester, find.text('Create'));
+      await until(() => a.maps.isNotEmpty);
+      final id = a.maps.single.id;
+      await sync(a);
+      final platform = SharePlatform.instance;
+      final share = FakeShare();
+      SharePlatform.instance = share;
+      addTearDown(() => SharePlatform.instance = platform);
+      await tap(tester, find.byTooltip('Share map'));
+      await until(() => a.maps.single.link?.pending == true);
+      expect(share.calls, isEmpty);
+      await sync(a);
+      expect(share.calls, isEmpty);
+      await tap(tester, find.byTooltip('Share map'));
+      await until(() => share.calls.isNotEmpty);
+      final caption = share.calls.single.text!;
+      expect(caption, startsWith('Saturday · Cardinal Maps'));
+      final link = SharedMapLink.fromPaste(caption)!;
+      expect(link.map, id);
+
+      await open(b);
+      await tap(tester, find.text('Join with link'));
+      await tester.enterText(find.byType(TextField), caption);
+      await tap(tester, find.text('Review'));
+      await until(() => find.text('Request access').evaluate().isNotEmpty);
+      expect(b.identity, isNull);
+      expect(b.maps, isEmpty);
+      expect(find.text(b.profile.name), findsOneWidget);
+      await tap(tester, find.text('Request access'));
+      await until(() => b.maps.isNotEmpty);
+      await sync(b);
+      expect(b.maps.single.status, MapStatus.joining);
+      await sync(a);
+      await open(a);
+      await tap(tester, find.text('Saturday'));
+      await tap(tester, find.text('People and sharing'));
+      await tap(tester, find.text('Review'));
+      await tap(tester, find.text('Approve as Editor'));
+      await until(() => a.maps.single.pending == 1);
+      await sync(a);
+      await sync(b);
+      await open(b);
+      await tap(tester, find.text('Saturday'));
+      expect(find.text('Saturday'), findsOneWidget);
+      expect(find.text('Add pin'), findsNothing);
+      await tap(tester, find.byTooltip('Add to map'));
+      await tap(tester, find.text('Add saved place'));
+      await until(() => find.text('Town hall').evaluate().isNotEmpty);
+      await tap(tester, find.text('Town hall'));
+      expect(find.byType(TextField), findsNWidgets(2));
+      expect(find.textContaining('47.500000'), findsNothing);
+      await tester.enterText(find.byType(TextField).last, 'Meet here');
+      await tap(tester, find.text('Add'));
+      await until(() => b.maps.single.places.isNotEmpty);
+      await sync(b);
+      await sync(a);
+      await open(a);
+      await tap(tester, find.text('Saturday'));
+      await tester.scrollUntilVisible(
+        find.text('Town hall'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Meet here'), findsOneWidget);
+      expect(find.byTooltip('Shared place options'), findsOneWidget);
+      expect(a.maps.single.places.single.author, b.identity);
+      expect(a.maps.single.places.single.id, townHall.id);
+      expect(
+        a.maps.single.member(b.identity!)?.profile.encoded,
+        b.profile.encoded,
+      );
+      await tap(tester, find.byTooltip('Shared place options'));
+      await tap(tester, find.text('Report'));
+      await tap(tester, find.text('Shared without permission'));
+      await tester.enterText(
+        find.byType(TextField),
+        'Submitted by the reporter.',
+      );
+      await tap(tester, find.text('Send report'));
+      await until(() => a.maps.single.pending == 1);
+      await sync(a);
+      expect(a.maps.single.pending, 0);
+      expect(a.maps.single.discarded, isFalse);
+
+      // While the confirmation is open, replace the same POI at the
+      // same location. Confirming removal must not delete the new note.
+      final previous = a.maps.single.places.single.op;
+      await tap(tester, find.byTooltip('Shared place options'));
+      await tap(tester, find.text('Remove place'));
+      await b.act(id, {'action': 'delete', 'id': townHall.id});
+      await b.act(id, {
+        'action': 'add',
+        'place': {
+          'id': townHall.id,
+          'name': 'Town hall',
+          'lat': 47.5,
+          'lon': -122.2,
+          'note': 'New plans',
+          'emoji': '',
+        },
+      });
+      await sync(b);
+      await sync(a);
+      final replacement = a.maps.single.places.single.op;
+      expect(replacement, isNot(previous));
+      await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+      await sync(a);
+      await sync(b);
+      for (final device in [a, b]) {
+        expect(device.maps.single.pending, 0);
+        expect(device.maps.single.places.single.op, replacement);
+        expect(device.maps.single.places.single.note, 'New plans');
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 1)),
+    skip: address == null,
   );
 }

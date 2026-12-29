@@ -336,7 +336,7 @@ test("Apple association identifies the release app", async () => {
   assert.match(apple.headers.get("Content-Type"), /application\/json/);
   const [app] = (await apple.json()).applinks.details;
   assert.deepEqual(app.appIDs, ["7P2GL6KX8U.com.cardinalcarto.cardinal"]);
-  assert.deepEqual(app.components, [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/pin/*" }, { "/": "/voice/*" }]);
+  assert.deepEqual(app.components, [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/pin/*" }, { "/": "/voice/*" }, { "/": "/map/join" }]);
 });
 
 const origin = "https://cardinal.place";
@@ -498,4 +498,40 @@ test("the associated host keeps the private fragment client-side and has a fixed
   assert.equal((await get("/api/voices")).status, 404);
   const aasa = "/.well-known/apple-app-site-association";
   assert.deepEqual(await (await get(aasa)).json(), await (await request(aasa)).json());
+});
+
+test("shared map invitations have a fixed landing page with no lookup or map data", async t => {
+  const lookup = t.mock.method(globalThis, "fetch", () => assert.fail("unexpected network call"));
+  const response = await request("/map/join?unused=private#secret");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+  assert.match(response.headers.get("Content-Security-Policy"), /default-src 'none'/);
+  const html = await response.text();
+  assert.match(html, /Shared map invitation/);
+  assert.match(html, /request access/);
+  assert.match(html, /src="\/app-link.js"/);
+  assert.doesNotMatch(html, /secret|unused|data-place|src="\/(?:map|voice).js"/);
+  assert.equal(lookup.mock.callCount(), 0);
+  const res = await worker.fetch(new Request("https://open.cardinal.place/map/join#secret"));
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("Location"), "https://cardinal.place/map/join?open=1");
+});
+
+test("map handoff accepts exactly one canonical capability and known Android targets", () => {
+  const url = "https://cardinal.place/map/join";
+  const fragment = (role, byte = 255) => "#" + Buffer.from([1, role, ...Array(128).fill(byte)]).toString("base64url");
+  for (const byte of [0, 64, 128, 255]) {
+    const hash = fragment(0, byte);
+    const link = new URL(url + hash);
+    const target = "https://open.cardinal.place/map/join" + hash;
+    assert.equal(appLink(link, false), target);
+    assert.equal(appLink(link, true, "other"), target);
+    const android = appLink(link, true, "direct");
+    assert.ok(android.startsWith("intent://cardinal.place/map/join" + hash + "#Intent;scheme=https;package=com.cardinalcarto.cardinal.direct;"));
+    assert.ok(android.endsWith(encodeURIComponent(url + "?open=1" + hash) + ";end"));
+  }
+  for (const hash of ["", "#", fragment(1), fragment(2), fragment(3), fragment(0).slice(0, -1) + "B", fragment(0) + "#Intent;end", fragment(0) + "&name=x"]) {
+    assert.equal(appLink(new URL(url + hash), true, "play"), null);
+  }
 });

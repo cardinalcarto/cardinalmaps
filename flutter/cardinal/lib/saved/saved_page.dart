@@ -19,11 +19,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../routes.dart';
+import '../shared_maps/controller.dart';
+import '../shared_maps/maps_page.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/glass.dart';
 import 'destination_picker.dart';
+import 'my_maps_sheet.dart';
 import 'saved_dialogs.dart';
 import 'saved_feedback.dart';
 import 'saved_names.dart';
@@ -451,74 +454,55 @@ class _SavedPageState extends State<SavedPage> {
       child: SlidableAutoCloseBehavior(
         child: Stack(
           children: [
-            SheetContent(
+            MyMapsSheet(
               // On iOS the selection's toolbar takes the bar's place.
               showsBottomBar: !(_editing && cupertino),
               // Not while selecting: on iOS the bar that would bring it back is away.
               collapsible: !_editing,
-              // Pulled down out of sight, a list or the lists, it leaves for home.
-              onCollapsed: () => goHomeCollapsed(context),
-              // The same height going into a list and back out of it.
-              keepsHeight: true,
-              anchors: const [SheetAnchor.fraction(0.4), SheetAnchor.full()],
-              freeRanges: const [
-                SheetRange(SheetAnchor.fraction(0.4), SheetAnchor.full()),
-              ],
+              header: _editing
+                  ? _EditingHeader(
+                      count: selection.length,
+                      allSelected:
+                          _items.isNotEmpty &&
+                          selection.length == _items.length,
+                      onSelectAll: () => setState(() {
+                        _selected
+                          ..clear()
+                          ..addAll(_items.map((item) => item.key));
+                      }),
+                      onClear: () => setState(_selected.clear),
+                      onDone: _stopEditing,
+                      actions: actions,
+                      onEdit: selection.length == 1
+                          ? () => _editDetails(selection.single)
+                          : null,
+                    )
+                  : _BrowsingHeader(
+                      title: widget.listId == null
+                          ? 'My Maps'
+                          : tree?.list(widget.listId!)?.name ?? '',
+                      crumbs: widget.listId == null
+                          ? const []
+                          : [
+                              'Saved',
+                              ...?tree
+                                  ?.ancestors(widget.listId!)
+                                  .map((list) => list.name),
+                            ],
+                      onCrumb: _goUp,
+                      onBack: widget.listId == null ? null : () => _goUp(1),
+                      moreButton: _moreButton,
+                      onExport: widget.listId == null && _items.isNotEmpty
+                          ? _export
+                          : null,
+                      onNewList: _newList,
+                      onSelect: _items.isEmpty ? null : _select,
+                    ),
               slivers: [
-                PinnedHeaderSliver(
-                  child: SheetBuilder(
-                    // The sheet already tints the glass. By the time rows can
-                    // scroll under the header, the sheet is solid.
-                    builder: (context, sheet, child) {
-                      final color = sheet.surfaceColor;
-                      return ColoredBox(
-                        color: color.a < 1 ? Colors.transparent : color,
-                        child: child,
-                      );
-                    },
-                    child: _editing
-                        ? _EditingHeader(
-                            count: selection.length,
-                            allSelected:
-                                _items.isNotEmpty &&
-                                selection.length == _items.length,
-                            onSelectAll: () => setState(() {
-                              _selected
-                                ..clear()
-                                ..addAll(_items.map((item) => item.key));
-                            }),
-                            onClear: () => setState(_selected.clear),
-                            onDone: _stopEditing,
-                            actions: actions,
-                            onEdit: selection.length == 1
-                                ? () => _editDetails(selection.single)
-                                : null,
-                          )
-                        : _BrowsingHeader(
-                            title: widget.listId == null
-                                ? 'Saved places'
-                                : tree?.list(widget.listId!)?.name ?? '',
-                            crumbs: widget.listId == null
-                                ? const []
-                                : [
-                                    'Saved',
-                                    ...?tree
-                                        ?.ancestors(widget.listId!)
-                                        .map((list) => list.name),
-                                  ],
-                            onCrumb: _goUp,
-                            onBack: widget.listId == null
-                                ? null
-                                : () => _goUp(1),
-                            moreButton: _moreButton,
-                            onExport: widget.listId == null && _items.isNotEmpty
-                                ? _export
-                                : null,
-                            onNewList: _newList,
-                            onSelect: _items.isEmpty ? null : _select,
-                          ),
-                  ),
-                ),
+                if (!_editing &&
+                    widget.listId == null &&
+                    SharedMapsScope.maybeRead(context) != null)
+                  SharedMapsEntry(hasSavedItems: _items.isNotEmpty),
                 if (tree != null && _items.isEmpty)
                   const SliverToBoxAdapter(child: _Empty()),
                 SliverReorderableList(
