@@ -87,6 +87,36 @@ void main() {
       expect(entitlements.allows(PremiumFeature.topo), isTrue);
     });
 
+    test(
+      'a slow startup lookup cannot undo a restore during checkout',
+      () async {
+        final service = FakePurchases(holdInfo: true);
+        final entitlements = Entitlements(service);
+        addTearDown(entitlements.dispose);
+        final starting = entitlements.start();
+        await pumpEventQueue();
+        final restore = entitlements.restore();
+        service.restoreFinds(const PremiumInfo(active: true));
+        await restore;
+        service.answerInfo(const PremiumInfo(active: false));
+        await starting;
+        expect(entitlements.allows(PremiumFeature.sharedMaps), isTrue);
+      },
+    );
+
+    test('a previous lookup cannot undo an expiry notification', () async {
+      final service = FakePurchases(current: const PremiumInfo(active: true));
+      final entitlements = await fakeEntitlements(service);
+      addTearDown(entitlements.dispose);
+      service.holdInfo = true;
+      final refreshing = entitlements.refresh();
+      service.update(const PremiumInfo(active: false));
+      await pumpEventQueue();
+      service.answerInfo(const PremiumInfo(active: true));
+      await refreshing;
+      expect(entitlements.allows(PremiumFeature.sharedMaps), isFalse);
+    });
+
     test('the next answer clears offline', () async {
       final service = FakePurchases(holdInfo: true);
       final entitlements = Entitlements(service);

@@ -2,13 +2,19 @@
 //! transports opaque signed requests and receives filtered views. Never pass
 //! a parser or library error (which can include user text) through the bridge.
 use flutter_rust_bridge::frb;
-use shared_maps::{Client, Request};
+use shared_maps::{ActionLimit, ActionOptions, Client, Request};
 use std::path::Path;
 use zeroize::Zeroizing;
 
 #[frb(opaque)]
 pub struct NativeMaps {
     inner: Client,
+}
+
+pub enum MapActionError {
+    Invalid,
+    GrantAdmin,
+    Places,
 }
 
 pub struct Outgoing {
@@ -55,11 +61,25 @@ impl NativeMaps {
             .map_err(|_| "Cannot update blocked people".into())
     }
 
-    pub fn act(&mut self, map: String, action: String) -> Result<String, String> {
-        let action = serde_json::from_str(&action).map_err(|_| "Invalid map action")?;
+    pub fn act(
+        &mut self,
+        map: String,
+        action: String,
+        free_place_limit: Option<u32>,
+        local_only: bool,
+    ) -> Result<String, MapActionError> {
+        let action = serde_json::from_str(&action).map_err(|_| MapActionError::Invalid)?;
+        let options = ActionOptions {
+            free_place_limit: free_place_limit.map(|n| n as usize),
+            local_only,
+        };
         self.inner
-            .act(&map, action)
-            .map_err(|_| "Could not change this map".into())
+            .act_with_options(&map, action, options)
+            .map_err(|e| match e.downcast_ref() {
+                Some(ActionLimit::GrantAdmin) => MapActionError::GrantAdmin,
+                Some(ActionLimit::Places) => MapActionError::Places,
+                None => MapActionError::Invalid,
+            })
     }
 
     /// JSON map of changed IDs to filtered views, or null for forgotten maps.

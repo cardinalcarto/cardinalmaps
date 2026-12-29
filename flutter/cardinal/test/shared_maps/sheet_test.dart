@@ -3,13 +3,17 @@ import 'dart:convert';
 
 import 'package:cardinal/home/navigation_bar.dart';
 import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/saved/saved_page.dart';
 import 'package:cardinal/settings/settings_page.dart';
 import 'package:cardinal/shared_maps/access_page.dart';
+import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/link.dart';
 import 'package:cardinal/shared_maps/map_page.dart';
 import 'package:cardinal/shared_maps/maps_page.dart';
+import 'package:cardinal/shared_maps/model.dart';
 import 'package:cardinal/shared_maps/place_editor.dart';
 import 'package:cardinal/shared_maps/profile.dart';
 import 'package:cardinal/shared_maps/sheet.dart';
@@ -20,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fakes/fake_app.dart';
+import '../fakes/fake_purchases.dart';
 import '../screenshots/render.dart' show loadRenderFonts;
 import 'fake_maps.dart';
 
@@ -33,6 +38,24 @@ class _RetryEdit extends FakeMaps {
     if (!failed) {
       failed = true;
       throw StateError('write failed');
+    }
+    return super.act(map, action);
+  }
+}
+
+class _LimitedMaps extends FakeMaps {
+  _LimitedMaps(
+    Entitlements entitlements, {
+    SharedMap? map,
+    this.limit = MapActionError.places,
+  }) : super([map ?? demoMap()], entitlements: entitlements);
+
+  MapActionError? limit;
+
+  @override
+  Future<String> act(String map, Map<String, dynamic> action) async {
+    if (limit != null && !entitlements.allows(PremiumFeature.sharedMaps)) {
+      throw limit!;
     }
     return super.act(map, action);
   }
@@ -319,6 +342,161 @@ void main() {
       'note': 'Try the weekend menu',
       'emoji': '🌲',
     });
+  });
+
+  testWidgets('a cancelled upgrade keeps the note and a trial saves it once', (
+    tester,
+  ) async {
+    final store = FakePurchases();
+    final large = _LimitedMaps(await fakeEntitlements(store));
+    addTearDown(large.dispose);
+    await pumpSharedPage(tester, large, location: sharedMapLocation(mapId));
+    await tap(tester, find.byTooltip('Shared place options'));
+    await tap(tester, find.text('Edit place'));
+    final field = find.byType(TextField).last;
+    await tester.enterText(field, 'Try the weekend menu');
+    await tap(tester, find.text('Save'));
+    expect(find.textContaining('more than 10 places'), findsOneWidget);
+    expect(find.textContaining('Start a free trial'), findsOneWidget);
+    await tap(tester, find.text('Upgrade'));
+    expect(find.text(PremiumFeature.sharedMaps.pitch), findsOneWidget);
+    await _back(tester);
+    expect(large.actions, isEmpty);
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'Try the weekend menu',
+    );
+    expect(tester.widget<TextField>(field).readOnly, isFalse);
+    await tester.enterText(field, 'Go on Sundays');
+    await tap(tester, find.text('Save'));
+    await tap(tester, find.text('Upgrade'));
+    await tester.tap(find.text('Start free trial'));
+    await tester.pump();
+    expect(large.actions, isEmpty);
+    store.purchaseSucceeds();
+    await tester.pumpAndSettle();
+    expect(large.actions.single['expected_op'], itemOp);
+    expect(large.actions.single['place']['note'], 'Go on Sundays');
+    expect(find.byType(SharedMapPage), findsOneWidget);
+  });
+
+  testWidgets('a sync can make a pending edit free before checkout', (
+    tester,
+  ) async {
+    final store = FakePurchases();
+    SharedMap withPlaces(int count) => demoMap(
+      places: [
+        demoPlace(),
+        for (var i = 1; i < count; i++) demoPlace(id: 'poi:$i'),
+      ],
+    );
+    final app = _LimitedMaps(
+      await fakeEntitlements(store),
+      map: withPlaces(11),
+    );
+    addTearDown(app.dispose);
+    await pumpSharedPage(tester, app, location: sharedMapLocation(mapId));
+    await tap(tester, find.byTooltip('Shared place options').first);
+    await tap(tester, find.text('Edit place'));
+    await tester.enterText(find.byType(TextField).last, 'Go on Sundays');
+    await tap(tester, find.text('Save'));
+    app.limit = null;
+    app.setMaps([withPlaces(10)]);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Upgrade'));
+    expect(store.offers, 0);
+    expect(app.actions.single['place']['note'], 'Go on Sundays');
+  });
+
+  testWidgets('a changed member never opens checkout for a stale promotion', (
+    tester,
+  ) async {
+    final store = FakePurchases();
+    final app = _LimitedMaps(
+      await fakeEntitlements(store),
+      map: demoMap(otherRole: 'viewer'),
+      limit: MapActionError.grantAdmin,
+    );
+    addTearDown(app.dispose);
+    await pumpSharedPage(tester, app, location: sharedMapLocation(mapId));
+    await tap(tester, find.text('People and sharing'));
+    await tap(tester, find.text('Sunny Turtle'));
+    await tap(tester, find.text('Make editor'));
+    await tap(tester, find.text('Change role'));
+    app.limit = MapActionError.invalid;
+    app.setMaps([demoMap(otherRole: 'admin')]);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Upgrade'));
+    expect(store.offers, 0);
+    expect(app.actions, isEmpty);
+  });
+
+  testWidgets('a changed list stays intact while a subscription loads', (
+    tester,
+  ) async {
+    final store = FakePurchases();
+    final list = demoList(first, 'Weekend trips');
+    final app = _LimitedMaps(Entitlements(store), map: demoMap(lists: [list]));
+    addTearDown(app.dispose);
+    await pumpSharedPage(
+      tester,
+      app,
+      location: sharedMapLocation(mapId, list: first),
+    );
+    await tap(tester, find.byTooltip('List options'));
+    await tap(tester, find.text('Delete list'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Delete list'));
+    app.setMaps([
+      demoMap(
+        lists: [list],
+        places: [demoPlace(list: first)],
+      ),
+    ]);
+    app.entitlements.apply(const PremiumInfo(active: true));
+    await tester.pumpAndSettle();
+    expect(app.actions, isEmpty);
+    expect(store.offers, 0);
+    expect(find.text('Upgrade'), findsNothing);
+    expect(find.text('Redwoods'), findsOneWidget);
+  });
+
+  testWidgets('list deletion needs fresh confirmation after checkout', (
+    tester,
+  ) async {
+    final store = FakePurchases();
+    final list = demoList(first, 'Weekend trips');
+    final app = _LimitedMaps(
+      await fakeEntitlements(store),
+      map: demoMap(lists: [list]),
+    );
+    addTearDown(app.dispose);
+    await pumpSharedPage(
+      tester,
+      app,
+      location: sharedMapLocation(mapId, list: first),
+    );
+    await tap(tester, find.byTooltip('List options'));
+    await tap(tester, find.text('Delete list'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Delete list'));
+    await tap(tester, find.text('Upgrade'));
+    await tester.tap(find.text('Start free trial'));
+    await tester.pump();
+    app.setMaps([
+      demoMap(
+        lists: [
+          list,
+          demoList(second, 'Picnics', parent: first),
+        ],
+        places: [demoPlace(list: second)],
+      ),
+    ]);
+    store.purchaseSucceeds();
+    await tester.pumpAndSettle();
+    expect(app.actions, isEmpty);
+    expect(find.text('Delete this list?'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('Picnics'), findsOneWidget);
+    expect(app.actions, isEmpty);
   });
 
   testWidgets('a changed or removed copy keeps an unsaved note selectable', (

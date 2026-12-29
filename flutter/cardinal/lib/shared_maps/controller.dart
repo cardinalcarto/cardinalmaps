@@ -7,11 +7,15 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_maps/shared_maps.dart';
 
 import '../offline/offline_mode.dart';
+import '../premium/entitlements.dart';
+import '../premium/purchases.dart';
 import '../sharing/installation.dart';
 import 'delivery.dart';
 import 'link.dart';
 import 'model.dart';
 import 'profile.dart';
+
+export 'package:shared_maps/shared_maps.dart' show MapActionError;
 
 typedef OpenMaps = Future<NativeMaps> Function(String path, List<int> seed);
 
@@ -27,6 +31,7 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
     required this.folder,
     required this.installation,
     required this.offline,
+    required this.entitlements,
     required String server,
     OpenMaps open = _open,
     this.delivery = MapDelivery.new,
@@ -38,6 +43,7 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
   final Future<String> Function() folder;
   final SharingInstallation installation;
   final OfflineMode offline;
+  final Entitlements entitlements;
   final OpenMaps _openNative;
   final MapDelivery Function(Uri) delivery;
   final Uri? _base;
@@ -80,6 +86,15 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
   bool hasError(String map) => _errors.contains(map);
   List<SharedMap> get maps => _maps;
   SharedMap? find(String map) => maps.where((m) => m.id == map).firstOrNull;
+
+  /// Before checkout, include changes that native sync has already saved
+  /// even if its next network request is still in flight. Unchanged maps
+  /// keep the same instance when updates are merged.
+  Future<bool> changedSince(SharedMap snapshot) => _local(() async {
+    if (_disposed || _failed) throw StateError('Shared maps unavailable');
+    if (_native != null) await _reload();
+    return !identical(snapshot, find(snapshot.id));
+  });
 
   bool get _online =>
       available && _foreground && !paused && !_disposed && !_failed;
@@ -311,6 +326,8 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
     for (final id in changed) {
       await client.act(
         map: id,
+        // Prior delivery consent was already cleared before saveProfile.
+        localOnly: false,
         action: jsonEncode({'action': 'profile', 'name': next.encoded}),
       );
     }
@@ -403,8 +420,6 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
       if (action['action'] == 'discard_draft' && _connected.contains(map)) {
         throw StateError('Sync was enabled');
       }
-      // Local work must stay local even if the user switches back to an
-      // earlier service. Clear the old consent before saving the work.
       if (action['action'] == 'join') {
         final link = SharedMapLink.parse(SharedMapLink.url(action['fragment']));
         if (link == null || find(link.map)?.openBeforeJoining == true) {
@@ -413,8 +428,6 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
         // A new membership can reuse the ID of a dismissed map. A crash
         // before _connect must not leave its request bound to an old URL.
         await _clearBinding(link.map);
-      } else if (!_connected.contains(map) && find(map) != null) {
-        await _clearBinding(map);
       }
       if (action['action'] == 'profile') {
         throw ArgumentError('Use updateProfile to change all maps together');
@@ -422,9 +435,15 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
       final creating =
           action['action'] == 'create' || action['action'] == 'join';
       if (creating && !_profileSaved) await _applyProfile(_profile, {});
+      // Native validates the current request or edit before applying the
+      // plan limits and clearing any earlier delivery consent for local work.
       final id = await client.act(
         map: map,
         action: jsonEncode({...action, if (creating) 'name': _profile.encoded}),
+        freePlaceLimit: entitlements.allows(PremiumFeature.sharedMaps)
+            ? null
+            : freeSharedMapPlaces,
+        localOnly: !_connected.contains(map),
       );
       if (!_accepted &&
           action['action'] == 'approve' &&

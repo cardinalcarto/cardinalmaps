@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/delivery.dart';
 import 'package:cardinal/shared_maps/link.dart';
@@ -16,6 +18,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_maps/shared_maps.dart';
 import 'package:speech/speech.dart';
+
+import '../test/fakes/fake_purchases.dart';
 
 class _BlockDuringRead extends SharingInstallation {
   _BlockDuringRead(super.directory, this.issuer);
@@ -34,6 +38,7 @@ void main() {
   late Directory dir;
   late SharingInstallation identity;
   late OfflineMode mode;
+  late Entitlements entitlements;
   late List<http.Request> sent;
   late Map<String, int> heads;
 
@@ -43,11 +48,13 @@ void main() {
       () async => Directory('${dir.path}/voice-sharing'),
     );
     mode = OfflineMode.fixed(true);
+    entitlements = await fakeEntitlements();
     heads = {};
     sent = [];
   });
   tearDown(() async {
     mode.dispose();
+    entitlements.dispose();
     identity.dispose();
     await dir.delete(recursive: true);
   });
@@ -79,6 +86,7 @@ void main() {
   }) => SharedMaps(
     installation: identity,
     offline: mode,
+    entitlements: entitlements,
     folder: () async => '${dir.path}/shared-maps',
     server: server,
     delivery: (base) =>
@@ -86,6 +94,84 @@ void main() {
   );
 
   const create = {'action': 'create', 'title': 'Secret garden'};
+
+  test(
+    'offline edits use the resulting number of copies across lists',
+    () async {
+      final app = client();
+      final id = await app.act('', create);
+      final parent = await app.act(id, {
+        'action': 'create_list',
+        'name': 'Walks',
+      });
+      final child = await app.act(id, {
+        'action': 'create_list',
+        'name': 'Parks',
+        'parent': parent,
+      });
+      Fields place(int n) => {
+        'id': 'poi:$n',
+        'name': 'Park $n',
+        'note': '',
+        'emoji': '',
+        'lat': 45.5,
+        'lon': -122.6,
+      };
+      Future<String> edit(Fields action) => app.act(id, action);
+      Future<void> limited(Fields action) async {
+        final before = app.find(id)!;
+        await expectLater(edit(action), throwsA(MapActionError.places));
+        expect(app.find(id), same(before));
+      }
+
+      await edit({'action': 'add_many', 'places': List.generate(9, place)});
+      // Only one new place after skipping duplicates in the destination.
+      await edit({
+        'action': 'add_many',
+        'places': [place(8), place(9), place(9)],
+      });
+      expect(app.find(id)!.places, hasLength(10));
+      await edit({
+        'action': 'update',
+        'place': {...place(0), 'note': 'At ten'},
+      });
+      await limited({'action': 'add', 'place': place(10)});
+      final copies = {
+        'action': 'add_many',
+        'list': child,
+        'places': [place(0), place(1), place(2)],
+      };
+      await limited(copies);
+      entitlements.apply(const PremiumInfo(active: true));
+      await edit(copies);
+      await edit({'action': 'add', 'place': place(10)});
+      expect(app.find(id)!.places, hasLength(14));
+      entitlements.apply(const PremiumInfo(active: false));
+
+      await limited({'action': 'update', 'place': place(0)});
+      await limited({'action': 'rename', 'title': 'New title'});
+      await limited({'action': 'move_place', 'id': 'poi:9', 'to': child});
+      await limited({'action': 'create_list', 'name': 'More'});
+      final removeTree = {'action': 'delete_list', 'id': parent};
+      await limited(removeTree); // Would leave 11.
+      await edit({'action': 'visible', 'show': true});
+      await edit({'action': 'delete', 'list': child, 'id': 'poi:0'});
+      expect(app.find(id)!.places, hasLength(13));
+      await edit({'action': 'delete', 'id': 'poi:10'});
+      await edit(removeTree); // Now leaves exactly 10.
+      await edit({'action': 'rename', 'title': 'Free again'});
+      app.dispose();
+
+      final restored = client();
+      addTearDown(restored.dispose);
+      await restored.start();
+      expect(restored.find(id)!.places, hasLength(10));
+      expect(restored.find(id)!.lists, isEmpty);
+      expect(restored.find(id)!.place('poi:0')!.note, 'At ten');
+      expect(restored.find(id)!.title!.text, 'Free again');
+      expect(sent, isEmpty);
+    },
+  );
 
   test('a block from voices during startup prevents joining', () async {
     final fragment = base64Url
@@ -145,6 +231,7 @@ void main() {
       for (final alias in aliases) {
         await native.act(
           map: '',
+          localOnly: true,
           action: jsonEncode({...create, 'name': alias}),
         );
       }
@@ -265,6 +352,43 @@ void main() {
   );
 
   for (final server in ['', 'https://example.test/other']) {
+    test(
+      'a refused edit at "$server" preserves previous delivery consent',
+      () async {
+        final initial = client();
+        final id = await initial.act('', create);
+        entitlements.apply(const PremiumInfo(active: true));
+        await initial.act(id, {
+          'action': 'add_many',
+          'places': List.generate(
+            11,
+            (i) => {
+              'id': 'poi:$i',
+              'name': 'Park $i',
+              'lat': 45.5,
+              'lon': -122.6,
+              'emoji': '',
+              'note': '',
+            },
+          ),
+        });
+        initial.dispose();
+        entitlements.apply(const PremiumInfo(active: false));
+        final local = client(server: server);
+        await expectLater(
+          local.act(id, {'action': 'rename', 'title': 'Declined'}),
+          throwsA(MapActionError.places),
+        );
+        local.dispose();
+        final restored = client();
+        addTearDown(restored.dispose);
+        await restored.start();
+        expect(restored.needsConnection(id), isFalse);
+        expect(restored.find(id)!.title!.text, create['title']);
+        expect(restored.find(id)!.pending, 1);
+      },
+    );
+
     test('local edits at "$server" revoke prior delivery consent', () async {
       final initial = client();
       final id = await initial.act('', create);
@@ -579,6 +703,39 @@ void main() {
       }
     },
   );
+
+  test('checkout sees committed changes during a slow request poll', () async {
+    final waiting = Completer<void>();
+    final resume = Completer<void>();
+    final maps = client(
+      transport: (request) async {
+        if (request.url.path.endsWith('/waiting') && !waiting.isCompleted) {
+          waiting.complete();
+          await resume.future;
+        }
+        return handle(request);
+      },
+    );
+    addTearDown(maps.dispose);
+    final id = await maps.act('', create);
+    final before = maps.find(id)!;
+    expect(before.status, MapStatus.creating);
+    await mode.set(false);
+    final turn = maps.sync(id);
+    try {
+      await waiting.future.timeout(const Duration(seconds: 3));
+      // Native accepted the creation but the controller normally refreshes
+      // at the end of the HTTP turn.
+      expect(maps.find(id), same(before));
+      expect(await maps.changedSince(before), isTrue);
+      final fresh = maps.find(id)!;
+      expect(fresh.status, MapStatus.active);
+      expect(await maps.changedSince(fresh), isFalse);
+    } finally {
+      resume.complete();
+      await turn;
+    }
+  });
 
   test('a link published during a poll can be shared immediately', () async {
     final fetched = Completer<void>();

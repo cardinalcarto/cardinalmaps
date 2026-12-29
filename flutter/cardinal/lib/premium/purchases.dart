@@ -7,6 +7,9 @@ import 'package:flutter/foundation.dart';
 /// The RevenueCat entitlement that unlocks every premium feature.
 const premiumEntitlement = 'premium';
 
+/// Counts each copy of a place across the whole shared map.
+const freeSharedMapPlaces = 10;
+
 /// The features `premium` unlocks.
 enum PremiumFeature {
   /// The Cardinal Topo map style.
@@ -32,6 +35,11 @@ enum PremiumFeature {
   userVoices(
     'Unlock personal and shared voices for English guidance only. '
     'Other languages use the system voice.',
+  ),
+
+  sharedMaps(
+    'Unlock editing on shared maps with more than $freeSharedMapPlaces places '
+    'and give others Editor access.',
   );
 
   const PremiumFeature(this.pitch);

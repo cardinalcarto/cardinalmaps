@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/shared_maps/common.dart';
 import 'package:cardinal/shared_maps/controller.dart';
 import 'package:cardinal/shared_maps/delivery.dart';
@@ -18,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
+import '../test/fakes/fake_purchases.dart';
 import '../test/shared_maps/fake_maps.dart' show FakeShare, pumpSharedPage, tap;
 
 final address = Platform.environment['CARDINAL_DELIVERY_TEST_ADDR'];
@@ -34,7 +36,7 @@ class _Loopback extends HttpOverrides {
   }
 }
 
-Future<SharedMaps> _device({bool offline = false}) async {
+Future<SharedMaps> _device({bool offline = false, FakePurchases? store}) async {
   final server = Uri.parse('http://$address');
   if (!InternetAddress(server.host).isLoopback) {
     throw StateError('Local fixture required');
@@ -46,6 +48,7 @@ Future<SharedMaps> _device({bool offline = false}) async {
       () async => Directory('${dir.path}/voices'),
     ),
     offline: OfflineMode.fixed(offline),
+    entitlements: await fakeEntitlements(store),
     server: server.toString(),
     delivery: _Loopback().open,
     pollInterval: const Duration(minutes: 10),
@@ -53,6 +56,7 @@ Future<SharedMaps> _device({bool offline = false}) async {
   addTearDown(() async {
     app.dispose();
     app.offline.dispose();
+    app.entitlements.dispose();
     app.installation.dispose();
     await dir.delete(recursive: true);
   });
@@ -93,11 +97,17 @@ void main() {
       expect(b.find(id)!.joiningName, '🐢 Bob');
       expect(request.op, b.find(id)!.requestId);
       expect(a.showNameWarning, isTrue);
-      await a.act(id, {
+      final approve = {
         'action': 'approve',
         'request': request.op,
         'role': 'admin',
-      });
+      };
+      await expectLater(a.act(id, approve), throwsA(MapActionError.grantAdmin));
+      expect(a.find(id)!.requests.single.op, request.op);
+      expect(a.showNameWarning, isTrue);
+      a.entitlements.apply(const PremiumInfo(active: true));
+      await a.act(id, approve);
+      a.entitlements.apply(const PremiumInfo(active: false));
       await a.sync();
       await b.sync();
       expect(a.showNameWarning, isFalse);
@@ -189,6 +199,96 @@ void main() {
     skip: address == null
         ? 'Set CARDINAL_DELIVERY_TEST_ADDR to a disposable loopback service.'
         : false,
+  );
+  test(
+    'edits accepted offline still sync above ten and after Premium expires',
+    () async {
+      final a = await _device();
+      final b = await _device();
+      final id = await a.act('', {'action': 'create', 'title': 'Road trip'});
+      final link = SharedMapLink.parse(await a.invitation(id))!;
+      final join = {'action': 'join', 'fragment': link.fragment};
+      await b.act('', join);
+      await b.sync();
+      await a.sync();
+      a.entitlements.apply(const PremiumInfo(active: true));
+      await a.act(id, {
+        'action': 'approve',
+        'request': b.find(id)!.requestId,
+        'role': 'admin',
+      });
+      await a.sync();
+      await b.sync();
+      a.entitlements.apply(const PremiumInfo(active: false));
+
+      // Each device is under the free limit until the two batches merge.
+      for (final (app, city) in [(a, 'Salem'), (b, 'Eugene')]) {
+        await app.offline.set(true);
+        await app.act(id, {
+          'action': 'add_many',
+          'places': List.generate(
+            6,
+            (i) => {
+              'id': '$city-$i',
+              'name': '$city $i',
+              'lat': 44.0,
+              'lon': -123.0,
+              'emoji': '',
+              'note': '',
+            },
+          ),
+        });
+      }
+      await a.offline.set(false);
+      await a.sync();
+      await b.offline.set(false);
+      await b.sync();
+      await a.sync();
+      const rename = {'action': 'rename', 'title': 'Willamette Valley'};
+      for (final app in [a, b]) {
+        expect(app.find(id)!.places, hasLength(12));
+        expect(app.find(id)!.pending, 0);
+        await expectLater(app.act(id, rename), throwsA(MapActionError.places));
+      }
+
+      await b.offline.set(true);
+      b.entitlements.apply(const PremiumInfo(active: true));
+      await b.act(id, rename);
+      b.entitlements.apply(const PremiumInfo(active: false));
+      await b.offline.set(false);
+      await b.sync();
+      await a.sync();
+      expect(a.find(id)!.title!.text, 'Willamette Valley');
+      expect(b.find(id)!.pending, 0);
+
+      // Access controls remain available even when neither editor pays.
+      final applicant = await _device();
+      await applicant.act('', join);
+      await applicant.sync();
+      await a.sync();
+      await a.act(id, {
+        'action': 'decline',
+        'request': applicant.find(id)!.requestId,
+      });
+      await a.sync();
+      await applicant.sync();
+      expect(applicant.find(id)!.status, MapStatus.declined);
+      await a.act(id, {'action': 'reset_link', 'invite': a.find(id)!.link!.id});
+      expect((await a.invitation(id))!.fragment, isNot(link.fragment));
+      await a.act(id, {
+        'action': 'set_role',
+        'target': b.identity,
+        'role': 'viewer',
+      });
+      await a.sync();
+      await b.sync();
+      expect(b.find(id)!.role, MapRole.viewer);
+      await a.act(id, {'action': 'remove', 'target': b.identity});
+      await a.sync();
+      await b.sync();
+      expect(b.find(id)!.status, MapStatus.removed);
+    },
+    skip: address == null ? 'Requires the loopback delivery fixture.' : false,
   );
   test(
     'blocking offline cancels an approval and a new join can wait for removal',
@@ -310,14 +410,28 @@ void main() {
       await b.sync();
       expect(b.hasError(map), isFalse);
       expect(b.find(map)!.pending, 0);
-      await a.act(map, {
+      final promote = {
         'action': 'set_role',
         'target': b.identity,
         'role': 'admin',
-      });
+        'expected_op': a.find(map)!.member(b.identity!)!.op,
+      };
+      await expectLater(
+        a.act(map, {...promote, 'expected_op': '0' * 32}),
+        throwsA(MapActionError.invalid),
+      );
+      await expectLater(
+        a.act(map, promote),
+        throwsA(MapActionError.grantAdmin),
+      );
+      expect(a.find(map)!.member(b.identity!)!.role, MapRole.viewer);
+      a.entitlements.apply(const PremiumInfo(active: true));
+      await a.act(map, promote);
+      a.entitlements.apply(const PremiumInfo(active: false));
       await a.sync();
       await b.sync();
       expect(b.find(map)!.role, MapRole.admin);
+      await expectLater(a.act(map, promote), throwsA(MapActionError.invalid));
 
       // Edit the same public place in different lists on two devices.
       await a.offline.set(true);
@@ -381,6 +495,7 @@ void main() {
     'an invited editor can delete a map for everyone from the sheet offline',
     (tester) async {
       final owner = await _device();
+      owner.entitlements.apply(const PremiumInfo(active: true));
       final editor = await _device();
       final id = await owner.act('', {
         'action': 'create',
@@ -490,7 +605,8 @@ void main() {
   testWidgets(
     'a pasted invitation needs consent before sharing a saved POI',
     (tester) async {
-      final a = await _device(offline: true);
+      final purchases = FakePurchases();
+      final a = await _device(offline: true, store: purchases);
       final b = await _device(offline: true);
 
       const townHall = Place(
@@ -567,7 +683,27 @@ void main() {
       await tap(tester, find.text('People and sharing'));
       await tap(tester, find.text('Review'));
       await tap(tester, find.text('Approve as Editor'));
+      await until(() => find.text('Upgrade').evaluate().isNotEmpty);
+      expect(
+        find.textContaining('Editor access requires Cardinal Premium'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Start a free trial'), findsOneWidget);
+      await tap(tester, find.text('Cancel'));
+      expect(a.showNameWarning, isTrue);
+      expect(a.maps.single.requests, hasLength(1));
+      expect(a.maps.single.pending, 0);
+      expect(purchases.offers, 0);
+      await tap(tester, find.text('Review'));
+      await tap(tester, find.text('Approve as Editor'));
+      await until(() => find.text('Upgrade').evaluate().isNotEmpty);
+      await tap(tester, find.text('Upgrade'));
+      await tester.tap(find.text('Restore purchases'));
+      await tester.pump();
+      purchases.restoreFinds(const PremiumInfo(active: true));
       await until(() => a.maps.single.pending == 1);
+      expect(a.showNameWarning, isFalse);
+      expect(a.maps.single.requests, isEmpty);
       await sync(a);
       await sync(b);
       await open(b);

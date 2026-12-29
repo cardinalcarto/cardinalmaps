@@ -7,7 +7,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 
 import 'src/rust/frb_generated.dart';
 
-export 'src/rust/api.dart' show NativeMaps, Outgoing;
+export 'src/rust/api.dart' show MapActionError, NativeMaps, Outgoing;
 
 Future<void>? _init;
 
