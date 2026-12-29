@@ -87,6 +87,15 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
   List<SharedMap> get maps => _maps;
   SharedMap? find(String map) => maps.where((m) => m.id == map).firstOrNull;
 
+  /// Before checkout, include changes that native sync has already saved
+  /// even if its next network request is still in flight. Unchanged maps
+  /// keep the same instance when updates are merged.
+  Future<bool> changedSince(SharedMap snapshot) => _local(() async {
+    if (_disposed || _failed) throw StateError('Shared maps unavailable');
+    if (_native != null) await _reload();
+    return !identical(snapshot, find(snapshot.id));
+  });
+
   bool get _online =>
       available && _foreground && !paused && !_disposed && !_failed;
   void _notify() {

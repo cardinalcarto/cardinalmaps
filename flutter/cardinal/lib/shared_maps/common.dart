@@ -42,7 +42,9 @@ Future<String?> perform(
     // Sync runs while the store answers and during the dialog. Check the
     // real edit again before checkout if this map changed. It may now be
     // free or invalid. Never apply a destructive action to a changed list.
-    if (!identical(before, maps.find(id))) {
+    final changed = before == null || await maps.changedSince(before);
+    if (!context.mounted) return null;
+    if (changed) {
       if (confirmRetry != null) {
         message(
           context,

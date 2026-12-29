@@ -704,6 +704,39 @@ void main() {
     },
   );
 
+  test('checkout sees committed changes during a slow request poll', () async {
+    final waiting = Completer<void>();
+    final resume = Completer<void>();
+    final maps = client(
+      transport: (request) async {
+        if (request.url.path.endsWith('/waiting') && !waiting.isCompleted) {
+          waiting.complete();
+          await resume.future;
+        }
+        return handle(request);
+      },
+    );
+    addTearDown(maps.dispose);
+    final id = await maps.act('', create);
+    final before = maps.find(id)!;
+    expect(before.status, MapStatus.creating);
+    await mode.set(false);
+    final turn = maps.sync(id);
+    try {
+      await waiting.future.timeout(const Duration(seconds: 3));
+      // Native accepted the creation but the controller normally refreshes
+      // at the end of the HTTP turn.
+      expect(maps.find(id), same(before));
+      expect(await maps.changedSince(before), isTrue);
+      final fresh = maps.find(id)!;
+      expect(fresh.status, MapStatus.active);
+      expect(await maps.changedSince(fresh), isFalse);
+    } finally {
+      resume.complete();
+      await turn;
+    }
+  });
+
   test('a link published during a poll can be shared immediately', () async {
     final fetched = Completer<void>();
     final releaseFetch = Completer<void>();
