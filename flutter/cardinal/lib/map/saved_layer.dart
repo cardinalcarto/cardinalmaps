@@ -112,12 +112,16 @@ class SavedMapLayer {
     required this.map,
     required this.overlays,
     required this.painter,
+    this.onShownIds,
   });
 
   final SavedStore store;
   final SparkleMapController map;
   final MapOverlays overlays;
   final MarkerPainter painter;
+
+  /// Place keys whose displayed marker takes precedence over a shared one.
+  final ValueChanged<Set<String>>? onShownIds;
 
   StreamSubscription<SavedTree>? _watch;
 
@@ -140,6 +144,8 @@ class SavedMapLayer {
   void dispose() {
     overlays.removeListener(_overlaysChanged);
     _watch?.cancel();
+    _watch = null;
+    _next = null;
   }
 
   void _changed(SavedTree tree) {
@@ -183,11 +189,15 @@ class SavedMapLayer {
         for (final emoji in missing)
           for (final dark in [false, true]) painter(emoji, dark: dark),
       ]);
+      if (_watch == null) return;
       map.addImages(images);
       _painted.addAll(missing.map(markerName));
     }
     // Hidden while the markers were being drawn: the change already queued an empty map.
-    if (overlays.shown) map.setGeoJson(savedSource, savedGeoJson(tree));
+    if (overlays.shown && _next == null) {
+      map.setGeoJson(savedSource, savedGeoJson(tree));
+      onShownIds?.call({for (final p in places) p.id});
+    }
   }
 }
 

@@ -176,13 +176,18 @@ class SavedTree {
 
   /// What the map's layer shows, in the order Saved shows them ([inOrder]): each place
   /// with a copy on, once, where its first copy that's on is, as its first such copy
-  /// with an emoji or else that first one.
+  /// with an emoji, otherwise a custom name, otherwise the first one.
   List<SavedPlace> get shownPlaces {
+    int priority(SavedPlace p) => p.emoji != null
+        ? 2
+        : p.customName != null
+        ? 1
+        : 0;
     final chosen = <String, SavedPlace>{};
     for (final place in inOrder) {
       if (!place.shownOnMap) continue;
       final current = chosen[place.id];
-      if (current == null || (current.emoji == null && place.emoji != null)) {
+      if (current == null || priority(place) > priority(current)) {
         chosen[place.id] = place;
       }
     }

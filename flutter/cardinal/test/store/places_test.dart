@@ -152,6 +152,20 @@ void main() {
       expect(await stored(pin.id), searched);
     });
 
+    test(
+      'a late placeholder checks the stored row even with a stale cache',
+      () async {
+        const seed = Place(id: 'poi:97175', kind: 'poi', center: LngLat(1, 2));
+        bool bare(Place existing) => existing.name == null;
+        await places.put(seed, replaceIf: bare);
+        await PlaceStore(db).put(searched);
+        expect(places.cached(seed.id), seed);
+        expect(await places.put(seed, replaceIf: bare), searched);
+        expect(places.cached(seed.id), searched);
+        expect(await stored(seed.id), searched);
+      },
+    );
+
     test('has what was just put without waiting', () async {
       expect(places.cached(pin.id), isNull);
       await places.put(pin);

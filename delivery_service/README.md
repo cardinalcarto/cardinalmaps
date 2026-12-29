@@ -5,6 +5,8 @@ service orders messages for that group, routes invitations and Welcomes,
 and queues abuse reports for the [operator CLI](../deploy/cardinal-place/moderate.js).
 It stores opaque MLS messages. The phones manage private keys, validate
 membership changes and merge Loro updates. See the [wire contract](PROTOCOL.md).
+The [demo guide](../docs/shared-maps.md) covers the Flutter build, two
+installations and the disposable end-to-end test.
 
 ## Run locally
 

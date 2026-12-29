@@ -6,6 +6,7 @@ import 'list_picker.dart';
 import 'model.dart';
 import 'place_editor.dart';
 import 'report_map.dart';
+import 'visibility.dart';
 
 /// The same edit, block and reporting controls are available in the list
 /// and on every individual review in a place sheet.
@@ -48,6 +49,16 @@ class SharedPlaceMenu extends StatelessWidget {
         if (context.mounted) action();
       },
       itemBuilder: (_) => [
+        option(
+          place.visible ? 'Hide from map' : 'Show on map',
+          () => showOnMap(
+            context,
+            map,
+            !place.visible,
+            list: place.list,
+            place: place.id,
+          ),
+        ),
         if (map.canEdit) ...[
           option('Edit place', () => editSharedPlace(context, map.id, place)),
           if (map.lists.isNotEmpty)

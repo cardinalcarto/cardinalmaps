@@ -9,10 +9,12 @@ import 'forms.dart';
 import 'lists.dart';
 import 'model.dart';
 import 'share_map.dart';
+import 'open_place.dart';
 import 'place_editor.dart';
 import 'place_menu.dart';
 import 'profile_ui.dart';
 import 'report_map.dart';
+import 'visibility.dart';
 
 class SharedMapPage extends StatelessWidget {
   const SharedMapPage({super.key, required this.id, this.listId});
@@ -210,6 +212,7 @@ class SharedMapPage extends StatelessWidget {
     final places = map?.placesIn(listId) ?? const <SharedPlace>[];
     final current = map?.list(listId);
     final missing = listId != null && current == null;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
     return SharedSheet(
       title: missing
           ? 'Shared list'
@@ -278,24 +281,27 @@ class SharedMapPage extends StatelessWidget {
           const SharedSheetMessage('This list is no longer available.')
         else ...[
           SliverToBoxAdapter(child: SyncStatus(map: map)),
-          if (current == null || map.syncs)
-            SliverToBoxAdapter(
-              child: Row(
-                children: [
-                  if (current == null)
-                    Expanded(child: MapPeopleTile(map, inline: true))
-                  else
-                    const Spacer(),
-                  if (map.syncs) SyncButton(map: id),
-                  const SizedBox(width: 8),
-                ],
-              ),
+          if (current == null && largeText)
+            SliverToBoxAdapter(child: MapPeopleTile(map, inline: true)),
+          SliverToBoxAdapter(
+            child: Row(
+              children: [
+                if (current == null && !largeText)
+                  Expanded(flex: 6, child: MapPeopleTile(map, inline: true)),
+                Expanded(
+                  flex: 5,
+                  child: SharedVisibilityTile(map, list: current),
+                ),
+                if (map.syncs) SyncButton(map: id),
+                const SizedBox(width: 8),
+              ],
             ),
+          ),
           const SliverToBoxAdapter(child: Divider(height: 1)),
           if (lists.isEmpty && places.isEmpty)
             SharedSheetMessage(
               map.canEdit
-                  ? 'Tap + to add a saved place or list.'
+                  ? 'Tap + to add a saved place or list, or open a place on the map and choose “Add to shared map”.'
                   : 'No shared places yet.',
             ),
           SliverList.builder(
@@ -383,6 +389,8 @@ class SharedMapPage extends StatelessWidget {
                   ],
                 ),
                 trailing: SharedPlaceMenu(map, place),
+                onTap: () =>
+                    openSharedPlace(context, id, place.id, list: listId),
               );
             },
           ),

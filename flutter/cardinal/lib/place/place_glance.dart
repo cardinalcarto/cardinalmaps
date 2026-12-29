@@ -256,15 +256,7 @@ class PlaceGlance extends StatelessWidget {
       ],
     );
     return Padding(
-      // The glance anchor already leaves the bottom safe area visible.
-      // PlaceSections puts that part of the gap after the anchor.
-      padding: EdgeInsets.only(
-        top: pinned ? 0 : 4,
-        bottom: math.max(
-          0,
-          16 - SheetScaffold.viewOf(context).geometry.padding.bottom,
-        ),
-      ),
+      padding: EdgeInsets.only(top: pinned ? 0 : 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

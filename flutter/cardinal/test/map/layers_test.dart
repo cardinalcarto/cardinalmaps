@@ -35,15 +35,23 @@ void main() {
     expect(jsonEncode(style), isNot(contains('piste')));
   });
 
-  test('both styles have the selected place on top', () async {
-    for (final s in MapStyle.values) {
-      final style = await styleFor(MapLayers(style: s));
-      final ids = [
-        for (final layer in style['layers']! as List) (layer as Map)['id'],
-      ];
-      expect(ids.last, 'selection-pin', reason: '$s');
-    }
-  });
+  test(
+    'all styles put Saved above shared places and selection on top',
+    () async {
+      for (final s in MapStyle.values) {
+        final style = await styleFor(MapLayers(style: s));
+        final ids = [
+          for (final layer in style['layers']! as List) (layer as Map)['id'],
+        ];
+        expect(
+          ids,
+          containsAllInOrder(['shared-markers', 'saved-markers']),
+          reason: '$s',
+        );
+        expect(ids.last, 'selection-pin', reason: '$s');
+      }
+    },
+  );
 
   test('a dark app gets the dark streets and topo styles', () async {
     final streets = await styleFor(const MapLayers(dark: true));

@@ -165,6 +165,18 @@ void main() {
       await tester.tapAt(const Offset(80, 125));
       await tester.pumpAndSettle();
       expect(mapTaps, 1);
+      // The normal place card still opens at minimum, with Back returning
+      // to the exact list and sheet position.
+      await tester.tap(find.text('Redwoods').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(PlacePage), findsOneWidget);
+      expect(sheet.extent, sheet.anchors.last.extent);
+      await _back(tester);
+      expect(
+        tester.widget<SharedMapPage>(find.byType(SharedMapPage)).listId,
+        second,
+      );
+      expect(sheet.extent, peek);
       await tester.timedDrag(
         find.text('Picnics'),
         const Offset(0, -145),

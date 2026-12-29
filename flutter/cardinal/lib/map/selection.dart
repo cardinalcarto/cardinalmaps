@@ -128,8 +128,9 @@ bool showsAsArea(Place place) {
   return math.max(wide, tall) >= areaMinSize;
 }
 
-/// The place [showSelection] last showed.
-String? _shown;
+/// Two cards can briefly show the same POI during a route replacement.
+/// Only the card that last drew the selection may clear it.
+final _owners = Expando<Object>();
 
 /// Shows [place]'s boundary if it has a shape, and its pin unless it's an area big enough
 /// for its boundary to show where it is (see [showsAsArea]); or nothing for null. The pin
@@ -139,8 +140,9 @@ void showSelection(
   SparkleMapController map,
   Place? place, {
   bool dark = false,
+  Object? owner,
 }) {
-  _shown = place?.id;
+  _owners[map] = place == null ? null : owner;
   if (place == null) {
     map.setGeoJson(selectionSource, _empty);
     return;
@@ -178,10 +180,9 @@ void showSelection(
 String _css(Color color) =>
     '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
-/// Shows nothing, and lets the camera go, if the place with [id] is what's showing;
-/// another page may have shown its own place since.
-void clearSelection(SparkleMapController map, String id) {
-  if (_shown != id) return;
+/// Releases a card's selection unless another page has taken its place.
+void clearSelection(SparkleMapController map, Object owner) {
+  if (!identical(_owners[map], owner)) return;
   showSelection(map, null);
   map.clearSubject();
 }

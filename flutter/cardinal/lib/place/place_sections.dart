@@ -33,7 +33,6 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../directions/transit_sheet.dart' show warningColors;
-import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../units.dart';
@@ -59,6 +58,7 @@ class PlaceSections extends StatelessWidget {
     required this.units,
     required this.settled,
     required this.onAllTags,
+    this.social,
     this.wiki,
     this.onFacts,
     this.transit = const [],
@@ -72,6 +72,10 @@ class PlaceSections extends StatelessWidget {
 
   /// Hours that were unavailable or unreadable when the glance opened.
   final PlaceHours? hours;
+
+  /// Live map memberships and reviews sit immediately after hours, whether
+  /// the hours appear here or just above in the glance.
+  final PlaceSection? social;
 
   /// How to measure heights: [UnitSystem.metric] or [UnitSystem.imperial].
   final UnitSystem units;
@@ -97,12 +101,7 @@ class PlaceSections extends StatelessWidget {
     final tags = place.tags;
     final wiki = wikiSections(this.wiki, onFacts: onFacts ?? () {});
     final sections = <Widget>[
-      if (hours case final hours?)
-        PlaceSection(
-          key: const ValueKey('hours'),
-          card: false,
-          child: HoursDisclosure(hours: hours),
-        ),
+      ?social,
       if (headsUpNotes(tags) case final notes when notes.isNotEmpty)
         PlaceSection(
           key: const ValueKey('heads-up'),
@@ -133,18 +132,22 @@ class PlaceSections extends StatelessWidget {
         _Footer(place: place, now: now, onAllTags: onAllTags),
       ],
     ];
-    if (sections.isEmpty && footer.isEmpty) return const SizedBox.shrink();
+    if (hours == null && sections.isEmpty && footer.isEmpty) {
+      return const SizedBox.shrink();
+    }
     return Padding(
-      // Keep the first detail below the screen when resting at the glance.
-      padding: EdgeInsets.fromLTRB(
-        16,
-        SheetScaffold.viewOf(context).geometry.padding.bottom,
-        16,
-        40,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Hours that arrive late should sit just above the first
+          // detail, without an extra section divider.
+          if (hours case final hours?)
+            Padding(
+              key: const ValueKey('hours'),
+              padding: const EdgeInsets.only(top: 4),
+              child: HoursDisclosure(hours: hours),
+            ),
           for (final (i, section) in sections.indexed)
             i == 0 && section is PlaceSection
                 ? PlaceSection(

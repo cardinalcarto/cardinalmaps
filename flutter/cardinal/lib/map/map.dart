@@ -15,6 +15,8 @@ import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
 import '../premium/entitlements.dart';
 import '../routes.dart';
+import '../shared_maps/controller.dart';
+import '../shared_maps/open_place.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../user_agent.dart';
@@ -26,6 +28,7 @@ import 'overlays.dart';
 import 'poi.dart';
 import 'route_layer.dart';
 import 'saved_layer.dart';
+import 'shared_layer.dart';
 import 'tile_cache.dart';
 import 'viewport.dart';
 
@@ -118,6 +121,7 @@ class _CardinalMapState extends State<CardinalMap> {
 
   SettingsStore? _settings;
   SavedMapLayer? _savedLayer;
+  SharedMapLayer? _sharedLayer;
   late final AppLifecycleListener _lifecycle;
   Timer? _viewSaver;
   MapViewport? _savedView;
@@ -212,10 +216,24 @@ class _CardinalMapState extends State<CardinalMap> {
       store: StoreScope.of(context).saved,
       map: widget.controller,
       overlays: MapScope.overlaysOf(context),
+      onShownIds: (ids) => _sharedLayer?.preferSaved(ids),
       painter: discMarkerPainter(
         WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio,
       ),
     )..start();
+    if (SharedMapsScope.maybeRead(context) case final shared?) {
+      _sharedLayer ??= SharedMapLayer(
+        maps: shared,
+        map: widget.controller,
+        overlays: MapScope.overlaysOf(context),
+        pixelRatio: WidgetsBinding
+            .instance
+            .platformDispatcher
+            .views
+            .first
+            .devicePixelRatio,
+      )..start();
+    }
     final tiles = MapScope.tilesOf(context);
     final entitlements = PremiumScope.read(context);
     _offlineMode ??= OfflineModeScope.maybeRead(context)
@@ -335,6 +353,7 @@ class _CardinalMapState extends State<CardinalMap> {
     _tileChanges?.removeListener(_reloadTiles);
     _overlays?.removeListener(_appearanceChanged);
     _savedLayer?.dispose();
+    _sharedLayer?.dispose();
     _viewSaver?.cancel();
     _lifecycle.dispose();
     _navigation?.removeListener(_appearanceChanged);
@@ -364,9 +383,8 @@ class _CardinalMapState extends State<CardinalMap> {
     openPlaceFromMap(GoRouter.of(context), pin.id);
   }
 
-  /// A route's callout selects the route. Otherwise opens the card of what [features]
-  /// has first: a saved place, or else a POI, as a search result does, storing what the
-  /// map knows about it and going to its ID.
+  /// A route callout selects the route. Sparkle orders place hits by
+  /// distance, with the topmost (Saved) layer winning equal distances.
   Future<void> _openPoi(List<ClickedFeature> features) async {
     final callout = features
         .where((f) => f.source == routeCalloutSource)
@@ -384,11 +402,23 @@ class _CardinalMapState extends State<CardinalMap> {
       if (mounted) openPlaceFromMap(GoRouter.of(context), place.id);
       return;
     }
-    final saved = features.where((f) => f.source == savedSource).firstOrNull;
-    if (saved?.properties[savedPlaceProperty] case final id?) {
-      openPlaceFromMap(GoRouter.of(context), id);
-      return;
+    var staleMarker = false;
+    for (final hit in features) {
+      if (hit.source == savedSource) {
+        if (hit.properties[savedPlaceProperty] case final id?) {
+          openPlaceFromMap(GoRouter.of(context), id);
+          return;
+        }
+      } else if (hit.source == sharedSource) {
+        final target = _sharedLayer?.hit(hit.id);
+        if (target != null) {
+          openSharedPlace(context, target.map, target.place, list: target.list);
+          return;
+        }
+        staleMarker = true;
+      }
     }
+    if (staleMarker) return;
     final poi = features.where((f) => f.sourceLayer == poiLayer).firstOrNull;
     if (poi == null) return;
     // Now, while the tile is sure to be loaded: it names the smaller areas.
