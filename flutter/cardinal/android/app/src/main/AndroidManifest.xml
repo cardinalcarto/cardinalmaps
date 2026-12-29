@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Tiles and search results come from servers. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- The my location button and the dot that shows where you are. -->
@@ -76,6 +77,12 @@
                 <data android:path="/map/join"/>
             </intent-filter>
         </activity>
+        <!-- Offline transfers use WorkManager. The downloader's optional user-initiated
+             job service declares dataSync, but we neither schedule those jobs nor
+             request RUN_USER_INITIATED_JOBS or FOREGROUND_SERVICE_DATA_SYNC. -->
+        <service
+            android:name="com.bbflight.background_downloader.UIDTJobService"
+            tools:node="remove"/>
         <!-- Keeps turn-by-turn and go mode going with the screen off, and shows their
              notification. -->
         <service

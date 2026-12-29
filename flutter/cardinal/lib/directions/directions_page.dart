@@ -1502,7 +1502,14 @@ class _DirectionsPageState extends State<DirectionsPage>
     _cancelChoice();
     final choice = _choosing = Object();
     bool current() => mounted && _choosing == choice;
-    final result = await _directions!.useMyLocation(field, isCurrent: current);
+    final result = await _directions!.useMyLocation(
+      field,
+      isCurrent: current,
+      explain: Theme.of(context).platform == TargetPlatform.android
+          ? () async =>
+                current() && await showLocationDisclosure(context) == true
+          : null,
+    );
     if (!mounted || _choosing != choice) return;
     _choosing = null;
     switch (result) {

@@ -402,11 +402,32 @@ void main() {
 
     await tester.tap(find.text('Use current location'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('precise location'), findsOneWidget);
+    expect(location.asked, 0);
+    await tester.tap(find.text('Yes'));
+    await tester.pumpAndSettle();
     expect(location.asked, 1);
     expect(find.text('Use current location'), findsNothing);
     expect(find.text('My Location'), findsOneWidget);
     expect(routes.asked, hasLength(3), reason: 'every street way, once');
   });
+
+  testWidgets(
+    'declining location in Directions never asks the system or requests routes',
+    (tester) async {
+      final location = FakeLocation(permission: LocationPermission.denied);
+      await open(tester, location: location);
+      await tester.tap(find.widgetWithText(InkWell, 'From'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use current location'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('No'));
+      await tester.pumpAndSettle();
+      expect(location.asked, 0);
+      expect(routes.asked, isEmpty);
+      expect(find.text('Use current location'), findsOneWidget);
+    },
+  );
 
   testWidgets('back while editing goes back to the trip, not the place', (
     tester,

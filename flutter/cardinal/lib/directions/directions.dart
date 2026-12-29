@@ -346,13 +346,11 @@ class Directions extends ChangeNotifier {
   Future<LocateResult> useMyLocation(
     RouteField field, {
     bool Function()? isCurrent,
+    Future<bool> Function()? explain,
   }) async {
     try {
       if (!await _location.serviceEnabled()) return LocateResult.serviceOff;
-      var permission = await _location.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await _location.requestPermission();
-      }
+      final permission = await permissionToLocate(_location, explain: explain);
       if (permission == LocationPermission.deniedForever) {
         return LocateResult.deniedForever;
       }

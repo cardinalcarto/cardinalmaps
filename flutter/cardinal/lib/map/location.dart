@@ -18,6 +18,7 @@ import '../navigation/navigation_scope.dart';
 import '../saved/saved_feedback.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/app_visibility.dart';
 import '../ui/startup_offers.dart';
 import '../ui/symbols.dart';
 import 'map.dart';
@@ -250,6 +251,61 @@ final locationOffered = Setting.flag('location.offered', false);
 bool locationAllowed(LocationPermission p) =>
     p == LocationPermission.always || p == LocationPermission.whileInUse;
 
+final _disclosures = Expando<Future<void>>('location disclosure');
+
+/// The map and Directions can both be the first place someone opts in.
+/// Only ask Android after an affirmative answer, including on a later retry.
+Future<bool?> showLocationDisclosure(
+  BuildContext context, {
+  bool firstLaunch = false,
+}) async {
+  final settings = StoreScope.of(context).settings;
+  // A manual request can get here while the startup offer waits for the
+  // map. Only the caller showing the dialog may ask Android afterwards.
+  if (_disclosures[settings] case final pending?) {
+    await pending;
+    return null;
+  }
+  final done = Completer<void>();
+  _disclosures[settings] = done.future;
+  try {
+    if (firstLaunch && await settings.get(locationOffered)) return null;
+    if (!context.mounted) return null;
+    final answer = await _discloseLocation(context);
+    if (answer != null) await settings.set(locationOffered, true);
+    return answer;
+  } finally {
+    _disclosures[settings] = null;
+    done.complete();
+  }
+}
+
+Future<bool?> _discloseLocation(BuildContext context) => showAppDialog<bool>(
+  context: context,
+  title: 'Enable location?',
+  scrollable: true,
+  message:
+      'Cardinal Maps uses your location to show where you are and find nearby transit. '
+      'Turn-by-turn navigation and Go use precise location during your trip, '
+      'even when the app is closed or the screen is off. Tap End to stop.\n\n'
+      'Online, Cardinal receives your approximate location for search and can '
+      'receive your precise location for directions, rerouting and nearby transit.',
+  actions: const [
+    AppDialogAction(label: 'No', value: false),
+    AppDialogAction(label: 'Yes', value: true, isDefault: true),
+  ],
+);
+
+Future<LocationPermission> permissionToLocate(
+  LocationSource source, {
+  Future<bool> Function()? explain,
+}) async {
+  final permission = await source.checkPermission();
+  if (permission != LocationPermission.denied) return permission;
+  if (explain != null && await explain() != true) return permission;
+  return source.requestPermission();
+}
+
 /// Follows where you are once you've allowed it, and shows it on [map].
 class LocationTracker {
   LocationTracker(this.map, {this.source = const GeolocatorSource()});
@@ -261,6 +317,20 @@ class LocationTracker {
   Fix? get fix => _fix;
   Fix? _fix;
   StreamSubscription<Fix>? _positions;
+  bool _visible = true;
+
+  /// An active trip has its own fixes. The map dot never needs to keep
+  /// a second location stream alive while the phone UI is hidden.
+  void setVisible(bool visible) {
+    _visible = visible;
+    if (visible) {
+      unawaited(startIfAllowed());
+    } else {
+      unawaited(_positions?.cancel());
+      _positions = null;
+      _fix = null;
+    }
+  }
 
   /// Starts showing where you are if you've already allowed it, without asking. A
   /// platform without a location service shows nothing.
@@ -276,6 +346,7 @@ class LocationTracker {
   }
 
   void _follow() {
+    if (!_visible) return;
     _positions ??= source.positions().listen(_show, onError: (Object _) {});
   }
 
@@ -295,28 +366,26 @@ class LocationTracker {
   }
 
   /// Moves the map to where you are, asking for permission first if it hasn't been given.
-  Future<LocateResult> locate() async {
+  Future<LocateResult> locate({Future<bool> Function()? explain}) async {
     try {
-      return await _locate();
+      return await _locate(explain);
     } on Object {
       // A platform without a location service.
       return LocateResult.unavailable;
     }
   }
 
-  Future<LocateResult> _locate() async {
+  Future<LocateResult> _locate(Future<bool> Function()? explain) async {
     if (!await source.serviceEnabled()) return LocateResult.serviceOff;
-    var permission = await source.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await source.requestPermission();
-    }
+    final permission = await permissionToLocate(source, explain: explain);
     if (permission == LocationPermission.deniedForever) {
       return LocateResult.deniedForever;
     }
     if (!locationAllowed(permission)) return LocateResult.denied;
+    if (!_visible) return LocateResult.unavailable;
     _follow();
     final fix = _fix ?? await source.current();
-    if (fix == null) return LocateResult.unavailable;
+    if (fix == null || !_visible) return LocateResult.unavailable;
     _show(fix);
     map.clearSubject();
     map.flyTo(
@@ -327,10 +396,7 @@ class LocationTracker {
     return LocateResult.located;
   }
 
-  void dispose() {
-    _positions?.cancel();
-    _positions = null;
-  }
+  void dispose() => setVisible(false);
 }
 
 /// The zoom the map moves to you at, unless it's already closer.
@@ -359,7 +425,11 @@ class _MyLocationButtonState extends State<MyLocationButton> {
   /// The dot appears as soon as you've allowed it, however that happened: directions can
   /// ask, and so can the system's settings, and the app resumes after either.
   late final AppLifecycleListener _lifecycle = AppLifecycleListener(
-    onResume: () => _tracker?.startIfAllowed(),
+    onStateChange: (state) {
+      if (!appVisible || state == AppLifecycleState.resumed) {
+        _tracker?.setVisible(appVisible);
+      }
+    },
   );
 
   @override
@@ -367,7 +437,7 @@ class _MyLocationButtonState extends State<MyLocationButton> {
     super.didChangeDependencies();
     if (_tracker != null) return;
     _tracker = LocationTracker(MapScope.of(context), source: widget.source)
-      ..startIfAllowed();
+      ..setVisible(appVisible);
     final scope = NavigationScope.maybeOf(context);
     _navigation = scope?.screen?..addListener(_navigationChanged);
     _trip = scope?.controller?..addListener(_navigationChanged);
@@ -420,8 +490,8 @@ class _MyLocationButtonState extends State<MyLocationButton> {
     if (!mounted) return;
     final proceed = await _showOffer(ios: ios);
     if (proceed == null) return;
-    await settings.set(locationOffered, true);
-    if (proceed && mounted) await _locate();
+    if (ios) await settings.set(locationOffered, true);
+    if (proceed && mounted) await _locate(explained: true);
   }
 
   Future<bool?> _showOffer({required bool ios}) {
@@ -446,17 +516,7 @@ class _MyLocationButtonState extends State<MyLocationButton> {
         ),
       );
     }
-    return showAppDialog<bool>(
-      context: context,
-      title: 'Enable location?',
-      message:
-          'Cardinal Maps uses your location to show you on the map and guide you turn by turn. '
-          'Online search uses your approximate location to find places nearby.',
-      actions: const [
-        AppDialogAction(label: 'No', value: false),
-        AppDialogAction(label: 'Yes', value: true, isDefault: true),
-      ],
-    );
+    return showLocationDisclosure(context, firstLaunch: true);
   }
 
   void _navigationChanged() => _tracker!.hidden =
@@ -475,9 +535,14 @@ class _MyLocationButtonState extends State<MyLocationButton> {
     super.dispose();
   }
 
-  Future<void> _locate() async {
+  Future<void> _locate({bool explained = false}) async {
     final tracker = _tracker!;
-    final result = await tracker.locate();
+    final result = await tracker.locate(
+      explain:
+          !explained && Theme.of(context).platform == TargetPlatform.android
+          ? () async => mounted && await showLocationDisclosure(context) == true
+          : null,
+    );
     if (!mounted) return;
     final (
       String message,
