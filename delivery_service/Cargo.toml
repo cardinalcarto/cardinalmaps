@@ -1,0 +1,32 @@
+[package]
+name = "delivery_service"
+description = "Ordered delivery for Cardinal's encrypted shared maps."
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+getrandom = "0.4"
+hashlink = "0.11"
+hex = "0.4"
+http-body-util = "0.1"
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sharing_identity = { path = "../crates/sharing_identity" }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "migrate", "macros", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Exercise the delivery service with PostgreSQL and object storage fixtures."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+root = Path(__file__).resolve().parent.parent
+service = root / "delivery_service"
+
+
+def run(*cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+@contextmanager
+def postgres():
+    with TemporaryDirectory(prefix="maps-", dir="/tmp") as work:
+        db = Path(work) / "db"
+        run("initdb", "-D", db, "--auth-local=trust", "--auth-host=reject",
+            "--username=deliverytest")
+        run("pg_ctl", "-D", db, "-l", Path(work) / "postgres.log",
+            "-o", f"-k {work} -c listen_addresses=''", "start")
+        try:
+            run("createdb", "-h", work, "-U", "deliverytest", "maps")
+            yield f"postgres://deliverytest@localhost/maps?host={work}"
+        finally:
+            run("pg_ctl", "-D", db, "stop")
+
+
+if __name__ == "__main__":
+    with postgres() as url:
+        env = dict(os.environ, DATABASE_URL=url)
+        run("cargo", "test", "--locked", "--", "--include-ignored",
+            cwd=service, env=env)

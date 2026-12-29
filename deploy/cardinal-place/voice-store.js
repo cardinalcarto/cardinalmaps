@@ -119,6 +119,9 @@ export class VoiceStore {
     if (!creator) return; // A legacy voice has no inbox.
     for (let i = 0; i < 5; i++) {
       const { data, tag } = await this.state(creator);
+      // Sending a map warning and closing its case are separate writes.
+      // Retrying a failed close must not duplicate a recent warning.
+      if (kind === "map-warning" && data.actions.some(a => a.kind === kind && a.id === id)) return;
       if (kind === "ban") data.banned = true;
       if (kind === "unban") data.banned = false;
       data.actions.unshift({ at: new Date().toISOString(), kind, id, message });
