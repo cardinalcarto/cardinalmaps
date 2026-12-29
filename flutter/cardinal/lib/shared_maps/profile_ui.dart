@@ -268,6 +268,10 @@ class _EditProfilePageState extends State<_EditProfilePage> {
     final maps = SharedMapsScope.maybeRead(context)!;
     setState(() => _saving = true);
     try {
+      if (!await agreeToMapRules(context)) {
+        if (mounted) setState(() => _saving = false);
+        return;
+      }
       await maps.updateProfile(MapProfile(_name.text.trim(), _emoji));
       if (mounted) finishSharedSheet(context);
     } on Object {

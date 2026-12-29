@@ -646,6 +646,9 @@ void main() {
       await tap(tester, find.text('New map'));
       await tester.enterText(find.byType(TextField).first, 'Saturday');
       await tap(tester, find.text('Create'));
+      await until(() => find.text('I agree').evaluate().isNotEmpty);
+      expect(a.maps, isEmpty);
+      await tap(tester, find.text('I agree'));
       await until(() => a.maps.isNotEmpty);
       final id = a.maps.single.id;
       await sync(a);
@@ -674,6 +677,10 @@ void main() {
       expect(b.maps, isEmpty);
       expect(find.text(b.profile.name), findsOneWidget);
       await tap(tester, find.text('Request access'));
+      await until(() => find.text('I agree').evaluate().isNotEmpty);
+      expect(b.identity, isNull);
+      expect(b.maps, isEmpty);
+      await tap(tester, find.text('I agree'));
       await until(() => b.maps.isNotEmpty);
       await sync(b);
       expect(b.maps.single.status, MapStatus.joining);

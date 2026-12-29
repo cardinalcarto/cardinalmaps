@@ -74,6 +74,17 @@ class SharedMaps extends ChangeNotifier with WidgetsBindingObserver {
 
   MapProfile get profile => _profile;
   bool get showNameWarning => !_accepted;
+
+  // Keep acceptance with this installation's maps, outside device backups.
+  // It is independent of the unverified-name warning and delivery consent.
+  Future<File> _rules() async => File('${await folder()}/rules-v1');
+
+  Future<bool> hasAcceptedRules() async => (await _rules()).exists();
+
+  Future<void> acceptRules() async {
+    await (await _rules()).create(recursive: true);
+  }
+
   String? get identity => _identity;
   bool get available => _base != null;
   bool get enabled => available || kDebugMode;

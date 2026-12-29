@@ -706,6 +706,7 @@ void main() {
       expect(find.text('Read this aloud in your usual voice:'), findsOneWidget);
       expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(find.text(voiceConsent), findsOneWidget);
+      expect(voiceConsent, contains('I agree not to impersonate'));
       expect(_enabled(tester, 'Record'), isFalse);
       await tester.tap(find.text('Record'));
       await tester.pump();

@@ -174,6 +174,16 @@ class FakeMaps extends SharedMaps {
         server: 'https://test.invalid',
       );
   List<SharedMap> entries;
+  bool rulesAccepted = true;
+  bool failAcceptance = false;
+  @override
+  Future<bool> hasAcceptedRules() async => rulesAccepted;
+  @override
+  Future<void> acceptRules() async {
+    if (failAcceptance) throw StateError('Rules could not be saved');
+    rulesAccepted = true;
+  }
+
   @override
   MapProfile profile = const MapProfile('Misty Otter', '🦦');
   @override

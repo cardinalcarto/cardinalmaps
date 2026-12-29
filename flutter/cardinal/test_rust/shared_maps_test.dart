@@ -96,6 +96,24 @@ void main() {
   const create = {'action': 'create', 'title': 'Secret garden'};
 
   test(
+    'map rules survive a restart without creating a sharing identity',
+    () async {
+      final app = client();
+      expect(await app.hasAcceptedRules(), isFalse);
+      await app.acceptRules();
+      app.dispose();
+      final next = client();
+      await next.start();
+      expect(await next.hasAcceptedRules(), isTrue);
+      expect(next.showNameWarning, isTrue);
+      expect(await identity.hasIdentity(), isFalse);
+      expect(next.readFailed, isFalse);
+      expect(sent, isEmpty);
+      next.dispose();
+    },
+  );
+
+  test(
     'offline edits use the resulting number of copies across lists',
     () async {
       final app = client();
