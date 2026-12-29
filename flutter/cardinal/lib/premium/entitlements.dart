@@ -78,6 +78,7 @@ class Entitlements extends ChangeNotifier {
 
   StreamSubscription<PremiumInfo>? _updates;
   Future<void>? _starting;
+  int _lookup = 0;
 
   /// Starts the store and asks it once. Safe to call again: it starts only once, every
   /// call waits for that, and a start that failed is tried again by the next call.
@@ -117,9 +118,12 @@ class Entitlements extends ChangeNotifier {
   /// Asks the store again.
   Future<void> refresh() async {
     if (service.store == null) return;
+    final lookup = ++_lookup;
     try {
-      apply(await service.info());
+      final info = await service.info();
+      if (lookup == _lookup) apply(info);
     } on Object catch (e) {
+      if (lookup != _lookup) return;
       debugPrint('premium: asking the store: $e');
       _set(
         EntitlementStatus(
@@ -132,12 +136,17 @@ class Entitlements extends ChangeNotifier {
   }
 
   /// Takes what the store said, from a purchase, a restore or an update.
-  void apply(PremiumInfo info) => _set(
-    EntitlementStatus(
-      info.active ? EntitlementState.active : EntitlementState.inactive,
-      manageUrl: info.manageUrl,
-    ),
-  );
+  void apply(PremiumInfo info) {
+    // A cached lookup started before a purchase, restore or store update
+    // must not overwrite that newer answer when it eventually completes.
+    _lookup++;
+    _set(
+      EntitlementStatus(
+        info.active ? EntitlementState.active : EntitlementState.inactive,
+        manageUrl: info.manageUrl,
+      ),
+    );
+  }
 
   /// Asks the store for purchases this customer already made, taking what it says.
   /// Throws [PurchaseFailure] if it can't.
