@@ -1,12 +1,14 @@
 //! The service sees routing information and opaque MLS messages. All
 //! authorization is checked again by the recipient before applying a change.
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::{group, valid_hex};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sharing_identity::{PUBLIC_LEN, SIGNATURE_LEN, fingerprint, verify};
+use sharing_identity::{Identity, PUBLIC_LEN, SIGNATURE_LEN, fingerprint, verify};
 
 pub const MAX_BYTES: usize = 8 << 20;
 const AUTH: &[u8] = b"cardinal.place/maps/auth/v1\0";
@@ -31,6 +33,30 @@ pub fn decode(s: &str) -> Result<Vec<u8>> {
     let bytes = B64.decode(s)?;
     ensure!(!bytes.is_empty() && bytes.len() <= MAX_BYTES);
     Ok(bytes)
+}
+
+pub struct Request {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub(crate) id: [u8; 32],
+}
+
+impl Request {
+    pub fn sign(identity: &Identity, action: &str, json: &[u8]) -> Result<Self> {
+        let path = format!("/v1/maps/{action}");
+        let time = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let nonce = random::<16>()?;
+        let id = Sha256::new()
+            .chain_update(identity.public())
+            .chain_update(nonce)
+            .finalize()
+            .into();
+        let body = [&time.to_be_bytes()[..], &nonce, json].concat();
+        let sig = identity.sign(AUTH, &[path.as_bytes(), b"\n", &body].concat());
+        let bytes = [identity.public(), &sig, &body].concat();
+        ensure!(bytes.len() <= 32 << 20);
+        Ok(Self { path, bytes, id })
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

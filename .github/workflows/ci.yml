@@ -34,7 +34,7 @@ jobs:
         with:
           workspaces: ${{ matrix.workspace }}
       - run: scripts/check "${{ matrix.workspace }}"
-      - name: Exercise the delivery service with disposable PostgreSQL
+      - name: Exercise the delivery service and shared map clients
         if: matrix.workspace == 'delivery_service'
         run: |
           sudo apt-get install -y postgresql
