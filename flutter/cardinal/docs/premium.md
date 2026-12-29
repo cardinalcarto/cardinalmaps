@@ -116,7 +116,10 @@ another list counts separately. A bulk copy skips duplicates in its destination.
 Deleting a single place is always free. Deleting a list is free if the map
 will have at most 10 places left. Sync, visibility and reporting stay free.
 
-The app offers **Cancel** and **Upgrade**. A successful purchase or restore
+The app offers **Cancel** and **Upgrade**. If the map changes before checkout,
+the app rechecks the action. An edit that now fits the free limit can save
+without a purchase. A changed list must be reviewed before deletion.
+A successful purchase or restore
 while the paywall is open retries the same action once with its original
 revision checks. List deletion asks for confirmation again because another
 editor could have moved new content into the list during checkout. Closing
