@@ -70,6 +70,7 @@ class MapAccessPage extends StatelessWidget {
 
   Future<void> _copy(BuildContext context, MapInvitation link) async {
     final maps = SharedMapsScope.maybeRead(context)!;
+    if (!await agreeToMapRules(context)) return;
     try {
       final uri = await maps.link(id, link.id);
       if (!context.mounted) return;

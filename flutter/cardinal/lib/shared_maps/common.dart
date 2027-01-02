@@ -16,6 +16,52 @@ void message(BuildContext context, String text) =>
 String requestCode(String request) =>
     '${request.substring(0, 4)} ${request.substring(4, 8)}'.toUpperCase();
 
+final _asking = Expando<bool>('shared map rules');
+
+/// Only the action the user confirmed may proceed. A second tap while
+/// reading or saving the decision must not submit another edit.
+Future<bool> agreeToMapRules(BuildContext context) async {
+  final maps = SharedMapsScope.maybeRead(context)!;
+  if (_asking[maps] == true) return false;
+  _asking[maps] = true;
+  try {
+    if (await maps.hasAcceptedRules()) return context.mounted;
+    if (!context.mounted ||
+        !await confirm(
+          context,
+          'Shared map rules',
+          'Share only places, notes and profile details you have permission to share. '
+              'Keep other people’s private information private.\n\n'
+              'No impersonation, scams, harassment, threats, hate, sexual or exploitative content, '
+              'or encouragement of violence. You can report abuse and block people on the map.',
+          'I agree',
+        )) {
+      return false;
+    }
+    await maps.acceptRules();
+    return context.mounted;
+  } on Object {
+    if (context.mounted) {
+      message(context, 'Couldn’t save your agreement. Try again.');
+    }
+    return false;
+  } finally {
+    _asking[maps] = null;
+  }
+}
+
+// Reporting, blocking, leaving and removing content must remain available.
+const _contributions = {
+  'create',
+  'join',
+  'rename',
+  'create_list',
+  'rename_list',
+  'add',
+  'update',
+  'add_many',
+};
+
 Future<String?> perform(
   BuildContext context,
   String id,
@@ -23,6 +69,10 @@ Future<String?> perform(
   Future<bool> Function()? confirmRetry,
 }) async {
   final maps = SharedMapsScope.maybeRead(context)!;
+  if (_contributions.contains(action['action']) &&
+      !await agreeToMapRules(context)) {
+    return null;
+  }
   try {
     final before = maps.find(id);
     final MapActionError limit;
@@ -233,6 +283,9 @@ class SyncStatus extends StatelessWidget {
     SharedMap current,
   ) async {
     final reporting = current.status == MapStatus.removed;
+    if (!reporting && (!await agreeToMapRules(context) || !context.mounted)) {
+      return;
+    }
     if (!await confirm(
           context,
           reporting ? 'Send pending reports?' : 'Enable sync for this map?',

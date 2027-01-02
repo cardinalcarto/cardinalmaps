@@ -1881,6 +1881,7 @@ void main() {
       await tester.tap(shareButton('Mum'));
       await tester.pumpAndSettle();
       expect(find.textContaining('speaker’s permission'), findsOneWidget);
+      expect(find.textContaining('I agree not to impersonate'), findsOneWidget);
       expect(
         find.textContaining('uploads it, even if you cancel'),
         findsOneWidget,

@@ -23,6 +23,9 @@ class _ShareMapButtonState extends State<ShareMapButton> {
     final maps = SharedMapsScope.maybeRead(context)!;
     setState(() => _busy = true);
     try {
+      if (!await agreeToMapRules(context) || !mounted || widget.id != id) {
+        return;
+      }
       final link = await maps.invitation(id);
       if (!mounted ||
           widget.id != id ||

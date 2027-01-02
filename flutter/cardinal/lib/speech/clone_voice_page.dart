@@ -46,7 +46,7 @@ const cloneVoicePassage =
 
 /// What the user confirms before recording or choosing a file.
 const voiceConsent =
-    'This is my voice or I have permission to clone it. If a shared voice is reported, Cardinal moderators can hear it.';
+    'I have permission to clone this voice. I agree not to impersonate or harass anyone. Moderators can hear reported voices.';
 
 /// The shortest recording made into a voice: half the passage's 6 s. Shorter is more
 /// likely a Stop tapped by mistake, or a reading cut off near its start, than the

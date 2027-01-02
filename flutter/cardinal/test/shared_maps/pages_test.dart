@@ -40,9 +40,53 @@ void main() {
   setUp(() => maps = FakeMaps([demoMap()]));
   tearDown(() => maps.dispose());
 
+  testWidgets('a map needs affirmative agreement before the first write', (
+    tester,
+  ) async {
+    maps.rulesAccepted = false;
+    await enter(tester, maps);
+    Future<void> create() async {
+      await tap(tester, find.text('New map'));
+      await tester.enterText(find.byType(TextField), 'Saturday');
+      await tap(tester, find.text('Create'));
+      expect(find.text('Shared map rules'), findsOneWidget);
+      expect(maps.actions, isEmpty);
+    }
+
+    await create();
+    await tap(tester, find.text('Cancel'));
+    expect(maps.rulesAccepted, isFalse);
+    maps.failAcceptance = true;
+    await create();
+    await tap(tester, find.text('I agree'));
+    expect(maps.rulesAccepted, isFalse);
+    expect(maps.actions, isEmpty);
+    maps.failAcceptance = false;
+    await create();
+    await tap(tester, find.text('I agree'));
+    expect(maps.rulesAccepted, isTrue);
+    expect(maps.actions.single, {'action': 'create', 'title': 'Saturday'});
+    expect(maps.showNameWarning, isTrue);
+  });
+
+  testWidgets('reporting a map does not require accepting the rules', (
+    tester,
+  ) async {
+    maps.rulesAccepted = false;
+    await enter(tester, maps);
+    await tap(tester, find.text('Forest walk'));
+    await tap(tester, find.byTooltip('Map options'));
+    await tap(tester, find.text('Report map'));
+    await tap(tester, find.text('Shared without permission'));
+    await tap(tester, find.text('Send report'));
+    expect(maps.actions.single['action'], 'report_map');
+    expect(maps.rulesAccepted, isFalse);
+  });
+
   testWidgets(
     'a single profile edits both name and avatar before creating a map',
     (tester) async {
+      maps.rulesAccepted = false;
       await enter(tester, maps);
       expect(find.text('Moderation notices'), findsNothing);
       expect(find.textContaining(me.substring(0, 12)), findsNothing);
@@ -58,6 +102,10 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Marin');
       await tap(tester, find.text('🐼').last);
       await tap(tester, find.text('Save'));
+      expect(maps.profile.name, 'Misty Otter');
+      await tap(tester, find.text('Cancel'));
+      await tap(tester, find.text('Save'));
+      await tap(tester, find.text('I agree'));
       expect(maps.profile.encoded, '🐼 Marin');
       expect(find.text('Marin'), findsOneWidget);
       expect(find.text('🐼'), findsOneWidget);
