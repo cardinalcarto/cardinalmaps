@@ -35,6 +35,7 @@ import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/app_visibility.dart';
 import '../ui/cupertino_search_row.dart';
+import '../ui/startup_offers.dart';
 import '../units.dart';
 import 'callouts.dart';
 import 'connections.dart';
@@ -556,6 +557,10 @@ class _DirectionsPageState extends State<DirectionsPage>
     _watchWheelchair = settings
         .watch(wheelchairByDefault)
         .listen(_wheelchairChanged);
+    // A navigation request can open this page under the welcome and location
+    // prompts. Check permission once they've been answered, without asking again.
+    await StartupOffersScope.maybeOf(context)?.answeredSoFar();
+    if (!mounted) return;
     await directions.startFromMyLocation();
     if (mounted) setState(() => _resumed = true);
   }

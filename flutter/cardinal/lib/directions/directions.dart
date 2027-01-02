@@ -322,6 +322,7 @@ class Directions extends ChangeNotifier {
   /// Starts the trip from where you are, if you've allowed that and nothing else has been
   /// chosen as the start. Never asks for permission.
   Future<void> startFromMyLocation() async {
+    if (_disposed || _startChosen) return;
     final point = await _allowedPosition();
     if (_disposed || point == null || _startChosen) return;
     _from = RouteEndpoint.myLocation(point);
