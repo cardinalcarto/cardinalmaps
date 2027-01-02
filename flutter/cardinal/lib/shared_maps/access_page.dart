@@ -393,22 +393,16 @@ class MapAccessPage extends StatelessWidget {
               ),
               for (final member in map.members)
                 _member(context, map, member, maps.identity),
-              if (maps.canDiscardDraft(map) || map.members.length > 1) ...[
+              if (maps.canDiscardDraft(map)) ...[
                 const Divider(),
-                if (maps.canDiscardDraft(map))
-                  DiscardDraftTile(id: id, closePage: true)
-                else if (map.canLeave)
-                  ListTile(
-                    leading: const Icon(Icons.logout),
-                    title: const Text('Leave map'),
-                    onTap: () => _leave(context),
-                  )
-                else
-                  const ListTile(
-                    title: Text(
-                      'Make another member an editor before leaving.',
-                    ),
-                  ),
+                DiscardDraftTile(id: id, closePage: true),
+              ] else if (map.canLeave && map.members.length > 1) ...[
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.logout),
+                  title: const Text('Leave map'),
+                  onTap: () => _leave(context),
+                ),
               ],
               const SizedBox(height: 24),
             ],

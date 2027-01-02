@@ -436,6 +436,37 @@ void main() {
   );
 
   testWidgets(
+    'save feedback clears the restored place sheet after both pickers close',
+    (tester) async {
+      final maps = FakeMaps([demoMap(hasPlace: false)]);
+      addTearDown(maps.dispose);
+      await _open(tester, maps);
+      final sheet = _sheet(tester);
+      sheet.animateWithin(sheet.ranges.single.range, .6);
+      await tester.pumpAndSettle();
+      final height = sheet.extent;
+      expect(height, inExclusiveRange(appScreen.height / 2, appScreen.height));
+      await tap(tester, find.text('Add to shared map'));
+      await tap(tester, find.text('Forest walk'));
+      sheet.animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      expect(sheet.extent, greaterThan(height));
+      await tester.tap(find.text('Add'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(sheet.isTransitioning, isTrue);
+      expect(find.text('Added to shared map.'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(sheet.extent, closeTo(height, 1));
+      expect(find.text('Added to shared map.'), findsOneWidget);
+      expect(
+        snackBarRect(tester).bottom,
+        closeTo(appScreen.height - height - 8, 1),
+      );
+    },
+  );
+
+  testWidgets(
     'an editor changes one review, then adds the POI to another list',
     (tester) async {
       final maps = FakeMaps([_food()]);
@@ -472,6 +503,11 @@ void main() {
       );
       await tester.enterText(find.byType(TextField).last, 'Grab a sandwich');
       await tap(tester, find.text('Add'));
+      expect(find.text('Added to shared map.'), findsOneWidget);
+      expect(
+        snackBarRect(tester).bottom,
+        closeTo(appScreen.height - appNavigationBar - 8, 1),
+      );
       final add = maps.actions.last;
       expect(add['action'], 'add');
       expect(add['list'], cousin);

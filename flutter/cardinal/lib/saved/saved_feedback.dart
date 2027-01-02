@@ -6,42 +6,40 @@ import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
 
-/// Shows [message] as an iOS toast or a Material snack bar. Place feedback
-/// ([aboveSheet] false) avoids covering its actions when peeking and its
-/// title and controls when full.
-void showSheetMessage(
+/// Shows an iOS toast or a floating Material snack bar. On iOS, place
+/// feedback clears the title and controls when the card fills the screen.
+Future<void> showSheetMessage(
   BuildContext context,
   String message, {
   String? action,
   VoidCallback? onAction,
   double above = 0,
-  bool aboveSheet = true,
-}) {
-  final view = SheetScaffold.maybeViewOf(context);
+  bool bottomOnFullSheet = false,
+}) async {
+  var view = SheetScaffold.maybeViewOf(context);
+  if (view != null && view.controller.isTransitioning) {
+    await SheetScaffold.waitForClosingPages(context);
+    if (!context.mounted) return;
+    view = SheetScaffold.maybeViewOf(context);
+  }
   if (isCupertinoOf(context)) {
     showToast(
       context,
       message,
       action: action,
       onAction: onAction,
-      bottom: !aboveSheet && view != null && view.expansion > 0,
+      bottom: bottomOnFullSheet && view != null && view.expansion > 0,
     );
     return;
   }
-  final double bottom;
-  if (view == null) {
-    bottom = MediaQuery.viewPaddingOf(context).bottom;
-  } else if (!aboveSheet) {
-    // Leave room for the place actions, and the navigation bar on return.
-    // A floating snackbar already clears the system navigation area.
-    bottom = SheetScaffold.bottomBarHeightOf(context);
-  } else {
-    final geometry = view.geometry;
-    final full = view.extent >= geometry.maxExtent - 1;
-    // Above the sheet, or the bottom bar when the sheet's under it or covers it all.
-    bottom = full
-        ? geometry.padding.bottom + SheetScaffold.bottomBarHeightOf(context)
-        : math.max(view.extent, view.bottomBarCover);
+  // A floating snack bar already clears the system navigation area.
+  // When the sheet fills the screen, clear only the visible bottom bar.
+  double bottom = 0;
+  if (view != null) {
+    final cover = view.expansion > 0
+        ? view.bottomBarCover
+        : view.obscured.bottom;
+    bottom = math.max(0.0, cover - view.geometry.padding.bottom);
   }
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()

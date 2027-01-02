@@ -1,4 +1,5 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../map/place_layers_sheet.dart';
@@ -33,13 +34,36 @@ class SharedVisibilityTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = list == null ? map.visible : list!.visible;
+    void toggle() => showOnMap(context, map, state != true, list: list?.id);
+    final label = Text(
+      'Show on map',
+      style: Theme.of(context).textTheme.labelLarge,
+    );
+    if (isCupertinoOf(context)) {
+      return Semantics(
+        checked: state ?? false,
+        mixed: state == null,
+        child: CupertinoButton(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
+          minimumSize: const Size.square(44),
+          onPressed: toggle,
+          child: Row(
+            children: [
+              CupertinoLayerIndicator(state),
+              const SizedBox(width: 6),
+              Flexible(child: label),
+            ],
+          ),
+        ),
+      );
+    }
     return CheckboxListTile.adaptive(
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
-      title: Text('Show on map', style: Theme.of(context).textTheme.labelLarge),
+      title: label,
       value: state,
       tristate: true,
-      onChanged: (_) => showOnMap(context, map, state != true, list: list?.id),
+      onChanged: (_) => toggle(),
     );
   }
 }

@@ -553,7 +553,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     showSheetMessage(
       context,
       'Saved',
-      aboveSheet: false,
+      bottomOnFullSheet: true,
       action: 'Move…',
       onAction: _moveSaved,
     );
@@ -607,7 +607,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       fields.remove
           ? 'Removed from Saved'
           : 'Moved to ${destinationName(_savedTree!, fields.list)}',
-      aboveSheet: false,
+      bottomOnFullSheet: true,
       action: 'Undo',
       onAction: () => unawaited(saved.restore(undo)),
     );
@@ -633,7 +633,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
         ([], [final one]) => 'Removed from ${destinationName(tree, one)}',
         _ => 'Updated where it\'s saved',
       },
-      aboveSheet: false,
+      bottomOnFullSheet: true,
       action: 'Undo',
       onAction: () => unawaited(saved.restore(undo)),
     );

@@ -1,12 +1,13 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../shared_maps/common.dart';
+import '../saved/saved_feedback.dart';
 import '../shared_maps/controller.dart';
 import '../shared_maps/open_place.dart';
 import '../shared_maps/place_editor.dart';
 import '../shared_maps/place_menu.dart';
 import '../shared_maps/profile_ui.dart';
+import '../shared_maps/sheet.dart';
 import '../store/store.dart';
 import 'place_section.dart';
 
@@ -44,7 +45,11 @@ PlaceSection? socialSection(
                   AddToMap(place: place),
                 );
                 if (added == true && context.mounted) {
-                  message(context, 'Added to shared map.');
+                  showSheetMessage(
+                    context,
+                    'Added to shared map.',
+                    bottomOnFullSheet: true,
+                  );
                 }
               },
             ),

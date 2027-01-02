@@ -7,6 +7,7 @@ import 'package:cardinal/shared_maps/map_page.dart';
 import 'package:cardinal/shared_maps/maps_page.dart';
 import 'package:cardinal/shared_maps/model.dart';
 import 'package:cardinal/shared_maps/place_editor.dart';
+import 'package:cardinal/shared_maps/profile_ui.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:drift/native.dart';
@@ -39,6 +40,40 @@ void main() {
   late FakeMaps maps;
   setUp(() => maps = FakeMaps([demoMap()]));
   tearDown(() => maps.dispose());
+
+  testWidgets('100 members show three avatars on the card and two inline', (
+    tester,
+  ) async {
+    maps.setMaps([
+      SharedMap({
+        'id': mapId,
+        'state': 'active',
+        'title': {'value': 'Forest walk', 'author': me, 'op': mapOp},
+        'role': 'viewer',
+        'members': [
+          for (var i = 0; i < 100; i++)
+            {
+              'id': 'member$i',
+              'op': 'op$i',
+              'name': '🐢 Member $i',
+              'role': 'viewer',
+              'blocked': false,
+              'leaving': false,
+            },
+        ],
+      }),
+    ]);
+    await enter(tester, maps, platform: TargetPlatform.iOS);
+    final faces = find.descendant(
+      of: find.byType(MemberAvatars),
+      matching: find.byType(MapAvatar),
+    );
+    expect(find.text('100 members'), findsOneWidget);
+    expect(faces, findsNWidgets(3));
+    await tap(tester, find.text('Forest walk'));
+    expect(faces, findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('100 members')), findsOneWidget);
+  });
 
   testWidgets('a map needs affirmative agreement before the first write', (
     tester,
@@ -222,7 +257,7 @@ void main() {
     expect(find.byType(SharedMapsPage), findsOneWidget);
   });
 
-  testWidgets('the last editor can delete or promote a member before leaving', (
+  testWidgets('the last editor can delete without a promotion prompt', (
     tester,
   ) async {
     maps.setMaps([demoMap(otherRole: 'viewer')]);
@@ -232,7 +267,7 @@ void main() {
     expect(find.text('Leave map'), findsNothing);
     expect(
       find.text('Make another member an editor before leaving.'),
-      findsOneWidget,
+      findsNothing,
     );
     await tester.pageBack();
     await tester.pumpAndSettle();
