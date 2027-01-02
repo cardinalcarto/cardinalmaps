@@ -192,9 +192,6 @@ void main() {
 
   group('the first launch', () {
     const title = 'Enable location?';
-    const text =
-        'Cardinal Maps uses your location to show you on the map and guide you turn by turn. '
-        'Online search uses your approximate location to find places nearby.';
 
     Future<StartupOffers> launch(
       WidgetTester tester, {
@@ -243,7 +240,19 @@ void main() {
       final map = FakeMap();
       await launch(tester, map: map, settings: settings, source: source);
       expect(find.text(title), findsOneWidget);
-      expect(find.text(text), findsOneWidget);
+      expect(
+        find.textContaining('precise location during your trip'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('the screen is off'), findsOneWidget);
+      expect(
+        find.textContaining('approximate location for search'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('directions, rerouting and nearby transit'),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('No'));
       await tester.pumpAndSettle();
@@ -253,6 +262,54 @@ void main() {
 
       await launch(tester, map: map, settings: settings, source: source);
       expect(find.text(title), findsNothing);
+    });
+
+    testWidgets(
+      'after declining, My location explains again before asking Android',
+      (tester) async {
+        final source = FakeLocation(permission: LocationPermission.denied);
+        await launch(
+          tester,
+          map: FakeMap(),
+          settings: SettingsStore.inMemory(),
+          source: source,
+        );
+        await tester.tap(find.text('No'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('My location'));
+        await tester.pumpAndSettle();
+        expect(find.text(title), findsOneWidget);
+        expect(source.asked, 0);
+        await tester.tap(find.text('Yes'));
+        await tester.pumpAndSettle();
+        expect(source.asked, 1);
+      },
+    );
+
+    testWidgets('the map releases its own fixes when the app is hidden', (
+      tester,
+    ) async {
+      final source = FakeLocation();
+      await launch(
+        tester,
+        map: FakeMap(),
+        settings: SettingsStore.inMemory(),
+        source: source,
+      );
+      expect(source.positionsController.hasListener, isTrue);
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(source.positionsController.hasListener, isFalse);
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(source.positionsController.hasListener, isTrue);
+      expect(source.asked, 0);
     });
 
     testWidgets(
@@ -449,6 +506,42 @@ void main() {
       },
     );
 
+    for (final answer in ['No', 'Yes']) {
+      for (final before in [false, true]) {
+        testWidgets(
+          'manual $answer ${before ? "before" : "after"} drawing prevents a second offer',
+          (tester) async {
+            final map = _SlowMap();
+            final source = FakeLocation(permission: LocationPermission.denied);
+            final settings = SettingsStore.inMemory();
+            final startup = await launch(
+              tester,
+              map: map,
+              settings: settings,
+              source: source,
+            );
+            await tester.tap(find.byTooltip('My location'));
+            await tester.pumpAndSettle();
+            expect(find.text(title), findsOneWidget);
+            if (!before) {
+              map.drawn.complete();
+              await tester.pumpAndSettle();
+            }
+            await tester.tap(find.text(answer));
+            await tester.pumpAndSettle();
+            if (before) {
+              map.drawn.complete();
+              await tester.pumpAndSettle();
+            }
+            expect(find.text(title), findsNothing);
+            expect(source.asked, answer == 'Yes' ? 1 : 0);
+            expect(await settings.get(locationOffered), isTrue);
+            await startup.answered();
+          },
+        );
+      }
+    }
+
     testWidgets("doesn't wait forever for a map that never finishes", (
       tester,
     ) async {
@@ -477,6 +570,15 @@ void main() {
   });
 
   group('following', () {
+    test('a pending permission check cannot restart fixes after hiding or disposal', () async {
+      final source = FakeLocation();
+      final tracker = LocationTracker(FakeMap(), source: source);
+      final start = tracker.startIfAllowed();
+      tracker.dispose();
+      await start;
+      expect(source.positionsController.hasListener, isFalse);
+    });
+
     test('starts at once if you allowed it before, without asking', () async {
       final map = FakeMap();
       final source = FakeLocation();
