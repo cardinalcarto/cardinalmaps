@@ -64,6 +64,14 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Android Auto discovers navigation support on the phone activity.
+                 While projected, the host delivers requests to the car Session. -->
+            <intent-filter>
+                <action android:name="androidx.car.app.action.NAVIGATE"/>
+                <action android:name="android.intent.action.NAVIGATE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="geo"/>
+            </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>

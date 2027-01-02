@@ -72,6 +72,7 @@ object AppEngine {
         documentPicker = DocumentPicker(app, messenger) { navigation?.activity }
         // A car's screen is told of the trip from this engine (see `CarBridge`).
         CarBridge.attachPhone(messenger)
+        NavigationIntents.attach(messenger)
         RedemptionLinks.attach(messenger)
         // The app's log lines go to Dart too, for the trip's session log
         // (`native_log.dart`), from whichever thread logs them.
@@ -151,6 +152,7 @@ object AppEngine {
         speechPlayer?.dispose()
         speechPlayer = null
         CarBridge.detachPhone()
+        NavigationIntents.detach()
         RedemptionLinks.detach()
         NavLog.sink = null
         engine.destroy()

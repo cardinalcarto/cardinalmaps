@@ -1,7 +1,8 @@
 /// Directions and places other apps ask for: from Apple Maps, which hands trips to
 /// routing apps; from anything that opens a `geo-navigation:` URL, which the system
 /// sends the default navigation app; and from `geo:` links to places and addresses.
-/// `MapRequests.swift` receives them on iOS.
+/// `MapRequests.swift` receives them on iOS. Android sends NAVIGATE
+/// intents for the phone here too. Android Auto uses the same parser.
 library;
 
 import 'dart:async';
@@ -152,6 +153,8 @@ sealed class MapRequest {
   static MapRequest? fromMessage(Object? message) {
     if (message is! Map) return null;
     switch (message['type']) {
+      case 'navigate':
+        return fromAndroidNavigation(message['url']);
       case 'url':
         final url = message['url'];
         final uri = url is String ? Uri.tryParse(url) : null;
@@ -175,6 +178,41 @@ sealed class MapRequest {
 
   /// What a `geo:` URI shows: see [_fromGeo].
   static MapRequest? fromGeo(Uri uri) => _fromGeo(uri);
+
+  /// Assistant and POI apps supply a geo URI. A query takes precedence
+  /// over the coordinates, which can be the origin. Never turn an
+  /// unsupported extra stop or avoidance into an unconstrained trip.
+  static DirectionsRequest? fromAndroidNavigation(Object? url) {
+    if (url is! String || url.length > 4096) return null;
+    try {
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          uri.scheme != 'geo' ||
+          uri.hasAuthority ||
+          uri.hasFragment) {
+        return null;
+      }
+      final params = uri.queryParametersAll;
+      if (params.values.any((values) => values.length != 1)) return null;
+      final query = uri.queryParameters;
+      if ((query['intent'] ?? 'navigation') != 'navigation' ||
+          (query['avoid'] ?? '').isNotEmpty) {
+        return null;
+      }
+      final mode = switch (query['mode']) {
+        null || 'd' => TravelMode.driving,
+        'b' => TravelMode.cycling,
+        'w' => TravelMode.walking,
+        'r' => TravelMode.transit,
+        _ => null,
+      };
+      final to = _fromGeo(uri, navigate: true)?.place;
+      if (to == null || mode == null) return null;
+      return DirectionsRequest(to: to, mode: mode);
+    } on FormatException {
+      return null;
+    }
+  }
 
   /// What a `geo-navigation:` URL asks for, or null if it asks for nothing this
   /// understands.
@@ -230,7 +268,7 @@ sealed class MapRequest {
 /// address to look up; `geo:<lat>,<lng>?q=<lat>,<lng>(<label>)` is the second point,
 /// named; and `geo:<lat>,<lng>?q=<name>` is the place of that name there, or the
 /// point by that name if search finds none near it.
-PlaceRequest? _fromGeo(Uri uri) {
+PlaceRequest? _fromGeo(Uri uri, {bool navigate = false}) {
   if (uri.scheme.toLowerCase() != 'geo') return null;
   final sections = Uri.decodeComponent(uri.path).split(';');
   for (final parameter in sections.skip(1)) {
@@ -243,10 +281,25 @@ PlaceRequest? _fromGeo(Uri uri) {
   final parts = sections.first.split(',');
   final lat = parts.isNotEmpty ? double.tryParse(parts[0].trim()) : null;
   final lng = parts.length > 1 ? double.tryParse(parts[1].trim()) : null;
-  final point = lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180
+  final point =
+      lat == null ||
+          lng == null ||
+          !lat.isFinite ||
+          !lng.isFinite ||
+          lat.abs() > 90 ||
+          lng.abs() > 180
       ? null
       : LngLat(lng, lat);
   final q = uri.queryParameters['q']?.trim();
+  if (navigate &&
+      (point == null ||
+          parts.length > 3 ||
+          (parts.length == 3 &&
+              double.tryParse(parts.last)?.isFinite != true) ||
+          q == '' ||
+          (q != null && RegExp(r'[\x00-\x1f]').hasMatch(q)))) {
+    return null;
+  }
   if (q == null || q.isEmpty) {
     return point == null ? null : PlaceRequest(RequestedPlace.point(point));
   }
@@ -258,8 +311,17 @@ PlaceRequest? _fromGeo(Uri uri) {
         RequestedPlace.point(labeled, name: label.isEmpty ? null : label),
       );
     }
+    if (navigate && RequestedPlace._coordinate.hasMatch(m[1]!.trim())) {
+      return null;
+    }
   }
   final asked = RequestedPlace.fromText(q)!;
+  if (navigate) {
+    if (asked.point == null && RequestedPlace._coordinate.hasMatch(q)) {
+      return null;
+    }
+    return PlaceRequest(asked);
+  }
   // `0,0` is no point: Android's way of asking only to look up the query.
   if (point == null || asked.point != null || (lat == 0 && lng == 0)) {
     return PlaceRequest(asked);
@@ -335,7 +397,8 @@ class PlaceRequest extends MapRequest {
 /// Search goes where the app's search does: to the device in offline mode, online
 /// otherwise.
 ///
-/// A trip under way is ended first: the request is for a new one. Only the latest
+/// On iOS a trip under way is ended first. A phone NAVIGATE intent on
+/// Android mustn't stop guidance or replace a trip started during lookup. Only the latest
 /// request counts: one still being looked up when another comes is dropped.
 class MapRequests {
   MapRequests({
@@ -346,6 +409,7 @@ class MapRequests {
     required this.offlineMode,
     required this.location,
     required this.endTrip,
+    this.tripInProgress,
     this.lang,
     this.channel = const MethodChannel('cardinal/maps'),
   });
@@ -359,6 +423,10 @@ class MapRequests {
 
   /// Ends the trip under way, if there is one.
   final Future<void> Function() endTrip;
+
+  /// On Android, refuse incoming phone intents during a trip. Only iOS
+  /// navigation handoffs may end a trip without a separate confirmation.
+  final bool Function()? tripInProgress;
   final String? lang;
   final MethodChannel channel;
 
@@ -378,7 +446,7 @@ class MapRequests {
       if (call.method != 'request') {
         throw MissingPluginException('cardinal/maps: ${call.method}');
       }
-      unawaited(open(MapRequest.fromMessage(call.arguments)));
+      unawaited(_receive(call.arguments));
     });
     final List<Object?>? pending;
     try {
@@ -388,21 +456,38 @@ class MapRequests {
     }
     // Only the last matters: each takes the place of the one before.
     if (pending case [..., final last]) {
-      await open(MapRequest.fromMessage(last));
+      await _receive(last);
     }
   }
 
+  Future<void> _receive(Object? message) async {
+    final request = MapRequest.fromMessage(message);
+    if (request == null && message is Map && message['type'] == 'navigate') {
+      _latest++;
+      _message("Can't use those directions");
+      return;
+    }
+    await open(request, exact: message is Map && message['type'] == 'navigate');
+  }
+
   /// Shows what [request] asks for.
-  Future<void> open(MapRequest? request) async {
+  Future<void> open(MapRequest? request, {bool exact = false}) async {
     if (request == null) return;
     final run = ++_latest;
-    bool stale() => run != _latest;
+    bool stale() {
+      if (run != _latest) return true;
+      if (tripInProgress?.call() != true) return false;
+      _message('End your current trip first');
+      return true;
+    }
+
+    if (stale()) return;
     switch (request) {
       case PlaceRequest(:final place):
         final found = await _resolve(place);
         if (stale()) return;
         if (found == null) return _notFound(place);
-        await endTrip();
+        if (tripInProgress == null) await endTrip();
         if (stale()) return;
         router.go(placeLocation(found.id));
       case DirectionsRequest(:final from, :final to, :final mode):
@@ -413,7 +498,7 @@ class MapRequests {
         }
         final requestedOrigin = from != null && !from.myLocation ? from : null;
         final (destination, origin) = await (
-          _resolve(to),
+          _resolve(to, exact: exact),
           requestedOrigin == null
               ? Future<Place?>.value()
               : _resolve(requestedOrigin),
@@ -423,7 +508,7 @@ class MapRequests {
         if (requestedOrigin != null && origin == null) {
           return _notFound(requestedOrigin);
         }
-        await endTrip();
+        if (tripInProgress == null) await endTrip();
         if (stale()) return;
         router.go(
           directionsLocation(destination.id, from: origin?.id, mode: mode),
@@ -433,10 +518,13 @@ class MapRequests {
 
   /// The stored place [requested] names, or null if it's where you are or couldn't be
   /// found.
-  Future<Place?> _resolve(RequestedPlace requested) async {
+  Future<Place?> _resolve(
+    RequestedPlace requested, {
+    bool exact = false,
+  }) async {
     if (requested.myLocation) return null;
     if (requested.point case final point?) {
-      if (requested.name case final name?) {
+      if (requested.name case final name? when !exact) {
         final match = await _search(name, focus: point, near: point);
         if (match != null) return places.put(match);
       }
@@ -473,7 +561,7 @@ class MapRequests {
         }
       }
     } on Object catch (e) {
-      debugPrint('map request: searching "$query": $e');
+      debugPrint('map request: search failed (${e.runtimeType})');
     }
     return null;
   }
@@ -485,7 +573,9 @@ class MapRequests {
   Future<LngLat?> _here() async {
     try {
       if (!locationAllowed(await location.checkPermission())) return null;
-      final fix = await location.current().timeout(const Duration(seconds: 2));
+      final fix = await location
+          .current(recentOnly: true)
+          .timeout(const Duration(seconds: 2));
       return fix == null ? null : LngLat(fix.lng, fix.lat);
     } on Object {
       return null;
@@ -493,15 +583,17 @@ class MapRequests {
   }
 
   void _notFound(RequestedPlace requested) {
+    final what = requested.query ?? requested.name;
+    _message(
+      what == null ? "Couldn't find that place" : "Couldn't find “$what”",
+    );
+  }
+
+  void _message(String text) {
     // The navigator's own context is above its overlay, so the toast is put in that.
     final navigator = router.routerDelegate.navigatorKey.currentState;
     final overlay = navigator?.overlay;
     if (navigator == null || !navigator.mounted || overlay == null) return;
-    final what = requested.query ?? requested.name;
-    showToast(
-      navigator.context,
-      what == null ? "Couldn't find that place" : "Couldn't find “$what”",
-      overlay: overlay,
-    );
+    showToast(navigator.context, text, overlay: overlay);
   }
 }

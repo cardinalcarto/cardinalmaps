@@ -6,8 +6,8 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
-import 'package:routing/routing.dart';
 
+import '../directions/map_requests.dart' show MapRequest, RequestedPlace;
 import '../directions/route_source.dart';
 import '../geocoder/address.dart';
 import '../l10n/app_localizations.dart';
@@ -29,9 +29,15 @@ const carPlacesMost = 50;
 /// as many screens, and has fewer under them.
 const carSavedDepth = 2;
 
-/// How long a place chosen on the car waits for where you are before it says it
-/// couldn't be had.
-const carLocationWait = Duration(seconds: 30);
+/// Budget per loading step, including getting a current position.
+const carLocationWait = Duration(seconds: 9);
+
+typedef CarSearch = Future<List<Place>> Function(
+  String query,
+  LngLat focus,
+  Future<void> abort,
+);
+typedef CarChoice = Future<int?> Function(List<Place> places, bool replacing);
 
 /// A list of saved places as the car shows it: the pinned places (at the top only),
 /// then the lists in it, then its places.
@@ -149,6 +155,8 @@ class CarDestinations {
     required this.routes,
     required this.location,
     required this._words,
+    this.search,
+    this.onTripStarted,
   });
 
   final NavigationController controller;
@@ -157,6 +165,8 @@ class CarDestinations {
   final RouteSource routes;
   final LocationSource location;
   final AppLocalizations Function() _words;
+  final CarSearch? search;
+  final VoidCallback? onTripStarted;
 
   void Function(String method, Object? arguments)? _send;
   StreamSubscription<SavedTree>? _watchSaved;
@@ -164,13 +174,8 @@ class CarDestinations {
   CarSavedList _saved = const CarSavedList(null, lists: [], places: []);
   List<Place> _recents = const [];
 
-  /// The places last sent, by the ID they were sent under, with the name a trip to
-  /// one is given.
-  Map<String, ({String name, LngLat at})> _offered = const {};
-
-  /// Which run of [start] this is, so work for an earlier one that finishes late, as
-  /// directions asked for before the car went, is dropped.
-  int _run = 0;
+  /// Points to offer by ID, with their saved or recent display names.
+  Map<String, RequestedPlace> _offered = const {};
 
   /// Completes to give up the directions being found.
   Completer<void>? _finding;
@@ -183,7 +188,6 @@ class CarDestinations {
   void start(void Function(String method, Object? arguments) send) {
     stop();
     _send = send;
-    _run++;
     _sentPlaces = null;
     controller.addListener(_tripChanged);
     _watchSaved = saved.watch().listen((tree) {
@@ -199,15 +203,13 @@ class CarDestinations {
   /// Stops, as the car goes: directions being found are given up.
   void stop() {
     if (_send == null) return;
-    _run++;
     _send = null;
     controller.removeListener(_tripChanged);
     unawaited(_watchSaved?.cancel());
     unawaited(_watchRecents?.cancel());
     _watchSaved = null;
     _watchRecents = null;
-    _finding?.complete();
-    _finding = null;
+    cancel();
     _problem = false;
     _offered = const {};
   }
@@ -216,14 +218,14 @@ class CarDestinations {
     final send = _send;
     if (send == null) return;
     final words = _words();
-    final offered = <String, ({String name, LngLat at})>{};
+    final offered = <String, RequestedPlace>{};
     Map<String, Object?> row(
       String id,
       String name,
       String? detail,
       LngLat at,
     ) {
-      offered[id] = (name: name, at: at);
+      offered[id] = RequestedPlace.point(at, name: name);
       return {
         CarKeys.id: id,
         CarKeys.name: name,
@@ -305,28 +307,130 @@ class CarDestinations {
       _setProblem(_words().carDirectionsFailed);
       return;
     }
-    final run = _run;
+    await _find(place, confirmLongTrip: confirmLongTrip);
+  }
+
+  /// A new Assistant or POI request supersedes any pending lookup. Keep
+  /// guidance running until a replacement is chosen and routable.
+  Future<void> navigate(
+    Object? uri, {
+    required CarChoice choose,
+    required Future<bool?> Function() confirmLongTrip,
+  }) async {
+    if (_send == null) return;
+    cancel();
+    final request = MapRequest.fromAndroidNavigation(uri);
+    final to = request?.to;
+    if (to == null || request?.mode != TravelMode.driving) {
+      _setProblem(_words().carUnsupportedDirections);
+      return;
+    }
+    _send?.call('finding', _words().carFindingRoute);
+    await _find(to, choose: choose, confirmLongTrip: confirmLongTrip);
+  }
+
+  /// End in the car, loss of navigation focus, or a disconnected session
+  /// also cancels a search or route that hasn't reached Start yet.
+  void cancel() {
+    _finding?.complete();
+    _finding = null;
+  }
+
+  Future<void> _find(
+    RequestedPlace requested, {
+    CarChoice? choose,
+    Future<bool?> Function()? confirmLongTrip,
+  }) async {
     final finding = _finding = Completer<void>();
+    final trip = controller.tripId;
+    bool current() => identical(_finding, finding) && trip == controller.tripId;
+    // One budget per loading step. Time spent choosing isn't a network wait.
+    final watch = Stopwatch()..start();
+    Duration remaining() => carLocationWait - watch.elapsed;
+    final words = _words();
+    Future<LngLat?> here() async {
+      final (:at, :problem) = await _whereYouAre().timeout(remaining());
+      if (!current()) return null;
+      if (at == null) {
+        _setProblem(_locationWords(problem ?? LocationProblem.failed, words));
+      }
+      return at;
+    }
+
     _setProblem(null);
     try {
-      final words = _words();
-      final (:at, :problem) = await _whereYouAre();
-      if (run != _run || controller.state != NavigationState.idle) return;
-      if (at != null && isLongTrip(at, place.at)) {
-        final proceed = await confirmLongTrip?.call();
-        if (proceed != true ||
-            run != _run ||
-            controller.state != NavigationState.idle) {
+      var at = await here();
+      if (at == null || !current()) return;
+      final replacing = controller.state != NavigationState.idle;
+      final point = requested.point;
+      final matches = point != null
+          ? [pointPlace(point, name: requested.name)]
+          : await search
+                ?.call(requested.query!, at, finding.future)
+                .timeout(remaining());
+      if (!current()) return;
+      if (matches == null || matches.isEmpty) {
+        _setProblem(words.carDestinationNotFound);
+        return;
+      }
+      // A coordinate is unambiguous. For text, let the driver see which
+      // place matched, even if there was just one result.
+      var place = matches.first;
+      if (point == null || replacing) {
+        final answer = await choose?.call(matches, replacing);
+        if (!current() ||
+            answer == null ||
+            answer < 0 ||
+            answer >= matches.length) {
           return;
         }
+        place = matches[answer];
+        watch.reset();
+        _send?.call('finding', words.carFindingRoute);
+        // The driver may have travelled while the list was open.
+        at = await here();
+        if (at == null || !current()) return;
       }
-      final String? status = at == null
-          ? _locationWords(problem ?? LocationProblem.failed, words)
-          : await _navigate(at, place, finding.future, words);
-      if (run != _run) return;
-      if (status != null) _setProblem(status);
+      if (isLongTrip(at, place.center)) {
+        final proceed = await confirmLongTrip?.call();
+        if (!current() || proceed != true) return;
+        watch.reset();
+        at = await here();
+        if (at == null || !current()) return;
+      }
+      final found = await routes
+          .routes(
+            mode: TravelMode.driving,
+            wheelchair: false,
+            from: at,
+            to: place.center,
+            abort: finding.future,
+          )
+          .timeout(remaining());
+      if (!current()) return;
+      final route = found.firstOrNull;
+      if (route == null) {
+        _setProblem(words.navigationRerouteNoRoute);
+        return;
+      }
+      if (controller.state != NavigationState.idle) {
+        // End resets the trip synchronously. Take up the new trip before
+        // SharedFixes releases the background hold at the next microtask.
+        unawaited(controller.end());
+      }
+      controller.start(
+        route: route,
+        mode: TravelMode.driving,
+        wheelchair: false,
+        destinationName: placeTitle(place),
+      );
+      onTripStarted?.call();
+    } on Object catch (e) {
+      if (!current()) return;
+      debugPrint('car: directions failed (${e.runtimeType})');
+      _setProblem(_failureWords(RerouteFailure.of(e), words));
     } finally {
-      if (identical(_finding, finding)) _finding = null;
+      if (identical(_finding, finding)) cancel();
     }
   }
 
@@ -341,10 +445,7 @@ class CarDestinations {
       }
       // Bounded: while it's waited for, the car's spinner shows and no other place can
       // be chosen there.
-      final fix = await location.current().timeout(
-        carLocationWait,
-        onTimeout: () => null,
-      );
+      final fix = await location.current(recentOnly: true);
       return fix == null
           ? (at: null, problem: LocationProblem.failed)
           : (at: LngLat(fix.lng, fix.lat), problem: null);
@@ -354,50 +455,12 @@ class CarDestinations {
     }
   }
 
-  /// Navigates the best route [from] to [place]; what the car shows for why not if
-  /// there's none.
-  Future<String?> _navigate(
-    LngLat from,
-    ({String name, LngLat at}) place,
-    Future<void> abort,
-    AppLocalizations words,
-  ) async {
-    final run = _run;
-    final List<DirectionsRoute> found;
-    try {
-      found = await routes.routes(
-        mode: TravelMode.driving,
-        wheelchair: false,
-        from: from,
-        to: place.at,
-        abort: abort,
-      );
-    } on Object catch (e) {
-      if (run != _run) return null;
-      debugPrint('car: directions: $e');
-      return _failureWords(RerouteFailure.of(e), words);
-    }
-    if (run != _run) return null;
-    final route = found.firstOrNull;
-    if (route == null) return words.navigationRerouteNoRoute;
-    // Started on the phone meanwhile.
-    if (controller.state != NavigationState.idle) return null;
-    controller.start(
-      route: route,
-      mode: TravelMode.driving,
-      wheelchair: false,
-      destinationName: place.name,
-    );
-    return null;
-  }
-
-  /// What the trip screen says for [problem] (as `navigationNoticeOf` words it).
   static String _locationWords(
     LocationProblem problem,
     AppLocalizations words,
   ) => switch (problem) {
-    LocationProblem.off => words.navigationLocationOff,
-    LocationProblem.denied => words.navigationLocationDenied,
+    LocationProblem.off => words.carEnableLocation,
+    LocationProblem.denied => words.carAllowLocation,
     LocationProblem.failed => words.navigationLocationFailed,
   };
 

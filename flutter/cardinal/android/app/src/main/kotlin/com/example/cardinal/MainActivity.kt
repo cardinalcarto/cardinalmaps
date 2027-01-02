@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var creating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        NavigationIntents.take(intent, restored = savedInstanceState != null)
         val link = takePrivateLink(intent)
         creating = true
         // Before Flutter reads the intent for a page to open. Not when recreated.
@@ -41,6 +42,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        NavigationIntents.take(intent)
         val link = takePrivateLink(intent)
         RedemptionLinks.take(this, intent)
         super.onNewIntent(intent)

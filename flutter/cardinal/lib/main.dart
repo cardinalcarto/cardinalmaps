@@ -258,47 +258,6 @@ void main() {
       () => simulated.route.value = navigation.route?.navigable,
     );
   }
-  // A car's screen shows the trip too, when one's connected: CarPlay or Android Auto.
-  // With no trip it shows where you are, and starts trips to saved and recent places.
-  // All of it runs here, not in the widgets: a car can start this engine without the
-  // phone's screen.
-  if (defaultTargetPlatform == TargetPlatform.iOS ||
-      defaultTargetPlatform == TargetPlatform.android) {
-    CarLink(
-      controller: navigation,
-      settings: store.settings,
-      tiles: mapTiles,
-      tileChanges: offline.tileChanges,
-      offlineMode: offlineMode,
-      // Where you are, as last known: free drive moves it from there once it has a
-      // fix. Without one, where the phone's map is, or was.
-      view: () async =>
-          switch (await const GeolocatorSource().lastKnown()) {
-            final here? => MapViewport(
-              lng: here.lng,
-              lat: here.lat,
-              zoom: carOpeningMaxZoom,
-            ),
-            null => null,
-          } ??
-          MapViewport.of(map) ??
-          openingView(await store.settings.get(savedViewport)),
-      freeDrive: true,
-      freeDriveInBackground: defaultTargetPlatform == TargetPlatform.iOS,
-      endTripCarLeaves: defaultTargetPlatform == TargetPlatform.iOS,
-      unattendedArrivalTimeout: defaultTargetPlatform == TargetPlatform.android
-          ? arrivedTimeout
-          : null,
-      destinations: CarDestinations(
-        controller: navigation,
-        saved: store.saved,
-        recents: store.recentSearches,
-        routes: routes,
-        location: const GeolocatorSource(),
-        words: deviceLocalizations,
-      ),
-    ).start();
-  }
   // Directions, go mode and nearby transit share each area's real-time messages,
   // fetched in offline mode too while live transit is on.
   final realtime = AreaRealtimeFeeds(
@@ -373,6 +332,62 @@ void main() {
   );
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
+  // A car's screen shows the trip too, when one's connected: CarPlay or Android Auto.
+  // With no trip it shows where you are, and starts trips to saved and recent places.
+  // All of it runs here, not in the widgets: a car can start this engine without the
+  // phone's screen.
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android) {
+    CarLink(
+      controller: navigation,
+      settings: store.settings,
+      tiles: mapTiles,
+      tileChanges: offline.tileChanges,
+      offlineMode: offlineMode,
+      // Where you are, as last known: free drive moves it from there once it has a
+      // fix. Without one, where the phone's map is, or was.
+      view: () async =>
+          switch (await const GeolocatorSource().lastKnown()) {
+            final here? => MapViewport(
+              lng: here.lng,
+              lat: here.lat,
+              zoom: carOpeningMaxZoom,
+            ),
+            null => null,
+          } ??
+          MapViewport.of(map) ??
+          openingView(await store.settings.get(savedViewport)),
+      freeDrive: true,
+      freeDriveInBackground: defaultTargetPlatform == TargetPlatform.iOS,
+      endTripCarLeaves: defaultTargetPlatform == TargetPlatform.iOS,
+      unattendedArrivalTimeout: defaultTargetPlatform == TargetPlatform.android
+          ? arrivedTimeout
+          : null,
+      destinations: CarDestinations(
+        controller: navigation,
+        saved: store.saved,
+        recents: store.recentSearches,
+        routes: routes,
+        location: const GeolocatorSource(),
+        words: deviceLocalizations,
+        search: (query, focus, abort) async {
+          final geocoder = await offlineMode.current()
+              ? offlineGeocoder
+              : onlineGeocoder;
+          return geocoder.search(
+            query,
+            focus: focus,
+            lang: PlatformDispatcher.instance.locale.toLanguageTag(),
+            limit: 5,
+            abort: abort,
+          );
+        },
+        onTripStarted: defaultTargetPlatform == TargetPlatform.android
+            ? () => showCarNavigation(router, navigation)
+            : null,
+      ),
+    ).start();
+  }
   // The sideload flavor's purchases arrive as links, whatever the app is showing.
   unawaited(
     RedemptionLinks(
@@ -473,7 +488,8 @@ void main() {
   // Directions and places other apps ask for: from Maps, and as the default navigation
   // app. Taken once the first frame is out, so the router has restored where the app
   // was, and the request goes over it.
-  if (defaultTargetPlatform == TargetPlatform.iOS) {
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android) {
     SchedulerBinding.instance.addPostFrameCallback(
       (_) => unawaited(
         MapRequests(
@@ -483,6 +499,11 @@ void main() {
           online: onlineGeocoder,
           offlineMode: offlineMode,
           location: const GeolocatorSource(),
+          tripInProgress: defaultTargetPlatform == TargetPlatform.android
+              ? () =>
+                    navigation.state != NavigationState.idle ||
+                    go.state != GoState.idle
+              : null,
           endTrip: () async {
             if (navigation.state != NavigationState.idle) {
               await navigation.end();

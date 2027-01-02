@@ -40,6 +40,7 @@ object CarBridge {
     private var connected = false
     private var visible = false
     private var autoDrive = false
+    private var pendingNavigation: String? = null
     private var files: Context? = null
 
     private var map: Map<*, *>? = null
@@ -70,6 +71,8 @@ object CarBridge {
     var onDirections: ((Map<*, *>?) -> Unit)? = null
 
     var onConfirmDirections: ((Map<*, *>, (Boolean) -> Unit) -> Unit)? = null
+    var onChooseDestination: ((Map<*, *>, (Int?) -> Unit) -> Unit)? = null
+    var onFinding: ((String) -> Unit)? = null
 
     /** Listens to the phone's engine, from when it's made. */
     fun attachPhone(messenger: BinaryMessenger) {
@@ -103,6 +106,20 @@ object CarBridge {
                     places = call.arguments as? Map<*, *>
                     onPlaces.toList().forEach { it() }
                     result.success(null)
+                }
+                "finding" -> {
+                    val message = call.arguments as? String
+                    if (connected && message != null) onFinding?.invoke(message)
+                    result.success(null)
+                }
+                "chooseDestination" -> {
+                    val choose = onChooseDestination
+                    val choices = call.arguments as? Map<*, *>
+                    if (connected && choose != null && choices != null) {
+                        choose(choices) { result.success(it) }
+                    } else {
+                        result.success(null)
+                    }
                 }
                 "confirmDirections" -> {
                     val confirm = onConfirmDirections
@@ -142,7 +159,16 @@ object CarBridge {
 
     // The session can start and stop showing its map before Dart has
     // installed a channel handler. Send the current state at hello.
-    private fun sessionState() = mapOf("visible" to visible, "autoDrive" to autoDrive)
+    private fun sessionState() = mapOf(
+        "visible" to visible,
+        "autoDrive" to autoDrive,
+        "navigate" to pendingNavigation,
+    ).also { pendingNavigation = null }
+
+    fun navigate(uri: String) {
+        if (!connected) return
+        if (phoneReady) phone?.invokeMethod("navigate", uri) else pendingNavigation = uri
+    }
 
     /** Android Auto's review mode applies only to drives begun in this session. */
     fun enableAutoDrive() {
@@ -164,6 +190,7 @@ object CarBridge {
         if (!connected) {
             visible = false
             autoDrive = false
+            pendingNavigation = null
             // What's kept is of a trip the car no longer shows; a car that connects
             // again is sent it all anew.
             map = null

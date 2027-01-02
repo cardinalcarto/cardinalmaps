@@ -777,6 +777,42 @@ abstract class AppLocalizations {
   /// **'Saved places'**
   String get carSavedPlaces;
 
+  /// When a car navigation request includes an unsupported mode, stop, or avoidance.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t use those directions. Ask for a single driving destination.'**
+  String get carUnsupportedDirections;
+
+  /// The car could not resolve a requested destination.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t find that place'**
+  String get carDestinationNotFound;
+
+  /// Title when selecting a new destination during an active trip.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace destination?'**
+  String get carReplaceDestination;
+
+  /// On the car when Cardinal doesn't have permission to get location.
+  ///
+  /// In en, this message translates to:
+  /// **'When safely parked, allow location for Cardinal on your phone.'**
+  String get carAllowLocation;
+
+  /// On the car when the phone's location services are disabled.
+  ///
+  /// In en, this message translates to:
+  /// **'When safely parked, turn on location on your phone.'**
+  String get carEnableLocation;
+
+  /// Brief feedback once a navigation request is received.
+  ///
+  /// In en, this message translates to:
+  /// **'Finding a route…'**
+  String get carFindingRoute;
+
   /// On a car's screen (Android Auto), where the next maneuver goes, after you chose a place from Destinations and directions there couldn't be found, for a reason other than there being no route or no offline area.
   ///
   /// In en, this message translates to:
