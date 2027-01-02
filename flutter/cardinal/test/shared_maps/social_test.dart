@@ -472,6 +472,11 @@ void main() {
       );
       await tester.enterText(find.byType(TextField).last, 'Grab a sandwich');
       await tap(tester, find.text('Add'));
+      expect(find.text('Added to shared map.'), findsOneWidget);
+      expect(
+        snackBarRect(tester).bottom,
+        closeTo(appScreen.height - appNavigationBar - 8, 1),
+      );
       final add = maps.actions.last;
       expect(add['action'], 'add');
       expect(add['list'], cousin);

@@ -797,6 +797,28 @@ void main() {
     });
 
     for (final full in [false, true]) {
+      testWidgets(
+        'Android: Save clears the ${full ? "bottom inset" : "peeking sheet"}',
+        (tester) async {
+          await _open(
+            tester,
+            _full(samples.wayward),
+            platform: TargetPlatform.android,
+          );
+          if (full) {
+            _sheet(tester).animateTo(PlacePage.endAnchor);
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(_action('Save'));
+          await tester.pumpAndSettle();
+          final edge =
+              appScreen.height -
+              (full ? appNavigationBar : _sheet(tester).extent);
+          expect(snackBarRect(tester).bottom, closeTo(edge - 8, 1));
+          expect(find.text('Move…').hitTestable(), findsOneWidget);
+        },
+      );
+
       testWidgets('iOS: Save clears the ${full ? "full" : "peeking"} header', (
         tester,
       ) async {

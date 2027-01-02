@@ -32,9 +32,15 @@ void showSheetMessage(
   if (view == null) {
     bottom = MediaQuery.viewPaddingOf(context).bottom;
   } else if (!aboveSheet) {
-    // Leave room for the place actions, and the navigation bar on return.
-    // A floating snackbar already clears the system navigation area.
-    bottom = SheetScaffold.bottomBarHeightOf(context);
+    // Clear the actions on a peeking card. On an expanded card, keep
+    // feedback at the bottom, even while a picker is sliding away.
+    // Scaffold already clears the system navigation area.
+    final geometry = view.geometry;
+    final peeking =
+        view.controller.restingAt != null &&
+        geometry.placement == SheetPlacement.bottom &&
+        view.extent <= geometry.maxExtent / 2;
+    bottom = peeking ? math.max(0.0, view.extent - geometry.padding.bottom) : 0;
   } else {
     final geometry = view.geometry;
     final full = view.extent >= geometry.maxExtent - 1;

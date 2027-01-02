@@ -357,7 +357,7 @@ void main() {
     await tester.enterText(field, 'Try the weekend menu');
     await tap(tester, find.text('Save'));
     expect(find.textContaining('more than 10 places'), findsOneWidget);
-    expect(find.textContaining('Start a free trial'), findsOneWidget);
+    expect(find.textContaining('Start a free trial'), findsNothing);
     await tap(tester, find.text('Upgrade'));
     expect(find.text(PremiumFeature.sharedMaps.pitch), findsOneWidget);
     await _back(tester);
@@ -423,6 +423,8 @@ void main() {
     await tap(tester, find.text('Sunny Turtle'));
     await tap(tester, find.text('Make editor'));
     await tap(tester, find.text('Change role'));
+    expect(find.textContaining('Viewer access is free.'), findsOneWidget);
+    expect(find.textContaining('Start a free trial'), findsNothing);
     app.limit = MapActionError.invalid;
     app.setMaps([demoMap(otherRole: 'admin')]);
     await tester.pumpAndSettle();

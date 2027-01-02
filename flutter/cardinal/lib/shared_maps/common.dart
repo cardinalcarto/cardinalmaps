@@ -142,7 +142,7 @@ Future<bool> _offerUpgrade(BuildContext context, MapActionError limit) {
   return confirm(
     context,
     grant ? 'Give Editor access' : 'Edit a larger map',
-    '$detail\n\nStart a free trial if you’re eligible.',
+    detail,
     'Upgrade',
   );
 }

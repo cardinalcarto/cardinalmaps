@@ -284,6 +284,22 @@ void main() {
         );
         await tap(tester, find.text('Shared maps'));
         await tap(tester, find.text('Forest walk'));
+        if (platform == TargetPlatform.iOS) {
+          final label = find.text('Show on map');
+          final indicator = find.byIcon(CupertinoIcons.minus_circle_fill);
+          expect(
+            tester.getRect(label).left - tester.getRect(indicator).right,
+            closeTo(6, .1),
+          );
+          expect(
+            tester.getSemantics(label).flagsCollection.isChecked,
+            CheckedState.mixed,
+          );
+          expect(
+            tester.getSize(find.byType(SharedVisibilityTile)).height,
+            greaterThanOrEqualTo(44),
+          );
+        }
         await tap(tester, find.text('Show on map'));
         expect(maps.actions.single, {'action': 'visible', 'show': true});
         await tap(tester, find.text('Walks'));

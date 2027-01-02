@@ -1307,9 +1307,10 @@ void main() {
       expect(after.customName, 'Brunch');
       expect(after.note, 'Quiet');
       expect(after.emoji, '🍕');
+      final sheet = SheetScaffold.controllerOf(tester.element(text('Manage')));
       expect(
-        tester.getCenter(text('Undo')).dy,
-        greaterThan(appScreen.height - appNavigationBar - appBarHeight - 56),
+        snackBarRect(tester).bottom,
+        closeTo(appScreen.height - sheet.extent - 8, 1),
       );
       await tapAndSettle(tester, text('Undo'));
       final restored = (await tree()).copiesOf('poi:1').single;

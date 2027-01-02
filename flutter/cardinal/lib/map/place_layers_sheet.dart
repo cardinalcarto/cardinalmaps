@@ -20,6 +20,23 @@ Future<void> showPlaceLayersSheet(
   builder: builder,
 );
 
+/// A minus means only some places in the layer are visible.
+class CupertinoLayerIndicator extends StatelessWidget {
+  const CupertinoLayerIndicator(this.shown, {super.key});
+
+  final bool? shown;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Icon(switch (shown) {
+      true => CupertinoIcons.checkmark_circle_fill,
+      null => CupertinoIcons.minus_circle_fill,
+      false => CupertinoIcons.circle,
+    }, color: shown == false ? colors.outline : colors.primary);
+  }
+}
+
 /// Folders have a stable [id]. Places only need their [parent] and a
 /// callback for that particular copy. A null [shown] means partially on.
 class LayerChoice {
@@ -267,19 +284,9 @@ class _PlaceLayersSheetState extends State<PlaceLayersSheet> {
     final contents = Row(
       children: [
         if (cupertino)
-          // iOS's selection circle; a list partly on, a minus.
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Icon(
-              switch (state) {
-                true => CupertinoIcons.checkmark_circle_fill,
-                null => CupertinoIcons.minus_circle_fill,
-                false => CupertinoIcons.circle,
-              },
-              color: state == false
-                  ? theme.colorScheme.outline
-                  : theme.colorScheme.primary,
-            ),
+            child: CupertinoLayerIndicator(state),
           )
         else
           ExcludeSemantics(

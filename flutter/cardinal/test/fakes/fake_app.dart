@@ -69,6 +69,13 @@ const appScreen = Size(400, 800);
 const appNavigationBar = 24.0;
 const appBarHeight = AppNavigationBar.materialHeight;
 
+/// The visible snack bar, excluding its transparent positioning margin.
+Rect snackBarRect(WidgetTester tester) => tester.getRect(
+  find
+      .descendant(of: find.byType(SnackBar), matching: find.byType(Material))
+      .first,
+);
+
 /// Vehicle markers without drawing them, which a widget test can't wait for: a pixel
 /// each, by the names the device's would have.
 Future<List<SpriteImageInput>> fakeVehicleMarkers(TransitRoute? route) async =>
