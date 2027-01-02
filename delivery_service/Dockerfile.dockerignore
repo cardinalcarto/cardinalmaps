@@ -1,0 +1,8 @@
+*
+!crates/sharing_identity/Cargo.toml
+!crates/sharing_identity/src/
+!delivery_service/Cargo.toml
+!delivery_service/Cargo.lock
+!delivery_service/src/
+!delivery_service/migrations/
+!delivery_service/runtime-grants.sql

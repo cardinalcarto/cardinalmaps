@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - .github/workflows/images.yml
+      - delivery_service/**
+      - crates/sharing_identity/**
       - poi_service/**
       - trace_ingest/**
       - airmail/**
@@ -30,6 +32,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - image: cardinal-delivery
+            context: .
+            file: delivery_service/Dockerfile
           - image: cardinal-poi-service
             context: poi_service
             file: poi_service/Dockerfile
