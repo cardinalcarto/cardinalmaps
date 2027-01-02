@@ -15,6 +15,8 @@ import android.graphics.Color
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.car.app.notification.CarAppExtender
+import androidx.car.app.notification.CarPendingIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -61,6 +63,7 @@ class NavigationService : Service() {
         val channel: String,
         /** The End action's label. */
         val end: String,
+        val turnByTurn: Boolean,
         /** The header's short line. */
         val subText: String? = null,
         /** A line under [text] when expanded, where it isn't a Live Update. */
@@ -87,6 +90,7 @@ class NavigationService : Service() {
                 glyph = Glyph.of(map, "glyph", "glyphFont"),
                 channel = map["channel"] as? String ?: "",
                 end = map["end"] as? String ?: "",
+                turnByTurn = map["turnByTurn"] == true,
                 subText = map["subText"] as? String,
                 detail = map["detail"] as? String,
                 chip = map["chip"] as? String,
@@ -295,6 +299,22 @@ class NavigationService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             // Back to the app, on go mode's screen while go mode runs.
             .setContentIntent(openIntent(this, notice.open, 0))
+        if (notice.turnByTurn) {
+            // The ongoing CATEGORY_NAVIGATION notice also feeds Android
+            // Auto's rail. A tap returns to the car, without opening the phone.
+            val openCar = CarPendingIntent.getCarApp(
+                this,
+                3,
+                Intent(this, CardinalCarAppService::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.extend(
+                CarAppExtender.Builder()
+                    .setContentIntent(openCar)
+                    .setImportance(NotificationManagerCompat.IMPORTANCE_LOW)
+                    .build(),
+            )
+        }
         notice.directions?.let {
             // Turn-by-turn for the walk or ride, over go mode's screen.
             builder.addAction(0, it, openIntent(this, OPEN_DIRECTIONS, 2))

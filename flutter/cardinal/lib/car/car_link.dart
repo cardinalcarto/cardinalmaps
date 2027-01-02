@@ -73,8 +73,8 @@ class PlatformCarChannel implements CarChannel {
 ///
 /// With [freeDrive], it's also sent `here` while there's no trip: where free drive puts
 /// you ([NavigationController.freeDrive]), with the posted limit when known, and null
-/// when it has nowhere. Free drive takes fixes only while a car is connected, and with
-/// [freeDriveInBackground] it takes them with the phone locked too.
+/// when it has nowhere. Android Auto tells us when its map is visible, independently
+/// of the longer-lived session that handles guidance and the instrument cluster.
 ///
 /// With [destinations], the car is offered places to get directions to
 /// ([CarDestinations]): it's sent `places` and `directions`, and says which it chose
@@ -131,8 +131,8 @@ class CarLink {
   final bool endTripCarLeaves;
 
   /// On Android the trip can outlive both screens. Once arrived, end it
-  /// after this long with the phone hidden and no car connected, so GPS
-  /// and the service's wake lock aren't held indefinitely.
+  /// after this long with the phone hidden and no car connected. Arrival
+  /// itself releases the trip's fixes, independently of this UI timeout.
   final Duration? unattendedArrivalTimeout;
   Timer? _arrival;
   AppLifecycleListener? _lifecycle;
@@ -174,6 +174,7 @@ class CarLink {
   UnitSystem _units = UnitSystem.locale;
   StreamSubscription<UnitSystem>? _watchUnits;
   bool _connected = false;
+  bool _visible = false;
 
   /// The route whose line was last sent, and the number it was sent under.
   DirectionsRoute? _route;
@@ -202,8 +203,11 @@ class CarLink {
     });
     // A car may have connected before this engine started.
     unawaited(() async {
-      if (await _quietly(() => _channel.invoke<bool>('hello')) ?? false) {
-        _connect();
+      final session = await _quietly(() => _channel.invoke<Object>('hello'));
+      // CarPlay answers with a boolean. Android Auto includes the state of
+      // the session that may have started this engine.
+      if (session == true || session is Map) {
+        _connect(session);
       }
     }());
   }
@@ -227,7 +231,10 @@ class CarLink {
         if (_carGone != null) debugPrint('car: reconnected during grace');
         _carGone?.cancel();
         _carGone = null;
-        _connect();
+        _connect(arguments);
+      case 'visible':
+        _visible = arguments == true;
+        _updateFreeDrive();
       case 'disconnected':
         _disconnect();
         _updateArrival();
@@ -271,10 +278,11 @@ class CarLink {
   }
 
   /// Sends everything again: the car's screen starts knowing nothing.
-  void _connect() {
+  void _connect(Object? session) {
     // Told twice when a car's there as this starts: by the car, and by `hello`.
     if (_connected) return;
     _connected = true;
+    _visible = session is! Map || session['visible'] == true;
     _route = null;
     _sent = null;
     unawaited(_sendMap());
@@ -283,18 +291,22 @@ class CarLink {
       (method, arguments) =>
           unawaited(_quietly(() => _channel.invoke<void>(method, arguments))),
     );
-    if (freeDrive) {
-      _sendHere();
-      // Fixes from now until the car goes.
-      controller.setFreeDrive(true, background: freeDriveInBackground);
-    }
+    if (freeDrive) _sendHere();
+  }
+
+  void _updateFreeDrive() {
+    if (!freeDrive) return;
+    controller.setFreeDrive(
+      _connected && _visible && controller.state == NavigationState.idle,
+      background: freeDriveInBackground,
+    );
   }
 
   void _disconnect() {
     if (!_connected) return;
     _connected = false;
     destinations?.stop();
-    if (freeDrive) controller.setFreeDrive(false);
+    _updateFreeDrive();
   }
 
   /// Tells the car where free drive puts you.
@@ -357,12 +369,12 @@ class CarLink {
       _arrival = null;
       return;
     }
-    // Fixes keep coming after arrival. They mustn't reset the timer.
-    // End only turn-by-turn. Go mode may still need the shared fixes.
+    // Clear only the arrival screen. Go mode may still need its own fixes.
     _arrival ??= Timer(timeout, () => unawaited(controller.end()));
   }
 
   void _changed({bool force = false}) {
+    _updateFreeDrive();
     _updateArrival();
     // The trip the car left behind is over: a later one isn't ended for it.
     if (controller.state == NavigationState.idle) {

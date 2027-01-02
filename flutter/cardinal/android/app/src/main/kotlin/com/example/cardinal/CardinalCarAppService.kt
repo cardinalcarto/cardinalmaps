@@ -63,10 +63,12 @@ class CarSession : Session(), DefaultLifecycleObserver {
 
     override fun onStart(owner: LifecycleOwner) {
         map?.setShown(true)
+        CarBridge.setVisible(true)
     }
 
     override fun onStop(owner: LifecycleOwner) {
         map?.setShown(false)
+        CarBridge.setVisible(false)
     }
 
     override fun onDestroy(owner: LifecycleOwner) {

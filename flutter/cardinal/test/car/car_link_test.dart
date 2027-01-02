@@ -26,7 +26,7 @@ import '../fakes/fake_saved_store.dart';
 /// Writes down what the car is sent, and says what the test has the car say.
 class FakeCarChannel implements CarChannel {
   /// Whether a car was connected before the phone's engine asked.
-  bool connected = false;
+  Object connected = false;
   final confirmation = Completer<bool>();
   final sent = <(String, Object?)>[];
   void Function(String method, Object? arguments)? call;
@@ -54,7 +54,7 @@ final words = lookupAppLocalizations(const Locale('en'));
 
 class Harness {
   Harness({
-    bool connected = false,
+    Object connected = false,
     bool freeDrive = false,
     bool freeDriveInBackground = false,
     bool endTripCarLeaves = false,
@@ -151,7 +151,7 @@ class Harness {
 
 void run(
   void Function(FakeAsync async, Harness h) body, {
-  bool connected = false,
+  Object connected = false,
   bool freeDrive = false,
   bool freeDriveInBackground = false,
   bool endTripCarLeaves = false,
@@ -393,6 +393,30 @@ void main() {
     });
   });
 
+  test('Android Auto takes free-drive fixes only for the visible map', () {
+    run(connected: {'visible': false}, freeDrive: true, (async, h) {
+      expect(h.location.listening, isFalse);
+      h.car(async, 'visible', true);
+      expect(h.location.listening, isTrue);
+      h.car(async, 'visible', false);
+      expect(h.location.listening, isFalse);
+      h.start(async);
+      h.fix(async, 150);
+      expect(h.location.listening, isTrue);
+      expect(h.location.background, isTrue);
+      expect(h.channel.of('trip'), isNotEmpty);
+      h.car(async, 'visible', true);
+      h.arrive(async);
+      expect(h.location.listening, isFalse);
+      h.car(async, 'end');
+      expect(h.location.listening, isTrue);
+      expect(h.location.background, isFalse);
+      h.car(async, 'disconnected');
+      h.car(async, 'visible', true);
+      expect(h.location.listening, isFalse);
+    });
+  });
+
   test("free drive's fixes are kept with the phone locked only if asked", () {
     run(freeDrive: true, (async, h) {
       h.car(async, 'connected');
@@ -473,7 +497,7 @@ void main() {
     setUp(() => lifecycle(AppLifecycleState.resumed));
     tearDown(() => lifecycle(AppLifecycleState.resumed));
 
-    test('only arrival times out, even as fixes keep coming', () {
+    test('arrival releases location immediately and the screen times out', () {
       run(android: true, (async, h) {
         h.start(async);
         detach();
@@ -481,8 +505,8 @@ void main() {
         expect(h.location.background, isTrue);
         h.arrive(async);
         async.elapse(arrivedTimeout - const Duration(seconds: 1));
-        h.location.send(fakeFix(42.51, 1.53));
-        async.flushMicrotasks();
+        expect(h.location.listening, isFalse);
+        expect(h.location.background, isFalse);
         expect(h.controller.state, NavigationState.arrived);
         async.elapse(const Duration(seconds: 1));
         expect(h.controller.state, NavigationState.idle);

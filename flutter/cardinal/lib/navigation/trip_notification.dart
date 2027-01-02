@@ -41,11 +41,12 @@ bool appInFront() =>
 ///
 /// ## Who keeps the service
 ///
-/// The notification is the foreground service's, so it shows exactly while [fixes] has
+/// The notification is the foreground service's, so it shows while [fixes] has
 /// a listener that needs fixes with the screen off ([SharedFixes.background]): a
 /// turn-by-turn trip, or go mode from Go until it ends. Turn-by-turn ending inside go
-/// mode, for a transfer, leaves the service running for go mode, and the notification
-/// goes back to go mode's. Free drive for a car takes fixes without it.
+/// mode, for a transfer, leaves the service running for go mode. With no more fixes,
+/// the service finishes as soon as any final arrival announcement does. Free drive
+/// for a car takes fixes without it.
 ///
 /// ## What it says
 ///
@@ -58,7 +59,7 @@ bool appInFront() =>
 /// It's shown again only when what it says changes, as when the maneuver or its
 /// rounded distance does, or go mode's minutes count down ([goNotificationTick]).
 ///
-/// As the first trip starts, it asks for permission to notify, once
+/// As the first trip with the phone app in front starts, it asks for permission to notify, once
 /// ([navigationNotificationAsked]); whatever the answer, the trip goes on, and it's
 /// never asked again.
 ///
@@ -85,6 +86,7 @@ class TripNotification {
     required this.notifier,
     required this.settings,
     this.go,
+    this.speechIdle,
     AppLocalizations Function()? words,
     ClockFormat? clock,
     DateTime Function()? now,
@@ -99,6 +101,7 @@ class TripNotification {
   final NavigationNotifier notifier;
   final SettingsStore settings;
   final GoController? go;
+  final Future<void> Function()? speechIdle;
   final AppLocalizations Function() _words;
   final ClockFormat _clock;
   final DateTime Function() _now;
@@ -119,6 +122,7 @@ class TripNotification {
 
   /// What was last shown; null while hidden.
   NavigationNotice? _shown;
+  int _revision = 0;
 
   /// Go mode's alerts showing, by key.
   final _alerts = <String, NavigationAlert>{};
@@ -144,6 +148,7 @@ class TripNotification {
   }
 
   void dispose() {
+    _revision++;
     notifier
       ..onEnd = null
       ..onAnswer = null
@@ -165,12 +170,20 @@ class TripNotification {
     if (notice == _shown) return;
     final first = _shown == null;
     _shown = notice;
+    _revision++;
     if (notice == null) {
-      unawaited(notifier.hide());
+      unawaited(_hide(_revision));
       return;
     }
     unawaited(notifier.show(notice));
     if (first) unawaited(_askOnce());
+  }
+
+  Future<void> _hide(int revision) async {
+    // Android can destroy the last engine when the service ends. The GPS
+    // subscription is already gone, but it may still be saying "Arrived".
+    if (controller.state == NavigationState.arrived) await speechIdle?.call();
+    if (_revision == revision) await notifier.hide();
   }
 
   /// What the notification says now, from the rules in the class's description.
@@ -189,6 +202,7 @@ class TripNotification {
       title: navigation.title,
       text: navigation.text,
       glyph: navigation.glyph,
+      turnByTurn: navigation.turnByTurn,
       channel: navigation.channel,
       end: words.goNotificationEnd,
       subText: going.title,
@@ -227,6 +241,8 @@ class TripNotification {
 
   Future<void> _askOnce() async {
     if (await settings.get(navigationNotificationAsked)) return;
+    // A trip can start on Android Auto with no phone activity to ask through.
+    if (_shown == null || !_foreground()) return;
     await settings.set(navigationNotificationAsked, true);
     await notifier.requestPermission();
   }

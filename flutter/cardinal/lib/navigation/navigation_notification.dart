@@ -38,6 +38,7 @@ class NavigationNotice {
     this.progress,
     this.open,
     this.directions,
+    this.turnByTurn = false,
   });
 
   /// The first line: the distance to the maneuver, or what the status card says; go
@@ -92,6 +93,10 @@ class NavigationNotice {
   /// null for no such action.
   final String? directions;
 
+  /// Android Auto shows ongoing guidance in its rail even while another
+  /// app is visible. Transit status and the arrival screen aren't guidance.
+  final bool turnByTurn;
+
   Map<String, Object?> toMap() => {
     'title': title,
     'text': text,
@@ -108,6 +113,7 @@ class NavigationNotice {
     'progress': progress?.toMap(),
     'open': open,
     'directions': directions,
+    'turnByTurn': turnByTurn,
   };
 
   @override
@@ -125,6 +131,7 @@ class NavigationNotice {
       other.badge == badge &&
       other.progress == progress &&
       other.open == open &&
+      other.turnByTurn == turnByTurn &&
       other.directions == directions;
 
   @override
@@ -142,6 +149,7 @@ class NavigationNotice {
     progress,
     open,
     directions,
+    turnByTurn,
   );
 
   @override
@@ -364,6 +372,7 @@ NavigationNotice? navigationNoticeOf(
         glyph: glyph,
         channel: words.navigationNotificationChannel,
         end: words.navigationNotificationEnd,
+        turnByTurn: controller.state != NavigationState.arrived,
       );
 
   final state = controller.state;
