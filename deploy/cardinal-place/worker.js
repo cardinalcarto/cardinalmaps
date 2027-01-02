@@ -170,7 +170,7 @@ export default {
           invitation: true, path: "/map/join", title: "Shared map invitation",
           description: "Open this link in Cardinal Maps to request access. An editor will review your request.",
           details: `<p>New to Cardinal Maps? Download the app, then open this invitation again on your phone.</p>
-            <p>If the link opens in your browser, go to <strong>My Maps</strong> in the app, choose <strong>Join with link</strong> and paste the original invitation.</p>`,
+            <p>If the link opens in your browser, open <strong>My Maps → Shared maps → Join with link</strong> in the app and paste the original invitation.</p>`,
         });
       case "/voice-model/model.gguf":
       case "/voice-model/tokenizer.json":

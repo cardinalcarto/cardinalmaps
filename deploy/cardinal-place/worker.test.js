@@ -511,7 +511,7 @@ test("shared map invitations have a fixed landing page with no lookup or map dat
   assert.match(html, /Shared map invitation/);
   assert.match(html, /request access/);
   assert.match(html, /Download the app, then open this invitation again/);
-  assert.match(html, /Join with link/);
+  assert.match(html, /My Maps → Shared maps → Join with link/);
   assert.match(html, /href="https:\/\/apps\.obtainium\.imranr\.dev\/redirect/);
   assert.match(html, /src="\/app-link.js"/);
   assert.doesNotMatch(html, /secret|unused|data-place|src="\/(?:map|voice).js"/);
