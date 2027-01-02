@@ -48,7 +48,7 @@ PlaceSection? socialSection(
                   showSheetMessage(
                     context,
                     'Added to shared map.',
-                    aboveSheet: false,
+                    bottomOnFullSheet: true,
                   );
                 }
               },

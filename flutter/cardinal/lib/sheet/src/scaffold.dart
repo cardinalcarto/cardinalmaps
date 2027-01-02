@@ -76,6 +76,16 @@ class SheetScaffold extends StatefulWidget {
   static SheetController controllerOf(BuildContext context) =>
       _SheetScope.of(context).controller;
 
+  /// A pop returns its result before the sheet has moved back. Wait for
+  /// every outgoing page, including nested pickers closed in the same frame.
+  static Future<void> waitForClosingPages(BuildContext context) async {
+    final entries = _SheetScope.of(context).state._entries;
+    await Future.wait([
+      for (final entry in entries)
+        if (entry.route case final route? when !route.isActive) route.completed,
+    ]);
+  }
+
   /// Where the nearest sheet is, without listening for it to move.
   static SheetView viewOf(BuildContext context) {
     final scope = _SheetScope.of(context);
