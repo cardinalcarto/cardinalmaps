@@ -244,6 +244,12 @@ abstract class AppLocalizations {
   /// **'End'**
   String get navigationNotificationEnd;
 
+  /// End action during an Android Auto simulated drive, on the car screen and notification.
+  ///
+  /// In en, this message translates to:
+  /// **'End test drive'**
+  String get navigationEndTestDrive;
+
   /// The name of the Android notification channel for the notification shown while navigating, as the system's notification settings list it.
   ///
   /// In en, this message translates to:

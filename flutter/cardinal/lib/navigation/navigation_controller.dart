@@ -206,6 +206,7 @@ class NavigationController extends ChangeNotifier {
     required this._matcher,
     required this._settings,
     this._startSession = RustTripSession.start,
+    this._simulate = SimulatedLocationSource.new,
     this._recorder,
   }) {
     unawaited(_readMuted());
@@ -225,6 +226,13 @@ class NavigationController extends ChangeNotifier {
 
   final RouteSource _routes;
   final SharedFixes _location;
+  final NavigationLocationSource Function(NavigableRoute) _simulate;
+
+  /// Android Auto can request a test drive for the rest of its session.
+  /// Latch it at Start so a real trip never switches to simulated fixes.
+  bool autoDriveEnabled = false;
+  bool get testDrive => _testDrive;
+  bool _testDrive = false;
   final Speaker _speaker;
   final ScreenWake _screen;
   final RoadMatcher _matcher;
@@ -510,7 +518,10 @@ class NavigationController extends ChangeNotifier {
     }
     final byWheelchair = mode.byWheelchair(wheelchair: wheelchair);
     _nextFixId = 1;
-    _recorder?.start(mode: navigation, wheelchair: byWheelchair);
+    _testDrive = autoDriveEnabled && mode == TravelMode.driving;
+    if (!_testDrive) {
+      _recorder?.start(mode: navigation, wheelchair: byWheelchair);
+    }
     _recording?.command(SessionCommand.start);
     _recordOffRouteDetection();
     _trip++;
@@ -551,22 +562,26 @@ class NavigationController extends ChangeNotifier {
 
   void _listen() {
     final trip = _trip;
-    _fixes = _location
-        .fixes(LocationActivity.of(_navigationMode!), background: true)
-        .listen(
-          (fix) {
-            if (trip == _trip) _onFix(fix);
-          },
-          onError: (Object error) {
-            if (trip != _trip) return;
-            debugPrint('navigation: location: $error');
-            _locationProblem = error is NavigationLocationError
-                ? error.problem
-                : LocationProblem.failed;
-            _recording?.locationProblem(_locationProblem!.name);
-            notifyListeners();
-          },
-        );
+    final activity = LocationActivity.of(_navigationMode!);
+    // Free drive and Go still see real fixes. A test drive needs neither
+    // the device's GPS nor its foreground location service.
+    final stream = _testDrive
+        ? _simulate(_route!.navigable).fixes(activity)
+        : _location.fixes(activity, background: true);
+    _fixes = stream.listen(
+      (fix) {
+        if (trip == _trip) _onFix(fix);
+      },
+      onError: (Object error) {
+        if (trip != _trip) return;
+        debugPrint('navigation: location: $error');
+        _locationProblem = error is NavigationLocationError
+            ? error.problem
+            : LocationProblem.failed;
+        _recording?.locationProblem(_locationProblem!.name);
+        notifyListeners();
+      },
+    );
   }
 
   void _onFix(NavLocation fix) {
@@ -1044,6 +1059,7 @@ class NavigationController extends ChangeNotifier {
     final fixes = _fixes;
     _fixes = null;
     _mode = null;
+    _testDrive = false;
     _wheelchair = false;
     _navigationMode = null;
     _route = null;
