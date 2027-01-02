@@ -2,6 +2,8 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../store/schema.dart';
+
 part 'database.g.dart';
 
 /// The kinds of release, as the release pointer names them.
@@ -276,6 +278,7 @@ class OfflineDatabase extends _$OfflineDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+    onCreate: createSchema,
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),
   );
 }

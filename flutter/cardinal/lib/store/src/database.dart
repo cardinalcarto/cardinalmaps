@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../schema.dart';
 import 'database.steps.dart';
 
 part 'database.g.dart';
@@ -171,40 +172,42 @@ class CardinalDatabase extends _$CardinalDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onUpgrade: stepByStep(
-      from1To2: (m, schema) =>
-          m.addColumn(schema.places, schema.places.countryCode),
-      from2To3: (m, schema) => m.createTable(schema.settings),
-      from3To4: (m, schema) async {
-        await m.createTable(schema.savedLists);
-        await m.createTable(schema.savedPlaces);
-      },
-      from4To5: (m, schema) async {
-        // A place can now be in several lists: rows get an ID of their own.
-        await m.alterTable(
-          TableMigration(
-            schema.savedPlaces,
-            newColumns: [schema.savedPlaces.id],
-          ),
-        );
-        await m.create(schema.savedPlacesOncePerList);
-        await m.create(schema.savedPlacesOnceAtTop);
-        await m.create(schema.savedListsNoCycleOnUpdate);
-        await m.create(schema.savedListsNoCycleOnInsert);
-      },
-      from5To6: (m, schema) async {
-        await m.addColumn(schema.savedLists, schema.savedLists.shownOnMap);
-        await m.addColumn(schema.savedPlaces, schema.savedPlaces.emoji);
-        await m.addColumn(schema.savedPlaces, schema.savedPlaces.shownOnMap);
-      },
-      from6To7: (m, schema) => m.createTable(schema.rememberedHeadsigns),
-      from7To8: (m, schema) => m.createTable(schema.recentSearches),
-      from8To9: (m, schema) async {
-        await m.addColumn(schema.places, schema.places.osmType);
-        await m.addColumn(schema.places, schema.places.osmId);
-      },
-    ),
+    onCreate: createSchema,
+    // Each step writes its version. Keep the column changes and those writes
+    // together even if the app is closed partway through an upgrade.
+    onUpgrade: (m, from, to) => transaction(() => _upgrade(m, from, to)),
     // Deleting a list takes what's in it along.
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),
+  );
+
+  static final _upgrade = stepByStep(
+    from1To2: (m, schema) =>
+        m.addColumn(schema.places, schema.places.countryCode),
+    from2To3: (m, schema) => m.createTable(schema.settings),
+    from3To4: (m, schema) async {
+      await m.createTable(schema.savedLists);
+      await m.createTable(schema.savedPlaces);
+    },
+    from4To5: (m, schema) async {
+      // A place can now be in several lists: rows get an ID of their own.
+      await m.alterTable(
+        TableMigration(schema.savedPlaces, newColumns: [schema.savedPlaces.id]),
+      );
+      await m.create(schema.savedPlacesOncePerList);
+      await m.create(schema.savedPlacesOnceAtTop);
+      await m.create(schema.savedListsNoCycleOnUpdate);
+      await m.create(schema.savedListsNoCycleOnInsert);
+    },
+    from5To6: (m, schema) async {
+      await m.addColumn(schema.savedLists, schema.savedLists.shownOnMap);
+      await m.addColumn(schema.savedPlaces, schema.savedPlaces.emoji);
+      await m.addColumn(schema.savedPlaces, schema.savedPlaces.shownOnMap);
+    },
+    from6To7: (m, schema) => m.createTable(schema.rememberedHeadsigns),
+    from7To8: (m, schema) => m.createTable(schema.recentSearches),
+    from8To9: (m, schema) async {
+      await m.addColumn(schema.places, schema.places.osmType);
+      await m.addColumn(schema.places, schema.places.osmId);
+    },
   );
 }
