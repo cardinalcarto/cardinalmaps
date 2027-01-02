@@ -91,37 +91,77 @@ class PremiumInfo {
   String toString() => 'PremiumInfo(active: $active, manageUrl: $manageUrl)';
 }
 
-/// A free trial's length.
+/// A trial's length or the time covered by one payment.
 @immutable
-class TrialPeriod {
-  const TrialPeriod(this.count, this.unit);
+class BillingPeriod {
+  const BillingPeriod(this.count, this.unit);
+
+  /// A store period in ISO 8601, for example P2W or P1M.
+  static BillingPeriod? tryParse(Object? iso) {
+    if (iso is! String) return null;
+    final match = RegExp(r'^P(\d+)([DWMY])$').firstMatch(iso);
+    if (match == null) return null;
+    final count = int.tryParse(match[1]!);
+    if (count == null || count < 1) return null;
+    return BillingPeriod(count, switch (match[2]!) {
+      'D' => BillingUnit.day,
+      'W' => BillingUnit.week,
+      'M' => BillingUnit.month,
+      _ => BillingUnit.year,
+    });
+  }
 
   final int count;
-  final TrialUnit unit;
+  final BillingUnit unit;
 
   /// As the paywall says it: "1 week", "7 days".
   String get label => '$count ${count == 1 ? unit.name : '${unit.name}s'}';
 
+  String get interval => count == 1 ? 'each ${unit.name}' : 'every $label';
+
+  BillingPeriod times(int cycles) => BillingPeriod(count * cycles, unit);
+
   @override
   bool operator ==(Object other) =>
-      other is TrialPeriod && other.count == count && other.unit == unit;
+      other is BillingPeriod && other.count == count && other.unit == unit;
 
   @override
   int get hashCode => Object.hash(count, unit);
 }
 
-enum TrialUnit { day, week, month, year }
+enum BillingUnit { day, week, month, year }
 
-/// The monthly subscription as the store sells it to this customer.
+typedef IntroductoryCharge = ({String price, BillingPeriod period, int cycles});
+
+/// The subscription as the store sells it to this customer.
 @immutable
 class PremiumOffer {
-  const PremiumOffer({required this.price, this.trial, this.handle});
+  const PremiumOffer({
+    required this.price,
+    this.period = const BillingPeriod(1, BillingUnit.month),
+    this.trial,
+    this.introductoryPrices = const [],
+    this.prepaid = false,
+    this.installments,
+    this.handle,
+  });
 
-  /// The monthly price, formatted by the store in its currency: "$4.99".
+  /// The regular price, formatted by the store in its currency: "$4.99".
   final String price;
+  final BillingPeriod period;
 
   /// The free trial this customer is eligible for, if any.
-  final TrialPeriod? trial;
+  final BillingPeriod? trial;
+
+  /// Paid phases after any trial and before regular billing, in store order.
+  final List<IntroductoryCharge> introductoryPrices;
+
+  /// Prepaid subscriptions expire without renewing.
+  final bool prepaid;
+
+  /// Required payments at signup and on renewal. Zero on renewal means the
+  /// customer can cancel after the initial commitment with no further term.
+  final ({int initial, int renewal})? installments;
 
   /// What the service buys it by (RevenueCat's `Package`); opaque to the app.
   final Object? handle;

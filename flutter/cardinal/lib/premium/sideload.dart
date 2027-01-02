@@ -147,22 +147,6 @@ class SideloadAnswer {
       PremiumInfo(active: activeAt(now), manageUrl: manageUrl);
 }
 
-/// A period as RevenueCat writes a trial's (`P2W`, `P7D`), or null if it isn't one
-/// unit's worth.
-TrialPeriod? trialPeriod(Object? iso) {
-  if (iso is! String) return null;
-  final match = RegExp(r'^P(\d+)([DWMY])$').firstMatch(iso);
-  if (match == null) return null;
-  final count = int.parse(match[1]!);
-  if (count < 1) return null;
-  return TrialPeriod(count, switch (match[2]!) {
-    'D' => TrialUnit.day,
-    'W' => TrialUnit.week,
-    'M' => TrialUnit.month,
-    _ => TrialUnit.year,
-  });
-}
-
 /// [micros] millionths of [currency] as [locale] writes prices: "$2.99".
 String formatPrice(int micros, String currency, String locale) {
   NumberFormat format;
@@ -370,7 +354,9 @@ class SideloadPurchases implements WebCheckout {
         price['currency'] as String,
         _locale(),
       ),
-      trial: trial is Map ? trialPeriod(trial['period_duration']) : null,
+      trial: trial is Map
+          ? BillingPeriod.tryParse(trial['period_duration'])
+          : null,
     );
   }
 

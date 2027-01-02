@@ -144,7 +144,7 @@ class FakeWebPurchases extends FakePurchases implements WebCheckout {
 
 const fakeOffer = PremiumOffer(
   price: r'$4.99',
-  trial: TrialPeriod(1, TrialUnit.week),
+  trial: BillingPeriod(1, BillingUnit.week),
 );
 
 /// Started entitlements of [service] (an inactive Play store by default), its first

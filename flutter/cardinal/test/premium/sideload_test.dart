@@ -442,7 +442,7 @@ void main() {
       await store.start();
       final offer = await store.offer();
       expect(offer!.price, r'$2.99');
-      expect(offer.trial, const TrialPeriod(2, TrialUnit.week));
+      expect(offer.trial, const BillingPeriod(2, BillingUnit.week));
       expect(sent.last.url.path, endsWith('/products'));
       expect(sent.last.url.path, startsWith('/rcbilling/v1/subscribers/'));
       expect(sent.last.url.queryParameters, {'id': 'price_test'});
@@ -490,11 +490,20 @@ void main() {
     });
 
     test('periods and prices read as the paywall says them', () {
-      expect(trialPeriod('P7D'), const TrialPeriod(7, TrialUnit.day));
-      expect(trialPeriod('P1M'), const TrialPeriod(1, TrialUnit.month));
-      expect(trialPeriod('P1Y'), const TrialPeriod(1, TrialUnit.year));
-      expect(trialPeriod('P1M2D'), isNull);
-      expect(trialPeriod(null), isNull);
+      expect(
+        BillingPeriod.tryParse('P7D'),
+        const BillingPeriod(7, BillingUnit.day),
+      );
+      expect(
+        BillingPeriod.tryParse('P1M'),
+        const BillingPeriod(1, BillingUnit.month),
+      );
+      expect(
+        BillingPeriod.tryParse('P1Y'),
+        const BillingPeriod(1, BillingUnit.year),
+      );
+      expect(BillingPeriod.tryParse('P1M2D'), isNull);
+      expect(BillingPeriod.tryParse(null), isNull);
       expect(formatPrice(2990000, 'USD', 'en-US'), r'$2.99');
       expect(formatPrice(2990000, 'EUR', 'de-DE'), '2,99 €');
       expect(formatPrice(2990000, 'USD', 'not a locale'), r'$2.99');

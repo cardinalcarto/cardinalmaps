@@ -335,8 +335,8 @@ void main() {
   });
 
   test('trial lengths read as the paywall says them', () {
-    expect(const TrialPeriod(1, TrialUnit.week).label, '1 week');
-    expect(const TrialPeriod(7, TrialUnit.day).label, '7 days');
+    expect(const BillingPeriod(1, BillingUnit.week).label, '1 week');
+    expect(const BillingPeriod(7, BillingUnit.day).label, '7 days');
   });
 }
 

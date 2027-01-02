@@ -1,5 +1,5 @@
 /// The paywall: our own sheet, priced from RevenueCat's Offerings, with Restore and
-/// Manage, which live nowhere else. Its states are in `docs/premium.md`.
+/// Manage as in Settings. Its states are in `docs/premium.md`.
 library;
 
 import 'dart:async';
@@ -243,6 +243,53 @@ class PaywallController extends ChangeNotifier {
   }
 }
 
+String _priceSchedule(PremiumOffer offer) {
+  String rate(String price, BillingPeriod period) => period.count == 1
+      ? '$price/${period.unit.name}'
+      : '$price every ${period.label}';
+  final prices = [
+    if (offer.trial case final trial?) 'Free for ${trial.label}',
+    for (final intro in offer.introductoryPrices)
+      if (intro.cycles == 1)
+        '${intro.price} for ${intro.period.label}'
+      else
+        '${rate(intro.price, intro.period)} for '
+            '${intro.period.times(intro.cycles).label}',
+    if (offer.prepaid)
+      '${offer.price} for ${offer.period.label}'
+    else
+      rate(offer.price, offer.period),
+  ];
+  return "${prices.join(', then ')}.";
+}
+
+String _playTerms(PremiumOffer offer) {
+  if (offer.prepaid) return 'Prepaid. Does not renew automatically.';
+  final interval = offer.period.interval;
+  const cancelTrial =
+      'Cancel in Google Play before the trial ends to avoid a charge.';
+  if (offer.installments case final payments?) {
+    final renewal = payments.renewal == 0
+        ? 'Renews automatically $interval after that.'
+        : 'Renews automatically for another ${payments.renewal} payments.';
+    return [
+      if (offer.trial != null)
+        'Automatic billing starts after the trial. $cancelTrial',
+      '${payments.initial} payments required. $renewal',
+      'Cancel in Google Play to stop renewal. Remaining payments are still due.',
+    ].join(' ');
+  }
+  if (offer.introductoryPrices.isNotEmpty) {
+    final renewal = 'Renews automatically $interval after the offer.';
+    return offer.trial == null
+        ? '$renewal Cancel anytime in Google Play.'
+        : 'Payments start automatically after the trial. $renewal $cancelTrial';
+  }
+  return offer.trial == null
+      ? 'Renews automatically $interval. Cancel anytime in Google Play.'
+      : 'Billed automatically $interval after the trial. $cancelTrial';
+}
+
 /// The paywall's sheet, laid out as the app's other asking sheets are (the offline
 /// search offer's). Reserve room for the price and message while loading, but let
 /// them wrap and the sheet scroll when the text needs more space.
@@ -314,10 +361,27 @@ class _PaywallSheetState extends State<PaywallSheet> {
     final controller = _controller;
     final phase = controller.phase;
     final store = widget.entitlements.service.store;
+    final play = store == PremiumStore.googlePlay;
+    final title = Text('Cardinal Premium', style: theme.textTheme.titleLarge);
     final header = <Widget>[
-      Text('Cardinal Premium', style: theme.textTheme.titleLarge),
+      if (play)
+        Row(
+          children: [
+            Expanded(child: title),
+            AppCloseButton(
+              onPressed: () {
+                if (_closing) return;
+                _closing = true;
+                Navigator.of(context).pop(false);
+              },
+            ),
+          ],
+        )
+      else
+        title,
       const SizedBox(height: 6),
       Text(widget.feature.pitch, style: muted),
+      if (play) Text('Basic maps and navigation are free.', style: muted),
       const SizedBox(height: 10),
     ];
     if (phase == PaywallPhase.unavailable) {
@@ -336,26 +400,34 @@ class _PaywallSheetState extends State<PaywallSheet> {
     final busy =
         phase == PaywallPhase.purchasing || phase == PaywallPhase.restoring;
     final price = switch (phase) {
+      PaywallPhase.offerFailed when play => "Couldn't load a monthly offer.",
       PaywallPhase.offerFailed => "Couldn't reach the store.",
       _ when offer == null => '',
-      _ => switch (offer.trial) {
-        final trial? => 'Free for ${trial.label}, then ${offer.price}/month.',
-        null => '${offer.price}/month.',
-      },
+      _ => _priceSchedule(offer),
     };
     return _frame([
       ...header,
       _Reserved(
-        lines: 2,
+        lines: play ? 1 : 2,
         style: theme.textTheme.bodyLarge,
         alignment: AlignmentDirectional.centerStart,
         child: Text(price, style: theme.textTheme.bodyLarge),
       ),
+      // Put the Play terms before the purchase action, including when
+      // larger text makes the rest of the sheet scroll.
+      if (play)
+        _Reserved(
+          lines: 3,
+          style: muted,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(offer == null ? '' : _playTerms(offer), style: muted),
+        ),
       const SizedBox(height: 8),
       AppButton(
         label: switch (phase) {
           PaywallPhase.offerFailed => 'Try again',
           PaywallPhase.checkout => 'Open checkout again',
+          _ when offer?.prepaid == true => 'Buy prepaid plan',
           _ => offer?.trial != null ? 'Start free trial' : 'Subscribe',
         },
         busy: phase == PaywallPhase.purchasing,
@@ -405,7 +477,7 @@ class _PaywallSheetState extends State<PaywallSheet> {
           ),
         ),
       ),
-      if (store != null)
+      if (store != null && !play)
         Text(
           store == PremiumStore.webBilling
               ? 'Checkout opens in your browser. Renews monthly until you cancel.'
