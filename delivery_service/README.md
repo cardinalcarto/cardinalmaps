@@ -108,7 +108,7 @@ bucket needs public access.
 
 Both default to path-style addressing. Use HTTPS outside loopback. For the
 existing operator workflow, the reports endpoint is `https://t3.storage.dev`,
-the region is `auto` and the bucket is the operator's private `VOICE_BUCKET`.
+the region is `auto` and the bucket matches the CLI's `MAP_REPORTS_BUCKET`.
 Grant the delivery process only GET, PUT and DELETE on `maps/payloads/` in the
 ciphertext bucket and conditional PUT on `voices/map-reports/` in the
 moderation bucket. Keep these credentials separate from the Worker and CLI.
@@ -205,12 +205,14 @@ or admitted profile that predates their removal. This does not restore map
 access. Reports of pending join requests require a current editor.
 
 The [voice moderation operator](../deploy/cardinal-place/README.md#review-reports)
-also needs list, get and conditional PUT on `voices/map-reports/`.
-The Worker does not need access to these cases. After installing the
-existing CLI dependencies, run from `deploy/cardinal-place/`.
+needs a dedicated key with list, get and conditional PUT on `voices/map-reports/`
+in the reports bucket. Configure the CLI's `MAP_REPORTS_*` variables for that
+bucket and keep `VOICE_*` on the existing inbox bucket for warnings. The
+Worker does not need access to map cases. After installing the CLI
+dependencies, run from `deploy/cardinal-place/`.
 
 ```sh
-node moderate.js list
+node moderate.js list maps
 node moderate.js show "map:$case_id"
 node moderate.js dismiss "map:$case_id"
 # For specific activity only, send a private warning and close the case.
