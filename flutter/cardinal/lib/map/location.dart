@@ -136,6 +136,7 @@ abstract class LocationSource {
   Future<bool> serviceEnabled();
   Future<LocationPermission> checkPermission();
   Future<LocationPermission> requestPermission();
+  Future<bool> hasPrecisePermission();
 
   /// Positions as they change.
   Stream<Fix> positions();
@@ -166,6 +167,11 @@ class GeolocatorSource implements LocationSource {
   @override
   Future<LocationPermission> requestPermission() =>
       Geolocator.requestPermission();
+
+  @override
+  Future<bool> hasPrecisePermission() async =>
+      !_android ||
+      await Geolocator.getLocationAccuracy() == LocationAccuracyStatus.precise;
 
   /// On Android, the platform's location manager rather than Google Play services'
   /// fused provider, which asks you to turn on Google's Location Accuracy before it gives
@@ -202,7 +208,11 @@ class GeolocatorSource implements LocationSource {
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: _settings(
-          timeLimit: recentOnly ? LocationSource.recentFixTimeout : null,
+          // On Android the plugin unregisters the native listener on timeout.
+          // Without a fix it can otherwise outlive the page indefinitely.
+          timeLimit: _android || recentOnly
+              ? LocationSource.recentFixTimeout
+              : null,
         ),
       );
       if (recentOnly &&
@@ -286,6 +296,7 @@ Future<bool?> _discloseLocation(BuildContext context) => showAppDialog<bool>(
   scrollable: true,
   message:
       'Cardinal Maps uses your location to show where you are and find nearby transit. '
+      'With Trip details open, it can detect when you board. '
       'Turn-by-turn navigation and Go use precise location during your trip, '
       'even when the app is closed or the screen is off. Tap End to stop.\n\n'
       'Online, Cardinal receives your approximate location for search and can '

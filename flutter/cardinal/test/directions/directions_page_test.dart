@@ -677,6 +677,34 @@ void main() {
       );
     }
 
+    testWidgets(
+      'approximate location can preview but cannot start live guidance',
+      (tester) async {
+        final location = FakeLocation(now: here, precise: false);
+        await open(tester, location: location);
+        expect(find.text('Precise location needed'), findsNothing);
+        await tester.tap(find.text('Start'));
+        await tester.pumpAndSettle();
+        expect(find.text('Precise location needed'), findsOneWidget);
+        expect(navigation.state, NavigationState.idle);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(location.appSettingsOpened, 0);
+        expect(location.asked, 0);
+
+        await tester.tap(find.text('Start'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        expect(location.appSettingsOpened, 1);
+        expect(navigation.state, NavigationState.idle);
+        location.precise = true;
+        await tester.tap(find.text('Start'));
+        await tester.pumpAndSettle();
+        expect(navigation.state, NavigationState.acquiring);
+      },
+    );
+
     testWidgets('Start starts the trip and opens its screen', (tester) async {
       await start(tester);
       expect(navigation.state, NavigationState.acquiring);

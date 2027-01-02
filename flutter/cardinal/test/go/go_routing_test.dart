@@ -20,6 +20,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../directions/picker_harness.dart';
+import '../fakes/fake_location.dart';
 import '../fakes/fake_navigation.dart';
 import '../fakes/fake_transit.dart';
 import 'go_fakes.dart';
@@ -100,6 +101,25 @@ Future<void> _end(WidgetTester tester, Picker picker) async {
 }
 
 void main() {
+  testWidgets('approximate location leaves the timetable open and Go idle', (
+    tester,
+  ) async {
+    final picker = _picker()
+      ..now = DateTime.fromMillisecondsSinceEpoch(fakeStart * 1000);
+    await picker.open(
+      tester,
+      location: FakeLocation(now: here, precise: false),
+    );
+    await showMode(tester, TravelMode.transit);
+    await tester.tap(_inFooter('Go'));
+    await tester.pumpAndSettle();
+    expect(find.text('Precise location needed'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(picker.go!.state, GoState.idle);
+    expect(_inFooter('Go'), findsOneWidget);
+  });
+
   testWidgets('Go on the list follows the selected journey, its screen in '
       "place of directions; Back goes to the place's card", (tester) async {
     final picker = _picker();

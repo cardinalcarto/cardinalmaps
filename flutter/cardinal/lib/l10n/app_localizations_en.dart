@@ -530,7 +530,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get carAllowLocation =>
-      'When safely parked, allow location for Cardinal on your phone.';
+      'When safely parked, allow precise location for Cardinal on your phone.';
 
   @override
   String get carEnableLocation =>

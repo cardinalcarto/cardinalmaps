@@ -278,6 +278,7 @@ void main() {
         (FakeLocation l) => l.permission = LocationPermission.denied,
         words.carAllowLocation,
       ),
+      ((FakeLocation l) => l.precise = false, words.carAllowLocation),
       ((FakeLocation l) => l.enabled = false, words.carEnableLocation),
       ((FakeLocation l) => l.now = null, words.navigationLocationFailed),
     ]) {

@@ -437,7 +437,9 @@ class CarDestinations {
   /// Where you are, as the phone's directions start from it; or why that can't be had.
   Future<({LngLat? at, LocationProblem? problem})> _whereYouAre() async {
     try {
-      if (!locationAllowed(await location.checkPermission())) {
+      if (!locationAllowed(await location.checkPermission()) ||
+          (!controller.autoDriveEnabled &&
+              !await location.hasPrecisePermission())) {
         return (at: null, problem: LocationProblem.denied);
       }
       if (!await location.serviceEnabled()) {

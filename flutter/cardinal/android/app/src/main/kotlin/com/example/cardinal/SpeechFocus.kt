@@ -63,7 +63,7 @@ class SpeechFocus(context: Context) {
     /** Asks for focus, unless it's held; whether it's held afterwards. */
     fun request(): Boolean {
         if (held) return true
-        val answer = if (request != null) {
+        val answer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && request != null) {
             audio.requestAudioFocus(request)
         } else {
             @Suppress("DEPRECATION")
@@ -89,7 +89,7 @@ class SpeechFocus(context: Context) {
         if (!held) return
         held = false
         NavLog.d(TAG, "speech focus given back")
-        if (request != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && request != null) {
             audio.abandonAudioFocusRequest(request)
         } else {
             @Suppress("DEPRECATION")

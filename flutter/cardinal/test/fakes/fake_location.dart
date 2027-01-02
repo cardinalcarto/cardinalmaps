@@ -8,12 +8,17 @@ class FakeLocation implements LocationSource {
   FakeLocation({
     this.enabled = true,
     this.permission = LocationPermission.whileInUse,
+    this.precise = true,
     this.granted,
     this.now,
   });
 
   bool enabled;
   LocationPermission permission;
+  bool precise;
+
+  @override
+  Future<bool> hasPrecisePermission() async => precise;
 
   /// What asking for permission gives; [permission] stays if null.
   final LocationPermission? granted;
