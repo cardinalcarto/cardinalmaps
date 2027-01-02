@@ -623,10 +623,6 @@
   "@mapCreditsHide": {
     "description": "What a screen reader says for the small (i) button in the corner of the map while the map's credits are shown; tapping it hides them."
   },
-  "mapCreditsTraffic": "Traffic data courtesy of ODOT",
-  "@mapCreditsTraffic": {
-    "description": "A credit among the map's credits in the corner of the map, after OpenStreetMap's and the others, linking to ODOT's entry in Cardinal's terms of use: live traffic comes from the Oregon Department of Transportation, whose terms require crediting it. Keep \"ODOT\", the agency's own abbreviation, as it is."
-  },
   "longTripTitle": "Get long-distance directions?",
   "@longTripTitle": {
     "description": "Title of a confirmation before calculating directions for a long trip."
