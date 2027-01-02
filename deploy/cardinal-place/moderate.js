@@ -1,11 +1,11 @@
 // Local operator tool. Never import this module from the Worker or public assets.
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { VoiceStore, creatorId, voiceId } from "./voice-store.js";
+import { SharingStore, VoiceStore, creatorId, voiceId } from "./voice-store.js";
 import { decryptVoice } from "./public/voice-format.js";
 import { fingerprint } from "./identity.js";
 
-const usage = `node moderate.js list
+const usage = `node moderate.js list [voices|maps]
 node moderate.js show VOICE|map:CASE
 node moderate.js dismiss map:CASE
 node moderate.js warn map:CASE "message to member"
@@ -46,12 +46,13 @@ function validMapTarget(data) {
 }
 
 // No preview, suspension or deletion of the underlying map is possible here.
-async function mapCase(store, op, id, message) {
+async function mapCase(env, op, id, message) {
   if (!voiceId.test(id) || !["show", "warn", "dismiss"].includes(op) ||
       (op !== "warn" && message !== undefined)) throw Error(usage);
+  const reports = new SharingStore(env, "MAP_REPORTS");
   const path = "map-reports/" + id;
   // 4 KiB of UTF-8 plus JSON escaping and fixed fields.
-  const object = await store.get(path, 10 * 1024);
+  const object = await reports.get(path, 10 * 1024);
   if (!object?.tag) throw Error("No versioned map case for this ID");
   if (!object.bytes.length) throw Error("Map case already closed");
   let data;
@@ -74,12 +75,13 @@ async function mapCase(store, op, id, message) {
   }
   if (op === "warn") {
     if (data.target === "map") throw Error("A whole-map report has no member to warn.");
-    await store.notify(data.subject, "map-warning", id, message);
+    // The app reads its signed inbox from the voice Worker.
+    await new VoiceStore(env).notify(data.subject, "map-warning", id, message);
   }
   // The outbox may still be retrying a successful PUT whose reply was
   // lost. Leave an empty object so a create-only retry cannot reopen
   // the case or restore the reporter's explanation.
-  if (!await store.put(path, new Uint8Array(), object.tag)) throw Error("Map case changed, retry");
+  if (!await reports.put(path, new Uint8Array(), object.tag)) throw Error("Map case changed, retry");
 }
 
 function wav(pcm) {
@@ -112,11 +114,15 @@ async function listen(report, path) {
   await writeFile(path, wav(samples), { flag: "wx", mode: 0o600 });
 }
 
-export async function moderate(store, [op, id, message, ...extra]) {
+export async function moderate(env, [op, id, message, ...extra]) {
   if (extra.length) throw Error(usage);
-  if (op === "list" && !id) {
-    await list(store, false);
-    return list(store, true);
+  if (op === "list") {
+    if (message !== undefined || ![undefined, "voices", "maps"].includes(id)) throw Error(usage);
+    // Validate both configurations before printing a combined queue.
+    const reports = id === "voices" ? null : new SharingStore(env, "MAP_REPORTS");
+    if (id !== "maps") await list(new VoiceStore(env), false);
+    if (reports) await list(reports, true);
+    return;
   }
   const map = id?.startsWith("map:");
   if (op === "listen") {
@@ -124,7 +130,8 @@ export async function moderate(store, [op, id, message, ...extra]) {
   } else if (op !== "show" && !(map && op === "dismiss") &&
       (!message?.trim() || Buffer.byteLength(JSON.stringify(message)) > 402 ||
       /[\x00-\x1f\x7f]/.test(message))) throw Error(usage);
-  if (map) return mapCase(store, op, id.slice(4), message);
+  if (map) return mapCase(env, op, id.slice(4), message);
+  const store = new VoiceStore(env);
   if (["warn", "unban"].includes(op) && creatorId.test(id)) return store.notify(id, op, null, message);
   if (!voiceId.test(id)) throw Error(usage);
   const path = "reports/" + id;
@@ -158,7 +165,7 @@ export async function moderate(store, [op, id, message, ...extra]) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (!process.argv[2]) throw Error(usage);
-    await moderate(new VoiceStore(process.env), process.argv.slice(2));
+    await moderate(process.env, process.argv.slice(2));
   } catch (error) {
     console.error(error.message || "Review failed");
     process.exitCode = 1;

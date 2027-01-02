@@ -23,17 +23,17 @@ export async function bounded(message, max) {
   }
 }
 
-export class VoiceStore {
-  constructor(env) {
-    if (!env?.VOICE_ACCESS_KEY_ID || !env.VOICE_SECRET_ACCESS_KEY ||
-        !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(env.VOICE_BUCKET ?? "")) {
-      throw Error("Missing voice storage configuration");
+// Both report queues use the voices/ key prefix, even in separate buckets.
+export class SharingStore {
+  constructor(env, prefix) {
+    const bucket = env?.[prefix + "_BUCKET"];
+    const accessKeyId = env?.[prefix + "_ACCESS_KEY_ID"];
+    const secretAccessKey = env?.[prefix + "_SECRET_ACCESS_KEY"];
+    if (!accessKeyId || !secretAccessKey || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket ?? "")) {
+      throw Error("Missing or invalid " + prefix + " storage configuration");
     }
-    this.bucket = "https://t3.storage.dev/" + env.VOICE_BUCKET + "/";
-    this.client = new AwsClient({
-      accessKeyId: env.VOICE_ACCESS_KEY_ID, secretAccessKey: env.VOICE_SECRET_ACCESS_KEY,
-      service: "s3", region: "auto",
-    });
+    this.bucket = "https://t3.storage.dev/" + bucket + "/";
+    this.client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" });
   }
 
   async request(path, method = "GET", body, headers) {
@@ -70,6 +70,12 @@ export class VoiceStore {
   async delete(path, tag) {
     const response = await this.request(path, "DELETE", undefined, tag ? { "If-Match": tag } : {});
     if (!response.ok) throw Error("Delete failed or report changed");
+  }
+}
+
+export class VoiceStore extends SharingStore {
+  constructor(env) {
+    super(env, "VOICE");
   }
 
   async voice(id) {

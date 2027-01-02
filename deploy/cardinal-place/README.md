@@ -276,8 +276,24 @@ review does not erase the case. Dismissal cannot restore a deleted object.
 
 ### Review reports
 
-Run from `deploy/cardinal-place` with Node 22.12+ and the three environment
-variables above supplied by your secret manager. Build the local speech WASM
+Run from `deploy/cardinal-place` with Node 22.12+. Supply operator credentials
+through your secret manager. Keep the Worker on its existing voice bucket.
+
+- `VOICE_BUCKET`, `VOICE_ACCESS_KEY_ID` and `VOICE_SECRET_ACCESS_KEY` cover
+  voice cases and the signed inbox for **all** warnings.
+- Set `MAP_REPORTS_BUCKET` to the delivery service's `DELIVERY_REPORTS_S3_BUCKET`
+  (`cardinal-maps-db-moderation` on OVH). Give `MAP_REPORTS_ACCESS_KEY_ID`
+  and `MAP_REPORTS_SECRET_ACCESS_KEY` a dedicated operator key with list,
+  get and conditional put on `voices/map-reports/`. Keep this key out of
+  the Worker and separate from the delivery service's write credentials.
+
+`list` needs both configurations. Use `list voices` or `list maps` for one
+queue. Map review and dismissal need only the map credentials. Warning a
+member also requires access to `voices/actions/` in the voice bucket.
+See [map reports](../../delivery_service/README.md#review-shared-map-reports)
+for case types and retry behavior.
+
+Build the local speech WASM
 with `npm ci --ignore-scripts` and `npm run build` before using `listen`.
 No admin endpoint is exposed. Use a protected directory for previews.
 

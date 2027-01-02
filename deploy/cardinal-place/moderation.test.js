@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sign } from "./signing.fixture.js";
 import { moderate } from "./moderate.js";
-import { VoiceStore } from "./voice-store.js";
+import { SharingStore, VoiceStore } from "./voice-store.js";
 import worker from "./worker.js";
 
 const origin = "https://cardinal.place";
@@ -10,27 +10,40 @@ const env = {
   VOICE_BUCKET: "test", VOICE_ACCESS_KEY_ID: "test-id", VOICE_SECRET_ACCESS_KEY: "test-secret",
   VOICE_UPLOADS: { limit: async () => ({ success: true }) },
 };
+const mapEnv = {
+  MAP_REPORTS_BUCKET: "map-cases", MAP_REPORTS_ACCESS_KEY_ID: "map-id", MAP_REPORTS_SECRET_ACCESS_KEY: "map-secret",
+};
+const operator = { ...env, ...mapEnv };
+const reports = new SharingStore(mapEnv, "MAP_REPORTS");
 const store = new VoiceStore(env);
 const utf8 = new TextEncoder();
 
-function storage(t) {
-  const data = new Map();
+function storage(t, mapData = new Map()) {
+  const voiceData = new Map();
   t.mock.method(globalThis, "fetch", async req => {
-    assert.match(req.headers.get("authorization"), /^AWS4-HMAC-SHA256 Credential=test-id\//);
     assert.equal(req.redirect, "manual");
     assert.equal(req.headers.has("cookie"), false);
     assert.equal(req.headers.has("origin"), false);
     const url = new URL(req.url);
+    const maps = url.pathname.startsWith("/map-cases/");
+    const bucket = maps ? "map-cases" : "test";
+    const data = maps ? mapData : voiceData;
+    assert.equal(url.origin, "https://t3.storage.dev");
+    assert.match(req.headers.get("authorization"), maps
+      ? /^AWS4-HMAC-SHA256 Credential=map-id\// : /^AWS4-HMAC-SHA256 Credential=test-id\//);
     if (url.searchParams.get("list-type") === "2") {
       const prefix = url.searchParams.get("prefix");
-      assert.ok(["voices/reports/", "voices/map-reports/"].includes(prefix));
+      assert.equal(url.pathname, "/" + bucket + "/");
+      assert.equal(prefix, maps ? "voices/map-reports/" : "voices/reports/");
       const entries = [...data.entries()].filter(([key]) => ("voices/" + key).startsWith(prefix));
       return new Response("<ListBucketResult>" + entries.map(([key, item]) =>
         `<Contents><Key>voices/${key}</Key><Size>${item.value.length}</Size></Contents>`).join("") +
         "<IsTruncated>false</IsTruncated></ListBucketResult>");
     }
-    assert.ok(req.url.startsWith("https://t3.storage.dev/test/voices/"));
-    const key = new URL(req.url).pathname.slice("/test/voices/".length);
+    const root = "/" + bucket + "/voices/";
+    assert.ok(url.pathname.startsWith(root));
+    const key = url.pathname.slice(root.length);
+    assert.equal(key.startsWith("map-reports/"), maps);
     const old = data.get(key);
     if (req.headers.has("if-none-match") && old ||
         req.headers.has("if-match") && old?.tag !== req.headers.get("if-match")) return new Response(null, { status: 412 });
@@ -50,7 +63,7 @@ function storage(t) {
     if (old.modified) headers.set("last-modified", old.modified);
     return new Response(req.method === "HEAD" ? null : old.value, { headers });
   });
-  return data;
+  return voiceData;
 }
 
 async function voice(plain = new Uint8Array(16384 - 29)) {
@@ -81,8 +94,17 @@ async function upload(payload, seed) {
   return (await result.json()).id;
 }
 
+test("queue selection never silently falls back to another bucket", async t => {
+  storage(t);
+  await assert.rejects(moderate(env, ["list"]), /MAP_REPORTS storage configuration/);
+  await assert.rejects(moderate({ ...operator, MAP_REPORTS_ACCESS_KEY_ID: "" }, ["list"]), /MAP_REPORTS/);
+  await moderate(env, ["list", "voices"]);
+  await moderate(mapEnv, ["list", "maps"]);
+});
+
 test("shared map cases reuse the moderation inbox and never suspend or delete content", async t => {
-  const data = storage(t);
+  const data = new Map();
+  const voices = storage(t, data);
   const { payload, key } = await voice();
   const id = await upload(payload);
   const subject = (await get(id)).headers.get("x-voice-creator");
@@ -93,37 +115,40 @@ test("shared map cases reuse the moderation inbox and never suspend or delete co
   const path = "map-reports/" + id;
   const typed = "map:" + id;
   // Use the same hex ID as a real voice to catch any namespace mistakes.
-  await store.put(path, JSON.stringify(record));
+  await reports.put(path, JSON.stringify(record));
   assert.equal((await get(id)).status, 200);
   assert.deepEqual((await actions(1)).actions, []);
   const print = t.mock.method(console, "log", () => {});
-  await moderate(store, ["list"]);
+  await moderate(operator, ["list"]);
   assert.equal(print.mock.calls[0].arguments[0], typed);
-  await moderate(store, ["show", typed]);
+  await moderate(mapEnv, ["show", typed]);
   assert.deepEqual(JSON.parse(print.mock.calls[1].arguments[0]),
     { ...record, at: new Date(record.at).toISOString() });
   for (const args of [["listen", "test.wav"], ["ban", "Ban"], ["remove", "Remove"], ["warn", ""]]) {
-    await assert.rejects(moderate(store, [args[0], typed, args[1]]));
+    await assert.rejects(moderate(operator, [args[0], typed, args[1]]));
   }
-  await moderate(store, ["dismiss", typed]);
+  await moderate(mapEnv, ["dismiss", typed]);
   assert.equal(data.get(path).value.length, 0);
   // The service can retry an upload after a lost acknowledgement.
-  assert.equal(await store.put(path, JSON.stringify(record)), false);
+  assert.equal(await reports.put(path, JSON.stringify(record)), false);
   const count = print.mock.calls.length;
-  await moderate(store, ["list"]);
+  await moderate(operator, ["list"]);
   assert.equal(print.mock.calls.length, count);
-  await assert.rejects(moderate(store, ["show", typed]), /closed/);
+  await assert.rejects(moderate(mapEnv, ["show", typed]), /closed/);
   assert.deepEqual((await actions(1)).actions, []);
   const warnId = "6".repeat(32);
   const warnPath = "map-reports/" + warnId;
   const warn = ["warn", "map:" + warnId, "Warning"];
-  await store.put(warnPath, JSON.stringify({ ...record, id: warnId }));
-  const put = store.put.bind(store);
-  const failClose = t.mock.method(store, "put", (key, bytes, tag) =>
-    put(key, bytes, key === warnPath ? "stale" : tag));
-  await assert.rejects(moderate(store, warn), /changed/);
+  await reports.put(warnPath, JSON.stringify({ ...record, id: warnId }));
+  await assert.rejects(moderate(mapEnv, warn), /VOICE storage configuration/);
+  assert.ok(data.get(warnPath).value.length);
+  const put = SharingStore.prototype.put;
+  const failClose = t.mock.method(SharingStore.prototype, "put", function (key, bytes, tag) {
+    return put.call(this, key, bytes, key === warnPath ? "stale" : tag);
+  });
+  await assert.rejects(moderate(operator, warn), /changed/);
   failClose.mock.restore();
-  await moderate(store, warn);
+  await moderate(operator, warn);
   assert.equal(data.get(warnPath).value.length, 0);
   const inbox = await actions(1);
   assert.equal(inbox.banned, false);
@@ -134,16 +159,17 @@ test("shared map cases reuse the moderation inbox and never suspend or delete co
   assert.equal((await get(id)).status, 200);
   assert.equal((await report(id, key)).status, 204);
   const open = "7".repeat(32);
-  await store.put("map-reports/" + open, JSON.stringify({ ...record, id: open }));
-  await moderate(store, ["list"]);
+  await reports.put("map-reports/" + open, JSON.stringify({ ...record, id: open }));
+  await moderate(operator, ["list"]);
   assert.deepEqual(print.mock.calls.slice(-2).map(call => call.arguments[0]), [id, "map:" + open]);
-  await moderate(store, ["dismiss", "map:" + open]);
-  assert.ok(data.has("reports/" + id));
+  await moderate(operator, ["dismiss", "map:" + open]);
+  assert.ok(voices.has("reports/" + id));
   print.mock.restore();
 });
 
 test("a whole-map case only reveals volunteered text on explicit review, with no member to warn", async t => {
-  const data = storage(t);
+  const data = new Map();
+  storage(t, data);
   const id = "1".repeat(32);
   const record = {
     kind: "map", target: "map", id, op: "2".repeat(32), reporter: "4".repeat(64),
@@ -153,18 +179,18 @@ test("a whole-map case only reveals volunteered text on explicit review, with no
   const typed = "map:" + id;
   const print = t.mock.method(console, "log", () => {});
   for (const item of [record, { ...record, details: "This was uninvited.\n" + "🌻".repeat(900) }]) {
-    await store.put(path, JSON.stringify(item));
-    await moderate(store, ["list"]);
+    await reports.put(path, JSON.stringify(item));
+    await moderate(operator, ["list"]);
     assert.equal(print.mock.calls.at(-1).arguments[0], typed);
-    await moderate(store, ["show", typed]);
+    await moderate(mapEnv, ["show", typed]);
     assert.deepEqual(JSON.parse(print.mock.calls.at(-1).arguments[0]),
       { ...item, at: new Date(item.at).toISOString() });
-    await assert.rejects(moderate(store, ["warn", typed, "Warning"]), /no member to warn/);
+    await assert.rejects(moderate(operator, ["warn", typed, "Warning"]), /no member to warn/);
     assert.ok(data.has(path));
     assert.equal(data.size, 1);
-    await moderate(store, ["dismiss", typed]);
+    await moderate(mapEnv, ["dismiss", typed]);
     assert.equal(data.get(path).value.length, 0);
-    assert.equal(await store.put(path, JSON.stringify(item)), false);
+    assert.equal(await reports.put(path, JSON.stringify(item)), false);
     data.clear(); // Reuse the same fixture ID for the next independent case.
   }
   const count = print.mock.calls.length;
@@ -173,17 +199,18 @@ test("a whole-map case only reveals volunteered text on explicit review, with no
     { details: "untrusted\u202etext" }, { details: "\x1b[31m" }, { key: "private" },
     { body: "content" }, { details: "valid", subject: "5".repeat(64) },
   ]) {
-    await store.put(path, JSON.stringify({ ...record, ...bad }));
-    await assert.rejects(moderate(store, ["show", typed]), /Invalid map case/);
-    await assert.rejects(moderate(store, ["warn", typed, "Warning"]), /Invalid map case/);
+    await reports.put(path, JSON.stringify({ ...record, ...bad }));
+    await assert.rejects(moderate(mapEnv, ["show", typed]), /Invalid map case/);
+    await assert.rejects(moderate(operator, ["warn", typed, "Warning"]), /Invalid map case/);
     assert.equal(data.size, 1);
-    await store.delete(path);
+    await reports.delete(path);
   }
   assert.equal(print.mock.calls.length, count);
 });
 
 test("a malformed map case cannot disclose extra fields or target an arbitrary inbox", async t => {
-  const data = storage(t);
+  const data = new Map();
+  storage(t, data);
   const id = "3".repeat(32);
   const record = {
     kind: "map", id, op: "2".repeat(32), reporter: "4".repeat(64), subject: "5".repeat(64),
@@ -196,11 +223,11 @@ test("a malformed map case cannot disclose extra fields or target an arbitrary i
     { at: -1 }, { op: "../other" },
   ]) {
     const path = "map-reports/" + id;
-    await store.put(path, JSON.stringify({ ...record, ...bad }));
-    await assert.rejects(moderate(store, ["show", "map:" + id]), /Invalid map case/);
-    await assert.rejects(moderate(store, ["warn", "map:" + id, "Warning"]), /Invalid map case/);
+    await reports.put(path, JSON.stringify({ ...record, ...bad }));
+    await assert.rejects(moderate(operator, ["show", "map:" + id]), /Invalid map case/);
+    await assert.rejects(moderate(operator, ["warn", "map:" + id, "Warning"]), /Invalid map case/);
     assert.equal(data.size, 1);
-    await store.delete(path);
+    await reports.delete(path);
   }
   assert.equal(print.mock.calls.length, 0);
   print.mock.restore();
@@ -230,7 +257,7 @@ test("signed reports suspend, dismiss restores, ban disables other links, notice
   assert.equal(pending.submissions[1].details, "");
   assert.equal(pending.submissions[1].reporter, null);
   const print = t.mock.method(console, "log", () => {});
-  await moderate(store, ["show", id]);
+  await moderate(env, ["show", id]);
   const text = print.mock.calls[0].arguments[0];
   assert.ok(text.includes("This is me."));
   assert.ok(!text.includes(key) && !/[\x1b\u202e]/.test(text));
@@ -239,15 +266,15 @@ test("signed reports suspend, dismiss restores, ban disables other links, notice
   assert.equal((await post("/actions", [], 1, false)).status, 401);
   assert.deepEqual((await actions(3)).actions, []);
   assert.equal((await actions(1)).actions[0].kind, "suspended");
-  await moderate(store, ["dismiss", id, "Cleared"]);
+  await moderate(env, ["dismiss", id, "Cleared"]);
   assert.equal((await get(id)).status, 200);
   assert.equal((await report(id, key, true)).status, 204);
-  await moderate(store, ["ban", id, "No consent"]);
+  await moderate(env, ["ban", id, "No consent"]);
   assert.equal((await get(id)).status, 404);
   assert.equal((await get(second)).status, 410);
   assert.equal((await post("", payload)).status, 403);
   assert.equal((await actions(1)).actions[0].message, "No consent");
-  await moderate(store, ["unban", creator, "Appeal accepted"]);
+  await moderate(env, ["unban", creator, "Appeal accepted"]);
   assert.equal((await get(second)).status, 200);
 });
 
@@ -262,7 +289,7 @@ test("individual and batch deletion check ownership first and never undo a repor
   await report(id, key);
   assert.equal((await remove([id, second])).status, 204);
   assert.ok(await store.get("reports/" + id));
-  await moderate(store, ["dismiss", id, "OK"]);
+  await moderate(env, ["dismiss", id, "OK"]);
   assert.equal((await get(id)).status, 404);
   assert.equal((await get(second)).status, 404);
   assert.equal((await remove([id])).status, 204);
@@ -288,7 +315,7 @@ test("signed and legacy links expire at seven days even before lifecycle cleanup
   assert.equal((await report(legacy, key, true)).status, 410);
   assert.equal((await report(id, key)).status, 410);
   assert.equal((await store.pending(id)).data.submissions.length, 1);
-  await moderate(store, ["dismiss", id, "Cleared"]);
+  await moderate(env, ["dismiss", id, "Cleared"]);
   assert.equal((await get(id)).status, 410);
   assert.equal((await get(id + "/identified")).status, 410);
   assert.ok(data.has("v1/" + id));
@@ -318,7 +345,7 @@ test("old links work outside identified-only clients, remain reportable and cann
   assert.equal((await remove([id])).status, 403);
   assert.equal((await report(id, key, true)).status, 204);
   assert.equal((await get(id)).status, 410);
-  await moderate(store, ["remove", id, "Unauthorized"]);
+  await moderate(env, ["remove", id, "Unauthorized"]);
   assert.equal((await get(id)).status, 404);
 });
 
