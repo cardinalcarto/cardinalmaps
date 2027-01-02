@@ -8,6 +8,20 @@ membership changes and merge Loro updates. See the [wire contract](PROTOCOL.md).
 The [demo guide](../docs/shared-maps.md) covers the Flutter build, two
 installations and the disposable end-to-end test.
 
+## Container image
+
+The [Images workflow](../.github/workflows/images.yml) publishes
+`ghcr.io/cardinalcarto/cardinal-delivery` with `main` and `sha-<short commit>`
+tags. Pin the tag from a successful build in the backend deployment.
+The same image runs migrations and serves requests. It includes `psql` and
+`/opt/maps/runtime-grants.sql` for the migration init container.
+
+Build from the repository root to include the shared installation verifier.
+
+```sh
+docker build -f delivery_service/Dockerfile -t cardinal-delivery .
+```
+
 ## Run locally
 
 Use the repository's Rust toolchain and a dedicated PostgreSQL database.
